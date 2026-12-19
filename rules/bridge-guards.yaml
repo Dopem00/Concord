@@ -1,0 +1,61 @@
+# Guard presets for bridge actions (stage S9): a bridge never fires during combat, a scene or a sex scene.
+#
+# Every bridge action gets the guards in `defaults`. A spec adds more by name in an action's `guards` list, or drops a
+# default with "-name" (the spec's `why` must say why).
+#
+# Each guard has two halves:
+#   conditions - SkyrimNet eligibility conditions (all must hold); while one fails, the model is never offered the
+#                action. Tokens: currentActor (the speaker), player. Format: SkyrimNet devkit WORKFLOW_ACTIONS.md.
+#   papyrus    - the same check again when the action runs ({speaker} / {player} are the actors), because the
+#                situation can change between the offer and the call. A boolean expression that must be true.
+# requires_plugin: the guard applies only when that plugin is loaded (it names that plugin's forms).
+#
+# Facts behind each guard are in its `why`. Change these only with evidence (a log line, a script, a record).
+
+defaults: [alive, not_in_combat, player_not_in_combat, no_sexlab_scene, no_scene]
+
+guards:
+  alive:
+    why: a missing or dead speaker cannot act.
+    papyrus: "{speaker} && !{speaker}.IsDead()"
+
+  not_in_combat:
+    why: never during combat (S9). is_in_combat is a SkyrimNet core decorator (devkit WORKFLOW_ACTIONS.md).
+    conditions:
+      - { decorator: is_in_combat, args: [currentActor], op: "==", value: "false" }
+    papyrus: "!{speaker}.IsInCombat()"
+
+  player_not_in_combat:
+    why: never while the player fights (S9).
+    conditions:
+      - { decorator: is_in_combat, args: [player], op: "==", value: "false" }
+    papyrus: "!{player}.IsInCombat()"
+
+  no_sexlab_scene:
+    why: >-
+      never during a SexLab scene (S9). SexLab ranks animating actors 1 or 2 in SexLabAnimatingFaction
+      (00E50F:SexLab.esm) and leaves them at rank 0 or outside the faction afterwards (sslActorAlias.psc,
+      SexLab Utility Plus and SexLab Separate Orgasm builds), so "rank < 1" means "not animating".
+    requires_plugin: SexLab.esm
+    conditions:
+      - { decorator: get_faction_rank, args: [currentActor, SexLabAnimatingFaction], op: "<", value: "1" }
+      - { decorator: get_faction_rank, args: [player, SexLabAnimatingFaction], op: "<", value: "1" }
+    papyrus: '{speaker}.GetFactionRank(Game.GetFormFromFile(0x00E50F, "SexLab.esm") as Faction) < 1 && {player}.GetFactionRank(Game.GetFormFromFile(0x00E50F, "SexLab.esm") as Faction) < 1'
+
+  player_free:
+    why: >-
+      one owner of the player at a time (S9): no open Chronicle chain has given the player a status (captive, owned,
+      jailed...). The Chronicle keeps that status (StorageUtil "concord.player_status"); the guard applies only while
+      Concord Chronicle.esp is loaded. Its decorator answers "" for no (string compare with != "", never == true).
+    requires_plugin: Concord Chronicle.esp
+    conditions:
+      - { decorator: concord_player_free, args: [player], op: "!=", value: "" }
+    papyrus: 'StorageUtil.GetStringValue(None, "concord.player_status", "free") == "free"'
+    uses: [StorageUtil.GetStringValue]
+
+  no_scene:
+    why: >-
+      never while the speaker or the player is in a Creation Kit scene (quest scenes, captivity scenes, paired
+      animations). SkyrimNet's own dialogue uses no Scene records (SkyrimNet.esp defines none), so this does not
+      block ordinary AI dialogue.
+    papyrus: "!{speaker}.GetCurrentScene() && !{player}.GetCurrentScene()"

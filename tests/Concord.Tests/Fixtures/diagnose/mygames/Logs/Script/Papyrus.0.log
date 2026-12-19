@@ -1,0 +1,19 @@
+[12/18/2026 - 04:56:23PM] Papyrus log opened (PC)
+[12/18/2026 - 04:56:23PM] warning: Replacing native function shakeCamera on unlinked object Game.
+[12/18/2026 - 04:59:04PM] warning: Function MyMod_PresetShading..Apply in stack frame 1 in stack 220282 differs from the in-game resource files - using version from save
+[12/18/2026 - 04:59:04PM] VM is freezing...
+[12/18/2026 - 04:59:05PM] Loading game...
+[12/18/2026 - 05:00:20PM] error: Static function SetDetailStrength not found on object mudynamicnormalmap. Aborting call and returning None
+stack:
+	[MyMod_PresetShadingQuest (FEAED800)].MyMod_PresetShading.Apply() - "<savegame>" Line ?
+	[MyMod_PresetShadingQuest (FEAED800)].MyMod_PresetShading.OnActorGenerated() - "MyMod_PresetShading.psc" Line 393
+[12/18/2026 - 05:00:21PM] error: Static function SetDetailStrength not found on object mudynamicnormalmap. Aborting call and returning None
+stack:
+	[MyMod_PresetShadingQuest (FEAED800)].MyMod_PresetShading.Apply() - "<savegame>" Line ?
+[12/18/2026 - 05:00:22PM] warning: Assigning None to a non-object variable named "::temp12"
+stack:
+	[alias Target on quest ExampleQuest (1E0A2B3C)].ExampleAliasScript.Renew() - "ExampleAliasScript.psc" Line 296
+[12/18/2026 - 05:00:30PM] [MyMod][Debug] Hourly pass 4 took 651 real s (parts side by side): world 9 s; soil 1 s; holders 20 s;
+[12/18/2026 - 05:00:31PM] [MyMod][Debug] deco draw NpcA History: drawn in 4699 ms, 5100 chars pushed
+[12/18/2026 - 05:00:32PM] [MyMod][Debug] deco draw NpcB State: drawn in 2000 ms, 600 chars pushed
+[12/18/2026 - 05:00:33PM] [MyMod] People look: rows for NpcA took 18800 ms

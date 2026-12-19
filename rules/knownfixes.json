@@ -1,0 +1,38 @@
+{
+  "_about": "Known fixes: crash and log signatures that a published fix mod is made for. 'concord crashes' (and the session and save reports) name the fix BEFORE anything else when a signature matches. A crash matches when one 'crash' pattern matches its location (module+offset as Crash Logger writes it, e.g. SkyrimSE.exe+01B4D9F) and, when 'stack' is given, one 'stack' pattern is in the log (a call-stack frame name). 'log' patterns match lines of a game or plugin log. Only what the fix's own page or a crash log we read proves; 'source' says which. 'own': made by Concord's author (said so plainly). A private rules pack's knownfixes.json adds entries; a pack setting '<id>_url' fills a link that is not public yet.",
+  "fixes": [
+    {
+      "id": "papyrus-long-string",
+      "name": "Papyrus Long String Fix",
+      "author": "Concord's author",
+      "own": true,
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/203904",
+      "note": "1.1.0 adds SE 1.5.97 and VR beside AE",
+      "fixes": "the game cannot load a Papyrus string of 4096+ bytes from a save: the load crashes (SkyrimSE.exe+14AA7ED) or the save does not load",
+      "match": { "crash": ["^SkyrimSE\\.exe\\+0*14AA7ED$"] },
+      "source": "crash logs of 17 Dec 2026 (crash-2026-12-17-17-23-03, -19-50-25: SkyrimSE.exe+14AA7ED mov byte ptr [rbx+rax*1], a save with long strings)"
+    },
+    {
+      "id": "door-path-null-cell",
+      "name": "Door Path Null Cell Fix",
+      "author": "Concord's author",
+      "own": true,
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/203747",
+      "note": "1.0.2 works beside Creation Engine Tweaks' door cache",
+      "fixes": "an NPC's path search through a teleport door whose other side has no loaded cell: Mutex::Lock on a null cell (SkyrimSE.exe+01B4D9F, TeleportDoorSearch on the stack)",
+      "match": { "crash": ["^SkyrimSE\\.exe\\+0*1B4D9F$"], "stack": ["TeleportDoorSearch::"] },
+      "source": "crash logs of 18 Dec 2026 (4x SkyrimSE.exe+01B4D9F Mutex::Lock with TeleportDoorSearch::ExpandNode / Step / Run on the probable call stack)"
+    },
+    {
+      "id": "facemorphlock",
+      "name": "FaceMorphLock Fix",
+      "author": "Concord's author",
+      "own": true,
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/203632",
+      "note": "AE 1.6 / 1.7, SE 1.5.97 and VR 1.4.15",
+      "fixes": "a game freeze (no crash): a face morph from a .tri with more vertices than its head mesh is skipped without unlocking the mesh, and the next worker thread that morphs that face waits for the lock forever",
+      "match": {},
+      "source": "the mod's own page; a freeze writes no crash log, so no signature is matched yet"
+    }
+  ]
+}

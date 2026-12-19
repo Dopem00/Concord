@@ -1,0 +1,4 @@
+{
+  "_about": "Launch checks that run a configured command (concord launch-check): each item runs 'command' (a list: the program, then its arguments; %VARS% expand) in 'cwd', and a non-zero exit fails the launch check unless the code is in 'skip_codes' (then 'skip_note' is said). 'ok' / 'fail' are the lines shown; the command's first output lines follow a failure. Private packs add their own items in their launch.json. Public Concord ships none.",
+  "checks": []
+}

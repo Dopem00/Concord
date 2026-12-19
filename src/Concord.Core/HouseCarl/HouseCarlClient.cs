@@ -1,0 +1,482 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Concord.Core.HouseCarl;
+
+/// <summary>Minimal MCP client for the houseCARL server (stdio, newline-delimited JSON-RPC 2.0).
+/// The core uses it for bulk record reads, so big data goes houseCARL -> file -> core and never through Claude.
+/// houseCARL is a required dependency of Concord (GPL-3.0, installed by the user); this talks to it, it embeds nothing.</summary>
+public sealed class HouseCarlClient : IDisposable
+{
+    private readonly Process _proc;
+    private int _nextId = 1;
+    public string ServerInfo { get; private set; } = "";
+    /// <summary>houseCARL's last stderr lines (its log), for the message when a call fails.</summary>
+    private readonly Queue<string> _stderr = new();
+    private const int StderrLines = 12;
+    /// <summary>Environment.TickCount64 of houseCARL's last output on either stream, and of its last CPU second (Stalled).</summary>
+    private long _lastOutput = Environment.TickCount64, _lastBusy = Environment.TickCount64;
+    private TimeSpan _lastCpu;
+    private Task<string?>? _read;
+
+    private HouseCarlClient(Process p) => _proc = p;
+
+    /// <summary>How long houseCARL may go with no output and under StallCpu of CPU time before a call counts as stuck.
+    /// CONCORD_HC_STALL_S=n overrides it (tests).</summary>
+    public static TimeSpan StallAfter => TimeSpan.FromSeconds(
+        int.TryParse(Environment.GetEnvironmentVariable("CONCORD_HC_STALL_S"), out var s) && s > 0 ? s : 300);
+    private static readonly TimeSpan StallCpu = TimeSpan.FromSeconds(2);
+    /// <summary>How often a waiting call looks at the process.</summary>
+    private static readonly TimeSpan Watch = TimeSpan.FromSeconds(2);
+
+    /// <summary>Path of housecarl-mcp.exe: the CONCORD_HOUSECARL environment variable when set (to compare two houseCARL
+    /// releases on the same load order), else Claude Code's config (.claude.json under CLAUDE_CONFIG_DIR or the home
+    /// folder: user-scope mcpServers.housecarl.command, then project-scope entries; a .mcp.json in the current folder),
+    /// else the default skill install, else a Claude Code plugin install.</summary>
+    public static string FindServer() => FindServer(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"), Environment.CurrentDirectory);
+
+    public static string FindServer(string home, string? configDir, string currentDir)
+    {
+        if (Environment.GetEnvironmentVariable("CONCORD_HOUSECARL") is { Length: > 0 } pinned)
+            return File.Exists(pinned) ? pinned : throw new FileNotFoundException($"CONCORD_HOUSECARL names no file: {pinned}");
+        static string? Command(JsonNode? servers) =>
+            servers?["housecarl"]?["command"]?.GetValue<string>() is { Length: > 0 } c && File.Exists(c) ? c : null;
+        static JsonNode? Read(string file)
+        {
+            try { return File.Exists(file) ? JsonNode.Parse(File.ReadAllText(file)) : null; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return null; }
+        }
+        var dirs = new[] { configDir, home }.OfType<string>().Where(d => d.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var dir in dirs)
+            if (Read(Path.Combine(dir, ".claude.json")) is { } root)
+            {
+                if (Command(root["mcpServers"]) is { } user) return user;
+                // houseCARL added at project / local scope
+                if (root["projects"] is JsonObject projects)
+                    foreach (var (_, proj) in projects)
+                        if (Command(proj?["mcpServers"]) is { } local) return local;
+            }
+        if (Command(Read(Path.Combine(currentDir, ".mcp.json"))?["mcpServers"]) is { } shared) return shared;
+        foreach (var dir in dirs.Select(d => d.Equals(home, StringComparison.OrdinalIgnoreCase) ? Path.Combine(d, ".claude") : d).Distinct())
+        {
+            var def = Path.Combine(dir, "skills", "housecarl", "server", "housecarl-mcp.exe");
+            if (File.Exists(def)) return def;
+            var plugins = Path.Combine(dir, "plugins");
+            if (Directory.Exists(plugins) && Directory.EnumerateFiles(plugins, "housecarl-mcp.exe", SearchOption.AllDirectories).FirstOrDefault() is { } plugged)
+                return plugged;
+        }
+        throw new FileNotFoundException("houseCARL server not found: install houseCARL in Claude Code, or set CONCORD_HOUSECARL " +
+                                        "to the full path of housecarl-mcp.exe");
+    }
+
+    /// <summary>The MO2 instance and profile the running command works on. houseCARL always reads the profile MO2 has
+    /// selected (ModOrganizer.ini, selected_profile) and cannot be told another one, so Start refuses while MO2's selection
+    /// differs: houseCARL's records would describe another load order.</summary>
+    public static (string Instance, string Profile)? Expected { get; set; }
+
+    /// <summary>One housecarl_records call whose result goes to workFile, skipped when the same request was already answered
+    /// for the same load order (a key file beside the result: Extract.LoadOrderKey + the request). loadOrderKey null = always
+    /// ask. Returns false when the stored answer was reused. tool: another houseCARL tool that takes to_file (housecarl_check).</summary>
+    public static bool RecordsToFile(JsonObject request, string workFile, string? loadOrderKey, TimeSpan timeout,
+        string tool = "housecarl_records", string? what = null)
+    {
+        request["to_file"] = workFile;
+        var key = loadOrderKey == null ? null : Util.Hashing.Lines([loadOrderKey, request.ToJsonString()]);
+        var keyFile = workFile + ".key";
+        if (key != null && File.Exists(workFile) && File.Exists(keyFile) && File.ReadAllText(keyFile).Trim() == key) return false;
+        if (File.Exists(keyFile)) File.Delete(keyFile);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(workFile))!);
+        // a process that dies or stops working is replaced once (CallFresh)
+        HouseCarlClient? hc = null;
+        try { CallFresh(ref hc, tool, request, timeout, what ?? Path.GetFileName(workFile)); }
+        finally { hc?.Dispose(); }
+        if (key != null) Concord.Core.Util.AtomicFile.WriteAllText(keyFile, key);
+        return true;
+    }
+
+    /// <param name="profileIndependent">true for calls that read nothing from the load order (houseCARL's Nexus lookups):
+    /// the selected-profile check is skipped.</param>
+    public static HouseCarlClient Start(string? exe = null, bool profileIndependent = false)
+    {
+        if (!profileIndependent && Expected is { } want)
+        {
+            var selected = new Mo2.Instance(want.Instance).SelectedProfile;
+            if (!string.Equals(selected, want.Profile, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    $"houseCARL reads the profile MO2 has selected ('{selected}'), but this workspace is for '{want.Profile}' - " +
+                    $"select '{want.Profile}' in MO2 and run this again (or `concord init --instance ... --profile \"{selected}\"` " +
+                    "for a workspace of that profile)");
+        }
+        exe ??= FindServer();
+        var psi = new ProcessStartInfo(exe)
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            UseShellExecute = false, CreateNoWindow = true,
+            StandardOutputEncoding = new UTF8Encoding(false), StandardInputEncoding = new UTF8Encoding(false),
+        };
+        var p = Process.Start(psi) ?? throw new InvalidOperationException("could not start houseCARL");
+        var c = new HouseCarlClient(p);
+        // drain stderr so it never blocks; its last lines go into a failed call's message
+        p.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is not { Length: > 0 } line) return;
+            lock (c._stderr)
+            {
+                c._stderr.Enqueue(line.Length > 300 ? line[..300] : line);
+                while (c._stderr.Count > StderrLines) c._stderr.Dequeue();
+            }
+            Interlocked.Exchange(ref c._lastOutput, Environment.TickCount64);
+        };
+        p.BeginErrorReadLine();
+        var init = c.Request("initialize", new JsonObject
+        {
+            ["protocolVersion"] = "2025-06-18",
+            ["capabilities"] = new JsonObject(),
+            ["clientInfo"] = new JsonObject { ["name"] = "concord", ["version"] = "0.1.0" },
+        }, TimeSpan.FromMinutes(2));
+        c.ServerInfo = init?["serverInfo"]?.ToJsonString() ?? "";
+        c.Send(new JsonObject { ["jsonrpc"] = "2.0", ["method"] = "notifications/initialized" });
+        // houseCARL serves ONE MO2 instance (its own setting), whatever instance this workspace is for: MO2's selected profile
+        // matching (above) is not enough - a sandbox instance would get the user's real list's records, silently
+        if (!profileIndependent && Expected is { } expected && !Bound(expected))
+        {
+            // each concord command is its own process: a check passed before, with nothing it depends on changed (houseCARL's
+            // exe and its settings file, MO2's ModOrganizer.ini, the instance and profile wanted), is not asked again
+            var cacheKey = BindingCacheKey(exe, expected);
+            if (cacheKey != null && CachedBinding(cacheKey) is { } cached)
+            {
+                lock (BoundLock) { _bound = expected; BoundInstance = cached.Instance; Binding = $"{cached.Binding} (checked {cached.At}; nothing it depends on changed since)"; }
+                return c;
+            }
+            // a failed status says nothing about which list houseCARL reads: asked once more, then refused (fail closed)
+            string? status = null, failure = null;
+            for (var attempt = 0; attempt < 2 && status == null; attempt++)
+                try { status = c.CallTool("housecarl_load_order_status", new JsonObject { ["max_chars"] = 400 }, TimeSpan.FromMinutes(2)); }
+                catch (Exception e) when (e is InvalidOperationException or TimeoutException) { failure = e.Message; }
+            if ((status == null ? StatusFailed(failure) : BindingProblem(status, expected.Instance, expected.Profile)) is { } problem)
+            {
+                c.Dispose();
+                throw new InvalidOperationException(problem);
+            }
+            lock (BoundLock)
+            {
+                _bound = expected;
+                BoundInstance = StatusInstance(status!);
+                Binding = BindingState(status!);
+            }
+            if (cacheKey != null) StoreBinding(cacheKey, BoundInstance, Binding);
+        }
+        return c;
+    }
+
+    /// <summary>Where passed binding checks are kept across processes (tests point it elsewhere).</summary>
+    public static string BindingCacheFile { get; set; } =
+        Path.Combine(Util.UserFolders.LocalAppData(), "Concord", "housecarl-binding.json");
+
+    /// <summary>How long a passed check is reused at most, even with nothing changed.</summary>
+    public static readonly TimeSpan BindingCacheLife = TimeSpan.FromHours(12);
+
+    /// <summary>The environment variables houseCARL reads its MO2 instance and data folder from (its plugin's .mcp.json).</summary>
+    public static readonly string[] BindingEnv = ["HouseCarl__Mo2InstanceDir", "HOUSECARL_DATA_DIR"];
+
+    /// <summary>What a binding check depends on, as one key: the wanted instance and profile, houseCARL's exe and every
+    /// *.json and *.dll beside it (houseCARL.user.json holds its MO2 instance) by size and time, the BindingEnv values and
+    /// the *.json in HOUSECARL_DATA_DIR, and the instance's ModOrganizer.ini (its selected profile). Null when a part
+    /// cannot be read (then no cache).</summary>
+    public static string? BindingCacheKey(string exe, (string Instance, string Profile) want)
+    {
+        try
+        {
+            static string Stamp(string f) => File.Exists(f) ? $"{Path.GetFullPath(f).ToLowerInvariant()}|{new FileInfo(f).Length}|{File.GetLastWriteTimeUtc(f).Ticks}" : $"{f}|missing";
+            var parts = new List<string> { want.Instance.Trim().TrimEnd('\\', '/').ToLowerInvariant(), want.Profile.ToLowerInvariant(), Stamp(exe),
+                Stamp(Path.Combine(want.Instance, "ModOrganizer.ini")) };
+            if (Path.GetDirectoryName(Path.GetFullPath(exe)) is { } dir)
+            {
+                parts.AddRange(Directory.EnumerateFiles(dir, "*.json").Order(StringComparer.OrdinalIgnoreCase).Select(Stamp));
+                // its own DLLs: an update that keeps the exe (an apphost) changes only these
+                parts.AddRange(Directory.EnumerateFiles(dir, "*.dll").Order(StringComparer.OrdinalIgnoreCase).Select(Stamp));
+            }
+            // houseCARL started as a plugin takes its instance and its data folder (houseCARL.user.json) from the environment,
+            // which houseCARL inherits from this process: their values, and the settings in that folder, are part of the key
+            foreach (var v in BindingEnv)
+            {
+                var value = Environment.GetEnvironmentVariable(v);
+                parts.Add($"{v}={value ?? ""}");
+                if (v == "HOUSECARL_DATA_DIR" && value is { Length: > 0 } data && Directory.Exists(data))
+                    parts.AddRange(Directory.EnumerateFiles(data, "*.json").Order(StringComparer.OrdinalIgnoreCase).Select(Stamp));
+            }
+            return Util.Hashing.Lines(parts);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+    }
+
+    /// <summary>A passed check stored under this key and younger than BindingCacheLife, or null.</summary>
+    public static (string? Instance, string Binding, string At)? CachedBinding(string key)
+    {
+        try
+        {
+            if (!File.Exists(BindingCacheFile) || JsonNode.Parse(File.ReadAllText(BindingCacheFile))?[key] is not JsonObject hit) return null;
+            var at = hit["at"]?.GetValue<string>();
+            if (at == null || !DateTime.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var when) ||
+                DateTime.Now - when > BindingCacheLife || hit["binding"]?.GetValue<string>() is not { } binding) return null;
+            return (hit["instance"]?.GetValue<string>(), binding, at);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { return null; }
+    }
+
+    private static void StoreBinding(string key, string? instance, string? binding)
+    {
+        try
+        {
+            var root = (File.Exists(BindingCacheFile) ? JsonNode.Parse(File.ReadAllText(BindingCacheFile)) as JsonObject : null) ?? new JsonObject();
+            // old entries out: the file stays a handful of lines
+            foreach (var (k, v) in root.ToList())
+                if (v?["at"]?.GetValue<string>() is not { } a || !DateTime.TryParse(a, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var t) ||
+                    DateTime.Now - t > BindingCacheLife) root.Remove(k);
+            root[key] = new JsonObject { ["instance"] = instance, ["binding"] = binding, ["at"] = DateTime.Now.ToString("s") };
+            Directory.CreateDirectory(Path.GetDirectoryName(BindingCacheFile)!);
+            var tmp = BindingCacheFile + "." + Environment.ProcessId + ".tmp";
+            Concord.Core.Util.AtomicFile.WriteAllText(tmp, root.ToJsonString());
+            File.Move(tmp, BindingCacheFile, overwrite: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { } // next run checks again
+    }
+
+    private static readonly object BoundLock = new();
+    private static (string Instance, string Profile)? _bound;
+
+    /// <summary>The instance houseCARL said it reads, once checked in this process (records-source.json keeps it); null when
+    /// its status named none (the instance is then unknown, never assumed).</summary>
+    public static string? BoundInstance { get; private set; }
+
+    /// <summary>What the binding check could prove in this process: "checked" (instance and profile both read and equal),
+    /// "profile only" / "instance only", or "not checked: ..." (a status that names neither); null before any check.</summary>
+    public static string? Binding { get; private set; }
+
+    /// <summary>The refusal when housecarl_load_order_status failed twice.</summary>
+    public static string StatusFailed(string? why) =>
+        $"houseCARL's load_order_status failed ({why ?? "no answer"}), so which MO2 instance and profile it reads is unknown - its records " +
+        "could describe another list. Check houseCARL (housecarl_load_order_status) and run this again";
+
+    /// <summary>How much a status proved (see Binding).</summary>
+    public static string BindingState(string status) => (StatusInstance(status) != null, StatusProfile(status) != null) switch
+    {
+        (true, true) => "checked",
+        (true, false) => "instance only (houseCARL's status names no profile)",
+        (false, true) => "profile only (houseCARL's status names no instance)",
+        _ => "not checked: houseCARL's status names neither its instance nor its profile (an older houseCARL or another format)",
+    };
+
+    private static bool Bound((string Instance, string Profile) want)
+    {
+        lock (BoundLock) return _bound is { } b && b.Instance.Equals(want.Instance, StringComparison.OrdinalIgnoreCase) &&
+                                b.Profile.Equals(want.Profile, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The "instance: DIR" line of houseCARL's load_order_status, or null (an older houseCARL does not print it).</summary>
+    public static string? StatusInstance(string status) =>
+        status.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("instance:", StringComparison.OrdinalIgnoreCase))?[9..].Trim();
+
+    /// <summary>The profile in the status's first line ("load order status — profile 'X'"), or null.</summary>
+    public static string? StatusProfile(string status) =>
+        System.Text.RegularExpressions.Regex.Match(status, @"profile '([^'\r\n]+)'") is { Success: true } m ? m.Groups[1].Value : null;
+
+    /// <summary>Why houseCARL's records would describe another load order than the workspace's, or null: it reads another
+    /// MO2 instance, or another profile. A status that names neither (an older houseCARL) passes: the selected-profile
+    /// check above is all there is then.</summary>
+    public static string? BindingProblem(string status, string instance, string profile)
+    {
+        static string Norm(string p)
+        {
+            try { return Path.GetFullPath(p.Trim().Trim('"')).TrimEnd('\\', '/'); }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return p.Trim(); }
+        }
+        var hcInst = StatusInstance(status);
+        var hcProfile = StatusProfile(status);
+        if (hcInst != null && !Norm(hcInst).Equals(Norm(instance), StringComparison.OrdinalIgnoreCase))
+            return $"houseCARL reads the MO2 instance {hcInst} (profile '{hcProfile ?? "?"}'), but this workspace is for {instance} " +
+                   $"(profile '{profile}') - its records would describe another list. Point houseCARL at this instance " +
+                   "(housecarl_set_mo2_instance) or use a workspace of houseCARL's instance";
+        if (hcProfile != null && !hcProfile.Equals(profile, StringComparison.OrdinalIgnoreCase))
+            return $"houseCARL reads the profile '{hcProfile}', but this workspace is for '{profile}' - select '{profile}' in MO2 and run this again";
+        return null;
+    }
+
+
+    /// <summary>How often a call is asked again after houseCARL refused it because a plugin changed on disk during it.</summary>
+    public const int ChangedOnDiskRetries = 2;
+
+    /// <summary>Call a houseCARL tool; returns the concatenated text content. Throws if the tool reports an error.
+    /// houseCARL refuses a call when a plugin changed on disk while it ran ("nothing was answered or written. Rerun the
+    /// call"): that call is asked again, up to ChangedOnDiskRetries times. On a list other sessions edit, one whole-order
+    /// sweep failed twice that way after 12-25 minutes (18 Dec).</summary>
+    public string CallTool(string name, JsonObject arguments, TimeSpan? timeout = null, CancellationToken cancel = default)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var result = Request("tools/call", new JsonObject { ["name"] = name, ["arguments"] = arguments.DeepClone() },
+                timeout ?? TimeSpan.FromMinutes(20), cancel);
+            var sb = new StringBuilder();
+            if (result?["content"] is JsonArray content)
+                foreach (var item in content)
+                    if (item?["type"]?.GetValue<string>() == "text") sb.Append(item["text"]?.GetValue<string>());
+            if (result?["isError"]?.GetValue<bool>() != true) return sb.ToString();
+            var text = sb.ToString();
+            if (attempt < ChangedOnDiskRetries && ChangedOnDisk(text))
+            {
+                Retried?.Invoke($"houseCARL {name}: a plugin changed on disk during the call - asking again ({text[..Math.Min(text.Length, 160)]})");
+                continue;
+            }
+            // MO2 holds plugins.txt / modlist.txt open while it re-sorts: houseCARL changed nothing and says to ask again
+            if (attempt < ChangedOnDiskRetries && ProfileFileBusy(text))
+            {
+                Retried?.Invoke($"houseCARL {name}: an MO2 profile file is held open (MO2 re-sorting?) - asking again in {5 + 10 * attempt} s");
+                Thread.Sleep(TimeSpan.FromSeconds(5 + 10 * attempt));
+                continue;
+            }
+            throw new InvalidOperationException($"houseCARL {name} failed: {text}");
+        }
+    }
+
+    /// <summary>houseCARL's refusal while an MO2 profile file is held open by another process (nothing was changed).</summary>
+    public static bool ProfileFileBusy(string error) =>
+        error.Contains("is held open by another process", StringComparison.Ordinal) &&
+        error.Contains("Nothing was changed", StringComparison.Ordinal);
+
+    /// <summary>houseCARL's refusal of a call during which a plugin changed on disk (nothing was written).</summary>
+    public static bool ChangedOnDisk(string error) =>
+        error.Contains("changed on disk during this call", StringComparison.Ordinal) &&
+        error.Contains("nothing was answered or written", StringComparison.Ordinal);
+
+    /// <summary>Told about each call asked again (the command's log).</summary>
+    public static Action<string>? Retried { get; set; }
+
+    /// <summary>houseCARL's tools: name -> SHA-256 of its input schema (to notice an API change between runs).</summary>
+    public Dictionary<string, string> ToolSchemas()
+    {
+        var result = Request("tools/list", new JsonObject(), TimeSpan.FromMinutes(2));
+        var d = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var t in result?["tools"]?.AsArray() ?? [])
+            if (t?["name"]?.GetValue<string>() is { } name)
+                d[name] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(t["inputSchema"]?.ToJsonString() ?? "")))[..16].ToLowerInvariant();
+        return d;
+    }
+
+    private void Send(JsonObject msg)
+    {
+        // houseCARL exited (or closed its input) between two calls: the same answer as a closed output, not "a bug in Concord"
+        try
+        {
+            _proc.StandardInput.Write(msg.ToJsonString() + "\n");
+            _proc.StandardInput.Flush();
+        }
+        catch (IOException e) { throw Failed($"houseCARL closed the connection ({e.Message.Trim()})", e); }
+    }
+
+    /// <summary>Waits for the answer in slices of Watch, looking at the process between them: an exited houseCARL, one
+    /// with no output and almost no CPU time for StallAfter (stuck), and one past timeout fail at once with
+    /// HouseCarlFailedException (the caller may ask again on a fresh process, CallFresh); cancel stops the wait (another
+    /// part of the same sweep failed).</summary>
+    private JsonNode? Request(string method, JsonObject pars, TimeSpan timeout, CancellationToken cancel = default)
+    {
+        var id = _nextId++;
+        Send(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = pars });
+        var started = Environment.TickCount64;
+        _lastBusy = started;
+        _lastCpu = Cpu();
+        var stall = StallAfter;
+        while (true)
+        {
+            _read ??= _proc.StandardOutput.ReadLineAsync();
+            if (!_read.Wait(Watch))
+            {
+                cancel.ThrowIfCancellationRequested();
+                var now = Environment.TickCount64;
+                if (_proc.HasExited && !_read.Wait(Watch))
+                    throw Failed($"houseCARL exited (code {_proc.ExitCode}) during {method}");
+                if (now - started > (long)timeout.TotalMilliseconds)
+                    throw Failed($"houseCARL {method} did not answer within {Span(timeout)}");
+                var cpu = Cpu();
+                if (cpu - _lastCpu >= StallCpu) { _lastCpu = cpu; _lastBusy = now; }
+                if (now - Math.Max(_lastBusy, Interlocked.Read(ref _lastOutput)) > (long)stall.TotalMilliseconds)
+                    throw Failed($"houseCARL stopped working during {method}: no output and under {StallCpu.TotalSeconds:0} s of CPU time for {Span(stall)}");
+                continue;
+            }
+            string? line;
+            try { line = _read.Result; }
+            catch (AggregateException e) { throw Failed($"houseCARL closed the connection ({e.InnerException?.Message.Trim()})", e); }
+            finally { _read = null; }
+            if (line == null) throw Failed(_proc.WaitForExit(2000) ? $"houseCARL closed the connection (exit code {_proc.ExitCode})" : "houseCARL closed the connection");
+            Interlocked.Exchange(ref _lastOutput, Environment.TickCount64);
+            if (line.Length == 0 || line[0] != '{') continue;
+            JsonNode? msg;
+            try { msg = JsonNode.Parse(line); }
+            catch (JsonException) { continue; }
+            if (msg?["id"] is not JsonValue v || v.GetValue<int>() != id) continue; // notifications / other ids
+            if (msg["error"] is { } err) throw new InvalidOperationException($"houseCARL {method}: {err.ToJsonString()}");
+            return msg["result"];
+        }
+    }
+
+    private TimeSpan Cpu()
+    {
+        try { return _proc.TotalProcessorTime; }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return _lastCpu; }
+    }
+
+    private static string Span(TimeSpan t) => t.TotalMinutes >= 1 ? $"{t.TotalMinutes:0.#} min" : $"{t.TotalSeconds:0} s";
+
+    /// <summary>A failed process's exception, with houseCARL's last stderr lines.</summary>
+    private HouseCarlFailedException Failed(string what, Exception? inner = null)
+    {
+        string tail;
+        lock (_stderr) tail = string.Join(" | ", _stderr.TakeLast(4));
+        return new HouseCarlFailedException(what + (tail.Length > 0 ? $"; houseCARL's last log lines: {tail}" : ""), inner);
+    }
+
+    /// <summary>One tool call that is asked once more on a fresh houseCARL process when the first one died, stopped working
+    /// or ran past timeout (HouseCarlFailedException), then fails with a message naming what was asked (what: a part and
+    /// its plugins). hc: the process to use (null = start one); it is set to the one that answered, or null after a failure,
+    /// so a worker reuses it for its next call.</summary>
+    public static string CallFresh(ref HouseCarlClient? hc, string tool, JsonObject arguments, TimeSpan timeout, string what,
+        CancellationToken cancel = default)
+    {
+        string? first = null;
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                hc ??= Start();
+                return hc.CallTool(tool, arguments, timeout, cancel);
+            }
+            catch (HouseCarlFailedException e)
+            {
+                hc?.Dispose();
+                hc = null;
+                if (first != null)
+                    throw new InvalidOperationException($"houseCARL {tool} failed twice for {what}: {first}; then on a fresh process: {e.Message} - " +
+                                                        "nothing of this call was kept; run the command again (CONCORD_HC_PROCS=1 runs one process at a time)", e);
+                first = e.Message;
+                Retried?.Invoke($"houseCARL {tool} for {what}: {e.Message} - asking again on a fresh houseCARL process");
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            _proc.StandardInput.Close();
+            if (!_proc.WaitForExit(3000)) _proc.Kill(true);
+        }
+        catch (Exception) { }
+        _proc.Dispose();
+    }
+}
+
+/// <summary>The houseCARL process of a call died, stopped working or ran past its time: nothing was answered, and the same
+/// call may be asked again on a fresh process (HouseCarlClient.CallFresh).</summary>
+public sealed class HouseCarlFailedException(string message, Exception? inner = null) : InvalidOperationException(message, inner);

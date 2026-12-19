@@ -1,0 +1,5 @@
+2026-12-18 12:44:30.100 [INFO] BlackBox 1.9.3 on Skyrim 1.7.104, SKSE 02030010
+2026-12-18 12:44:30.110 [INFO] previous session Session_2026-12-18_01-48-10.log DID NOT end cleanly: no quit record (crash or kill)
+2026-12-18 12:45:30.000 [INFO] data loaded, 668 modules in process
+2026-12-18 12:46:40.000 [LOAD] startup loading screen and main menu: 98.5 s
+2026-12-18 12:47:10.000 [QUIT] quit from the main menu

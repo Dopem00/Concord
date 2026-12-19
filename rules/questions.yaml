@@ -1,0 +1,222 @@
+# Concord question bank - general questions any modlist may raise (stage S0 setup, S5 questionnaire).
+#
+# Claude asks only the questions whose `when` holds for THIS modlist, and only those the automation level calls for.
+# Job-specific questions come from the rankings (decisions\jobs\<job>.json); mod-specific ones Claude writes into the
+# workspace (answers\questions-extra.yaml, same format). Nothing here is a default for anyone's content: an answer is
+# always the user's.
+#
+# Fields
+#   id           stable key (answers refer to it)
+#   stage        S0 (setup, asked first) | S5 (questionnaire)
+#   text         the question
+#   about        why it matters (shown with the question)
+#   options      the answers; `recommended` marks one only where there is a sensible general default (never for content)
+#   when         always | job:<id> (the job scan found candidates for it) | group:<group> (any job of that group has
+#                candidates) | mod:<regex> (an enabled mod's name matches) | answer:<id>=<value>
+#   affects      which stages read the answer
+#   jobs         optional: the jobs whose settings the answer decides (default: the job or group of `when`; none for
+#                "always"). Code leaves every setting of those jobs' features to Claude (concord decide auto).
+
+questions:
+  # ------------------------------------------------------------------ S0 setup
+  - id: setup.automation
+    stage: S0
+    text: How much should Concord decide on its own?
+    about: Proposals are always shown with reasons; this sets how many choices wait for you.
+    options: ["propose and approve: I confirm every job owner and every changed setting",
+              "decide and flag: Concord decides, asks only real trade-offs and lists every override",
+              "questionnaire only: answer the questions once, Concord does the rest"]
+    recommended: "decide and flag: Concord decides, asks only real trade-offs and lists every override"
+    when: always
+    affects: [S4, S5, S6]
+  - id: setup.budget
+    stage: S0
+    text: Which budget mode for mapping the mods? (the token estimate is shown with this question)
+    about: Mapping every mod's features is the expensive stage. Rankings, questions and decisions always stay in the main session.
+    options: ["full: the main session maps every mod",
+              "balanced: the main session maps the key mods and reviews sub-agent drafts of the rest",
+              "economy: a sub-agent drafts every map; the main session reviews key mods and doubtful drafts"]
+    recommended: "balanced: the main session maps the key mods and reviews sub-agent drafts of the rest"
+    when: always
+    affects: [S3]
+  - id: setup.world_rules
+    stage: S0
+    text: Do you want a world-rules prompt pack for the AI (what the world is like, how people treat each other)?
+    about: It is yours, never shipped. Every AI integration must then follow it.
+    options: ["keep my existing one", "write a new one together", "none"]
+    when: mod:(?i)skyrimnet
+    affects: [S8, S9, S10]
+  - id: setup.web_suggestions
+    stage: S0
+    text: Should Concord suggest mods that would fill gaps in your list?
+    options: ["no", "from Nexus Mods", "from LoversLab", "from both", "from sites I name"]
+    when: always
+    affects: [S3, S4]
+  - id: setup.web_pages
+    stage: S0
+    text: May Concord read mod pages (descriptions, requirements, known issues, bug reports) to map and rank mods?
+    about: Human-paced, only the pages it needs, cached per mod version.
+    options: ["no", "yes, without logging in (built-in browser / houseCARL's Nexus reader)", "yes, through my logged-in Chrome (read-only)"]
+    when: always
+    affects: [S3, S4]
+  - id: setup.downloads
+    stage: S0
+    text: Should Concord download the mods you pick for you?
+    about: Every batch is shown first as a list (file, page, size) and needs your yes for that exact list. No CAPTCHAs, installers never run.
+    options: ["no, I download myself", "yes, with a yes per list"]
+    when: answer:setup.web_pages=yes, through my logged-in Chrome (read-only)
+    affects: [S3]
+  - id: setup.community
+    stage: S0
+    text: Use the community catalogue and the bridge library (opt-in downloads from GitHub)?
+    options: ["no", "catalogue only", "bridge library only", "both"]
+    when: always
+    affects: [S2, S9]
+  - id: setup.delivery
+    stage: S0
+    text: How should settings reach the game?
+    about: MCM Memory restores a profile on every new game; MCM Recorder replays a recording; what neither can carry goes on a manual list.
+    options: ["MCM Memory (recommended when installed)", "MCM Recorder", "both", "manual list only"]
+    recommended: "MCM Memory (recommended when installed)"
+    when: always
+    affects: [S7]
+
+  # ------------------------------------------------------------------ S5 general play style
+  - id: style.performance
+    stage: S5
+    text: Performance or visuals?
+    options: ["performance first", "balanced", "visuals first"]
+    when: always
+    affects: [S6]
+    jobs: [npc_population, encounters, weather_time, npc_appearance]
+  - id: style.lore
+    stage: S5
+    text: How lore-friendly should the world stay?
+    options: ["strict", "mostly", "anything goes"]
+    when: always
+    affects: [S6, S8]
+  - id: style.difficulty
+    stage: S5
+    text: Combat difficulty?
+    options: ["easy", "vanilla", "hard", "brutal"]
+    when: group:gameplay
+    affects: [S6]
+    jobs: [difficulty, leveling, combat_player, combat_ai]
+  - id: style.death
+    stage: S5
+    text: What should losing a fight mean?
+    options: ["death and reload", "defeat with consequences, never death", "a mix: death possible, defeat more often"]
+    when: job:death_defeat
+    affects: [S4, S6]
+  - id: style.survival
+    stage: S5
+    text: How deep should survival be?
+    options: ["off", "light (flavour, no real danger)", "hard but playable", "hardcore (needs can kill)"]
+    when: group:survival
+    affects: [S4, S6]
+  - id: style.convenience
+    stage: S5
+    text: Immersion or convenience (HUD, fast travel, markers, menus)?
+    options: ["convenience", "balanced", "immersion (less HUD, no fast travel)"]
+    when: always
+    affects: [S6]
+    jobs: [hud, travel, notifications, carry_weight]
+  - id: style.economy
+    stage: S5
+    text: How tight should money be?
+    options: ["generous", "vanilla", "scarce", "harsh"]
+    when: job:loot_economy
+    affects: [S6]
+  - id: style.role
+    stage: S5
+    text: Who is your character in this playthrough?
+    about: Shapes which content is front and centre (heroic quests, survival, crime, trade, work...).
+    options: ["hero", "survivor", "villain", "trader / worker", "other - I'll describe"]
+    when: always
+    affects: [S4, S6, S8]
+  - id: style.messages
+    stage: S5
+    text: How chatty may the game's own notifications be?
+    about: Rule B11 already removes canned comments and messages that a HUD element shows.
+    options: ["minimal", "normal", "everything"]
+    recommended: "minimal"
+    when: always
+    affects: [S6]
+    jobs: [notifications]
+  - id: style.questions
+    stage: S5
+    text: How many questions do you want to answer?
+    options: ["only real trade-offs", "a normal amount", "ask me about everything"]
+    when: always
+    affects: [S5]
+
+  # ------------------------------------------------------------------ S5 AI layer
+  - id: ai.talk
+    stage: S5
+    text: How much should NPCs talk on their own (comments, banter, greetings)?
+    options: ["rarely", "sometimes", "often"]
+    when: job:npc_talk
+    affects: [S6, S8]
+  - id: ai.initiative
+    stage: S5
+    text: How much should NPCs act on their own (approach, start events, use actions)?
+    options: ["only when it matters", "sometimes", "often"]
+    when: job:npc_initiative
+    affects: [S6, S8, S9]
+  - id: ai.narration
+    stage: S5
+    text: Should scenes be narrated by the AI?
+    options: ["no", "short lines", "full narration"]
+    when: job:narration
+    affects: [S6, S8]
+  - id: ai.decision_gate
+    stage: S5
+    text: SkyrimNet 0.28 rc3's Decision Gate - should a decisions model pick which memory your line is about?
+    about: >-
+      Off (SkyrimNet's default): recall keeps the memory nearest your line (Player Input Memory Floor) plus its related
+      memories. On: one extra decision request per line you speak (release notes: +0.2-0.4 s before the reply, a small
+      cost per request) for better recall when you ask about the past; it needs a decisions model (OpenRouter key) and
+      falls back to the plain search without one. Only your answer sets it.
+    options: ["off: the plain similarity search (no extra request)",
+              "on: a decisions model picks the memory (+0.2-0.4 s and one request per line)"]
+    when: mod:(?i)skyrimnet
+    affects: [S6, S8]
+
+  # ------------------------------------------------------------------ S5 content topics (raised only when installed)
+  - id: content.creatures
+    stage: S5
+    text: Should creatures take part in adult content?
+    options: ["no", "yes", "only in some mods - ask per mod"]
+    when: job:creature_content
+    affects: [S4, S6]
+  - id: content.body_changes
+    stage: S5
+    text: Which body changes are welcome?
+    options: ["none", "realistic only (weight, pregnancy)", "anything the mods offer"]
+    when: job:body_morphs
+    affects: [S4, S6]
+  - id: content.restraint_sources
+    stage: S5
+    text: Where may restraints come from?
+    options: ["nowhere", "only from people (captors, owners, punishments)", "people and traps / loot", "anywhere"]
+    when: job:restraints_sources
+    affects: [S4, S6]
+  - id: content.player_consent
+    stage: S5
+    text: How does your character relate to adult content forced on them?
+    about: Decides whether compulsions, "willing" options and submission buffs stay on.
+    options: ["never willing - resists, compulsions off", "conflicted", "willing", "depends - ask per mod"]
+    when: group:adult
+    affects: [S6, S8]
+  - id: content.pregnancy
+    stage: S5
+    text: Pregnancy?
+    options: ["off", "on, realistic", "on, as the mods ship it"]
+    when: job:pregnancy
+    affects: [S4, S6]
+  - id: content.slavery_routing
+    stage: S5
+    text: When the player is enslaved, how should the slavery mods share the outcomes?
+    options: ["one hub decides (auction / router mod)", "each mod handles its own", "ask per mod"]
+    when: job:slavery
+    affects: [S4, S6, S9]

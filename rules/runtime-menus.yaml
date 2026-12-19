@@ -1,0 +1,28 @@
+# Menu options a framework builds AT RUNTIME from records other mods ship (concord menus reads them).
+#
+# Some frameworks list options that exist in no menu script: Devious Devices' "Events " page shows one slider per
+# polled event any mod registers ("Arm cuff fumble Chance"). The option is built from the event record's script
+# properties, so reading the menu script shows only a computed label. Concord reads the properties of every record
+# whose script extends `base_script`, fills the templates below ({Property} = that script property's value) and adds
+# the option to the menu of `menu_script` - attributed to the mod that ships the record. Feature maps can then name the
+# option exactly, and 'concord map check' finds it.
+#
+#   id            stable name of the rule
+#   why           what the framework does (for the reader)
+#   base_script   the framework's base script the records' scripts extend (the base itself is skipped)
+#   menu_script   the MCM script whose menu shows the options
+#   page / section, label, kind, default, help, min / max   the option as the menu shows it (templates allowed)
+
+runtime_options:
+  - id: dd_polled_events
+    why: "Devious Devices NG lists every registered polled event (zadBaseEvent) on its Events page as '<name> Chance'."
+    base_script: zadBaseEvent
+    menu_script: zadConfig
+    page: "Events "
+    section: "Polled Events Configuration"
+    label: "{name} Chance"
+    kind: slider
+    default: "{DefaultProbability}"
+    help: "{Help}"
+    min: 0
+    max: 100

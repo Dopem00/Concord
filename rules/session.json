@@ -1,0 +1,32 @@
+{
+  "_about": "concord session: crash / hang families, known harmless first-chance exceptions, the DLL logs to show, and the timing lines to measure in the Papyrus log. A workspace copy (answers\\session.json) replaces this file; a private rules pack (rules\\private\\<pack>\\session.json or CONCORD_PRIVATE_RULES) adds its own DLL logs and timing lines. Patterns are .NET regular expressions. Watch: log lines a session report shows first ({label, pattern, log: a file-name pattern, keep: how many newest}). Timing kinds: value (one number: group 'value', an optional key template), parts ('name N s; name N s' in group 'value'), pairs ('name N name N' in group 'value'), count (one per line; key = the label template).",
+  "crash_families": [
+    { "code": "A", "label": "Papyrus string-table load, string >= 4096 chars (ID 104661)", "pattern": "SkyrimSE\\.exe\\+0*14AA7ED|\\b104661\\b" },
+    { "code": "B", "label": "NVIDIA driver worker null read (nvwgf2umx)", "pattern": "nvwgf2umx\\.dll\\+" },
+    { "code": "D", "label": "door path null cell, Mutex::Lock (TeleportDoorSearch)", "pattern": "SkyrimSE\\.exe\\+0*1B4D9F|TeleportDoorSearch" },
+    { "code": "P", "label": "PapyrusUtil debug_Cleanup", "pattern": "PapyrusUtil\\.dll\\+0*8B40C" },
+    { "code": "S/C", "label": "CrowdEngine [Probes] sampler", "pattern": "CrowdEngine\\.dll\\+0*104536" },
+    { "code": "X1", "label": "AdvancedNudityDetection at InitGame (plugin unticked?)", "pattern": "AdvancedNudityDetection\\.dll\\+0*16F1C" }
+  ],
+  "hang_families": [
+    { "code": "N", "label": "NGIO-NG critical section stall", "pattern": "NGIO-NG\\.dll" },
+    { "code": "B", "label": "NVIDIA driver thread busy", "pattern": "nvwgf2umx" },
+    { "code": "S/C", "label": "CrowdEngine worker / probes", "pattern": "CrowdEngine\\.dll" }
+  ],
+  "known_exceptions": {
+    "cetweaks.dll+2CC20": "every launch, handled (LEZ path)",
+    "SkyrimSE.exe+CF6FDB": "quit-time read, handled"
+  },
+  "dll_logs": [
+    { "name": "DoorPathNullCellFix", "bases": ["DoorPathNullCellFix"] },
+    { "name": "FaceMorphLockFix", "bases": ["FaceMorphLockFix"] },
+    { "name": "OBodyFaceMatch", "bases": ["OBodyFaceMatch"] },
+    { "name": "OStimAnchorAlign", "bases": ["OStimAnchorAlign"] },
+    { "name": "CrowdEngine", "bases": ["CrowdEngine"] },
+    { "name": "NGIO-NG", "bases": ["NGIO-NG"] },
+    { "name": "CrashLogger", "bases": ["CrashLogger"] }
+  ],
+  "long_string_fix_log": "PapyrusLongStringFix",
+  "timings": [],
+  "watch": []
+}

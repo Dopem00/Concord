@@ -1,0 +1,30 @@
+{
+  "_about": "Test rules pack (session.json overlay) for DiagnoseTests: one mod's own DLL log and timing lines of the Papyrus log fixture. Lists are appended to rules\\session.json, values replace it.",
+  "dll_logs": [
+    { "name": "MyModPathingGuard", "bases": ["MyModPathingGuard"] }
+  ],
+  "timings": [
+    {
+      "name": "Hourly pass total",
+      "contains": "Hourly pass",
+      "pattern": "Hourly pass \\d+ took (?<value>\\d+) real s",
+      "diff": true,
+      "stop": false
+    },
+    {
+      "name": "Deco draw chars",
+      "contains": "deco draw",
+      "pattern": "deco draw .+ (?<key>\\S+): drawn in \\d+ ms, (?<value>\\d+) chars pushed",
+      "unit": "chars",
+      "alert_over": 4096,
+      "alert": "views at/over 4096 chars: a family A save risk without the long-string fix",
+      "stop": false
+    },
+    {
+      "name": "People look rows s",
+      "contains": "People look: rows",
+      "pattern": "People look: rows for .+ took (?<value>\\d+) ms",
+      "scale": 0.001
+    }
+  ]
+}

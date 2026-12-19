@@ -1,0 +1,7 @@
+# build output
+bin/
+obj/
+dist/
+release/
+*.user
+.vs/

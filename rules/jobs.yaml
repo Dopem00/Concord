@@ -1,0 +1,452 @@
+# Concord job list - the standard jobs a Skyrim modlist can give to more than one mod.
+#
+# A JOB is something the game should do ONCE, with one owner (or one owner per context): two hunger systems, two
+# comment engines or two defeat systems fighting over the same moment is the failure Concord exists to prevent.
+# The list is a SEED, not a limit: Claude adds jobs it finds in a modlist (stored in the workspace, never here).
+#
+# Fields
+#   id          stable key (never renamed; workspaces refer to it)
+#   name        short human name
+#   group       gameplay | survival | world | npc | ai | ui | presentation | framework | adult
+#               "adult" jobs exist only when adult content is installed; the questionnaire never raises them otherwise.
+#   exclusive   true  = one owner (per context); every other mod's overlapping feature is switched off or handed off
+#               false = several mods may cooperate; Concord still maps who does what and checks for doubles
+#   about       what the job covers, written for the person answering the questionnaire
+#   match       case-insensitive regular expression run over MCM labels / help / pages, config key names, dialogue
+#               prompts and topics, quest names, SkyrimNet action names and descriptions. It finds CANDIDATES only;
+#               Claude confirms every one from the mod's dossier.
+#   not         optional regex: text that matches `match` but means something else
+
+jobs:
+  # ---------------------------------------------------------------- gameplay
+  - id: combat_player
+    name: Player combat mechanics
+    group: gameplay
+    exclusive: false
+    about: Attacks, blocking, dodging, stamina costs, stagger, hit reactions, timed blocks, power attacks.
+    match: \bdodge|\bblock(ing)?\b|parry|stagger|power ?attack|stamina cost|hit ?stop|recoil|combo|timed block|poise
+  - id: combat_ai
+    name: Enemy / NPC combat behaviour
+    group: gameplay
+    exclusive: false
+    about: How NPCs fight - tactics, flanking, fleeing, combat styles, aggression, detection in combat.
+    match: combat ?style|combat ai|tactic|flank|flee|cowardice|aggression|confidence|combat behaviou?r
+  - id: difficulty
+    name: Difficulty and damage scaling
+    group: gameplay
+    exclusive: true
+    about: Damage multipliers, enemy scaling, level scaling, health / damage balance. Two mods scaling damage multiply.
+    match: difficulty|damage mult|damage taken|damage dealt|level scal|enemy scal|health mult|fdiff|legendary
+  - id: leveling
+    name: Leveling, skills and perks
+    group: gameplay
+    exclusive: true
+    about: Experience, skill gain rates, level-up rewards, perk points, perk trees.
+    match: \bxp\b|experience|skill (gain|rate|use)|level ?up|perk point|perk tree|skill cap|uncapper
+  - id: magic
+    name: Magic and spells
+    group: gameplay
+    exclusive: false
+    about: Spell packs, spell costs, schools, spell learning, magicka regeneration.
+    match: spell cost|magicka|magic school|spell learn|spellbook|conjur|destruction|restoration|illusion|alteration
+  - id: stealth
+    name: Stealth and detection
+    group: gameplay
+    exclusive: true
+    about: Sneaking, detection, light / noise rules, lockpicking and pickpocketing difficulty.
+    match: stealth|sneak|detection|\bnoise|light level|pickpocket|lockpick
+  - id: loot_economy
+    name: Loot, prices and economy
+    group: gameplay
+    exclusive: false
+    about: What drops and is found, vendor prices and gold, barter, rewards, item values.
+    match: \bloot|barter|vendor|merchant gold|price|\bgold\b|reward|economy|item value|\bsell\b|\bbuy\b
+  - id: crafting
+    name: Crafting
+    group: gameplay
+    exclusive: false
+    about: Smithing, tempering, alchemy, enchanting, cooking, recipes, salvage.
+    match: smith|temper|alchem|enchant|cook|recipe|craft|salvage|forge|workbench
+  - id: travel
+    name: Travel and fast travel
+    group: gameplay
+    exclusive: true
+    about: Fast travel rules, carriages, ships, travel time and costs, map markers.
+    match: fast ?travel|carriage|travel time|map marker|teleport|waystone|portal
+  - id: mounts
+    name: Horses and mounts
+    group: gameplay
+    exclusive: true
+    about: Horse control, mounted combat, horse stats, summoning a mount.
+    match: \bhorse|\bmount(ed)?\b|saddle|steed|whistle
+  - id: death_defeat
+    name: Combat defeat and death alternative
+    group: gameplay
+    exclusive: true
+    about: What happens when the player (or a follower) loses a fight - death, being robbed, captured, rescued, left for dead.
+    match: defeat|death alternative|bleed ?out|knock ?down|surrender|yield|downed|left for dead|robbed|rescue
+    not: defeat (an|the) (enemy|boss)
+  - id: crime_law
+    name: Crime, bounty and law
+    group: gameplay
+    exclusive: false
+    about: Bounties, guards, what counts as a crime, fines, searches, confiscation, laws per hold or town.
+    match: bounty|crime|\bguards?\b|\bfine\b|\bfines\b|confiscat|contraband|\blaw\b|\blaws\b|illegal|license|licence|curfew
+  - id: arrest_prison
+    name: Arrest, jail and punishment
+    group: gameplay
+    exclusive: true
+    about: Being arrested, jail time, prison scenarios, sentences and punishments.
+    match: arrest|prison|\bjail|sentence|pillory|\bcell\b|punish|stocks
+  - id: quests_radiant
+    name: Radiant and repeatable quests
+    group: gameplay
+    exclusive: false
+    about: Repeatable jobs, bounties, radiant quest frequency and rewards.
+    match: radiant|repeatable|bounty quest|\bjob board|\bcontract|quest frequency
+  - id: alternate_start
+    name: How a new game starts
+    group: gameplay
+    exclusive: true
+    about: The opening of a new game - the Helgen intro or another start (a cell, a scenario, captivity), chosen at character creation.
+    match: alternat(e|ive) (start|life)|live another life|start(ing)? (scenario|location|options?)|new (game|life) start|skip(s|ping)? (the )?(intro|opening|helgen)|captive start
+    not: start(ing)? location of (the|a) (quest|scene)
+
+  # ---------------------------------------------------------------- survival
+  - id: needs_food_water_sleep
+    name: Hunger, thirst and sleep
+    group: survival
+    exclusive: true
+    about: Eating, drinking and sleeping needs with their penalties. Two needs systems double every penalty.
+    match: hunger|thirst|\bfood\b|\bwater\b|fatigue|exhaust|sleep deprivation|\beat(ing)?\b|\bdrink(ing)?\b|starv|dehydrat
+    not: water ?(effect|shader|texture|ripple)
+  - id: needs_bladder
+    name: Bladder and bowel
+    group: survival
+    exclusive: true
+    about: Toilet needs and their animations.
+    match: \bpee\b|\bpeeing|piss|\burin|toilet|bladder|bowel|poop|\bfart|chamber ?pot
+  - id: cold_exposure
+    name: Cold, warmth and wetness
+    group: survival
+    exclusive: true
+    about: Exposure to cold, body warmth, wetness, shelter and fires, freezing to death.
+    match: \bcold\b|frost|freez|warmth|temperature|exposure|hypotherm|wetness|shelter
+    not: frost (spell|damage|atronach|resist)
+  - id: camping
+    name: Camping
+    group: survival
+    exclusive: true
+    about: Tents, campfires, bedrolls, foraging, camping skills.
+    match: \bcamp(ing|fire)?\b|\btent\b|bedroll|forag|firewood|kindling
+  - id: disease_injury
+    name: Disease, injuries and wounds
+    group: survival
+    exclusive: false
+    about: Diseases, lasting injuries, wounds, bleeding, limb damage, trauma, recovery.
+    match: disease|injur|wound|bleed(ing)?\b|trauma|fracture|limb|infection|recover
+  - id: carry_weight
+    name: Carry weight and encumbrance
+    group: survival
+    exclusive: true
+    about: How much can be carried and what being over-encumbered does.
+    match: carry ?weight|encumb|overweight|inventory weight|item weight
+  - id: hygiene
+    name: Dirt and bathing
+    group: survival
+    exclusive: true
+    about: Getting dirty (blood, sweat, sex, travel) and washing it off.
+    match: \bdirt|dirty|bath|wash|\bclean\b|grime|\bsoap\b
+    not: clean ?(save|up script|scripts)
+  - id: alcohol_drugs
+    name: Alcohol, drugs and addiction
+    group: survival
+    exclusive: true
+    about: Drunkenness, drug effects, addiction and withdrawal.
+    match: alcohol|drunk|booze|skooma|\bdrug|addict|withdraw|intoxicat|hangover
+
+  # ---------------------------------------------------------------- world
+  - id: encounters
+    name: Random encounters and spawns
+    group: world
+    exclusive: false
+    about: Who and what shows up on roads, in the wild and in towns, and how often. Several sources stack.
+    match: encounter|event chance|\broad\b|ambush|patrol|\bspawn|bandit|raid|invasion
+  - id: npc_population
+    name: NPC population and schedules
+    group: world
+    exclusive: false
+    about: New NPCs, crowds in towns, NPC daily routines, NPCs reacting to weather or time of day.
+    match: population|townsfolk|\bcrowd|schedule|routine|ambient npc|npc behaviou?r
+  - id: weather_time
+    name: Weather, seasons and time
+    group: world
+    exclusive: true
+    about: Weather patterns, seasons, time scale, day / night length.
+    match: weather|season|time ?scale|timescale|\bday length|night length|\bsnow\b|\brain\b|\bstorm
+  - id: housing
+    name: Player homes and property
+    group: world
+    exclusive: false
+    about: Owning or renting homes, inns and rooms, storage, sorting.
+    match: \bhome\b|\bhouse\b|\binns?\b|\brent\b|innkeeper|property|storage|sort(ing)? chest
+
+  # ---------------------------------------------------------------- npc
+  - id: followers
+    name: Followers and companions
+    group: npc
+    exclusive: false
+    about: Recruiting, managing and dismissing followers; follower commands, limits, frameworks.
+    match: follower|companion|hireling|mercenary|recruit|dismiss|party member
+  - id: follower_needs
+    name: Follower needs
+    group: npc
+    exclusive: true
+    about: Whether followers get hungry, tired or cold, and who tracks it.
+    match: follower (needs|hunger|thirst|fatigue|sleep|cold|eat)|meals with followers
+  - id: relationships
+    name: Relationships, romance and marriage
+    group: npc
+    exclusive: true
+    about: Affinity, romance, marriage, spouses, jealousy.
+    match: relationship|romance|affinity|\bmarri|spouse|husband|\bwife|jealous|lover|\bdate\b
+  - id: npc_reactions
+    name: NPC reactions to the player
+    group: npc
+    exclusive: true
+    about: How NPCs react to the player's state - nudity, armor, blood, fame, race, reputation.
+    match: reaction|react to|reputation|\bfame\b|renown|notice|recogni
+  - id: npc_appearance
+    name: NPC looks and outfits
+    group: npc
+    exclusive: true
+    about: Who decides NPC faces, bodies and outfits (overhauls, outfit distribution, presets).
+    match: npc (outfit|appearance|face|body)|outfit|preset|overhaul|bodygen|obody|distribut(e|ion) (outfit|armor)
+
+  # ---------------------------------------------------------------- ai (LLM / dialogue systems)
+  - id: npc_talk
+    name: NPC comments, greetings and chatter
+    group: ai
+    exclusive: true
+    about: Lines NPCs say about the player or the world - greetings, remarks, banter, monologues. An AI dialogue system usually owns this; canned comment features elsewhere are switched off.
+    match: comment|remark|taunt|catcall|cat call|chatter|banter|monologue|soliloquy|gossip|greet|talk(ing)? chance|dialogue chance|idle chatter|dialogue response|npc dialogue|player dialogue
+  - id: npc_initiative
+    name: NPC initiative and AI-driven actions
+    group: ai
+    exclusive: true
+    about: NPCs deciding on their own to approach, act, start events or use actions (AI game master, ambient actions).
+    match: initiative|game ?master|gamemaster|ambient action|npc action|action selector|scene planner|autonomous|proactive|approach
+  - id: narration
+    name: Narration and scene descriptions
+    group: ai
+    exclusive: true
+    about: Text or voice that describes what is happening (scene narration, message boxes, descriptions).
+    match: narrat|description|message box|notification text|scene text|inner (voice|thought)|thoughts?\b
+  - id: memory_knowledge
+    name: Memories, journals and knowledge
+    group: ai
+    exclusive: false
+    about: What characters remember and know; diaries, journals, logs of events, lore and knowledge packs.
+    match: memor|journal|diary|knowledge|lore|history|recall|remember|bio update|character profile
+  - id: voice_tts
+    name: Voices, speech and lip sync
+    group: ai
+    exclusive: true
+    about: Generated or recorded voices, text-to-speech, speech-to-text, lip sync, voice packs for the player.
+    match: \btts\b|\bstt\b|text to speech|speech to text|voice ?(type|pack|over|line)|lip ?sync|whisper|dbvo
+
+  # ---------------------------------------------------------------- ui
+  - id: hud
+    name: HUD and widgets
+    group: ui
+    exclusive: false
+    about: Meters, icons and widgets on screen. One display per stat; positions must not overlap.
+    match: widget|\bhud\b|meter|\bbar\b|\bicon|display|position x|position y|x position|y position|alpha|opacity|font size
+  - id: hotkeys
+    name: Hotkeys
+    group: ui
+    exclusive: false
+    about: Every key a mod binds. One key per action in each context; clashes are resolved.
+    match: hotkey|hot key|key ?bind|keymap|shortcut|\bkey\b|\bkeycode
+    not: \bkeys? (drop|chance|loot)|\bkey item
+  - id: notifications
+    name: Messages and notifications
+    group: ui
+    exclusive: false
+    about: On-screen text messages, message boxes and notifications. Stats a HUD shows need no message too.
+    match: notification|message|notify|popup|on-?screen text|show text
+  - id: debug_logging
+    name: Debug and logging
+    group: ui
+    exclusive: false
+    about: Debug modes, log levels, traces, on-screen debug. Off for play, on for testing.
+    match: debug|\blog\b|logging|log level|trace|verbose|papyrus log
+  - id: camera
+    name: Camera and first-person body
+    group: ui
+    exclusive: true
+    about: Camera behaviour, first-person body, head tracking, cinematic cameras.
+    match: camera|first ?person|third ?person|\bfov\b|head ?track|cinematic
+
+  # ---------------------------------------------------------------- presentation
+  - id: expressions
+    name: Facial expressions
+    group: presentation
+    exclusive: true
+    about: Who sets the face - expressions from mood, pain, cold, scenes. Two writers make faces flicker.
+    match: expression|facial|\bmfg\b|phoneme|\bmood\b|\bface\b|ahegao
+  - id: body_morphs
+    name: Body morphs and body changes
+    group: presentation
+    exclusive: false
+    about: Changes to body shape at runtime (weight, pregnancy, muscle, inflation) and who may write morphs.
+    match: morph|\bbreast|\bbelly|\bweight\b|bodyslide|\bscale\b|muscle|inflat|body ?change|\bgrow
+  - id: hair_cosmetics
+    name: Hair, makeup and cosmetics
+    group: presentation
+    exclusive: true
+    about: Hair growth and cutting, makeup, nails, piercings, body hair.
+    match: \bhair|shav|\bnails?\b|makeup|lipstick|mascara|piercing|eyeshadow
+  - id: tattoos_overlays
+    name: Tattoos and body overlays
+    group: presentation
+    exclusive: false
+    about: Tattoos, body paint, writing and other skin overlays, and what adds or removes them.
+    match: tattoo|slavetat|\btats\b|overlay|body paint|\bpaint\b|\bmarks?\b
+  - id: wetness_visuals
+    name: Wet and sweaty skin
+    group: presentation
+    exclusive: true
+    about: Wet or sweaty skin shine from rain, swimming, exertion; who applies it to whom.
+    match: \bwet\b|soak|sweat|\bdrip|specular|glossiness|shine
+  - id: tears
+    name: Tears and crying
+    group: presentation
+    exclusive: true
+    about: Tears, crying, runny makeup.
+    match: \btears?\b|\bcry(ing)?\b|sob|mascara|runny
+  - id: modesty
+    name: Modesty and covering
+    group: presentation
+    exclusive: true
+    about: Covering animations and shame behaviour when exposed.
+    match: modest|cover (my|her|your)self|cover anim|shame|embarrass|shy
+
+  # ---------------------------------------------------------------- framework
+  - id: animation_framework
+    name: Scene / animation framework
+    group: framework
+    exclusive: false
+    about: The framework that runs multi-actor scenes, and the settings every scene mod inherits from it.
+    match: animation framework|scene framework|\bstage\b|\bposition\b|\btags?\b|orgasm|foreplay|aggressive|furniture
+  - id: distribution
+    name: Item, spell and keyword distribution
+    group: framework
+    exclusive: false
+    about: Runtime distributors (SPID, KID, SkyPatcher, Base Object Swapper...) and what they hand out.
+    match: distribut|\bspid\b|\bkid\b|skypatcher|base object swap
+  - id: outfit_management
+    name: Outfit and equipment management
+    group: framework
+    exclusive: true
+    about: Who controls what the player and NPCs wear - stripping, re-dressing, outfit swaps, armor slots.
+    match: \bstrip|undress|re-?dress|redress|outfit|equip(ment)? slot|armor slot|unequip
+
+  # ---------------------------------------------------------------- adult (only when installed)
+  - id: arousal
+    name: Arousal
+    group: adult
+    exclusive: true
+    about: The arousal model and every feature that raises or reads it.
+    match: arous|horny|\blust|libido
+  - id: sex_scene_narration
+    name: Scene descriptions and narration
+    group: adult
+    exclusive: true
+    about: Text or voice that describes scenes as they play.
+    match: narrat|description|apropos|scene text|wear ?(and|&) ?tear
+  - id: scene_voices
+    name: Scene voices and sounds
+    group: adult
+    exclusive: true
+    about: Moans, voice packs and sound effects during scenes.
+    match: \bmoan|\bvoice|\bsfx\b|sound effect|audio|\bsound\b
+  - id: fluids
+    name: Fluids and overlays after scenes
+    group: adult
+    exclusive: false
+    about: Visual fluids and their duration, cleaning, inflation.
+    match: \bcum\b|semen|sperm|fluid|inflation|bukkake
+  - id: pregnancy
+    name: Pregnancy and fertility
+    group: adult
+    exclusive: true
+    about: Fertility cycles, conception, pregnancy, birth.
+    match: pregnan|fertil|ovul|\bbirth|\bbaby|womb|menstr|impregnat|conception
+  - id: prostitution
+    name: Prostitution and paid work
+    group: adult
+    exclusive: false
+    about: Voluntary and forced paid work, clients, pay, whether it is illegal.
+    match: prostitut|whore|solicit|customer|\bclient|brothel|pimp|madame
+  - id: slavery
+    name: Enslavement and owners
+    group: adult
+    exclusive: false
+    about: How the player becomes enslaved, who owns them, how it ends, and routing between slavery mods.
+    match: \bslave|enslav|\bowner\b|\bmaster\b|auction|servitude|captiv
+  - id: restraints_sources
+    name: Where restraints come from
+    group: adult
+    exclusive: false
+    about: Traps, loot, events and people that put restraints on the player.
+    match: \btrap|cursed loot|restraint(s)? chance|device chance|equip (random )?restraint|parting gift|self ?bondage
+  - id: restraints_help
+    name: Getting restraints removed
+    group: adult
+    exclusive: true
+    about: Who will remove restraints (smiths, guards, followers, strangers) and at what price.
+    match: \bremov|unlock|blacksmith|\bsmith\b|lockpick|escape|struggle|\bkeys?\b
+  - id: approach_harassment
+    name: Approaches and harassment
+    group: adult
+    exclusive: false
+    about: NPCs approaching, propositioning, groping or assaulting the player in the world.
+    match: approach|harass|assault|grope|fondle|molest|proposition|catcall
+  - id: nudity_law
+    name: Nudity rules
+    group: adult
+    exclusive: true
+    about: Whether being naked is a crime, required, or ignored - and where.
+    match: \bnud|naked|topless|bottomless|exposed|indecen
+  - id: spanking
+    name: Spanking and slapping
+    group: adult
+    exclusive: true
+    about: Spanking or slapping events and their marks.
+    match: spank|slap|\bbutt\b
+  - id: begging
+    name: Begging
+    group: adult
+    exclusive: true
+    about: Begging for money or food and what NPCs demand in return.
+    match: \bbeg(ging)?\b|beggar|panhandl
+  - id: spectators
+    name: Spectators and crowds at scenes
+    group: adult
+    exclusive: true
+    about: Bystanders gathering to watch scenes.
+    match: spectator|onlooker|audience|\bcrowd|watcher
+  - id: creature_content
+    name: Creature content
+    group: adult
+    exclusive: false
+    about: Whether creatures take part in scenes, and in which mods.
+    match: creature|\bbeast|bestial|\banimal|werewolf|\bdog\b|\bhorse|troll|chaurus|tentacle|estrus
+  - id: sleep_events
+    name: Events while sleeping
+    group: adult
+    exclusive: true
+    about: Things that happen when the player sleeps (attacks, visits, dreams).
+    match: \bsleep|\bbed\b|while sleeping|dream|nightmare
+    not: sleep deprivation

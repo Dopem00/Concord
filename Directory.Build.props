@@ -1,0 +1,9 @@
+<Project>
+  <!-- Reproducible builds: the binaries and their PDBs hold no local build path (C:\..., the account name). Source paths
+       are mapped to /_/ (the PDB path in the PE debug directory too). -->
+  <PropertyGroup>
+    <Deterministic>true</Deterministic>
+    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)'))=/_/</PathMap>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+</Project>

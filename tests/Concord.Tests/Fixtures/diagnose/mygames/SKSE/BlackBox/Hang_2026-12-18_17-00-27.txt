@@ -1,0 +1,17 @@
+BlackBox hang report
+Skyrim 1.7.104
+
+Main thread stopped for 58 s in game
+
+Signature: Unclear at ID 69464
+
+VERDICT: Unclear: main thread at ntdll.dll!NtReadFile+0x14; first mod on the chain: cetweaks.dll+0x2f36c
+
+Call chain (innermost first; '<-- mod' marks code from mods):
+     0  ntdll.dll!NtReadFile+0x14
+     1  KERNELBASE.dll!ReadFile+0x8d
+     2  SkyrimSE.exe+0xec05c5 (ID 69464+0x35)
+     3  cetweaks.dll+0x2f36c   <-- mod
+     4  OutfitBodyMorphOffset.dll+0x1a2b0   <-- mod
+     5  EngineFixes.dll+0x4410   <-- mod
+     6  SkyrimSE.exe+0x5e1234 (ID 35565+0x24)

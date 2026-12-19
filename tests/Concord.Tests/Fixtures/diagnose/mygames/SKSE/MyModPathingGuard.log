@@ -1,0 +1,2 @@
+[2026-12-18 09:58:35.885] [info] MyModPathingGuard 1.0.0.0 loading
+[2026-12-18 09:58:35.886] [info] applied: ID 30933 +0x64 (call ID 19071 with the node's cell) skips a null cell; node register r13, cave at 0x7FF6B33B8732

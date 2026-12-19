@@ -1,0 +1,4 @@
+[16:55:50.231] [info] Crowd Engine 2.3.5 loading
+[16:55:50.232] [info] Fix installed: null package after interrupt package (AE 39187+0xCC)
+[16:55:50.283] [info] Hooked HighActorAIJob at SkyrimSE+7894D0
+[16:55:50.536] [info] Hooked QueuePathRequest at SkyrimSE+11F56A0

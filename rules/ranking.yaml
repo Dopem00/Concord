@@ -1,0 +1,95 @@
+# Concord ranking criteria (stage S4): how candidates for one job are compared.
+#
+# Every candidate gets a 0-5 score per criterion WITH a reason. Weights are defaults; the user can change them, switch
+# a criterion off or add one (workspace rules\ranking.yaml - 'concord rules'). Ranking is subjective by design: the reasons are the product, the numbers
+# only order the list. When the evidence cannot separate two candidates, Claude asks instead of guessing.
+#
+# `facts` names the objective numbers the core computes (concord facts / the dossier's facts line) that inform it.
+#
+# `auto` (optional): how the core scores the criterion from the facts before Claude ranks (`concord rank draft JOB`).
+# Claude may change a code score, and must say why in the reasons (rank check warns otherwise). Criteria without `auto`
+# (coverage, conflicts) are judged by Claude. Forms:
+#   base + plus / minus: start at base, add or subtract per * fact for each term, each term capped at max; 0..5.
+#   bands: {fact, scores: [[from, score], ...]} - the score of the highest `from` the fact reaches.
+# Facts: broken_scripts, partial_scripts, missing_fragments, animation_problems, overridden_configs, scripts, timers,
+# fast_timers, random_scripts, used_by, skyrimnet_actions, skyrimnet_prompts, skyrimnet_registrations,
+# skyrimnet_content (1 when it has any of the three), skyrimnet_bridges (SkyrimNet mods hooking into it), mcm_options,
+# config_keys, loot_errors, loot_warnings, dirty_records, deleted_navmeshes, age_years (median file age),
+# update_age_years (years since the Nexus page's last update; the median file age when the mod has no Nexus link),
+# nexus_missing_requirements (Nexus requirements nothing here satisfies), nexus_withdrawn (1 when the author withdrew the
+# installed file), skse_dlls_failing (its SKSE plugins this game / SKSE will not load, or that failed at the last start),
+# papyrus_error_groups (kinds of Papyrus errors its scripts logged in the last session - concord papyrus; soft-dependency
+# probes and stale save data are not counted), crash_signatures (Crash Logger signatures put on it: crashed in its own
+# DLL, or a verdict names it - concord crashes; harmless or fixed ones are not counted).
+# A criterion with bands may also have plus / minus terms: they apply to the band's score.
+
+criteria:
+  - id: coverage
+    name: Coverage
+    weight: 3
+    about: How completely the mod does THIS job - depth, options, edge cases (followers, NPCs, creatures, both sexes).
+    facts: [feature map, MCM options, config keys]
+  - id: integration
+    name: Integration with the other installed mods
+    weight: 3
+    about: How many installed mods already hook into it, hand off to it or expect it; whether it can hand off cleanly.
+    facts: [used by, handoffs, mod events]
+    # the code part: how many installed mods use it (masters, scripts, events); clean hand-offs are Claude's to add
+    auto:
+      bands: { fact: used_by, scores: [[0, 1], [1, 2], [3, 3], [6, 4], [11, 5]] }
+  - id: skyrimnet
+    name: SkyrimNet value
+    weight: 3
+    about: Existing SkyrimNet integration (actions, prompts, a bridge mod), or how easy a bridge would be (clear entry points, state the AI can read); whether its effects are visible to the AI.
+    facts: [SkyrimNet actions, prompts, registrations, hooked by, entry points]
+    # the code part: EXISTING integration only; how easy a bridge would be is Claude's to add
+    auto:
+      base: 1
+      plus:
+        - { fact: skyrimnet_content, per: 2, max: 2 }
+        - { fact: skyrimnet_bridges, per: 1, max: 2 }
+  - id: stability
+    name: Stability
+    weight: 2
+    about: Scripts that cannot run, missing fragments, known bugs, crash reports, link errors in logs, what LOOT's masterlist says about its plugins (errors, warnings, missing requirements, incompatibilities, dirty edits), Nexus requirements not installed, an installed file its author withdrew.
+    facts: [broken / partial scripts, missing fragments, animation problems, LOOT errors / warnings / dirty records, Nexus requirements / withdrawn file]
+    auto:
+      base: 5
+      minus:
+        - { fact: broken_scripts, per: 1, max: 3 }
+        - { fact: partial_scripts, per: 0.5, max: 2 }
+        - { fact: missing_fragments, per: 0.1, max: 1 }
+        - { fact: animation_problems, per: 1, max: 1 }
+        - { fact: loot_errors, per: 1.5, max: 3 }
+        - { fact: loot_warnings, per: 0.5, max: 1 }
+        - { fact: deleted_navmeshes, per: 1, max: 2 }
+        - { fact: nexus_missing_requirements, per: 1, max: 2 }
+        - { fact: nexus_withdrawn, per: 1, max: 1 }
+        - { fact: papyrus_error_groups, per: 0.5, max: 2 }
+        - { fact: crash_signatures, per: 1, max: 2 }
+  - id: maintenance
+    name: Maintenance and runtime support
+    weight: 1
+    about: Is it maintained, does it support this game version (SE/AE, Address Library format), are its DLLs current.
+    facts: [Nexus page last update, newest file date, version, DLL runtime check]
+    # the code part: how long ago its Nexus page was last updated (else how old its files mostly are), less a DLL that
+    # does not load on this runtime (concord dlls: SKSE's own rules and its log of the last start)
+    auto:
+      bands: { fact: update_age_years, scores: [[0, 5], [0.5, 4], [1, 3], [2, 2], [4, 1]] }
+      minus:
+        - { fact: skse_dlls_failing, per: 5, max: 5 }
+  - id: performance
+    name: Performance cost
+    weight: 1
+    about: Script load (polling timers, especially under one second), cloak spells, extra AI calls per event.
+    facts: [scripts, timers, fast timers]
+    auto:
+      base: 5
+      minus:
+        - { fact: fast_timers, per: 1, max: 3 }
+        - { fact: timers, per: 0.05, max: 1.5 }
+  - id: conflicts
+    name: Conflict cost
+    weight: 2
+    about: How much of OTHER mods must be switched off or patched if this one owns the job (fewer is better); whether its overlapping features can be switched off at all.
+    facts: [job scan overlaps, controls of the overlapping features]

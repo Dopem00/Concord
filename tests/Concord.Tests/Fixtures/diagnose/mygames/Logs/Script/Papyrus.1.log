@@ -1,0 +1,10 @@
+[12/18/2026 - 12:45:05PM] Papyrus log opened (PC)
+[12/18/2026 - 12:45:05PM] warning: Replacing native function shakeCamera on unlinked object Game.
+[12/18/2026 - 12:46:10PM] error: Unable to call GetTargetActor - no native object bound to the script object, or object is of incorrect type
+stack:
+	[Active effect 3 on  (00000014)].SynthEBDFaceTextureScript.OnNiNodeUpdate() - "<savegame>" Line ?
+[12/18/2026 - 12:46:20PM] error: Static function SetDetailStrength not found on object mudynamicnormalmap. Aborting call and returning None
+stack:
+	[MyMod_PresetShadingQuest (FEAED800)].MyMod_PresetShading.Apply() - "<savegame>" Line ?
+[12/18/2026 - 12:46:21PM] [MyMod][Debug] Hourly pass 3 took 400 real s (parts side by side): world 6 s; soil 0 s; holders 13 s;
+[12/18/2026 - 12:47:00PM] Log closed

@@ -1,0 +1,629 @@
+using System.Collections.Concurrent;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Concord.Cli;
+
+/// <summary>The server's own parts around the commands: the short answer every tool gives by default, background jobs,
+/// asking the user (elicitation), progress and resources.</summary>
+public static partial class McpServer
+{
+    // ---------- one call, prepared ----------
+
+    /// <summary>A tools/call made ready: the tool name the answer is filed under, the command line (or the server's own
+    /// work), how much of the answer, background or not, and the write outside the workspace that needs the user's yes.</summary>
+    internal sealed record Call(string Tool, string Label, string[]? Cmd, Func<CancellationToken, Task<(string Text, bool Error)>>? Own,
+        string? Detail, bool Background, string? Outside, string? Confirm);
+
+    /// <summary>The commands that go to a background job unless background=false: the long reads of the profile.</summary>
+    internal static readonly string[] BackgroundByDefault = ["extract", "records", "hccheck"];
+
+    /// <summary>A tools/call checked and turned into a Call, or the problem (a -32602 answer). A group name resolves its
+    /// action; an old per-command name runs as before (detail, background and confirm are taken by both).</summary>
+    internal static (Call? Call, string? Problem) Prepare(string name, JsonObject args)
+    {
+        var detail = Text(args["detail"]);
+        var confirm = Text(args["confirm"]);
+        var background = args["background"] is JsonValue b && b.GetValueKind() is JsonValueKind.True or JsonValueKind.False ? b.GetValue<bool>() : (bool?)null;
+        // a name that is a group and an old tool (concord_skyrimnet, concord_map, concord_update) is the old tool when the
+        // call names no action (its default) or the server lists the old tools
+        var oldFirst = Tools.Any(t => t.Name == name) &&
+                       (args["action"] is null || Environment.GetEnvironmentVariable("CONCORD_MCP_TOOLS") == "legacy");
+        if (!oldFirst && Grouped.TryGetValue(name, out var group))
+        {
+            // the action's values are Resolve's to check: it also takes a bare command name and "cmd sub" in a group of one
+            var loose = group.Listed.Schema.DeepClone().AsObject();
+            loose["properties"]!["action"]!.AsObject().Remove("enum");
+            if (Invalid(loose, args) is { } bad) return (null, $"{name}: {bad}");
+            var action = Text(args["action"])!;
+            Func<CancellationToken, Task<(string, bool)>>? own = action switch
+            {
+                "help" => _ => Task.FromResult((Help(name, Text(args["topic"])), false)),
+                "jobs" => _ => JobsAction(args),
+                "cancel" => _ => Task.FromResult(CancelAction(args)),
+                "ask user" => ct => AskUser(args, ct),
+                _ => null,
+            };
+            if (own != null) return (new Call(name, action, null, own, detail, false, null, confirm), null);
+            var (resolved, ownArgs, problem) = Resolve(name, args);
+            if (problem != null) return (null, $"{name} action={action}: {problem}");
+            var cmd = resolved!.Tool.Args(ownArgs);
+            return (new Call(resolved.Tool.Name, $"{name} {action}", cmd, null, detail,
+                background ?? BackgroundByDefault.Contains(resolved.Command), OutsideWrite(resolved.Command, ownArgs), confirm), null);
+        }
+        var tool = Tools.FirstOrDefault(t => t.Name == name);
+        if (tool == null) return (null, $"unknown tool '{name}'");
+        var rest = new JsonObject();
+        foreach (var (k, v) in args)
+            if (k is not ("detail" or "background" or "confirm")) rest[k] = v?.DeepClone();
+        foreach (var (k, kind) in new[] { ("detail", "summary|full"), ("background", "boolean"), ("confirm", "string") })
+            if (args[k] is { } v && Invalid(Schema((k, kind, k, false)), new JsonObject { [k] = v.DeepClone() }) is { } wrong) return (null, $"{name}: {wrong}");
+        if ((Invalid(tool.Schema, rest) ?? Unmet(tool, rest)) is { } p) return (null, $"{name}: {p}");
+        var c = tool.Args(rest);
+        return (new Call(tool.Name, name, c, null, detail, background ?? false, OutsideWrite(c[0], rest), confirm), null);
+    }
+
+    // ---------- short answers ----------
+
+    /// <summary>The most a default (detail=summary) answer carries: its start, its end (the run log's summary lines) and the
+    /// file with all of it.</summary>
+    internal const int SummaryText = 1_500;
+
+    /// <summary>An answer cut to the detail asked for: summary (default) at most SummaryText characters, full at most
+    /// MaxText; when cut, the whole text is in a file the answer names (Cap).</summary>
+    internal static string Shape(string text, string tool, string? workspace, string? detail) =>
+        detail == "full" ? Cap(text, tool, workspace) : Cap(text, tool, workspace, SummaryText, 900);
+
+    // ---------- changed since the last run ----------
+
+    /// <summary>Tools that say themselves what changed since their last run (update status / plan) or that answer about
+    /// the call itself (help, jobs): no second line.</summary>
+    private static readonly HashSet<string> OwnChangeLine = new(StringComparer.Ordinal) { "concord_update", "concord_updates", "concord_jobs", "concord_init" };
+
+    /// <summary>One line before a read tool's answer: what differs from this tool's previous answer to the same arguments
+    /// in the same workspace (a compact copy of each answer in cache\last-answer\, keyed on tool + command line). Timings
+    /// are left out of the compare. Null on the first answer, for writing tools and outside a workspace.</summary>
+    internal static string? SinceLast(string tool, string[] cmd, string? workspace, string text, DateTime? now = null)
+    {
+        if (workspace == null || OwnChangeLine.Contains(tool) || !Directory.Exists(workspace)) return null;
+        if (!McpAnnotations.ByTool.TryGetValue(tool, out var h) || !h.ReadOnly && !ReadCall(cmd)) return null;
+        var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(tool + "\n" + string.Join("\n", cmd))))[..16].ToLowerInvariant();
+        var dir = Path.Combine(workspace, "cache", "last-answer");
+        var file = Path.Combine(dir, key + ".txt");
+        var lines = Normal(text);
+        string? note = null;
+        if (File.Exists(file))
+        {
+            var before = File.ReadAllLines(file);
+            var when = File.GetLastWriteTime(file);
+            var old = before.Length > 0 && before[0].StartsWith("#cmd ", StringComparison.Ordinal) ? before.Skip(1).ToList() : before.ToList();
+            var left = old.GroupBy(x => x, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+            var added = new List<string>();
+            foreach (var l in lines)
+                if (left.TryGetValue(l, out var n) && n > 0) left[l] = n - 1;
+                else added.Add(l);
+            var removed = left.Where(kv => kv.Value > 0).SelectMany(kv => Enumerable.Repeat(kv.Key, kv.Value)).ToList();
+            var ago = (now ?? DateTime.Now) - when;
+            var at = $"{when:yyyy-MM-dd HH:mm}{(ago.TotalHours < 48 ? $", {(ago.TotalMinutes < 90 ? $"{ago.TotalMinutes:0} min" : $"{ago.TotalHours:0} h")} ago" : "")}";
+            if (added.Count == 0 && removed.Count == 0) note = $"Since this tool's last answer here ({at}): no change.";
+            else
+            {
+                var sb = new StringBuilder($"Since this tool's last answer here ({at}): {added.Count} line(s) new, {removed.Count} gone.");
+                // a long line is shown around its first difference from its counterpart, so "+" and "-" never print the same text
+                for (var i = 0; i < Math.Min(3, added.Count); i++) sb.Append("\n  + ").Append(Cut(added[i].Trim(), i < removed.Count ? removed[i].Trim() : null));
+                for (var i = 0; i < Math.Min(3, removed.Count); i++) sb.Append("\n  - ").Append(Cut(removed[i].Trim(), i < added.Count ? added[i].Trim() : null));
+                note = sb.ToString();
+            }
+        }
+        try { Concord.Core.Util.AtomicFile.WriteAllLines(file, lines.Prepend("#cmd " + string.Join(" ", cmd))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return note;
+    }
+
+    /// <summary>A line cut to about 140 characters: from its start, or, when it begins like the other line, around the first
+    /// character where the two differ.</summary>
+    internal static string Cut(string s, string? other)
+    {
+        if (s.Length <= 140) return s;
+        var d = 0;
+        if (other != null) while (d < s.Length && d < other.Length && s[d] == other[d]) d++;
+        if (d < 100) return s[..140] + "...";
+        var from = Math.Max(0, d - 60);
+        return "..." + s[from..Math.Min(s.Length, from + 140)] + (from + 140 < s.Length ? "..." : "");
+    }
+
+    /// <summary>A read call of a tool that also has a write action (crashes without a verdict, ledger show / since, a status,
+    /// a check, a dry run): it says what changed since its last answer like a read-only tool. A call that writes never.</summary>
+    internal static bool ReadCall(string[] cmd)
+    {
+        if (cmd.Length == 0 || cmd.Any(c => c is "--yes" or "--apply" or "--write" or "--accept" or "--verdict" or "--ban" or "--unban")) return false;
+        if (cmd.Contains("--dry-run")) return true;
+        var sub = cmd.Length > 1 && !cmd[1].StartsWith("--", StringComparison.Ordinal) ? cmd[1] : null;
+        return cmd[0] is "crashes" && sub == null ||
+               sub is "status" or "show" or "list" or "since" or "between" or "check" or "plan" or "audit" or "layers" or "prompts";
+    }
+
+    /// <summary>An answer's lines without what changes on every run: timings ("12.3 s", "450 ms"), clock times and the
+    /// per-answer file names.</summary>
+    internal static List<string> Normal(string text) =>
+        text.Replace("\r", "").Split('\n')
+            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"\b\d+(?:\.\d+)?\s?(?:s|ms|sec|seconds)\b", "N s"))
+            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"\b\d\d:\d\d(?::\d\d)?\b", "HH:mm"))
+            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"mcp-out-[\w-]+\.txt", "mcp-out.txt"))
+            .Where(l => l.Trim().Length > 0).ToList();
+
+    // ---------- background jobs ----------
+
+    internal sealed class Job
+    {
+        public required string Id;
+        public required string Label;
+        public required string Tool;
+        public required string[] Cmd;
+        public string? Workspace;
+        public readonly DateTime Started = DateTime.Now;
+        public DateTime? Ended;
+        public int? Code;
+        public string? Text;
+        public int Lines;
+        public string Last = "";
+        public readonly CancellationTokenSource Cancel = new();
+        public readonly TaskCompletionSource Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private static readonly ConcurrentDictionary<string, Job> Jobs = new();
+    private static int _jobs;
+
+    /// <summary>Starts a command as a background job: its id at once, the answer through action=jobs id=. ended: told when
+    /// it ends (the server sends a log message). The newest 50 ended jobs are kept.</summary>
+    internal static Job StartJob(string label, string tool, string[] cmd, Action<Job>? ended = null, string? exe = null)
+    {
+        var job = new Job { Id = "j" + Interlocked.Increment(ref _jobs), Label = label, Tool = tool, Cmd = cmd, Workspace = WorkspaceOf(cmd) };
+        Jobs[job.Id] = job;
+        foreach (var old in Jobs.Values.Where(j => j.Ended != null).OrderByDescending(j => j.Ended).Skip(50).ToList()) Jobs.TryRemove(old.Id, out _);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var (code, text) = await RunChild(cmd, TimeoutFor(tool, cmd), job.Cancel.Token, exe, l =>
+                {
+                    Interlocked.Increment(ref job.Lines);
+                    if (l.Trim().Length > 0) job.Last = l.Length > 200 ? l[..200] : l;
+                });
+                job.Code = code;
+                job.Text = text;
+            }
+            catch (Exception e) { job.Code = -1; job.Text = e.Message; }
+            job.Ended = DateTime.Now;
+            job.Done.TrySetResult();
+            ended?.Invoke(job);
+        });
+        return job;
+    }
+
+    /// <summary>The first answer of a job: plainly not its results yet, how to wait for them, and a lock wait it starts with.</summary>
+    internal static string StartedText(Job job, string? busy) =>
+        $"started background job {job.Id}: {job.Label}. Its results are NOT ready yet: what it writes cannot be read until it ends." +
+        (busy != null ? $"\n{busy}" : "") +
+        $"\nWait for it: concord_workspace action=jobs id={job.Id} wait=600 (waits up to 10 minutes; call again until it says done or FAILED). " +
+        $"A message says when it ends. Cancel: concord_workspace action=cancel id={job.Id}.";
+
+    /// <summary>The jobs of this server still running on a workspace (same folder, any spelling).</summary>
+    internal static List<Job> RunningOn(string? workspace)
+    {
+        if (workspace is not { Length: > 0 }) return [];
+        static string Norm(string p) { try { return Path.GetFullPath(p).TrimEnd('\\', '/'); } catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return p; } }
+        var ws = Norm(workspace);
+        return Jobs.Values.Where(j => j.Ended == null && j.Workspace is { Length: > 0 } w && Norm(w).Equals(ws, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(j => j.Started).ToList();
+    }
+
+    /// <summary>A call on a workspace a job of this server still writes. Refusal: a read of a running extract's workspace
+    /// (extract rewrites the catalogs, deps and inventory nearly every other answer is built from, so a read then mixes old
+    /// and half-written files). Note: a read while records or hccheck runs (the documented flow runs the actions that need
+    /// no records beside records: they answer, saying the job's results are not in), a read of the logs group (game logs,
+    /// saves, the ledger: not what a scan writes), and a write (it waits for the workspace lock first: said, not silent).</summary>
+    internal static (string? Refusal, string? Note) JobConflict(Call call, string[] cmd) =>
+        Conflict(WorkspaceOf(cmd), cmd[0], call.Background, Program.Writes(cmd));
+
+    /// <summary>The same rules for any reader or writer of a workspace (tool calls and resources/read). A writer outside this
+    /// server's jobs - another session's server, a CLI run, an inline call of this server - is seen by the workspace lock it
+    /// holds (state\.write.lock, no sharing) and named by what it wrote beside it.</summary>
+    internal static (string? Refusal, string? Note) Conflict(string? workspace, string command, bool background, bool writes)
+    {
+        var busy = RunningOn(workspace);
+        string names, waitFor;
+        bool extract;
+        if (busy.Count > 0)
+        {
+            names = "job " + string.Join(", ", busy.Select(j => $"{j.Id} ({j.Cmd[0]})"));
+            waitFor = $"wait for it (concord_workspace action=jobs id={busy[0].Id} wait=600)";
+            extract = busy.Any(j => j.Cmd[0] == "extract");
+        }
+        else if (workspace is { Length: > 0 } ws && Concord.Core.Work.WorkspaceLock.Held(ws))
+        {
+            var holder = Concord.Core.Work.WorkspaceLock.Holder(ws);
+            names = holder != null ? $"a Concord command ({holder})" : "a Concord command";
+            waitFor = @"wait until it ends (its lock: state\.write.lock)";
+            extract = holder is { } h && Regex.IsMatch(h, @"^concord (?:--\S+ \S+ )*extract\b");
+        }
+        else return (null, null);
+        var who = char.ToUpperInvariant(names[0]) + names[1..];
+        if (background || writes)
+            return (null, $"{who} is still writing this workspace: this {(background ? "job" : "call")} waits for it first (one writer " +
+                          $"at a time, the workspace lock){(background ? "" : "; it ran after it")}.");
+        var logs = Groups.First(g => g.Name == "concord_logs").Commands.Contains(command);
+        if (!logs && extract)
+            return ($"{who} is still writing this workspace; {waitFor}, then call again. Nothing was read: extract " +
+                    "rewrites the files this answer is built from, so a read now would mix old and half-written data.", null);
+        return (null, $"Note: {names} is still writing this workspace. This answer is from the data before it ends: what it writes " +
+                      $"is old or missing here. For its results: {waitFor}, then call again.");
+    }
+
+    internal static string JobLine(Job j) =>
+        $"{j.Id}  {j.Label}  " + (j.Ended == null
+            ? $"running {(DateTime.Now - j.Started).TotalSeconds:0} s, {j.Lines} lines{(j.Last.Contains("waiting for another Concord command") ? " (waiting for the workspace lock)" : "")}, last: {j.Last}"
+            : $"{(j.Cancel.IsCancellationRequested ? "cancelled" : j.Code is 0 or 2 ? "done" : "FAILED")} (exit {j.Code}) after {(j.Ended.Value - j.Started).TotalSeconds:0} s");
+
+    /// <summary>action=jobs: every job of this server, or one with its answer (waiting up to `wait` seconds for it).</summary>
+    internal static async Task<(string Text, bool Error)> JobsAction(JsonObject args)
+    {
+        var id = Text(args["id"]);
+        if (id is not { Length: > 0 })
+            return (Jobs.IsEmpty ? "no background jobs in this server (they live as long as the server)"
+                : string.Join("\n", Jobs.Values.OrderBy(j => j.Started).Select(JobLine)), false);
+        if (!Jobs.TryGetValue(id, out var job)) return ($"no job '{id}' (jobs: {string.Join(", ", Jobs.Keys.Order())})", true);
+        var wait = args["wait"] is JsonValue w && w.TryGetValue<int>(out var s) ? Math.Clamp(s, 0, 600) : 0;
+        if (job.Ended == null && wait > 0) await Task.WhenAny(job.Done.Task, Task.Delay(TimeSpan.FromSeconds(wait)));
+        if (job.Ended == null) return (JobLine(job), false);
+        var text = Shape(job.Text ?? "", job.Tool, job.Tool == "concord_keys" ? null : job.Workspace, Text(args["detail"]));
+        if (job.Cmd[0] != "init" && Concord.Core.Util.Freshness.Stamp(job.Workspace, text) is { } stamp) text = text.TrimEnd() + "\n\n" + stamp;
+        return (JobLine(job) + "\n\n" + text, job.Code is not (0 or 2));
+    }
+
+    internal static (string Text, bool Error) CancelAction(JsonObject args)
+    {
+        var id = Text(args["id"]);
+        if (id is not { Length: > 0 } || !Jobs.TryGetValue(id, out var job)) return ($"no job '{id}' (jobs: {string.Join(", ", Jobs.Keys.Order())})", true);
+        if (job.Ended != null) return ($"{id} has already ended: {JobLine(job)}", false);
+        try { job.Cancel.Cancel(); }
+        catch (ObjectDisposedException) { }
+        return ($"{id} cancelled: its concord process and children are stopped (the workspace lock goes with them). Files it had " +
+                $"already replaced stay replaced, and a file it was writing at that moment may be half-written: the workspace's state from " +
+                $"'{job.Cmd[0]}' is not to be trusted. Run '{job.Cmd[0]}' again (to its end) before reading what it makes.", false);
+    }
+
+    // ---------- asking the user (elicitation) ----------
+
+    /// <summary>The client said it can ask the user (capabilities.elicitation at initialize).</summary>
+    internal static bool CanElicit;
+
+    private static readonly ConcurrentDictionary<string, TaskCompletionSource<JsonNode?>> Asked = new();
+    private static int _asked;
+
+    /// <summary>Sends one message to the client (set by Run; tests set their own).</summary>
+    internal static Action<JsonObject>? SendToClient;
+
+    /// <summary>Asks the user through the client: the answer's action (accept / decline / cancel) and content. Only when
+    /// CanElicit.</summary>
+    internal static async Task<(string Action, JsonObject? Content)> Elicit(string message, JsonObject schema, CancellationToken cancel)
+    {
+        var id = "concord-ask-" + Interlocked.Increment(ref _asked);
+        var answer = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Asked[id] = answer;
+        SendToClient!(new JsonObject
+        {
+            ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = "elicitation/create",
+            ["params"] = new JsonObject { ["message"] = message, ["requestedSchema"] = schema },
+        });
+        using var reg = cancel.Register(() => answer.TrySetCanceled());
+        try
+        {
+            var r = await answer.Task;
+            return (Text(r?["action"]) ?? "cancel", r?["content"] as JsonObject);
+        }
+        catch (OperationCanceledException) { return ("cancel", null); }
+        finally { Asked.TryRemove(id, out _); }
+    }
+
+    /// <summary>A client's answer to one of this server's requests (an id with result / error, no method): true when it was
+    /// one this server is waiting for. An error answer counts as cancel.</summary>
+    internal static bool Answered(JsonObject msg)
+    {
+        var id = Text(msg["id"]);
+        if (id == null || !Asked.TryGetValue(id, out var waiting)) return false;
+        waiting.TrySetResult(msg["result"] ?? new JsonObject { ["action"] = "cancel" });
+        return true;
+    }
+
+    /// <summary>What a call writes outside the workspace, for the user's yes; null when it writes nothing outside it.</summary>
+    internal static string? OutsideWrite(string command, JsonObject own) => (command, Text(own["action"])) switch
+    {
+        ("deliver", "install") => $"install the delivery into the NEW MO2 profile '{Text(own["to"])}' (backed up first)",
+        ("bridge", "install") => "install the bridges into the profile the delivery made (houseCARL extends Concord Bridges.esp)",
+        ("chronicle", "install") => "install the Chronicle into the profile the delivery made",
+        ("chronicle", "compact") when Text(own["step"]) == "put" => "put a Chronicle compaction into the profile (applied at that save's next load)",
+        ("live", "apply") when own["write"]?.GetValueKind() == JsonValueKind.True => "SET MCM values in the running game",
+        ("update", "renames") when own["apply"]?.GetValueKind() == JsonValueKind.True => "move maps, decisions and hand-offs to renamed mod folders",
+        ("mo2", "rollback") => "RESTORE the MO2 profile's modlist.txt / plugins.txt / loadorder.txt from the 'mo2 begin' backup (MO2 and the game must be closed)",
+        ("saves", "clean") => own["saves"] is JsonArray { Count: 1 } one
+            ? $"write a CLEANED COPY of the save '{Text(one[0])}' with ReSaver++ (into the workspace; the original save is never touched)"
+            : "write a CLEANED COPY of a save with ReSaver++ - but no single save is named (saves=[\"NAME\"]), so the call will refuse",
+        _ => null,
+    };
+
+    /// <summary>How long a printed approval token stays valid.</summary>
+    internal static readonly TimeSpan TokenLife = TimeSpan.FromMinutes(10);
+
+    /// <summary>The clock the tokens use (tests move it).</summary>
+    internal static Func<DateTime> Now = () => DateTime.UtcNow;
+
+    /// <summary>Approval tokens printed and not used yet: token -> the command it was printed for, and until when.</summary>
+    private static readonly ConcurrentDictionary<string, (string Key, DateTime Until)> Tokens = new();
+
+    /// <summary>What one approval is bound to: the exact command line and the workspace it runs on (sha256, hex).</summary>
+    internal static string ApprovalKey(string[] cmd, string? workspace)
+    {
+        var ws = workspace is { Length: > 0 } ? Path.GetFullPath(workspace).TrimEnd('\\', '/').ToLowerInvariant() : "";
+        var bytes = Encoding.UTF8.GetBytes(string.Join("\0", cmd) + "\0\0" + ws);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+    }
+
+    /// <summary>The user's yes for a write outside the workspace. A client that can ask the user always gets the form
+    /// (confirm= never skips it). Without one, the refusal prints a one-time token bound to this exact command and workspace,
+    /// valid TokenLife; only that token passes, once; any other confirm= is refused with the question again (and a new
+    /// token). Every yes is logged (LogApproval). Refused: the answer when it may not go ahead; Approved: a line for the
+    /// answer saying how it was approved and where that is logged.</summary>
+    internal static async Task<(string? Refused, string? Approved)> Approval(string what, string? confirm, string[] cmd, string? workspace,
+        CancellationToken cancel)
+    {
+        var key = ApprovalKey(cmd, workspace);
+        var line = string.Join(" ", cmd);
+        if (CanElicit)
+        {
+            var (action, content) = await Elicit($"Concord wants to {what}.\n\nCommand: concord {line}\n\nGo ahead?", new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject { ["approve"] = new JsonObject { ["type"] = "boolean", ["title"] = "Go ahead", ["default"] = false } },
+                ["required"] = new JsonArray("approve"),
+            }, cancel);
+            if (action != "accept" || content?["approve"]?.GetValueKind() != JsonValueKind.True)
+                return ($"The user did not approve ({(action == "accept" ? "answered no" : action)}): nothing was done.", null);
+            return (null, $"approved by the user through the client's form{(confirm is { Length: > 0 } ? " (confirm= is not used when the client can ask)" : "")}; " +
+                          LogApproval(workspace, "form", line, what));
+        }
+        var now = Now();
+        foreach (var (t, old) in Tokens) if (old.Until < now) Tokens.TryRemove(t, out _);
+        string why;
+        if (confirm is not { Length: > 0 }) why = "";
+        else if (Tokens.TryGetValue(confirm, out var held) && held.Key == key && held.Until >= now)
+        {
+            if (Tokens.TryRemove(confirm, out _))
+                return (null, "approved with the one-time token the question printed; " + LogApproval(workspace, "token", line, what));
+            why = "that token was already used. ";
+        }
+        else why = Tokens.TryGetValue(confirm, out var other) && other.Key != key
+            ? "that token was printed for another command or workspace. "
+            : "confirm= takes only the token a refusal printed (unknown, used or expired: they last 10 minutes, once). ";
+        var token = "ok-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(5)).ToLowerInvariant();
+        Tokens[token] = (key, now + TokenLife);
+        return ($"{why}This would {what}. Nothing was done.\nCommand: concord {line}\n" +
+                $"Ask the user this question in plain words. Only after they say yes, call again with exactly the same arguments and " +
+                $"confirm=\"{token}\" (valid 10 minutes, once, for this command and workspace only; the approval is logged).", null);
+    }
+
+    /// <summary>Appends one approval to &lt;workspace&gt;\ledger\approvals.jsonl (else %LOCALAPPDATA%\Concord\approvals.jsonl):
+    /// when, how (form | token), the command, what it does. Its own file, not changes.jsonl: an approval is no change to the
+    /// setup, and bisect / the session report rank every changes.jsonl entry as one. Returns where it was logged.</summary>
+    internal static string LogApproval(string? workspace, string how, string line, string what)
+    {
+        var dir = workspace is { Length: > 0 } && Directory.Exists(workspace) ? Path.Combine(workspace, "ledger")
+            : Path.Combine(Concord.Core.Util.UserFolders.LocalAppData(), "Concord");
+        var file = Path.Combine(dir, "approvals.jsonl");
+        var entry = new JsonObject
+        {
+            ["when"] = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss"), ["kind"] = "approval", ["how"] = how,
+            ["by"] = how == "form" ? "the user, through the client's form" : "the caller, with the one-time token the refusal printed",
+            ["command"] = "concord " + line, ["what"] = what,
+        };
+        try
+        {
+            Directory.CreateDirectory(dir);
+            lock (Tokens) File.AppendAllText(file, entry.ToJsonString() + "\n", new UTF8Encoding(false));
+            return $"logged in {file}";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return $"NOT logged ({e.Message})"; }
+    }
+
+    /// <summary>One open question of `concord ask status`.</summary>
+    internal sealed record OpenQuestion(string Id, string Text, string? Why, string[] Options, string? Recommended);
+
+    /// <summary>The open questions in `concord ask status` output ("  [ ] ID (origin): text", then "why:" and "options:").</summary>
+    internal static List<OpenQuestion> OpenQuestions(string status)
+    {
+        var list = new List<OpenQuestion>();
+        var lines = status.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var m = Regex.Match(lines[i], @"^  \[ \] (\S+) \([^)]*\): (.*)$");
+            if (!m.Success) continue;
+            string? why = null, rec = null;
+            var options = Array.Empty<string>();
+            for (var j = i + 1; j < lines.Count && lines[j].StartsWith("      "); j++)
+            {
+                var t = lines[j].Trim();
+                if (t.StartsWith("why: ")) why = t[5..];
+                else if (t.StartsWith("options: "))
+                {
+                    var o = t[9..];
+                    var r = o.IndexOf("   (recommended: ", StringComparison.Ordinal);
+                    if (r >= 0) { rec = o[(r + 17)..].TrimEnd(')'); o = o[..r]; }
+                    options = o.Split(" | ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                }
+            }
+            list.Add(new(m.Groups[1].Value, m.Groups[2].Value, why, options, rec));
+        }
+        return list;
+    }
+
+    /// <summary>The form for one question: one of its options (the name before ':'), or the user's own words, and a note.</summary>
+    internal static JsonObject QuestionForm(OpenQuestion q)
+    {
+        var props = new JsonObject();
+        var options = q.Options.Where(o => o.Split(':')[0].Trim().Length > 0).ToList();
+        if (options.Count > 0)
+            props["choice"] = new JsonObject
+            {
+                ["type"] = "string", ["title"] = "Answer",
+                ["enum"] = new JsonArray(options.Select(o => (JsonNode)o.Split(':')[0].Trim()).ToArray()),
+                ["enumNames"] = new JsonArray(options.Select(o => (JsonNode)o).ToArray()),
+            };
+        props["own_words"] = new JsonObject { ["type"] = "string", ["title"] = options.Count > 0 ? "Or in your own words" : "Answer" };
+        props["note"] = new JsonObject { ["type"] = "string", ["title"] = "Note (optional)" };
+        return new JsonObject { ["type"] = "object", ["properties"] = props };
+    }
+
+    /// <summary>A question as text, for a client that cannot ask the user itself.</summary>
+    internal static string QuestionText(OpenQuestion q) =>
+        $"{q.Id}: {q.Text}" + (q.Why != null ? $"\n  why: {q.Why}" : "") +
+        (q.Options.Length > 0 ? $"\n  options: {string.Join(" | ", q.Options)}" : "") + (q.Recommended != null ? $"\n  recommended: {q.Recommended}" : "");
+
+    /// <summary>action="ask user": the next open question (or id=) put to the user through the client, and the answer
+    /// stored (concord ask answer, by the user); without elicitation the question comes back to relay.</summary>
+    internal static async Task<(string Text, bool Error)> AskUser(JsonObject args, CancellationToken cancel)
+    {
+        var ws = Text(args["workspace"]) is { Length: > 0 } w ? w : Pinned();
+        string[] Ws(params string[] c) => ws != null ? [.. c, "--workspace", ws] : c;
+        var (code, status) = await RunChild(Ws("ask", "status"), TimeSpan.FromMinutes(5), cancel);
+        if (code is not (0 or 2)) return (status, true);
+        var open = OpenQuestions(status);
+        var id = Text(args["id"]);
+        var q = id is { Length: > 0 } ? open.FirstOrDefault(x => x.Id == id) : open.FirstOrDefault();
+        if (q == null) return (id is { Length: > 0 } ? $"no open question '{id}' (open: {string.Join(", ", open.Select(x => x.Id))})" : "no open questions", id is { Length: > 0 });
+        if (!CanElicit)
+            return ($"This client cannot ask the user itself. Put this question to them, then store the answer with concord_decisions " +
+                    $"action=\"ask answer\" id={q.Id} value=...:\n\n{QuestionText(q)}", false);
+        var message = q.Text + (q.Why != null ? $"\n\nWhy: {q.Why}" : "") + (q.Recommended != null ? $"\nRecommended: {q.Recommended}" : "");
+        var (action, content) = await Elicit(message, QuestionForm(q), cancel);
+        if (action != "accept") return ($"{q.Id}: the user did not answer ({action}); nothing stored", false);
+        var value = Text(content?["own_words"]) is { Length: > 0 } words ? words : Text(content?["choice"]);
+        if (value is not { Length: > 0 }) return ($"{q.Id}: the user gave no answer; nothing stored", false);
+        var cmd = new List<string> { "ask", "answer", q.Id, value, "--by", "user" };
+        if (Text(content?["note"]) is { Length: > 0 } note) cmd.AddRange(["--note", note]);
+        var (c, text) = await RunChild(Ws([.. cmd]), TimeSpan.FromMinutes(5), cancel);
+        return (text, c is not (0 or 2));
+    }
+
+    // ---------- resources ----------
+
+    internal static readonly (string Template, string Name, string Description)[] ResourceTemplates =
+    [
+        ("concord://mod/{name}", "mod", "A mod's dossier: identity, health, settings, quests, script signals, dialogue summary."),
+        ("concord://plugin/{name}", "plugin", "A plugin: its layer, flags, masters, the plugins that need it, LOOT and houseCARL lines on it."),
+        ("concord://crash/{id}", "crash", "One crash signature of the crash triage (its number in crashes.md)."),
+        ("concord://ledger/{date}", "ledger", "The change ledger of one day (yyyy-MM-dd)."),
+        ("concord://session/{id}", "session", "One game session's report (1 = newest, 2, or an id like 2026-12-18_09-58)."),
+    ];
+
+    /// <summary>The workspace of this server's last tool call that named one: resources read it (a URI carries none), else
+    /// the server's default.</summary>
+    internal static volatile string? LastWorkspace;
+
+    /// <summary>resources/read: a concord:// resource as Markdown, or null when the uri names none (the problem in Why).</summary>
+    internal static async Task<(string? Text, string? Why)> ReadResource(string uri, CancellationToken cancel)
+    {
+        var m = Regex.Match(uri, @"^concord://(mod|plugin|crash|ledger|session)/(.+)$");
+        if (!m.Success) return (null, $"unknown resource '{uri}' (templates: {string.Join(", ", ResourceTemplates.Select(t => t.Template))})");
+        var kind = m.Groups[1].Value;
+        var arg = Uri.UnescapeDataString(m.Groups[2].Value);
+        var ws = LastWorkspace ?? Pinned() ?? WorkspaceOf([]);
+        if (ws == null) return (null, "no workspace: run concord_workspace action=init first");
+        // a URI names no workspace: every answer says which one was read (the last call's, which can differ from the pinned)
+        var whose = LastWorkspace != null ? "the workspace of this server's last call that named one" : "this server's default";
+        // the tool calls' guard: mod / plugin pages are built from what extract writes; crash / ledger / session are logs reads
+        var (refusal, note) = Conflict(ws, ResourceCommand(kind), background: false, writes: false);
+        if (refusal != null) return (null, $"{refusal} (workspace {ws})");
+        var (text, why) = await ReadResourceIn(kind, arg, ws, cancel);
+        return (text == null ? null : $"workspace read: {ws} ({whose})\n\n{(note != null ? note + "\n\n" : "")}{text}", why == null ? null : $"{why} (workspace {ws})");
+    }
+
+    /// <summary>The command a resource kind reads like (its group decides refusal or note).</summary>
+    internal static string ResourceCommand(string kind) => kind switch
+    {
+        "mod" or "plugin" => "dossier", "crash" => "crashes", "ledger" => "ledger", _ => "session",
+    };
+
+    private static async Task<(string? Text, string? Why)> ReadResourceIn(string kind, string arg, string ws, CancellationToken cancel)
+    {
+        var state = Path.Combine(ws, "state");
+        async Task<(int Code, string Text)> Run(params string[] c) => await RunChild([.. c, "--workspace", ws], TimeSpan.FromMinutes(10), cancel);
+        string? ReadState(string file) { try { return File.ReadAllText(Path.Combine(state, file)); } catch (IOException) { return null; } }
+        switch (kind)
+        {
+            case "mod":
+            {
+                var (code, text) = await Run("dossier", arg);
+                return code is 0 or 2 ? (Cap(text, "resource-mod", ws), null) : (null, text.Trim());
+            }
+            case "crash":
+            {
+                var md = ReadState("crashes.md");
+                if (md == null) return (null, "no crash triage yet: run concord_logs action=crashes");
+                var start = Regex.Match(md, $@"^## {Regex.Escape(arg)}\. .*$", RegexOptions.Multiline);
+                if (!start.Success) return (null, $"no crash signature {arg} in crashes.md");
+                var next = Regex.Match(md[(start.Index + start.Length)..], @"^## ", RegexOptions.Multiline);
+                return (md.Substring(start.Index, next.Success ? start.Length + next.Index : md.Length - start.Index).TrimEnd(), null);
+            }
+            case "ledger":
+            {
+                if (!DateOnly.TryParseExact(arg, "yyyy-MM-dd", out _)) return (null, $"ledger: '{arg}' is not a date (yyyy-MM-dd)");
+                var (code, text) = await Run("ledger", "between", arg + " 00:00", arg + " 23:59");
+                if (code is not (0 or 2)) return (null, text.Trim());
+                return (Cap(ReadState("ledger.md") ?? text, "resource-ledger", ws), null);
+            }
+            case "session":
+            {
+                var (code, text) = await Run("session", "--session", arg);
+                if (code is not (0 or 2)) return (null, text.Trim());
+                return (Cap(ReadState("session.md") ?? text, "resource-session", ws), null);
+            }
+            default:
+                return (PluginPage(ws, arg), null);
+        }
+    }
+
+    /// <summary>concord://plugin/{name}: the plugin's entry in state\plugins.json, the plugins that name it as a master, and
+    /// the LOOT and houseCARL check lines that name it.</summary>
+    internal static string PluginPage(string ws, string name)
+    {
+        var state = Path.Combine(ws, "state");
+        JsonArray? plugins = null;
+        try { plugins = JsonNode.Parse(File.ReadAllText(Path.Combine(state, "plugins.json"))) as JsonArray; }
+        catch (Exception e) when (e is IOException or JsonException) { }
+        if (plugins == null) return "no plugin data yet: run concord_scan action=extract";
+        var entry = plugins.OfType<JsonObject>().FirstOrDefault(p => string.Equals(Text(p["name"]), name, StringComparison.OrdinalIgnoreCase));
+        if (entry == null) return $"'{name}' is not a plugin of this profile";
+        var sb = new StringBuilder($"# {Text(entry["name"])}\n\n");
+        foreach (var (k, v) in entry)
+            if (k is not ("name" or "masters")) sb.Append($"- {k}: {v?.ToJsonString().Trim('"')}\n");
+        var masters = (entry["masters"] as JsonArray ?? []).Select(x => Text(x)).ToList();
+        sb.Append($"- masters ({masters.Count}): {string.Join(", ", masters)}\n");
+        var users = plugins.OfType<JsonObject>().Where(p => (p["masters"] as JsonArray ?? []).Any(x => string.Equals(Text(x), name, StringComparison.OrdinalIgnoreCase)))
+            .Select(p => Text(p["name"])).ToList();
+        sb.Append($"- needed by ({users.Count}): {string.Join(", ", users.Take(60))}{(users.Count > 60 ? $" ... +{users.Count - 60}" : "")}\n");
+        foreach (var (file, title) in new[] { ("loot.md", "LOOT"), ("hccheck.md", "houseCARL check") })
+        {
+            string[] lines;
+            try { lines = File.ReadAllLines(Path.Combine(state, file)); }
+            catch (IOException) { continue; }
+            var hits = lines.Where(l => l.Contains(name, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (hits.Count == 0) continue;
+            sb.Append($"\n## {title} ({hits.Count} line(s), state\\{file})\n");
+            foreach (var l in hits.Take(40)) sb.Append(l).Append('\n');
+            if (hits.Count > 40) sb.Append($"... +{hits.Count - 40} more\n");
+        }
+        return Cap(sb.ToString().TrimEnd(), "resource-plugin", ws);
+    }
+}

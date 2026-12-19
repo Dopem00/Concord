@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Concord's tests: a small runner with no test framework package (dotnet run, project tests\Concord.Tests).
+       Fixtures\*.pex are compiled once from Fixtures\*.psc (run with the build-fixtures option, see Runner.cs). GPL-3.0. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Concord.Core\Concord.Core.csproj" />
+    <ProjectReference Include="..\..\src\Concord\Concord.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Fixtures\*.pex" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\diagnose\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

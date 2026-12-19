@@ -1,0 +1,13 @@
+2026-12-18 16:55:49.307 [INFO] BlackBox 1.9.3 on Skyrim 1.7.104, SKSE 02030010
+2026-12-18 16:55:49.307 [INFO] previous session Session_2026-12-18_12-44-30.log ended without any sign of trouble (most likely a normal quit)
+2026-12-18 16:56:25.859 [EXC] first-chance ACCESS_VIOLATION (0xC0000005) at cetweaks.dll+2CC20 reading 0x27F83 thread 32616
+2026-12-18 16:56:55.667 [INFO] data loaded, 669 modules in process
+2026-12-18 16:58:20.069 [LOAD] startup loading screen and main menu: 111.0 s
+2026-12-18 16:58:55.098 [LOAD] loading save Save72_00000000_0_54657374_TestCell_000103_20261218070817_1_1.ess
+2026-12-18 16:59:05.996 [LOAD] save load finished
+2026-12-18 16:59:09.084 [LOAD] loading screen 12.0 s: ? -> Test Cell
+2026-12-18 17:00:06.763 [STALL] main thread has not run a frame task for 58.3 s (at Test Cell)
+2026-12-18 17:00:06.763 [HANG] main thread stopped for 58 s; inspecting threads
+2026-12-18 17:00:41.301 [HANG] Unclear: main thread at ntdll.dll!NtReadFile+0x14; first mod on the chain: cetweaks.dll+0x2f36c
+2026-12-18 17:00:46.303 [STALL] main thread resumed after 95.9 s
+2026-12-18 17:01:15.000 [WARN] RAM commit 91% of the limit

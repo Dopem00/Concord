@@ -1,0 +1,19 @@
+CRASH TIME: 2026-12-18 02:00:15
+Skyrim SSE v1.7.104
+CrashLoggerSSE v1-29-3-0 Dec 14 2026 05:54:35
+
+Unhandled exception "EXCEPTION_ACCESS_VIOLATION" at 0x7FF6B3684D9F SkyrimSE.exe+01B4D9F	cmp [rdi], eax |  Mutex::Lock1_140132BD0_1B4D9F)
+Exception Flags: 0x00000000 (Continuable)
+
+SYSTEM SPECS:
+	Process Uptime: 00:11:26 (686426ms)
+
+CALL STACK ([P]robable / [S]tack scan):
+	[ 0][P] 0x7FF6B3684D9F                   SkyrimSE.exe+01B4D9F	cmp [rdi], eax |  Mutex::Lock1_140132BD0_1B4D9F -> 13663+0x1F	cmp [rdi], eax
+	[ 1][P] 0x7FF6B37930C2                   SkyrimSE.exe+02C30C2	mov [rsp+0x80], rdi |  FUN_1402c3060_2C30C2 -> 19071+0x62	mov [rsp+0x80], rdi
+	[ 2][P] 0x7FFE9F7AC5FB                   cetweaks.dll+004C5FB	mov rcx, [rbp-0x10] |  pathing_navinfo_fast.inl:626 NavInfoFast::RunGuard::~RunGuard
+	[ 3][P] 0x7FF6B39B4D59                   SkyrimSE.exe+04E4D59	mov eax, [rdi+0x1D8] |  TeleportDoorSearch::ExpandNode_4E4D59 -> 30933+0x69	mov eax, [rdi+0x1D8]
+
+SKSE PLUGINS:
+	cetweaks.dll md5:00000000000000000000000000000000
+	DoorPathNullCellFix.dll md5:00000000000000000000000000000000

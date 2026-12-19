@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Concord command line + MCP server (concord mcp). GPL-3.0. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>concord</AssemblyName>
+    <Version>0.1.0</Version>
+    <RootNamespace>Concord.Cli</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <!-- no background GC: a rare AccessViolation (menus, 18 Dec) matched a .NET write-barrier switch race under
+         background GC (dotnet/runtime#131476); a batch tool gains nothing from it (menus 14-20 s -> 12-13 s) -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <!-- a user with only a newer .NET runtime (11+) still starts it; without this a net10 app asks for .NET 10 -->
+    <RollForward>LatestMajor</RollForward>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Concord.Core\Concord.Core.csproj" />
+    <InternalsVisibleTo Include="Concord.Tests" />
+  </ItemGroup>
+
+  <!-- shipped rule files (job list, ranking criteria) live next to the exe -->
+  <ItemGroup>
+    <None Include="..\..\rules\**\*" Exclude="..\..\rules\private\**" Link="rules\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- private rules packs: in a development build's output (tests, the author's own runs), never in a published folder;
+         a user keeps theirs in %LOCALAPPDATA%\Concord\private -->
+    <None Include="..\..\rules\private\**\*" Link="rules\private\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    <!-- the Chronicle library (S10) and the runtime templates Concord compiles on the user's PC -->
+    <None Include="..\..\chronicle\**\*" Link="chronicle\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\templates\**\*" Link="templates\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- the licence and the third-party notices travel with every published folder (release check: a folder with DLLs
+         and no LICENSE is an error) -->
+    <None Include="..\..\LICENSE;..\..\THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- the bridge library: specs for mods any list may have (S9) -->
+    <None Include="..\..\bridges\**\*" Link="bridges\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

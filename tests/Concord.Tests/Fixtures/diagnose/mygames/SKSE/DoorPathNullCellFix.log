@@ -1,0 +1,8 @@
+[2026-12-18 16:55:52.210] [info] DoorPathNullCellFix 1.0.0.0 loading
+[2026-12-18 16:55:52.211] [info] Skyrim 1.7.104.0
+[2026-12-18 16:55:52.211] [info] ID 30933 +0x64 is not "mov rcx,[r13+0x18] / call ID 19071"; scanning the function
+[2026-12-18 16:55:52.211] [warning] not applied (bytes differ): ID 30933 at 0x7FF6B39B4CF0 has 0 "mov rcx,[reg+0x18] / call ID 19071" in its first 0x100 bytes, need exactly 1; nothing patched
+[2026-12-18 16:55:52.211] [warning] code dump for the author: AE 1.7.104.0 ID 30933 at +0x4E4CF0, 256 bytes:
+[2026-12-18 16:55:52.211] [warning]   +000: 48 8B C4 4C 89 40 18 55 53 56 57 41 54 41 55 41 56 41 57 48 8D 68 B8 48 81 EC 08 01 00 00 48 C7
+[2026-12-18 16:55:52.212] [warning]   +060: 49 8B 4D 18 E8 A7 B2 5A FF 8B 87 D8 01 00 00 FF C8 A9 FD FF FF FF 74 0D 4C 39 BF B8 01 00 00 0F
+[2026-12-18 16:55:52.213] [warning] code dump end

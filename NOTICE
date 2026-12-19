@@ -1,0 +1,17 @@
+Concord - offline analysis and memory of an MO2 Skyrim SE/AE modlist
+Copyright (C) 2026 Dopem
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later
+version. It is distributed WITHOUT ANY WARRANTY; see LICENSE for the full text.
+
+Concord Companion (ConcordCompanion.dll) is part of Concord and is licensed under GPL-3.0; it is built with
+CommonLibSSE NG (alandtse CommonLibVR, GPL-3.0) and MCM Bridge's host API header (GPL-3.0).
+
+Corresponding source: the Concord repository at the tag of this release (Companion: companion\, with the library
+versions named in THIRD-PARTY-NOTICES.md).
+
+Third-party libraries and their licenses: THIRD-PARTY-NOTICES.md.
+
+Skyrim, The Elder Scrolls and Bethesda are trademarks of their owners; Concord is not made or endorsed by them.
+Mod Organizer 2, SKSE, MCM Bridge, houseCARL, SkyrimNet and the other tools named are the work of their authors.
