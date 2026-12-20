@@ -8,9 +8,9 @@
 
 - **Two ways in:** a complete command-line tool that needs no AI, and an MCP server for Claude Code or any MCP client.
 - **65 commands**, 10 grouped MCP tools and 7 Claude Code skills.
-- **Known fixes first:** a crash or save problem a fix mod is made for gets that fix named before anything else.
+- **Known fixes first:** the signatures of 56 fix mods (53 by other authors), so a crash or save problem a fix mod is made for gets that fix named before anything else.
 - **Built on a real list:** 4,222 mods and 3,688 plugins. First run: extract about 4.5 minutes, records about 1.5, every plugin checked in 7 to 10; an unchanged list re-checks in about 18 seconds.
-- **Tested:** 352 automated tests on every build, and this zip installed fresh and run end to end before upload.
+- **Tested:** 375 automated tests on every build; the first release was installed fresh and run end to end before upload.
 - **Safe:** reads your list in place, changes nothing on its own, sends nothing anywhere. Free and open source (GPL-3.0).
 
 ## What it is
@@ -42,13 +42,14 @@ When Concord finds a problem that a fix mod is made for, it names that fix **bef
 
 ![](docs/images/shot1_crashes.png)
 
-What the 0.1.0 list covers, exactly:
+What the 0.1.1 list covers: the signatures of **56 fix mods**, each with its author, its page and where the signature comes from (the fix's own page, its write-up or its ini). An offset given for one game build only matches a crash log from that build.
 
-- [Door Path Null Cell Fix](https://www.nexusmods.com/skyrimspecialedition/mods/203747): crashes at SkyrimSE.exe+01B4D9F with TeleportDoorSearch on the stack. Matched automatically in crash triage.
-- [Papyrus Long String Fix](https://www.nexusmods.com/skyrimspecialedition/mods/203904): crashes at SkyrimSE.exe+14AA7ED, and saves holding a Papyrus string of 4096+ bytes (the save check also warns when a string is close to the limit). Matched in crash triage and in the save report.
-- [FaceMorphLock Fix](https://www.nexusmods.com/skyrimspecialedition/mods/203632): a face-morph freeze. It is on the list, but a freeze writes no crash log, so it is not matched automatically yet.
+- [Crash Fix Compendium](https://www.nexusmods.com/skyrimspecialedition/mods/198155) by Yuof: 26 crashes, from its own write-ups.
+- [Chicken Soup](https://www.nexusmods.com/skyrimspecialedition/mods/198862) by Asciim0v: 22 crashes, the address per game version from its page and its ini.
+- [Havok Solver Crash Fix](https://www.nexusmods.com/skyrimspecialedition/mods/194392) by Zzyxzz, [Water Collision Crash Fix NG](https://www.nexusmods.com/skyrimspecialedition/mods/190886) by Monitor221hz, [BGSWaterCollision - CrashFix](https://www.nexusmods.com/skyrimspecialedition/mods/181562) by Tesfantom (the two water fixes: use one, not both), [Keyboard Offset Crash Fix](https://www.nexusmods.com/skyrimspecialedition/mods/187246) by Ormcloakstay, and [Address Library for SKSE Plugins](https://www.nexusmods.com/skyrimspecialedition/mods/32444) by meh321 (named when a plugin needs it and the file for your game build is missing).
+- Three by Concord's author, and the answer says so plainly: [Door Path Null Cell Fix](https://www.nexusmods.com/skyrimspecialedition/mods/203747) (crashes at SkyrimSE.exe+01B4D9F with TeleportDoorSearch on the stack), [Papyrus Long String Fix](https://www.nexusmods.com/skyrimspecialedition/mods/203904) (crashes at SkyrimSE.exe+14AA7ED, and saves holding a Papyrus string of 4096+ bytes) and [FaceMorphLock Fix](https://www.nexusmods.com/skyrimspecialedition/mods/203632) (a face-morph freeze writes no crash log, so it is listed but not matched automatically).
 
-All three are by Concord's author, and the answer says so plainly. The list is a plain file (rules\knownfixes.json): a mod author can add their own fix's crash signature in a private rules pack, or send it to us for the shipped list. Beyond that list, Concord passes on LOOT's own masterlist messages (requirements, incompatibilities, dirty edits) and names retired Nexus files and missing requirements.
+Crash triage, the session report, the save report and the SKSE plugin check name a matching fix first. The list is a plain file (rules\knownfixes.json): a mod author can add their own fix's signature in a private rules pack, or send it to us for the shipped list. Beyond that list, Concord passes on LOOT's own masterlist messages (requirements, incompatibilities, dirty edits) and names retired Nexus files and missing requirements.
 
 ## Before and after
 
@@ -70,7 +71,7 @@ All three are by Concord's author, and the answer says so plainly. The list is a
 
 ## Everything it does
 
-Every name in bold is a real command in 0.1.0. On the command line it is **concord NAME**; in Claude Code it is part of one of ten grouped MCP tools.
+Every name in bold is a real command in 0.1.1. On the command line it is **concord NAME**; in Claude Code it is part of one of ten grouped MCP tools.
 
 ![](docs/images/shot0_features.png)
 
@@ -146,7 +147,7 @@ Every name in bold is a real command in 0.1.0. On the command line it is **conco
 - **redo** and **upstream**: for authors who patch other mods: which of your edits an update undid, and the bugs you reported in someone else's mod.
 - **live dump** (with the Companion): every MCM page and option as the game shows them, for testing your menus.
 - **test plan** and **test export**: in-game test plans, exported as DevBench scenarios that the DevBench Companion skills run. *Saves you:* clicking through the same checks after every build.
-- **release art**: plain text page cards (1920x1080, the Nexus header size, the GitHub social preview) drawn with Windows' own fonts. *Saves you:* opening an image editor for a first page picture.
+- **release art**: page pictures in the three sizes the sites use (1920x1080, the Nexus header, the GitHub social preview): plain text cards, or designed cards with a mark drawn by code or your own logo beside the text. *Saves you:* opening an image editor for a first page picture.
 - Three skills for Claude Code: **concord-plugin-release** (archives, page pictures, the release check, a publish checklist that stops before every post), **concord-mod-research** (a verdict with sources before any install) and **concord-mod-install** (download, staging, the MO2 change window, redo records).
 
 **Page pictures without an image editor.** Concord makes the plain text page pictures a mod page needs (1920x1080, the Nexus header 1300x372, the GitHub social preview 1280x640) from a title and a few lines, with Windows' own fonts. No image editor needed.
@@ -154,6 +155,11 @@ Every name in bold is a real command in 0.1.0. On the command line it is **conco
 ![](docs/images/release-art-example.png)
 
 *Made with concord release art.*
+Since 0.1.1 it also draws designed cards: a mark drawn by code with its nodes named (**--mark**, **--node**), or your own logo (**--logo**), beside the text.
+
+![](docs/images/release-art-designed.png)
+
+*Concord's own card, made with concord release art --mark.*
 
 ## Built for big lists
 
@@ -176,7 +182,7 @@ Measured on our 4,222-mod list (3,688 plugins), first run: extract about 4.5 min
 - [MO2 Agent Control](https://www.nexusmods.com/skyrimspecialedition/mods/196723): the AI makes MO2 changes through MO2 itself; Concord wraps each one in its change window.
 - [DevBench](https://www.nexusmods.com/skyrimspecialedition/mods/181326) and the [DevBench Companion](https://www.nexusmods.com/skyrimspecialedition/mods/203536) skills: the running game (console, Papyrus calls, live references, screenshots, benchmarks); Concord writes the test scenarios.
 - [SkyLink AI](https://www.nexusmods.com/skyrimspecialedition/mods/175682): live script stacks and a live save check while the game runs.
-- [Crash Logger SSE AE VR](https://www.nexusmods.com/skyrimspecialedition/mods/59818): the crash logs Concord explains.
+- [Crash Logger SSE AE VR](https://www.nexusmods.com/skyrimspecialedition/mods/59818): the crash logs Concord explains ([Trainwreck](https://www.nexusmods.com/skyrimspecialedition/mods/106440) logs too).
 - [ReSaver++](https://www.nexusmods.com/skyrimspecialedition/mods/196293): save reports and cleaned copies through Concord.
 
 **Optional, each opens more**
@@ -184,6 +190,7 @@ Measured on our 4,222-mod list (3,688 plugins), first run: extract about 4.5 min
 - [SkyrimNet](https://www.nexusmods.com/skyrimspecialedition/mods/198346): Concord audits its layers and prompts, and builds bridges and a Chronicle for it.
 - [MCM Memory](https://www.nexusmods.com/skyrimspecialedition/mods/189722) and [MCM Recorder](https://www.nexusmods.com/skyrimspecialedition/mods/61719): your live MCM values in, Concord's settings out.
 - [MCM Bridge](https://www.nexusmods.com/skyrimspecialedition/mods/193476) with Concord Companion (the optional file below): live MCM reading and setting.
+- [BlackBox](https://www.nexusmods.com/skyrimspecialedition/mods/201449), [The Watcher](https://www.nexusmods.com/skyrimspecialedition/mods/193387) and [Lean Crash Helper NG](https://www.nexusmods.com/skyrimspecialedition/mods/203613): freezes, stalls, slow loading screens and a plain explanation of each crash; Concord reads their reports, one row per event.
 - [LOOT](https://loot.github.io/): its masterlist warnings, read without starting LOOT.
 - The Papyrus compiler (Creation Kit): compiles the bridges and the Chronicle.
 - [claude-skills](https://github.com/alirezarezvani/claude-skills) by alirezarezvani (MIT): we use its session-review skills (agent-run-forensics, memory-review, skill-retro) beside Concord to check what an AI session really did. Not bundled; credited here.
@@ -203,10 +210,10 @@ Measured on our 4,222-mod list (3,688 plugins), first run: extract about 4.5 min
 
 ## Worked on, not thrown together
 
-- Two months of development, since October 2026: the changelog lists 43 rounds and 272 changes.
-- 352 automated tests run on every build. Before release, harnesses drove the MCP server end to end: 60 tools and 52 calls with 0 problems, 261 grouped-tool checks with 0 problems, and every MCP form the skills use, called for real.
+- Two months of development, since October 2026; the changelog lists every round.
+- 375 automated tests run on every build. Before the first release, harnesses drove the MCP server end to end: 60 tools and 52 calls with 0 problems, 261 grouped-tool checks with 0 problems, and every MCP form the skills use, called for real.
 - Built against a real 4,222-mod list, not a sample. Its own crash logs, plugins and saves found the bugs that became our three fixes.
-- The release zip on this page was installed fresh, as a new user would, and run end to end before upload.
+- The first release zip was installed fresh, as a new user would, and run end to end before upload.
 
 ## 2-minute quickstart
 
