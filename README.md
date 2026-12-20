@@ -4,6 +4,8 @@
 
 **The AI's map and memory for your Skyrim modlist.**
 
+**Download:** [Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/204041) · [GitHub releases](https://github.com/Dopem00/Concord/releases)
+
 ## At a glance
 
 - **Two ways in:** a complete command-line tool that needs no AI, and an MCP server for Claude Code or any MCP client.
