@@ -6,7 +6,8 @@ sessions, confirmation boxes, timeouts and pausing the game while it writes; the
 
 - Needs: MCM Bridge (as THE MCM host - it replaces SkyUI's SKI_ConfigBase / SKI_ConfigManager and conflicts with MCM
   Unlocked), FLICK or SKSE Menu Framework, MCM Helper, SKSE, Address Library. A save must be loaded.
-- Installed into a NEW profile only, never into the profile you play.
+- Use it where MCM Bridge already hosts your MCMs. Reading is harmless; it writes MCM options only on
+  `concord live apply FILE --write`, after your yes.
 - Built against the MCM Bridge 1.1.0 header (`include/MCMBridge/API/MCMBridgeHost.h`, unchanged from upstream). 1.2.0
   still exports `MCMBridge_GetHost`; its source is not published, so the first in-game `status` / single-menu `dump`
   is also the ABI check.
@@ -34,14 +35,14 @@ sessions, confirmation boxes, timeouts and pausing the game while it writes; the
   independent: SE, AE and 1.7.x).
 - MCM Bridge as THE MCM host (1.1.0 or 1.2.0), with FLICK or SKSE Menu Framework and MCM Helper.
 - Not together with MCM Unlocked (it replaces the same SkyUI scripts as MCM Bridge). Never on a save made without MCM
-  Bridge: start a new game in a new profile.
+  Bridge: if your list does not run MCM Bridge yet, bring it in with a new game.
 - Concord of the same version: the companion carries Concord's version (`concord setup` and `concord live status` warn
   when they differ).
 
 ## Install (MO2)
 
-Install `ConcordCompanion-<version>.zip` like any mod archive, into a NEW profile only (Concord applies its changes
-there, with the user, on "apply"). The archive's root is the Data folder:
+Install `ConcordCompanion-<version>.zip` like any mod archive, in a profile where MCM Bridge hosts the MCMs (Concord
+applies its changes there, with the user, on "apply"). The archive's root is the Data folder:
 
 ```
 SKSE/Plugins/ConcordCompanion.dll
