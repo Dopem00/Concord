@@ -1,0 +1,6 @@
+[2026-12-20 12:25:34.203] SESSION START  The Watcher version 17, game 1-7-104-0, pid 34832
+[2026-12-20 12:27:28.961] CELL 0001605E 'The Bannered Mare' (interior) location 'The Bannered Mare'
+[2026-12-20 12:40:19.978] WARNING main thread did not finish a frame for 8.0s
+[2026-12-20 12:40:34.550] STALL CAPTURE #1 (recovered) independent capture completed; supplemental context report -> stall_20261220_124034_1
+[2026-12-20 12:40:49.419] CELL 000133C6 'Sleeping Giant Inn' (interior) location 'Sleeping Giant Inn'
+[2026-12-20 12:42:00.615] CELL 00009712 '' Tamriel (5,-11) location 'Riverwood'

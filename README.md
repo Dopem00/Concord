@@ -96,7 +96,7 @@ Every name in bold is a real command in 0.1.0. On the command line it is **conco
 
 **Diagnose**
 
-- **crashes**: Crash Logger logs grouped by signature, known fixes first, the DLLs and plugins near each, and your verdict per signature (a "fixed" crash that comes back is reopened). Hang reports from BlackBox, TheWatcher and SkyrimDiag too.
+- **crashes**: Crash Logger and Trainwreck logs grouped by signature, known fixes first, the DLLs and plugins near each, Lean Crash Helper NG's explanation of each crash, and your verdict per signature (a "fixed" crash that comes back is reopened). Hangs, stalls, freezes and slow loading screens from BlackBox, The Watcher and SkyrimDiag too; one event seen by several recorders is one row.
 - **session**: one play session's report from the crash, Papyrus, SKSE and SkyrimNet logs, against the previous one. **bisect**: the changes between a good and a bad session, most likely cause first, with halving steps.
 - **papyrus**: Papyrus log errors grouped by kind, script and mod. **papyrus lint**: every winning script checked against Papyrus Pitfalls and known slow patterns.
 - **saves**: long Papyrus strings, script stacks, StorageUtil growth, and ReSaver++'s report, all on a copy. **saves clean**: a cleaned copy on your yes; the original is never touched. **cosave**: a save's SKSE co-save, read-only.

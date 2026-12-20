@@ -1,0 +1,6 @@
+[2026-12-20 00:23:44.523] SESSION START  The Watcher version 17, game 1-7-104-0, pid 15664
+[2026-12-20 00:29:14.932] SAVE LOAD requested
+[2026-12-20 00:29:15.151] LOAD START #1 (save load) from cell 00000000 ''
+[2026-12-20 00:29:52.111] SAVE LOAD done
+[2026-12-20 00:29:52.155] LOAD END   #1 (save load) 37.02s, 2309 load events, longest gap 19151 ms
+[2026-12-20 00:30:00.335] WARNING main thread did not finish a frame for 8.0s

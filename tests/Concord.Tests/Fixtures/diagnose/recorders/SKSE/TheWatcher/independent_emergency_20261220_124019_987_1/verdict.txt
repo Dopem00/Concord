@@ -1,0 +1,18 @@
+================================================================================
+VERDICT: Freeze of an unrecognized kind
+================================================================================
+What it usually means: None of the known freeze patterns matched.
+
+What to try: The call stacks below still show where the main thread is; post this folder when asking for help.
+
+Why this verdict:
+  - stuck thread 27268 CPU use over 0.4 s: 85% of one core (running non-stop: a loop)
+
+Capture reason: the game stopped drawing frames
+Where: CELL 0001605E 'The Bannered Mare' (interior) location 'The Bannered Mare'
+Menus open: HUD Menu|NeedsWidget|TrueHUD|BTPS Ovelay Menu|BTPS Menu|Limb Integrity Widget
+Mod DLLs on the stuck thread's call chain: DebugMenu.dll; OverlayFix.dll; SLHandGuard.dll; SlaveTatsNG.dll; SnowMotion.dll; hdtsmp64.dll;
+
+SIGNATURE: unknown | ID 36555 < SLHandGuard.dll < ID 36564 < OverlayFix.dll
+(the same freeze gets the same signature every time; FreezeHistory.txt in the Watchdog folder groups them)
+

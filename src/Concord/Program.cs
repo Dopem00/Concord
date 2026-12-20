@@ -2262,9 +2262,10 @@ public static partial class Program
             Console.WriteLine($"  {g.Number,2}. {g.Files.Count,3}x {g.Location} in {g.Where}, last {g.Last:yyyy-MM-dd}{(g.Family != null ? $" [family {g.Family}]" : "")}" +
                               $"{(g.Verdict != null ? $" [{g.Verdict}{(g.Reopened ? ", REOPENED" : "")}]" : "")}{(g.Counts ? $" - counts against {g.Mod}" : "")}" +
                               $"{(g.Dlls.Count > 0 ? $"; DLLs: {string.Join(", ", g.Dlls.Take(2))}" : "")}");
-        // hangs and crashes the outside recorders caught (SkyrimDiag's folder, copies of BlackBox reports: --diag)
-        if (DiagBlock(o, since, null) is { Length: > 0 } diag)
-            File.AppendAllText(Path.Combine(ws.StateDir, "crashes.md"), "\n## Hang / crash recorders (SkyrimDiag, BlackBox report copies)\n\n" + diag);
+        // hangs and crashes the outside recorders caught (SkyrimDiag's folder, BlackBox, The Watcher, copies: --diag), Lean
+        // Crash Helper NG's pages beside the logs; one row per event, a crash log of the same crash named with it
+        if (DiagBlock(o, since, null, folder) is { Length: > 0 } diag)
+            File.AppendAllText(Path.Combine(ws.StateDir, "crashes.md"), "\n## Hang / crash recorders (SkyrimDiag, BlackBox, The Watcher, Lean Crash Helper NG)\n\n" + diag);
         Console.WriteLine($"-> {Path.Combine(ws.StateDir, "crashes.md")}");
         return 0;
     }

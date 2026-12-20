@@ -39,6 +39,21 @@
 - `session` matched crash families against an empty call stack on current Crash Logger logs (it looked for "PROBABLE
   CALL STACK" only); it reads "CALL STACK (...)" too.
 
+### Crash and hang recorders (lane crashread1220)
+
+- **The recorders at their current versions:** `crashes` and `session` read BlackBox 1.9's session journals
+  (`Session_*.log`: stalls, a stall that never resumed as a hang, slow loading screens, VRAM and RAM warnings, a session
+  that did not end cleanly, with its last exception) and `LastSession.txt`; The Watcher v17's `events_*.log`,
+  `SessionHistory.txt` (CRASHED / FROZE), `LastSession.txt` (with the modules of the access violations it ran through) and
+  `status.json` while it reports a stall, plus where each capture happened; and Lean Crash Helper NG's pages
+  (`crash-<time>.html` beside Crash Logger's log: its short explanation, what it points to, what changed just before)
+  and its hooks list (the DLLs that hook the game functions on the crash path).
+- **One event, one row:** the same crash, freeze, stall or loading screen seen by several recorders is one row, the
+  richest report first and the others named in `also:`. Crash Logger's and Trainwreck's logs are partners of a
+  recorder's crash, never rows of their own (they have their own section).
+- `crashes` shows Lean Crash Helper NG's explanation with each crash group (also for a log no group takes); `session`
+  shows it under the crash line. `hooks` lists Lean Crash Helper NG's hooks as applied sites.
+
 ### Release kit
 
 - **`release art` designed cards:** `--mark` draws a mark by code (a gold ring around a dot, an orbit of nodes labelled

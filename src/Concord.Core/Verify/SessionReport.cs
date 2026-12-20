@@ -175,6 +175,8 @@ public sealed class SessionCrash
     public string Note { get; set; } = "";
     /// <summary>The KNOWN FIX lines of the fix mods made for this crash (rules\knownfixes.json).</summary>
     public List<string> KnownFixes { get; set; } = [];
+    /// <summary>Lean Crash Helper NG's explanation (its crash-&lt;time&gt;.html beside the log), one line; null = none.</summary>
+    public string? Explained { get; set; }
 }
 
 public sealed class SessionHang
@@ -628,7 +630,7 @@ public static partial class SessionReport
             if (CrashLogs.NameTime(f) is not { } t) continue;
             if (t0 != null && t < t0 || t1 != null && t > t1.Value.AddMinutes(3)) continue;
             var log = CrashLogs.Parse(f);
-            var c = new SessionCrash { Time = t.ToString("yyyy-MM-dd HH:mm:ss"), File = Path.GetRelativePath(skse, f).Replace('\\', '/'), StackModules = log.Stack.Take(6).ToList() };
+            var c = new SessionCrash { Time = t.ToString("yyyy-MM-dd HH:mm:ss"), File = Path.GetRelativePath(skse, f).Replace('\\', '/'), StackModules = log.Stack.Take(6).ToList(), Explained = log.Explained };
             if (log.Location.Length == 0)
             {
                 var head = string.Join("\n", ReadLinesShared(f).Take(400));
@@ -950,6 +952,7 @@ public static partial class SessionReport
               $"{(c.Verdict != null ? $" - verdict: {c.Verdict}{(c.Reopened ? ", REOPENED (after its fix)" : "")}" : c.Family != "EMPTY" ? " - no verdict yet" : "")}" +
               $"{(c.Note.Length > 0 ? " - " + c.Note : "")}");
             if (c.StackModules.Count > 0) L("  stack modules: " + string.Join(", ", c.StackModules));
+            if (c.Explained != null) L($"  Lean Crash Helper NG ({Path.ChangeExtension(c.File, ".html")}): {c.Explained}");
         }
         foreach (var h in r.Hangs)
         {

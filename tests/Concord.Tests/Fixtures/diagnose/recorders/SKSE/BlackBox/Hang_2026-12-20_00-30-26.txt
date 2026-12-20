@@ -1,0 +1,12 @@
+BlackBox hang report  2026-12-20 00:30:26.392
+Skyrim 1.7.104
+Script engine: the game's own Papyrus engine
+
+Main thread stopped for 28 s in game
+Location: The Bannered Mare
+Signature: A mod is busy on a worker thread (onnxruntime_fateless.dll)
+Memory: VRAM 48% of budget, RAM 60% in use, game private 24348 MiB
+
+VERDICT: A mod is busy on a worker thread (onnxruntime_fateless.dll): thread 33452 is running onnxruntime_fateless.dll (91% of a core) and the main thread waits for it; also busy: thread 29724; also busy: thread 31216; also busy: thread 32160; also busy: thread 31784; also busy: thread 31828; also busy: thread 29584; also busy: thread 32488; also busy: thread 32716; also busy: thread 24272; main thread blocked in NtWaitForSingleObject called from SkyrimSE.exe+0x60ebb1 (ID 35409+0x31)
+Suspects (mods on the busy thread's call chain): onnxruntime_fateless.dll, SkyrimNet.dll, skee64.dll
+Also on the main thread's chain, but it was only waiting (less likely): TheWatcher.dll, OverlayFix.dll, SLHandGuard.dll, hdtsmp64.dll, DebugMenu.dll, SlaveTatsNG.dll, SnowMotion.dll

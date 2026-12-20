@@ -26,6 +26,8 @@ public sealed class CrashLog
     public List<string> ObjectTypes { get; set; } = [];
     /// <summary>The SKSE plugins the session had loaded (its "SKSE PLUGINS:" list): which load order crashed.</summary>
     public List<string> SksePlugins { get; set; } = [];
+    /// <summary>Lean Crash Helper NG's explanation from its crash-&lt;time&gt;.html beside the log, one line; null = none.</summary>
+    public string? Explained { get; set; }
 }
 
 /// <summary>Crashes with the same signature (exception + where it crashed).</summary>
@@ -71,6 +73,8 @@ public sealed class CrashGroup
     /// <summary>The crash family rules\session.json names for it (code and label), or null.</summary>
     public string? Family { get; set; }
     public string? FamilyLabel { get; set; }
+    /// <summary>Lean Crash Helper NG's explanation of the group's crashes ("crash-X.html: ..."), newest first, up to three.</summary>
+    public List<string> Explained { get; set; } = [];
 }
 
 /// <summary>A verdict on a crash signature, written once by the user or Claude after looking at it. Matched by the
@@ -99,6 +103,8 @@ public sealed class CrashReport
     public int Logs { get; set; }
     public int Parsed { get; set; }
     public List<string> Unparsed { get; set; } = [];
+    /// <summary>Lean Crash Helper NG's explanation of an unparsed log (a null call names no module: "at 0x0"), "crash-X.html: ...".</summary>
+    public List<string> UnparsedExplained { get; set; } = [];
     public List<CrashGroup> Groups { get; set; } = [];
 }
 
@@ -237,6 +243,11 @@ public static class CrashLogs
         log.Objects = objects.Distinct().ToList();
         // Trainwreck writes no CRASH TIME line: both name the file by the time
         log.Time ??= NameTime(file);
+        // Lean Crash Helper NG writes its page beside the log, same name
+        var html = Path.ChangeExtension(file, ".html");
+        if (System.IO.File.Exists(html))
+            try { log.Explained = LeanCrashHelper.Explain(html) is { } e ? LeanCrashHelper.Line(e) : null; }
+            catch (IOException) { }
         return log;
 
         void Located(string mod, string off)
@@ -266,6 +277,8 @@ public static class CrashLogs
         var parsed = logs.Where(l => l.Location.Length > 0).ToList();
         report.Parsed = parsed.Count;
         report.Unparsed = logs.Where(l => l.Location.Length == 0).Select(l => l.File).ToList();
+        report.UnparsedExplained = logs.Where(l => l.Location.Length == 0 && l.Explained != null)
+            .Select(l => $"{Path.ChangeExtension(l.File, ".html")}: {l.Explained}").ToList();
         string Owner(string dll) =>
             dll.Equals("SkyrimSE.exe", StringComparison.OrdinalIgnoreCase) ? "the game" :
             dll.StartsWith("usvfs", StringComparison.OrdinalIgnoreCase) ? "MO2's virtual file system" :
@@ -296,6 +309,7 @@ public static class CrashLogs
                 Files = list.Select(l => l.File).ToList(), First = first.Time, Last = list[^1].Time,
                 ShortestUptime = list.Min(l => l.Uptime), LongestUptime = list.Max(l => l.Uptime),
                 Dlls = dlls, Plugins = plugins, ObjectTypes = types, Number = report.Groups.Count + 1,
+                Explained = list.Where(l => l.Explained != null).Reverse().Take(3).Select(l => $"{Path.ChangeExtension(l.File, ".html")}: {l.Explained}").ToList(),
             };
             // code puts a crash on a mod only when it happened in that mod's own DLL
             var codeMod = !Hosts.Contains(module) && data?.Winner($"skse/plugins/{module}") is { } owner && owner.Layer != VirtualData.GameLayer
@@ -345,6 +359,8 @@ public static class CrashLogs
         sb.AppendLine($"{r.Logs} logs in {r.Folder}: {r.Parsed} read into {r.Groups.Count} signature(s), {r.Unparsed.Count} unreadable" +
                       $"{(r.Unparsed.Count > 0 ? " (" + string.Join(", ", r.Unparsed) + ")" : "")}. " +
                       $"The groups add up to {r.Groups.Sum(g => g.Files.Count)} of {r.Parsed}.").AppendLine();
+        foreach (var e in r.UnparsedExplained) sb.AppendLine($"- unreadable here, explained by Lean Crash Helper NG ({e})");
+        if (r.UnparsedExplained.Count > 0) sb.AppendLine();
         sb.AppendLine("A signature is the exception plus the code it crashed in. The DLLs and plugins listed are what sat near the crash - " +
                       "leads, not verdicts. The player record is near nearly every crash, so the plugin that last edited it is not " +
                       "listed. A signature that repeats is the one to look at. Code puts a crash on a mod only when it happened in " +
@@ -371,6 +387,7 @@ public static class CrashLogs
             if (g.Dlls.Count > 0) sb.AppendLine($"- DLLs on the probable stack: {string.Join("; ", g.Dlls)}");
             if (g.Plugins.Count > 0) sb.AppendLine($"- plugins named near the crash: {string.Join("; ", g.Plugins)}");
             if (g.ObjectTypes.Count > 0) sb.AppendLine($"- object types near the crash: {string.Join(", ", g.ObjectTypes)}");
+            foreach (var e in g.Explained) sb.AppendLine($"- Lean Crash Helper NG ({e})");
             sb.AppendLine($"- logs: {string.Join(", ", g.Files)}").AppendLine();
         }
         return sb.ToString();

@@ -1,0 +1,9 @@
+LeanCrashHelperNG 1.0.0
+time 2026-12-20 06:24:27
+exception C0000005 at 0
+hook SkyrimSE.exe+BCF4FC 5 call MultithreadedPhysicsNG.dll+251E0 through 7FF71517C5F0
+hook SkyrimSE.exe+BCF541 5 call AnimationInjector.dll+EAE30 through 7FF793811259
+hook SkyrimSE.exe+6E4D11 5 call HitchHunter.dll+21D0 through 7FF7938188EF
+hook SkyrimSE.exe+6E4DC0 5 call OutfitDistributor.dll+196460 through 7FF79381F3DD
+hook SkyrimSE.exe+6E4DD4 5 call HitchHunter.dll+601C0 through 7FF7938188E1
+scanned 9 game function piece(s), 5 hook(s)

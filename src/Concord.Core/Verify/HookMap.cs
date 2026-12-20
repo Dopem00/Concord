@@ -264,6 +264,16 @@ public static partial class HookMap
                 r.LogsRead++;
                 r.Sites.AddRange(ReadLog(dll, f.Name, lines, lib));
             }
+        // Lean Crash Helper NG's list of the hooks it found on the crash path at the last crash: calls each DLL had
+        // really redirected, whatever its own log says (any age: it names its crash time)
+        var lean = Path.Combine(skseLogDir, LeanCrashHelper.HooksFile);
+        if (lib != null && File.Exists(lean))
+            try
+            {
+                r.Sites.AddRange(LeanCrashHelper.HookSites(lean, lib, d => byKey.TryGetValue(Key(Path.GetFileNameWithoutExtension(d)), out var f) ? f : d));
+                r.LogsRead++;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { r.LogsSkipped.Add(LeanCrashHelper.HooksFile); }
         r.Clashes = Clashes(r.Sites, r.Scans);
         return r;
     }

@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf-8><title>Skyrim crash explained</title><style></style>
+<h1>Skyrim crash explained</h1>
+<p class=muted>EXCEPTION_ACCESS_VIOLATION in Skyrim 1.7.104. Built from a Crash Logger SSE log by LeanCrashHelperNG.</p>
+<div class="verdict"><b>In short:</b> The game tried to run code where there is none: a function pointer led to nothing there (null). Most often an object's function table was damaged, or the object is gone.</div><h2>What to do</h2><ol><li>If you added, updated or removed a mod shortly before this, undo that first.</li><li>If it crashes again, explain the new log too: with several logs in the folder the page ends with whether it is the same crash, and which mods changed just before it first happened.</li></ol><h2>This crash among your other crash logs</h2><p>A change listed here is a lead, not proof.</p><pre style="white-space:pre-wrap">18 crashes from 2026-12-17 18:03:21 to 2026-12-20 06:24:27, 11 different places.
+
+1 x EXCEPTION_ACCESS_VIOLATION at 0x0: 
+  first 2026-12-20 06:24:27, last 2026-12-20 06:24:27
+  changed just before its first crash: added Cloth and Crest - Eli&#x27;s Breezehome Patch.esp, MyMod World Fixes.esp, SnowMotion.esp, StrengthMatters_Workout.esp, !SkyLine.dll, AudioOcclusion.dll, ConcordCompanion.dll, DoorPathNullCellFix.dll and 2 more; removed Faction Fixes Patch USMP.esp, MyMod Patch - Globals.esp, MyModPathingGuard.dll, MuDynamicNormalMap.dll, SkyLine.dll</pre>

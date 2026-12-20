@@ -303,9 +303,12 @@ public static partial class Program
         // known fixes first: named before anything else
         foreach (var k in r.Crashes.SelectMany(c => c.KnownFixes).Distinct()) Console.WriteLine(k);
         Console.WriteLine(SessionReport.Summary(r));
-        // what SkyrimDiag / The Watcher (and --diag folders) caught in this session's window; BlackBox's own folder is read above
-        if (DiagBlock(o, t0 ?? cur.Start, t1 ?? (cur.WindowEnd > cur.End ? cur.WindowEnd : cur.End), skipBlackBox: true) is { Length: > 0 } diag)
-            File.AppendAllText(md, "\n## Hang / crash recorders (SkyrimDiag, The Watcher)\n\n" + diag);
+        // what SkyrimDiag / The Watcher / BlackBox / Lean Crash Helper NG (and --diag folders) caught in this session's window,
+        // one row per event; BlackBox's hangs and stalls and Lean Crash Helper NG's pages are listed above, so an event
+        // only they saw is left out here
+        if (DiagBlock(o, t0 ?? cur.Start, t1 ?? (cur.WindowEnd > cur.End ? cur.WindowEnd : cur.End), Path.Combine(myGames, "SKSE"),
+                ["BlackBox", LeanCrashHelper.Tool]) is { Length: > 0 } diag)
+            File.AppendAllText(md, "\n## Hang / crash recorders (SkyrimDiag, The Watcher, BlackBox, Lean Crash Helper NG)\n\n" + diag);
         foreach (var n in r.Notes) Console.WriteLine("  NOTE: " + n);
         foreach (var c in r.Crashes) Console.WriteLine($"  CRASH {c.Time[11..]} [{c.Family}] {c.Signature}{(c.Verdict != null ? $" - verdict {c.Verdict}{(c.Reopened ? " REOPENED" : "")}" : "")}");
         foreach (var h in r.Hangs) Console.WriteLine($"  HANG {h.Time[11..]} [{h.Family}] {(h.StoppedSeconds?.ToString() ?? "?")} s; main chain: {string.Join(", ", h.ModsOnMainChain.Take(3))}");

@@ -1,0 +1,17 @@
+================================================================================
+VERDICT: Freeze of an unrecognized kind
+================================================================================
+What it usually means: None of the known freeze patterns matched.
+
+What to try: The call stacks below still show where the main thread is; post this folder when asking for help.
+
+Why this verdict:
+  - stuck thread 9508 CPU use over 0.4 s: 0% of one core (mostly waiting)
+
+Capture reason: the game stopped drawing frames
+Menus open: TrueHUD|Fader Menu|HUD Menu|NeedsWidget|BTPS Ovelay Menu|BTPS Menu|Limb Integrity Widget
+Mod DLLs on the stuck thread's call chain: DebugMenu.dll; OverlayFix.dll; SLHandGuard.dll; SlaveTatsNG.dll; SnowMotion.dll; hdtsmp64.dll;
+
+SIGNATURE: unknown | ID 35409 < ID 36564 < OverlayFix.dll < SLHandGuard.dll
+(the same freeze gets the same signature every time; FreezeHistory.txt in the Watchdog folder groups them)
+

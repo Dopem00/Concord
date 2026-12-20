@@ -1,0 +1,4 @@
+Previous session: Session_2026-12-20_12-46-30.log
+Started 2026-12-20 12:46:30, last record 2026-12-20 13:04:50
+Result: ended without any sign of trouble: no crash log, no freeze, no error near the end. Most likely you quit the game (Skyrim often closes without the normal shutdown BlackBox can see). If the game actually vanished on you, check Windows Event Viewer > Application around that time.
+

@@ -1,0 +1,9 @@
+CRASH TIME: 2026-12-20 06:24:27
+Skyrim SSE v1.7.104
+CrashLoggerSSE v1-29-3-0 Dec 14 2026 05:54:35
+
+Unhandled exception "EXCEPTION_ACCESS_VIOLATION" at 0x000000000000
+Exception Flags: 0x00000000 (Continuable)
+Number of Parameters: 2
+Exception Thread ID: 30920
+Access Violation: Tried to execute memory at 0x000000000000

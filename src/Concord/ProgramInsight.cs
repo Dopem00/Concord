@@ -157,21 +157,24 @@ public static partial class Program
 
     /// <summary>The folders 'crashes' / 'session' read outside reports from: --diag DIR(s) ("A;B"), else the recorders'
     /// usual folders that exist (SkyrimDiag's, My Games\SKSE\TheWatcher and \BlackBox).</summary>
-    internal static List<string> DiagDirs(Dictionary<string, string> o, bool skipBlackBox = false) =>
+    internal static List<string> DiagDirs(Dictionary<string, string> o) =>
         o.GetValueOrDefault("diag") is { Length: > 0 } d ? d.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
-            : SkyrimDiag.DefaultDirs(o.GetValueOrDefault("my-games"))
-                .Where(x => !skipBlackBox || !Path.GetFileName(x).Equals("BlackBox", StringComparison.OrdinalIgnoreCase)).ToList();
+            : SkyrimDiag.DefaultDirs(o.GetValueOrDefault("my-games"));
 
-    /// <summary>The SkyrimDiag / extra BlackBox reports for a window, printed as a block; the lines for a report file.</summary>
-    internal static string? DiagBlock(Dictionary<string, string> o, DateTime? since, DateTime? until, bool skipBlackBox = false)
+    /// <summary>The outside recorders' reports for a window (SkyrimDiag, BlackBox, The Watcher, Lean Crash Helper NG's
+    /// pages in crashDir, Crash Logger's folder), one row per event, printed as a block; the lines for a report file.
+    /// shownElsewhere: tools the caller lists itself; an event only they saw is left out.</summary>
+    internal static string? DiagBlock(Dictionary<string, string> o, DateTime? since, DateTime? until, string? crashDir = null,
+        IReadOnlyCollection<string>? shownElsewhere = null)
     {
-        var dirs = DiagDirs(o, skipBlackBox);
-        if (dirs.Count == 0) return null;
-        var reports = SkyrimDiag.Read(dirs, since, until);
-        Console.WriteLine($"hang / crash recorders ({string.Join("; ", dirs)}): {reports.Count} report(s)" +
+        var dirs = DiagDirs(o);
+        if (dirs.Count == 0 && crashDir == null) return null;
+        var reports = SkyrimDiag.Read(dirs, since, until, crashDir, shownElsewhere);
+        Console.WriteLine($"hang / crash recorders ({string.Join("; ", crashDir != null ? [.. dirs, crashDir] : dirs)}): {reports.Count} event(s)" +
                           (reports.Count > 0 ? $" - {string.Join(", ", reports.GroupBy(r => r.Tool + " " + r.Kind).Select(g => $"{g.Count()} {g.Key}"))}" : ""));
         foreach (var r in reports.Take(5))
-            Console.WriteLine($"  {r.At:MM-dd HH:mm} {r.Tool} {r.Kind}: {Trunc(r.Verdict ?? "-", 140)}{(r.Suspects.Count > 0 ? $" [{string.Join(", ", r.Suspects.Take(3))}]" : "")}");
+            Console.WriteLine($"  {r.At:MM-dd HH:mm} {r.Tool} {r.Kind}: {Trunc(r.Verdict ?? "-", 140)}{(r.Suspects.Count > 0 ? $" [{string.Join(", ", r.Suspects.Take(3))}]" : "")}" +
+                              (r.Also is { Count: > 0 } also ? $" (also {string.Join(", ", also.Select(x => x.Split(' ')[0]).Distinct())})" : ""));
         return reports.Count == 0 ? "" : SkyrimDiag.Render(reports);
     }
 

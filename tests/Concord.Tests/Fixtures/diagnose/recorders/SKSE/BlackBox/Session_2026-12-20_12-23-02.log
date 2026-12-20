@@ -1,0 +1,21 @@
+2026-12-20 12:23:02.748 [INFO] BlackBox 1.9.4 on Skyrim 1.7.104, SKSE 02030010
+2026-12-20 12:23:02.748 [INFO] Windows 10.0.26200, 32 logical CPUs, 63.6 GiB RAM, commit limit 127.6 GiB
+2026-12-20 12:23:02.748 [INFO] previous session Session_2026-12-20_11-54-42.log ended without any sign of trouble (most likely a normal quit)
+2026-12-20 12:23:02.748 [INFO] Address Library resolved; recording location, GPU device state and in-game messages
+2026-12-20 12:23:02.754 [INFO] holding HUD notifications on screen: on (hooks the HUD only while a BlackBox message is on screen)
+2026-12-20 12:23:02.754 [INFO] checking doors and cells for undone mod changes: on: doors and cells
+2026-12-20 12:23:02.754 [INFO] telling loading screens apart from freezes: on
+2026-12-20 12:23:02.772 [INFO] tracing face/skin mesh locks
+2026-12-20 12:27:22.774 [CELL] The Bannered Mare | interior 'The Bannered Mare' 0001605E from Skyrim.esm > MyMod Patch - Cell Visuals.esp
+2026-12-20 12:27:22.921 [LOAD] loading screen 19.0 s: ? -> The Bannered Mare (slow) (slowed by RAM: 2447 MB read back from disk during it)
+2026-12-20 12:29:38.195 [CELL]  | no cell
+2026-12-20 12:29:38.563 [LOAD] loading screen 6.0 s: The Bannered Mare -> ?
+2026-12-20 12:30:45.429 [CELL] The Bannered Mare | interior 'The Bannered Mare' 0001605E from Skyrim.esm > MyMod Patch - Cell Visuals.esp
+2026-12-20 12:30:45.769 [LOAD] loading screen 25.0 s: ? -> The Bannered Mare (slow) (slowed by RAM: 955 MB read back from disk during it)
+2026-12-20 12:40:27.286 [STALL] main thread has not run a frame task for 15.0 s (at The Bannered Mare)
+2026-12-20 12:40:28.286 [STALL] main thread resumed after 17.0 s
+2026-12-20 12:40:29.426 [INFO] game in the background and still answering; freeze detection paused
+2026-12-20 12:40:48.394 [CELL] Sleeping Giant Inn | interior 'Sleeping Giant Inn' 000133C6 from Skyrim.esm > MyMod Patch - Cell Visuals.esp
+2026-12-20 12:40:49.285 [LOAD] loading screen 8.0 s: The Bannered Mare -> Sleeping Giant Inn
+2026-12-20 12:41:55.818 [CELL] Skyrim 5,-11 | Skyrim [Tamriel 0000003C] exterior cell 00009712 grid (5,-11) from Skyrim.esm > DynDOLOD.esp
+2026-12-20 12:41:57.297 [LOAD] loading screen 27.0 s: Sleeping Giant Inn -> Skyrim 5,-11 (slow) (slowed by RAM: 9106 MB read back from disk during it)

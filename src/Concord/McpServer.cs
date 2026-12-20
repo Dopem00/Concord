@@ -834,7 +834,8 @@ public static partial class McpServer
                 ("mod", "string", "With verdict: the mod at fault.", false),
                 ("note", "string", "With verdict: why.", false),
                 ("diag", "string", "Hang / crash recorder folders to read besides Crash Logger (\"A;B\"): SkyrimDiag's output folder " +
-                    "(default: CONCORD_SKYRIMDIAG when set) or copies of BlackBox Hang_*.txt reports.", false)),
+                    "(default: CONCORD_SKYRIMDIAG when set, plus SKSE\\TheWatcher and SKSE\\BlackBox) or copies of their reports. " +
+                    "Lean Crash Helper NG's pages are read beside the crash logs; one event several recorders saw is one row.", false)),
             a =>
             {
                 var l = With(a, "crashes").ToList();

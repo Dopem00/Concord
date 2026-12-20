@@ -1,0 +1,8 @@
+The Watcher version 13 stall capture #1  2026-12-20 12:40:34
+Reason: independent capture completed; supplemental context report
+Independent evidence is in the independent_manual_ or independent_emergency_ folder; this report does not write a duplicate dump.
+Frame heartbeat age at stack capture: 12 ms | Loading screen: closed
+RECOVERED: the game was running again when the stack was taken. The [MAIN THREAD] stack below is ordinary
+work, NOT the stall; the [MAIN THREAD HISTORY] section (sampled during the stall) is the evidence.
+No minidump / all-thread pass / sampling for a recovered capture (bSkipDumpIfRecovered=1); it does not count toward iMaxCapturesPerSession.
+Context: cell 0001605E 'The Bannered Mare' (interior) | location 'The Bannered Mare' | menus [HUD Menu|NeedsWidget|TrueHUD|BTPS Ovelay Menu|BTPS Menu|Limb Integrity Widget] | last load kind 'save load' | actors high 28 (spawned 0) mid-high 86 low 14083 | by plugin: Skyrim.esm:5 Male Follower Pack II - Nords by Dovah.esp:3 Ashes and Blood - Male Follower Pack by Dovah.esp:2 Mahdaar and Caleetus - The Argonian Brothers.esp:2 | papyrus stacks 57 latent 9 queued 12 overstressed 0

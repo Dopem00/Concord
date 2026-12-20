@@ -1,0 +1,3 @@
+2026-12-18 06:44:46  CRASHED: 0xFFFFFFFF  |  CELL 0001A276 '' WhiterunWorld (6,-2) location 'Whiterun'
+2026-12-20 00:34:34  FROZE (no frame for 282 s), then was closed (exit code 0x00000001)
+2026-12-20 02:33:07  closed without the game's own Quit (window closed, Alt+F4, or a mod or tool ended it)  |  CELL 000165B7 'The Drunken Huntsman' (interior) location 'Drunken Huntsman'

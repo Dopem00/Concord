@@ -1,0 +1,17 @@
+SESSION ID: 2026-12-20 13:04:54
+
+The Watcher - how the last game session ended
+==============================================
+Started: 2026-12-20 12:46:36   Ended: 2026-12-20 13:04:54
+How it ended: closed without the game's own Quit (window closed, Alt+F4, or a mod or tool ended it)
+Last place: CELL 00009712 '' Tamriel (5,-11) location 'Riverwood'
+
+Errors the game kept running through (handled errors, counted while it ran), by module:
+  KERNELBASE.dll
+    9787 x 0xE06D7363 C++ exception
+    46 x 0xE24C4A02
+  cetweaks.dll
+    215 x 0xC0000005 access violation (read or write of bad memory)
+
+Many of these are normal (C++ exceptions a mod throws and catches itself). Large counts of access
+violations in one mod mean that mod keeps reading bad memory and is a good suspect for crashes.

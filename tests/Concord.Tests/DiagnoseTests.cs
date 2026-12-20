@@ -154,6 +154,31 @@ public static class DiagnoseTests
         Assert.Contains("| likely | 30933 | +0x64 |", HookMap.Render(r), "report row");
     }
 
+    [Test]
+    public static void Lean_crash_helper_hooks_feed_the_hook_map()
+    {
+        // 20 Dec 06:24: the hooks Lean Crash Helper NG found on the crash path; ids as in AE 1.7.104 (63589 = UpdatePose at
+        // 0xBCF480 per the crash log, 6E4C20 the frame function below it)
+        var lib = AddressLibrary.Parse(V5(new Dictionary<int, uint> { [36544] = 0x6E4C20, [63589] = 0xBCF480 }));
+        var dir = Directory.CreateTempSubdirectory("concord-leanhooks-").FullName;
+        try
+        {
+            File.Copy(Path.Combine(Fixtures.Dir, "diagnose", "recorders", "SKSE", LeanCrashHelper.HooksFile), Path.Combine(dir, LeanCrashHelper.HooksFile));
+            var h = LeanCrashHelper.ReadHooks(Path.Combine(dir, LeanCrashHelper.HooksFile));
+            Assert.Equal(5, h.Hooks.Count, "five hooks");
+            Assert.Equal(new DateTime(2026, 12, 20, 6, 24, 27), h.At, "the crash time");
+            var r = HookMap.Build([("MultithreadedPhysicsNG.dll", "Multithreaded Physics NG", Path.Combine(dir, "none.dll"))], lib, "test", "1.7.104.0",
+                dir, new DateTime(2026, 12, 20, 12, 0, 0), null);
+            var site = r.Sites.Single(s => s.Dll == "MultithreadedPhysicsNG.dll");
+            Assert.Equal((63589ul, (uint?)0x7C, "applied", LeanCrashHelper.HooksFile), (site.Id, site.Offset, site.Status, site.Log), "SkyrimSE.exe+BCF4FC = ID 63589 +0x7C, a real hook");
+            Assert.Contains("seen at the crash of 2026-12-20 06:24:27", site.Line, "named with its crash");
+            var c = r.Clashes.Single(x => x.Id == 36544);
+            Assert.Equal("conflict", c.Strength, "HitchHunter and Outfit Distributor both hook the frame function");
+            Assert.Equal("HitchHunter.dll|OutfitDistributor.dll", string.Join("|", c.Dlls.Order()), "the two DLLs");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     // ---------------------------------------------------------------- session report
 
     [Test]

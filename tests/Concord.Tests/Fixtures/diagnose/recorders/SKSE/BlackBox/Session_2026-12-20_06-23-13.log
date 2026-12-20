@@ -1,0 +1,7 @@
+2026-12-20 06:23:13.620 [INFO] BlackBox 1.9.4 on Skyrim 1.7.104, SKSE 02030010
+2026-12-20 06:23:20.046 [INFO] paging detection on
+2026-12-20 06:23:41.820 [EXC] first-chance ACCESS_VIOLATION (0xC0000005) at cetweaks.dll+2CC20 reading 0x27F83 thread 43924
+2026-12-20 06:24:10.809 [INFO] data loaded, 673 modules in process
+2026-12-20 06:24:27.306 [EXC] first-chance ACCESS_VIOLATION (0xC0000005) at 0x0 executing 0x0 thread 30920
+2026-12-20 06:24:27.635 [EXC] first-chance ACCESS_VIOLATION (0xC0000005) at CrashLogger.dll+4486F reading 0x46 thread 38620
+2026-12-20 06:24:27.772 [EXC] first-chance PRIV_INSTRUCTION (0xC0000096) at CrashLogger.dll+103FC0 thread 30920

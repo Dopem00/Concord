@@ -318,12 +318,15 @@ public static class InsightTests
             File.WriteAllText(Path.Combine(stall, "stacks.txt"), "The Watcher version 13 stall capture #1\nReason: independent capture completed\n" +
                                                                  "RECOVERED: the game was running again\nContext: cell 0001605E 'The Bannered Mare' (interior)\n");
             var w = SkyrimDiag.Read([dir], since: new DateTime(2026, 12, 18, 12, 0, 0));
-            Assert.Equal("TheWatcher stall|TheWatcher hang", string.Join("|", w.Select(x => $"{x.Tool} {x.Kind}")), "both Watcher folders, newest first");
-            Assert.Equal("DebugMenu.dll|OverlayFix.dll", string.Join("|", w[1].Suspects), "the DLLs on the stuck chain");
-            Assert.Contains("unrecognized kind (the game stopped drawing frames)", w[1].Verdict ?? "", "verdict + reason");
-            Assert.Equal("unknown | ID 35409 < OverlayFix.dll", w[1].Bucket, "the signature groups repeats");
-            Assert.Equal("The Bannered Mare", w[0].Where, "the stall's cell");
-            Assert.Contains("recovered stall", w[0].Verdict ?? "", "a recovered stall says so");
+            // the stall report is the capture's supplemental report (67 s later): one freeze, one row, the capture leading
+            Assert.Equal("TheWatcher hang", string.Join("|", w.Select(x => $"{x.Tool} {x.Kind}")), "both Watcher folders, one event");
+            Assert.Equal("DebugMenu.dll|OverlayFix.dll", string.Join("|", w[0].Suspects), "the DLLs on the stuck chain");
+            Assert.Contains("unrecognized kind (the game stopped drawing frames)", w[0].Verdict ?? "", "verdict + reason");
+            Assert.Equal("unknown | ID 35409 < OverlayFix.dll", w[0].Bucket, "the signature groups repeats");
+            Assert.Equal("The Bannered Mare", w[0].Where, "the stall's cell fills in where");
+            Assert.Equal("TheWatcher stall (stall_20261218_170022_1)", string.Join("|", w[0].Also ?? []), "the stall report named with it");
+            // an older stall report alone still reads (version 13 format)
+            Assert.Contains("recovered stall", SkyrimDiag.Read([dir], since: new DateTime(2026, 12, 18, 17, 0, 0)).Single().Verdict ?? "", "a recovered stall says so");
         }
         finally { Directory.Delete(dir, true); }
     }
@@ -337,7 +340,7 @@ public static class InsightTests
         Directory.CreateDirectory(Path.Combine(s.MyGames, "SKSE"));
         var (code, text) = s.Run("crashes", "--dir", Path.Combine(s.MyGames, "SKSE"), "--diag", dir);
         Assert.Equal(0, code, text);
-        Assert.Contains("1 report(s)", text, "the recorder line");
+        Assert.Contains("1 event(s)", text, "the recorder line");
         Assert.Contains("a lost event", File.ReadAllText(s.State("crashes.md")), "the section in crashes.md");
     }
 
@@ -357,7 +360,7 @@ public static class InsightTests
             Assert.False(md.Contains("after the session"), "a later hang is another session's");
             var none = Path.Combine(dir, "BlackBox");
             Directory.CreateDirectory(none);
-            Assert.Equal(0, Concord.Cli.Program.DiagDirs(new Dictionary<string, string> { ["diag"] = none }, skipBlackBox: true).Count(d => d != none),
+            Assert.Equal(0, Concord.Cli.Program.DiagDirs(new Dictionary<string, string> { ["diag"] = none }).Count(d => d != none),
                 "an explicit --diag folder is read as given");
         }
         finally
