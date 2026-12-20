@@ -28,13 +28,23 @@ endforeach()
 string(SHA256 COMPANION_SOURCE_HASH "${_manifest}")
 message(STATUS "Concord Companion source ${COMPANION_SOURCE_HASH}")
 
-# Built with C:\Modding\Build\build_plugin.ps1 (VS 2022 + Ninja + vcpkg manifest mode, x64-windows-static):
-#   build_plugin.ps1 -Name ConcordCompanion -Source C:\Modding\Concord\companion -Triplet x64-windows-static
-# tools\package-companion.ps1 runs that from a clean build folder and packs release\ConcordCompanion-<version>.zip (the
-# MO2 archive, checked by `concord companion check`). Nothing is copied into the game; the archive goes into a NEW profile.
-# GPL-built (CommonLib, MCM Bridge's header): it stays private, like every other rebuild here.
+# Built with VS 2022 + Ninja + vcpkg in manifest mode (triplet x64-windows-static), from a clean build folder:
+# tools\package-companion.ps1 runs your own build driver for that (see its header) and packs
+# release\ConcordCompanion-<version>.zip (the MO2 archive, checked by `concord companion check`). Nothing is copied into
+# the game; the archive goes into a NEW profile.
+# GPL-3.0-or-later like Concord (CommonLib and MCM Bridge's header are GPL-3.0); published with Concord, source and all.
 
-set(COMMONLIB_PATH "C:/Modding/Build/CommonLibVR" CACHE PATH "alandtse CommonLibVR (ng branch) checkout")
+# CommonLibVR (alandtse, ng branch): -DCOMMONLIB_PATH=<checkout>, else the COMMONLIB_PATH environment variable, else
+# CommonLibVR in the build root package-companion.ps1 uses (CONCORD_BUILD_ROOT, else a "Build" folder beside this repository).
+if(DEFINED ENV{COMMONLIB_PATH})
+    set(_commonlib "$ENV{COMMONLIB_PATH}")
+elseif(DEFINED ENV{CONCORD_BUILD_ROOT})
+    set(_commonlib "$ENV{CONCORD_BUILD_ROOT}/CommonLibVR")
+else()
+    get_filename_component(_commonlib "${CMAKE_CURRENT_SOURCE_DIR}/../../Build/CommonLibVR" ABSOLUTE)
+endif()
+file(TO_CMAKE_PATH "${_commonlib}" _commonlib)
+set(COMMONLIB_PATH "${_commonlib}" CACHE PATH "alandtse CommonLibVR (ng branch) checkout")
 
 set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(VCPKG_TARGET_TRIPLET "x64-windows-static" CACHE STRING "")

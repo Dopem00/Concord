@@ -306,8 +306,9 @@ public static partial class Program
         return 0;
     }
 
-    /// <summary>concord release art --title TEXT [--subtitle TEXT] [--line TEXT]... [--font NAME] [--out DIR] - text-only page
-    /// pictures (1920x1080, 1300x372 header, 1280x640 social). concord release package --dll FILE [--pdb FILE] --version V
+    /// <summary>concord release art --title TEXT [--subtitle TEXT] [--line TEXT]... [--font NAME] [--out DIR] [--mark [--node NAME]...
+    /// | --logo FILE] [--footer TEXT] - page pictures (1920x1080, 1300x372 header, 1280x640 social): plain text cards, or with
+    /// --mark / --logo the designed ones (a mark drawn by code or your logo beside the text, navy; --mark adds the mark alone at 512). concord release package --dll FILE [--pdb FILE] --version V
     /// --name NAME [--docs DIR] [--folder NAME] [--out DIR] - the SKSE plugin's zips + SHA256SUMS, then the release check
     /// over them (its report in %TEMP%, never beside them).</summary>
     private static int RunReleaseKit(List<string> a, Dictionary<string, string> o, string[] raw)
@@ -316,12 +317,26 @@ public static partial class Program
         var outDir = Path.GetFullPath(o.GetValueOrDefault("out") ?? Path.Combine(Environment.CurrentDirectory, a[0] == "art" ? "art" : "release"));
         if (a[0] == "art")
         {
-            if (o.GetValueOrDefault("title") is not { Length: > 0 } title) return Fail("usage: concord release art --title TEXT [--subtitle TEXT] [--line TEXT]... [--font NAME] [--out DIR]");
-            // --line may be given several times (ParseOptions keeps the last one)
-            var lines = new List<string>();
-            for (var i = 0; i + 1 < raw.Length; i++)
-                if (raw[i].Equals("--line", StringComparison.OrdinalIgnoreCase) && !raw[i + 1].StartsWith("--")) lines.Add(raw[++i]);
-            var files = Concord.Core.ReleaseKit.ReleaseArt.Make(title, o.GetValueOrDefault("subtitle"), lines, outDir, o.GetValueOrDefault("font") ?? "Segoe UI");
+            if (o.GetValueOrDefault("title") is not { Length: > 0 } title)
+                return Fail("usage: concord release art --title TEXT [--subtitle TEXT] [--line TEXT]... [--font NAME] [--out DIR] [--mark [--node NAME]... | --logo FILE] [--footer TEXT]");
+            // --line and --node may be given several times (ParseOptions keeps the last one)
+            List<string> Many(string name)
+            {
+                var list = new List<string>();
+                for (var i = 0; i + 1 < raw.Length; i++)
+                    if (raw[i].Equals("--" + name, StringComparison.OrdinalIgnoreCase) && !raw[i + 1].StartsWith("--")) list.Add(raw[++i]);
+                return list;
+            }
+            var lines = Many("line");
+            var nodes = Many("node");
+            var mark = o.ContainsKey("mark") || nodes.Count > 0;
+            var logo = o.GetValueOrDefault("logo");
+            if (mark && logo != null) return Fail("release art: --mark (a mark drawn by code) or --logo FILE (your own picture), not both");
+            if (nodes.Count > 8) return Fail("release art: at most 8 --node names around the mark");
+            var design = mark || logo != null || o.ContainsKey("footer")
+                ? new Concord.Core.ReleaseKit.ArtDesign { Mark = mark, Nodes = nodes, Logo = logo, Footer = o.GetValueOrDefault("footer") }
+                : null;
+            var files = Concord.Core.ReleaseKit.ReleaseArt.Make(title, o.GetValueOrDefault("subtitle"), lines, outDir, o.GetValueOrDefault("font") ?? "Segoe UI", design);
             foreach (var f in files) Console.WriteLine($"  {Path.GetFileName(f.Path)}  {f.Width}x{f.Height}  {new FileInfo(f.Path).Length / 1024} KB  ink {f.Ink:P1}");
             var blank = files.Where(f => f.Ink < 0.001).ToList();
             if (blank.Count > 0) Console.WriteLine($"  WARNING: {blank.Count} picture(s) drew almost nothing - is the font installed?");

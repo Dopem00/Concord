@@ -223,6 +223,56 @@ public static class DiagnoseTests
         Assert.Equal("D", report.Groups.Single().Family, "crashes: family on the group");
     }
 
+    [Test]
+    public static void Trainwreck_logs_and_a_call_into_no_module_are_read()
+    {
+        var skse = Path.Combine(MyGames(), "SKSE");
+        var tw = Directory.CreateDirectory(Path.Combine(skse, CrashLogs.TrainwreckFolder)).FullName;
+        // Trainwreck 1.4: its own folder, the time only in the file name, a "SkyrimSE v" header, "[0 ]" frames
+        File.WriteAllText(Path.Combine(tw, "2026-12-18-02-30-00.log"), string.Join("\n",
+            "SkyrimSE v1.6.1170", "trainwreck v1.4.0", "",
+            "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x7FF60C0CFDD3 SkyrimSE.exe+026FDD3", "",
+            "SYSTEM SPECS:", "    OS: Windows", "",
+            "PROBABLE CALL STACK:",
+            "    [0 ] 0x7FF60C0CFDD3 SkyrimSE.exe+026FDD3", "        mov dword ptr [rax+134h],3F800000h",
+            "    [1 ] 0x7FFFA6E9FB90 po3_PapyrusExtender.dll+00EFB90 RE::TES::ForEachReferenceInRange", "        test rax,rax", "",
+            "REGISTERS:", "    RAX 0x0                (size_t)", "",
+            "SCRIPT EXTENDER PLUGINS:", "    po3_PapyrusExtender.dll          v5.6.1", "    SmoothCam.dll                    v1.6", ""));
+        // Crash Logger: a bad code pointer called from SkyrimSE.exe+015502D (Crash Fix Compendium's second StaleItemRows form)
+        File.WriteAllText(Path.Combine(skse, "crash-2026-12-18-02-40-00.log"), string.Join("\n",
+            "CRASH TIME: 2026-12-18 02:40:00", "Skyrim SSE v1.6.1170", "CrashLoggerSSE v1-17-0-0", "",
+            "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x2B4A6C3D7E0", "",
+            "CALL STACK ([P]robable / [S]tack scan):",
+            "\t[ 0][P] 0x2B4A6C3D7E0",
+            "\t[ 1][P] 0x7FF79450502D   SkyrimSE.exe+015502D\tmov rax, [rbx] |  ExtraDataList_CopyInventoryExtras",
+            "\t[ 2][P] 0x7FF795123456   SkyrimSE.exe+0B3F2A0\tcall rax |  Inventory3DManager::LoadInventoryItem", ""));
+        var logs = CrashLogs.Read(skse);
+        Assert.Equal("crash-2026-12-18-02-00-15.log,Crashlogs/2026-12-18-02-30-00.log,crash-2026-12-18-02-40-00.log",
+            string.Join(",", logs.Select(l => l.File)), "both folders, by the time in the name");
+        var t = logs[1];
+        Assert.Equal("SkyrimSE v1.6.1170", t.Game, "Trainwreck's game line");
+        Assert.Equal("SkyrimSE.exe+026FDD3", t.Location, "where");
+        Assert.Equal("mov dword ptr [rax+134h],3F800000h", t.Instruction, "the line under frame 0");
+        Assert.Equal(new DateTime(2026, 12, 18, 2, 30, 0), t.Time, "the time from the file name");
+        Assert.Equal("SkyrimSE.exe,po3_PapyrusExtender.dll", string.Join(",", t.Stack), "its frames");
+        Assert.True(t.SksePlugins.Contains("SmoothCam.dll"), "its SCRIPT EXTENDER PLUGINS list");
+        var h = logs[2];
+        Assert.Equal("SkyrimSE.exe+015502D", h.Location, "a call into no module: the first frame that names one");
+        Assert.True(h.Instruction?.StartsWith("called 0x2B4A6C3D7E0", StringComparison.Ordinal) == true, "said so");
+        var fixes = KnownFixes.Load();
+        string Ids(CrashLog l) => string.Join(",", KnownFixes.ForCrash(fixes, l.Location, () => File.ReadAllText(Path.Combine(skse, l.File))).Select(f => f.Id));
+        Assert.Equal("cs-enable-light", Ids(t), "Chicken Soup on a 1.6.1170 Trainwreck log");
+        Assert.Equal("cfc-stale-item-rows", Ids(h), "the StaleItemRows heap form");
+        var report = CrashLogs.Triage(skse, logs, null);
+        Assert.Equal(3, report.Parsed, "all three read");
+        Assert.Contains("Crashlogs/2026-12-18-02-30-00.log", CrashLogs.Render(report), "the Trainwreck log in the report");
+        // concord session: the same crashes, with the time from the name and the known fix first
+        var s = SessionReport.Crashes(skse, null, null, SessionRules.Load(null), null);
+        Assert.Equal("2026-12-18 02:00:15,2026-12-18 02:30:00,2026-12-18 02:40:00", string.Join(",", s.Select(c => c.Time)), "session: all three");
+        Assert.Equal("Crashlogs/2026-12-18-02-30-00.log", s[1].File, "session: the Trainwreck file");
+        Assert.True(s[1].KnownFixes.Any(k => k.Contains("Chicken Soup", StringComparison.Ordinal)), $"session: the known fix ({string.Join(" / ", s[1].KnownFixes)})");
+    }
+
     // ---------------------------------------------------------------- save health
 
     private static void S(BinaryWriter w, string s) { w.Write((ushort)s.Length); w.Write(Encoding.Latin1.GetBytes(s)); }

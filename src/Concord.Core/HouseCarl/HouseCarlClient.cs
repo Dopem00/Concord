@@ -135,7 +135,7 @@ public sealed class HouseCarlClient : IDisposable
         {
             ["protocolVersion"] = "2025-06-18",
             ["capabilities"] = new JsonObject(),
-            ["clientInfo"] = new JsonObject { ["name"] = "concord", ["version"] = "0.1.0" },
+            ["clientInfo"] = new JsonObject { ["name"] = "concord", ["version"] = "0.1.1" },
         }, TimeSpan.FromMinutes(2));
         c.ServerInfo = init?["serverInfo"]?.ToJsonString() ?? "";
         c.Send(new JsonObject { ["jsonrpc"] = "2.0", ["method"] = "notifications/initialized" });

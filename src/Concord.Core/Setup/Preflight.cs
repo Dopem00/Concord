@@ -215,12 +215,13 @@ public static class Preflight
             ffmpeg == null ? "winget install Gyan.FFmpeg" : null);
 
         var crashDetail = Enabled("SKSE/Plugins/CrashLogger.dll", "Crash Logger", out var crashStatus);
-        // Crash Logger writes crash-<date>.log into the SKSE log folder unless its INI names another directory
+        // Crash Logger writes crash-<date>.log into the SKSE log folder unless its INI names another directory; Trainwreck
+        // writes <date>.log into its Crashlogs subfolder
         var crashDir = Path.Combine(Verify.GameLogs.DefaultMyGames(), "SKSE");
-        var crashLogs = Directory.Exists(crashDir) ? Directory.GetFiles(crashDir, "crash-*.log") : [];
+        var crashLogs = Verify.CrashLogs.Files(crashDir);
         var newest = crashLogs.Select(File.GetLastWriteTime).DefaultIfEmpty().Max();
         Add("crash_logger", "testing", "Crash Logger", crashStatus == "missing" ? "info" : crashStatus,
-            $"{crashDetail}; {crashLogs.Length} crash logs in {crashDir}{(crashLogs.Length > 0 ? $", newest {newest:yyyy-MM-dd HH:mm}" : "")}",
+            $"{crashDetail}; {crashLogs.Count} crash logs in {crashDir}{(crashLogs.Count > 0 ? $", newest {newest:yyyy-MM-dd HH:mm}" : "")}",
             "S11 crash triage (which DLL / script / record each crash points at)");
 
         var loot = Path.Combine(Util.UserFolders.LocalAppData(), "LOOT", "games", "Skyrim Special Edition", "masterlist.yaml");

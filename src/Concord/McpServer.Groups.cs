@@ -67,7 +67,7 @@ public static partial class McpServer
         ["hotkeys"] = "hotkey table and clashes",
         ["report"] = "early, in-game, config-role and game-INI reports",
         ["session"] = "one play session from BlackBox, Papyrus, crash and DLL logs (session=, list=)",
-        ["crashes"] = "Crash Logger triage; verdict= number= stores a verdict",
+        ["crashes"] = "Crash Logger / Trainwreck triage; verdict= number= stores a verdict",
         ["papyrus"] = "Papyrus log triage (log=)",
         ["saves"] = "save health: long strings, stacks, StorageUtil (saves=, compare=)",
         ["cosave"] = "a save's SKSE co-save (save=)",

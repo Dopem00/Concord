@@ -1,18 +1,26 @@
 # Changelog
 
-## 0.1.1 - unreleased
+## 0.1.1 - 20 Dec 2026
 
-### Community known fixes (20 Dec 2026, lane knownfixes1220)
+### Community known fixes (lane knownfixes1220, completed by concordpublish1220)
 
-- **48 community fixes in `rules\knownfixes.json`**, each with its author, Nexus page and the source of its signature:
+- **53 community fixes in `rules\knownfixes.json`**, each with its author, Nexus page and the source of its signature:
   Crash Fix Compendium by Yuof (26 crashes, from its own write-ups' Crash Logger lines), Chicken Soup by Asciim0v
-  (17 crashes, its page's address per game version), Havok Solver Crash Fix by Zzyxzz, Water Collision Crash Fix NG by
-  Monitor221hz, BGSWaterCollision - CrashFix by Tesfantom (the two water fixes say "use one, not both"), Keyboard Offset
-  Crash Fix by Ormcloakstay, and Address Library for SKSE Plugins by meh321. A fix whose page gives no checkable
-  signature is left out.
+  (22 crashes, the address per game version from its page and its own chickensoup.ini), Havok Solver Crash Fix by
+  Zzyxzz, Water Collision Crash Fix NG by Monitor221hz, BGSWaterCollision - CrashFix by Tesfantom (the two water fixes
+  say "use one, not both"), Keyboard Offset Crash Fix by Ormcloakstay, and Address Library for SKSE Plugins by meh321.
+  A fix whose page gives no checkable signature is left out.
 - **Offsets of one game build:** a `crash` entry may be `{at, runtime}`; it matches only a crash log written on that build
   (the log's `Skyrim SSE v1.7.104` / `SkyrimSE v1.6.1170` / `Skyrim VR` line), so a 1.6.1170 offset never names a fix for
-  another function at the same offset on 1.7.104. `stack_all`: frames that must all be in the log.
+  another function at the same offset on 1.7.104. `stack` and `stack_all` search the whole log (call stack, registers,
+  objects, plugin list), not only the stack: `stack_all` is text that must all be in the log, so Crash Fix Compendium's
+  SmoothCam entry (`SmoothCam\.dll`) means "SmoothCam is installed".
+- Water Collision Crash Fix NG's two offsets match on 1.6.1170 only: its page gives them for AE and names AE as 1.6.1170
+  (SE 1.5.97, VR and 1.7 are supported, with no offsets given).
+- Crash Fix Compendium: UnequipWalk's fourth fault site (+015F0D8 in IsWorn) and StaleItemRows' second form (a call into
+  freed memory with +015502D next on the stack). Chicken Soup: five more crashes from its chickensoup.ini
+  (bOldConsoleCommandCall, bSpellListInSave, bPhysicsBodyWithoutShape, bScriptSaveCount, and bMeshWithoutData, which is
+  off by default) and bMissingBaseObject's 1.6.640 address.
 - **More answers name known fixes first:** `dlls` (and verify, from the last plugin check) names Address Library when a
   plugin needs it and the database file for the game build is in no enabled mod (`dll` patterns over the check's lines);
   `papyrus` (`papyrus` patterns over the error groups); `loot` passes LOOT's own fix suggestions through (a masterlist
@@ -20,6 +28,30 @@
   in session.md and on screen. Same `KNOWN FIX: name by author (page) - what` line everywhere.
 - Tests: every new matcher, the three fixes sharing one address told apart by their frames, and signatures from real
   crash logs (a 1.6.1170 NPC-enable crash and a broken xWMA sound name Chicken Soup; a GPU driver crash names nothing).
+
+### Crash logs
+
+- **Trainwreck logs too:** `crashes`, `session` and the preflight read Trainwreck's `<time>.log` in `SKSE\Crashlogs`
+  beside Crash Logger's `crash-<time>.log`: its `SkyrimSE v...` line, its frames and the instruction under frame 0, its
+  SCRIPT EXTENDER PLUGINS list, and the time from the file name. `crashes --dir` reads a folder and its Crashlogs subfolder.
+- **A crash at an address in no module** (a bad code pointer was called) counted as unreadable; it is now placed at the
+  first call-stack frame that names a module, and its instruction line says so.
+- `session` matched crash families against an empty call stack on current Crash Logger logs (it looked for "PROBABLE
+  CALL STACK" only); it reads "CALL STACK (...)" too.
+
+### Release kit
+
+- **`release art` designed cards:** `--mark` draws a mark by code (a gold ring around a dot, an orbit of nodes labelled
+  with `--node`, up to 8) beside the text on a navy gradient and also writes the mark alone at 512x512; `--logo FILE`
+  puts your own PNG or JPEG logo there instead; `--footer TEXT` adds a band along the bottom. Without them the cards stay
+  plain text on black. Concord's own page pictures can now be drawn by Concord itself.
+
+### Concord Companion
+
+- Built as 0.1.1 (its version follows Concord's). CMakeLists.txt no longer names the author's folders: CommonLibVR comes
+  from `-DCOMMONLIB_PATH`, the `COMMONLIB_PATH` or `CONCORD_BUILD_ROOT` environment variable, or a `Build` folder beside
+  the repository. Its README says where to use it: where MCM Bridge already hosts your MCMs (it writes MCM options only
+  on `concord live apply FILE --write`, after your yes).
 
 ## 0.1.0 - 20 Dec 2026
 

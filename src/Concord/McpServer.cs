@@ -821,7 +821,7 @@ public static partial class McpServer
                 return l.ToArray();
             }),
         new("concord_crashes",
-            "Crash triage (S11), all code: Crash Logger logs grouped by signature (exception + where it crashed) - how often, " +
+            "Crash triage (S11), all code: Crash Logger and Trainwreck logs grouped by signature (exception + where it crashed) - how often, " +
             "when, the MO2 profile of each session, DLLs on the probable stacks with their mods, plugins and objects near the " +
             "crash (leads, not verdicts). Code puts a crash on a mod only when it happened in that mod's own DLL. " +
             "verdict=harmless|understood|fixed|open with number (the N in state\\crashes.md) [mod=, note=] stores a verdict; " +
@@ -1172,7 +1172,7 @@ public static partial class McpServer
         var input = new StreamReader(Console.OpenStandardInput(), utf8);
         var diagnostics = Console.Error;
         Console.SetOut(TextWriter.Null); // nothing may write to stdout but the protocol
-        var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.0";
+        var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.1";
         var build = Build.Take();
         var pending = new List<Task>();
         var slots = new SemaphoreSlim(Math.Clamp(Environment.ProcessorCount / 2, 2, 8));

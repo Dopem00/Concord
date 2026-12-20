@@ -102,13 +102,24 @@ public sealed class CrashReport
     public List<CrashGroup> Groups { get; set; } = [];
 }
 
-/// <summary>Crash Logger SSE logs (crash-&lt;time&gt;.log in the SKSE log folder) reduced to signatures (stage S11): every log is
+/// <summary>Crash Logger SSE logs (crash-&lt;time&gt;.log in the SKSE log folder) and Trainwreck logs (&lt;time&gt;.log in its
+/// Crashlogs subfolder) reduced to signatures (stage S11): every log is
 /// counted once, in one group or as unparsed - the groups always add up to the logs read. A signature is the exception
 /// plus the code it crashed in; recurring signatures are the ones worth a look. Plugins and DLLs are evidence near the
 /// crash, not a verdict: the player record, for one, sits on nearly every stack.</summary>
 public static class CrashLogs
 {
     private static readonly Regex Exception = new(@"^Unhandled exception ""(?<exc>[^""]+)"" at 0x[0-9A-F]+ (?<mod>\S+?)\+(?<off>[0-9A-F]+)(?:\s+(?<ins>.+))?$", RegexOptions.Compiled);
+    /// <summary>An exception at an address in no module (a bad code pointer was called): located at the first stack frame
+    /// that names a module.</summary>
+    private static readonly Regex NoModule = new(@"^Unhandled exception ""(?<exc>[^""]+)"" at (?<addr>0x[0-9A-F]+)\s*$", RegexOptions.Compiled);
+    /// <summary>Trainwreck's probable call stack: "[0 ] 0x7FF6... SkyrimSE.exe+026FDD3 [function]".</summary>
+    private static readonly Regex TwFrame = new(@"^\s*\[\s*(?<n>\d+)\s*\]\s+0x[0-9A-F]+\s+(?<mod>\S+?)\+(?<off>[0-9A-F]+)\b", RegexOptions.Compiled);
+    /// <summary>The time in a crash log's file name: crash-2026-12-18-02-00-15.log (Crash Logger) or 2024-06-19-00-32-32.log
+    /// (Trainwreck).</summary>
+    private static readonly Regex FileTime = new(@"^(?:crash-)?(?<t>\d{4}-\d\d-\d\d-\d\d-\d\d-\d\d)\.log$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    /// <summary>Trainwreck writes its logs into this subfolder of the SKSE log folder.</summary>
+    public const string TrainwreckFolder = "Crashlogs";
     private static readonly Regex Frame = new(@"^\s*\[\s*\d+\]\[(?<k>[PS])\]\s+0x[0-9A-F]+\s+(?<mod>\S+?)\+(?<off>[0-9A-F]+)(?:\s+->\s+(?<id>\d+)\+0x[0-9A-F]+)?", RegexOptions.Compiled);
     private static readonly Regex Obj = new(@"^\s*\S+:\s+\((?<type>[^)]*?)\*?(?:\s+0x[0-9A-F]+)?\)(?<rest>.*)$", RegexOptions.Compiled);
     private static readonly Regex Plugin = new(@"\(""(?<p>[^""]+\.(?:esp|esm|esl))""\)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -134,21 +145,42 @@ public static class CrashLogs
     public static List<CrashLog> Read(string folder, DateTime? since = null)
     {
         var logs = new List<CrashLog>();
-        if (!Directory.Exists(folder)) return logs;
-        foreach (var file in Directory.GetFiles(folder, "crash-*.log").OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+        foreach (var file in Files(folder))
         {
             if (since != null && System.IO.File.GetLastWriteTime(file) < since) continue;
-            logs.Add(Parse(file));
+            var log = Parse(file);
+            log.File = Path.GetRelativePath(folder, file).Replace('\\', '/');
+            logs.Add(log);
         }
         return logs;
     }
+
+    /// <summary>The crash logs of an SKSE log folder: Crash Logger's crash-&lt;time&gt;.log in it and Trainwreck's
+    /// &lt;time&gt;.log in its Crashlogs subfolder (a folder holding Trainwreck's logs itself is read too), oldest first by
+    /// the time in the name.</summary>
+    public static List<string> Files(string folder)
+    {
+        var files = new List<string>();
+        if (!Directory.Exists(folder)) return files;
+        foreach (var dir in new[] { folder, Path.Combine(folder, TrainwreckFolder) }.Where(Directory.Exists))
+            files.AddRange(Directory.GetFiles(dir, "*.log").Where(f => Path.GetFileName(f) is var n &&
+                (n.StartsWith("crash-", StringComparison.OrdinalIgnoreCase) || FileTime.IsMatch(n))));
+        return files.OrderBy(f => NameTime(f) ?? DateTime.MaxValue).ThenBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>The time a crash log's file name gives (Crash Logger and Trainwreck both name the file by it), or null.</summary>
+    public static DateTime? NameTime(string file) =>
+        FileTime.Match(Path.GetFileName(file)) is { Success: true } m &&
+        DateTime.TryParseExact(m.Groups["t"].Value, "yyyy-MM-dd-HH-mm-ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) ? t : null;
 
     public static CrashLog Parse(string file)
     {
         var log = new CrashLog { File = Path.GetFileName(file) };
         string section = "";
         var objects = new List<string>();
-        foreach (var raw in System.IO.File.ReadLines(file))
+        string? noModule = null;      // the address of an exception in no module, until a frame names one
+        var topFrame = false;         // Trainwreck: the line after frame 0 is its instruction
+        foreach (var raw in ReadShared(file))
         {
             var line = raw.TrimEnd();
             // before the generic header rule: an all-capitals "CALL STACK:" would otherwise become its own section
@@ -157,23 +189,38 @@ public static class CrashLogs
             if (line.StartsWith("CRASH TIME:", StringComparison.Ordinal) &&
                 DateTime.TryParseExact(line[11..].Trim(), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t))
                 log.Time = t;
-            else if (line.StartsWith("Skyrim ", StringComparison.Ordinal) && log.Game == null) log.Game = line;
+            // Crash Logger: "Skyrim SSE v1.7.104"; Trainwreck: "SkyrimSE v1.6.1170" (VR: "SkyrimVR v...")
+            else if (log.Game == null && (line.StartsWith("Skyrim ", StringComparison.Ordinal) || line.StartsWith("SkyrimSE v", StringComparison.Ordinal) ||
+                                          line.StartsWith("SkyrimVR v", StringComparison.Ordinal))) log.Game = line;
             else if (Exception.Match(line) is { Success: true } e)
             {
                 log.Exception = e.Groups["exc"].Value;
                 log.Location = $"{e.Groups["mod"].Value}+{e.Groups["off"].Value}";
                 log.Instruction = e.Groups["ins"].Success ? e.Groups["ins"].Value.Split('|')[0].Trim() : null;
             }
+            else if (log.Location.Length == 0 && NoModule.Match(line) is { Success: true } nm)
+                (log.Exception, noModule) = (nm.Groups["exc"].Value, nm.Groups["addr"].Value);
             else if (Uptime.Match(line) is { Success: true } u && TimeSpan.TryParse(u.Groups["t"].Value, CultureInfo.InvariantCulture, out var up))
                 log.Uptime = up;
-            else if (section == "SKSE PLUGINS:" && line.Trim() is var sp && sp.IndexOf(".dll", StringComparison.OrdinalIgnoreCase) is > 0 and var at)
+            else if (section is "SKSE PLUGINS:" or "SCRIPT EXTENDER PLUGINS:" && line.Trim() is var sp && sp.IndexOf(".dll", StringComparison.OrdinalIgnoreCase) is > 0 and var at)
                 log.SksePlugins.Add(sp[..(at + 4)]);
             else if (section == "CALL STACK" && Frame.Match(line) is { Success: true } f && f.Groups["k"].Value == "P")
             {
                 var mod = f.Groups["mod"].Value;
+                Located(mod, f.Groups["off"].Value);
                 if (log.AddressId == null && $"{mod}+{f.Groups["off"].Value}" == log.Location && f.Groups["id"].Success) log.AddressId = f.Groups["id"].Value;
                 if (!log.Stack.Contains(mod, StringComparer.OrdinalIgnoreCase)) log.Stack.Add(mod);
             }
+            else if (section == "PROBABLE CALL STACK:" && TwFrame.Match(line) is { Success: true } tf)
+            {
+                var mod = tf.Groups["mod"].Value;
+                Located(mod, tf.Groups["off"].Value);
+                topFrame = tf.Groups["n"].Value == "0" && $"{mod}+{tf.Groups["off"].Value}" == log.Location && log.Instruction == null;
+                if (!log.Stack.Contains(mod, StringComparer.OrdinalIgnoreCase)) log.Stack.Add(mod);
+                continue;
+            }
+            else if (topFrame && section == "PROBABLE CALL STACK:" && line.Trim() is { Length: > 0 } ins && !ins.StartsWith('['))
+                log.Instruction = ins;
             else if (section == "POSSIBLE RELEVANT OBJECTS:" && Obj.Match(line) is { Success: true } o)
             {
                 var type = o.Groups["type"].Value.Replace("FormID", "").Trim();
@@ -188,7 +235,24 @@ public static class CrashLogs
             }
         }
         log.Objects = objects.Distinct().ToList();
+        // Trainwreck writes no CRASH TIME line: both name the file by the time
+        log.Time ??= NameTime(file);
         return log;
+
+        void Located(string mod, string off)
+        {
+            if (noModule == null || log.Location.Length > 0) return;
+            log.Location = $"{mod}+{off}";
+            log.Instruction = $"called {noModule}, an address in no module (a bad code pointer), from here";
+        }
+    }
+
+    /// <summary>The lines of a log the game may still be writing.</summary>
+    private static IEnumerable<string> ReadShared(string file)
+    {
+        using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var sr = new StreamReader(fs);
+        while (sr.ReadLine() is { } l) yield return l;
     }
 
     /// <summary>Groups the logs by signature, names each DLL's mod (the virtual Data folder's winner of
@@ -277,7 +341,7 @@ public static class CrashLogs
     public static string Render(CrashReport r)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("# Crash triage (Crash Logger)").AppendLine();
+        sb.AppendLine("# Crash triage (Crash Logger, Trainwreck)").AppendLine();
         sb.AppendLine($"{r.Logs} logs in {r.Folder}: {r.Parsed} read into {r.Groups.Count} signature(s), {r.Unparsed.Count} unreadable" +
                       $"{(r.Unparsed.Count > 0 ? " (" + string.Join(", ", r.Unparsed) + ")" : "")}. " +
                       $"The groups add up to {r.Groups.Sum(g => g.Files.Count)} of {r.Parsed}.").AppendLine();

@@ -1,5 +1,5 @@
 {
-  "_about": "Known fixes: crash and log signatures that a published fix mod is made for. 'concord crashes' (and the session and save reports) name the fix BEFORE anything else when a signature matches. A crash matches when one 'crash' entry matches its location (module+offset as Crash Logger writes it, e.g. SkyrimSE.exe+01B4D9F) and, when 'stack' is given, one 'stack' pattern is in the log (a call-stack frame name), and every 'stack_all' pattern is. A 'crash' entry is a pattern (any game build) or {at, runtime}: an offset of one game build (1.6.1170, 1.7.104, 1.5.97, vr), matched only in a log written on that build (the log's 'Skyrim SSE v...' line). 'dll' patterns match the SKSE plugin check's lines (concord dlls, verify): 'FILE: verdict basis: why' and 'Address Library: no versionlib-....bin'. 'papyrus' patterns match the Papyrus log's error groups ('Script: message'). LOOT's own fix suggestions (a message that links a page) are passed through by 'concord loot'. 'log' patterns match lines of a game or plugin log. Only what the fix's own page or a crash log we read proves; 'source' says which. 'own': made by Concord's author (said so plainly). A private rules pack's knownfixes.json adds entries; a pack setting '<id>_url' fills a link that is not public yet.",
+  "_about": "Known fixes: crash and log signatures that a published fix mod is made for. 'concord crashes' (and the session and save reports) name the fix BEFORE anything else when a signature matches. A crash matches when one 'crash' entry matches its location (module+offset as Crash Logger or Trainwreck writes it, e.g. SkyrimSE.exe+01B4D9F; a crash at an address in no module - a bad code pointer - is located at the first call-stack frame that names a module) and, when 'stack' is given, one 'stack' pattern is in the log, and every 'stack_all' pattern is too. Both search the WHOLE log text (call stack, registers, objects, the plugin list), not only the call stack: a DLL name such as SmoothCam.dll there means 'that DLL was loaded', and a frame name can also match an object line. A 'crash' entry is a pattern (any game build) or {at, runtime}: an offset of one game build (1.6.1170, 1.6.640, 1.7.104, 1.5.97, vr), matched only in a log written on that build (Crash Logger's 'Skyrim SSE v...' or Trainwreck's 'SkyrimSE v...' line). 'dll' patterns match the SKSE plugin check's lines (concord dlls, verify): 'FILE: verdict basis: why' and 'Address Library: no versionlib-....bin'. 'papyrus' patterns match the Papyrus log's error groups ('Script: message'). LOOT's own fix suggestions (a message that links a page) are passed through by 'concord loot'. 'log' patterns match lines of a game or plugin log. Only what the fix's own page or a crash log we read proves; 'source' says which. 'own': made by Concord's author (said so plainly). A private rules pack's knownfixes.json adds entries; a pack setting '<id>_url' fills a link that is not public yet.",
   "fixes": [
     {
       "id": "papyrus-long-string",
@@ -249,9 +249,9 @@
       "name": "Crash Fix Compendium",
       "author": "Yuof",
       "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
-      "note": "switch SmoothCamGameLoad",
+      "note": "switch SmoothCamGameLoad; named only when SmoothCam.dll is anywhere in the log (its plugin and module lists): SmoothCam is installed, not necessarily on the stack",
       "fixes": "SmoothCam 1.2+ reads the HUD movie during the first save load while the loading screen also uses its heap; only with SmoothCam installed",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*10EA1D2$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*1162240$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*FC74FB$", "runtime": "1.6.1170"}], "stack_all": ["SmoothCam"]},
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*10EA1D2$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*1162240$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*FC74FB$", "runtime": "1.6.1170"}], "stack_all": ["SmoothCam\\.dll"]},
       "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/SmoothCamGameLoad.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
     },
     {
@@ -261,8 +261,8 @@
       "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
       "note": "switch StaleItemRows",
       "fixes": "hovering a container, inventory, barter or gift menu row that holds a freed ExtraDataList",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*17933D$", "runtime": "1.6.1170"}], "stack": ["Inventory3DManager"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/StaleItemRows.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*17933D$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*15502D$", "runtime": "1.6.1170"}], "stack": ["Inventory3DManager"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/StaleItemRows.md, both forms: +017933D in ExtraDataList::GetExtraData, and an access violation executing a heap address with +015502D (ExtraDataList_CopyInventoryExtras) next on the stack (addresses for SkyrimSE.exe 1.6.1170, its README)"
     },
     {
       "id": "cfc-trap-body",
@@ -291,8 +291,8 @@
       "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
       "note": "switch UnequipWalk",
       "fixes": "walking an actor's worn items (VisitWornItems) while they are unequipped",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*231AF8$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*231AE5$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*CC90CF$", "runtime": "1.6.1170"}], "stack": ["VisitWornItems|IsWorn|LockForRead"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/UnequipWalk.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*231AF8$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*231AE5$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*CC90CF$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*15F0D8$", "runtime": "1.6.1170"}], "stack": ["VisitWornItems|IsWorn|LockForRead"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/UnequipWalk.md, all four fault offsets: +0231AF8, +0231AE5, +0CC90CF (LockForRead under IsWorn), +015F0D8 (in IsWorn) (addresses for SkyrimSE.exe 1.6.1170, its README)"
     },
     {
       "id": "cs-missing-master",
@@ -318,8 +318,8 @@
       "author": "Asciim0v",
       "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
       "fixes": "a placed object whose base record does not exist, when its cell loads",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*2DD773$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*2C9A46$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*32D88A$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*2CFA86$", "runtime": "1.7.104"}]},
-      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*2DD773$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*2C9A46$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*32D88A$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*2EDB5A$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*2CFA86$", "runtime": "1.7.104"}]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version; +02EDB5A (1.6.640) from its chickensoup.ini (1.0.5), setting bMissingBaseObject"
     },
     {
       "id": "cs-no-cell",
@@ -448,6 +448,53 @@
       "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
     },
     {
+      "id": "cs-old-console-command",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "note": "not needed on SE 1.5.97 or VR",
+      "fixes": "a console command sent by an outdated plugin (an old ConsoleUtilSSE, Combat Music Fix) on game version 1.6.1130 and later",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CE9843$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*EAE203$", "runtime": "1.7.104"}]},
+      "source": "Chicken Soup's own chickensoup.ini (1.0.5, nexusmods.com/skyrimspecialedition/mods/198862): the crash addresses in the comment of its setting bOldConsoleCommandCall"
+    },
+    {
+      "id": "cs-spell-list-in-save",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "a save that holds spells for an NPC whose plugin gives it no spell list, on load",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*1ECC38$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*1F22F8$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*1A04D5$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*1B0215$", "runtime": "vr"}]},
+      "source": "Chicken Soup's own chickensoup.ini (1.0.5, nexusmods.com/skyrimspecialedition/mods/198862): the crash addresses in the comment of its setting bSpellListInSave"
+    },
+    {
+      "id": "cs-physics-body-shape",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "a physics object that lost its collision shape, in the physics update",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*B4A908$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*B67328$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*A88D38$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*AC3738$", "runtime": "vr"}]},
+      "source": "Chicken Soup's own chickensoup.ini (1.0.5, nexusmods.com/skyrimspecialedition/mods/198862): the crash addresses in the comment of its setting bPhysicsBodyWithoutShape"
+    },
+    {
+      "id": "cs-script-save-count",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "saving, when the script engine counts paused scripts it does not have (after loading a save made with other scripts)",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*144AFBC$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*14B6FCC$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*125E8EF$", "runtime": "1.5.97"}]},
+      "source": "Chicken Soup's own chickensoup.ini (1.0.5, nexusmods.com/skyrimspecialedition/mods/198862): the crash addresses in the comment of its setting bScriptSaveCount"
+    },
+    {
+      "id": "cs-mesh-without-data",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "note": "OFF by default (bMeshWithoutData=0 in chickensoup.ini): set it to 1, or use Broken Armor and Mesh Crash Fix, which Chicken Soup leaves it to",
+      "fixes": "a mesh part without geometry data when the mesh loads, as RaceMenu's overlays do (game version 1.7 only)",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*EDBD16$", "runtime": "1.7.104"}]},
+      "source": "Chicken Soup's own chickensoup.ini (1.0.5, nexusmods.com/skyrimspecialedition/mods/198862): the crash addresses in the comment of its setting bMeshWithoutData"
+    },
+    {
       "id": "havok-solver-crash-fix",
       "name": "Havok Solver Crash Fix - SKSE",
       "author": "Zzyxzz",
@@ -463,8 +510,8 @@
       "url": "https://www.nexusmods.com/skyrimspecialedition/mods/190886",
       "note": "use it or BGSWaterCollision - CrashFix, not both",
       "fixes": "placed water's rigid body is freed but stays in the water collision manager's list (cell loads and unloads, interior/exterior changes)",
-      "match": {"crash": ["^SkyrimSE\\.exe\\+0*51E220$", "^SkyrimSE\\.exe\\+0*51E253$"]},
-      "source": "the mod's Nexus page (1.1.2): \"On Skyrim AE, these crashes manifest as SkyrimSE.exe+051E220, SkyrimSE.exe+051E253\""
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*51E220$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*51E253$", "runtime": "1.6.1170"}]},
+      "source": "the mod's Nexus page (1.1.2): \"On Skyrim AE, these crashes manifest as SkyrimSE.exe+051E220, SkyrimSE.exe+051E253\"; its requirements name AE as 1.6.1170 (and SE 1.5.97, VR, MAE 1.7.x, with no offsets given), so the two offsets are matched on 1.6.1170 only"
     },
     {
       "id": "bgs-water-collision-crashfix",

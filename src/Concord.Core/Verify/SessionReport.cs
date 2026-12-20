@@ -616,21 +616,19 @@ public static partial class SessionReport
         return list;
     }
 
-    // ---------------------------------------------------------------- Crash Logger
+    // ---------------------------------------------------------------- Crash Logger, Trainwreck
     public static List<SessionCrash> Crashes(string skse, DateTime? t0, DateTime? t1, SessionRules rules, IReadOnlyList<CrashVerdict>? verdicts)
     {
         var list = new List<SessionCrash>();
         if (!Directory.Exists(skse)) return list;
         List<KnownFix>? known = null;
-        foreach (var f in Directory.GetFiles(skse, "crash-*.log").Order(StringComparer.OrdinalIgnoreCase))
+        // Crash Logger's crash-<time>.log in the SKSE folder and Trainwreck's <time>.log in its Crashlogs subfolder
+        foreach (var f in CrashLogs.Files(skse))
         {
-            var m = Regex.Match(Path.GetFileName(f), @"^crash-(\d{4})-(\d\d)-(\d\d)-(\d\d)-(\d\d)-(\d\d)\.log$");
-            if (!m.Success) continue;
-            var t = new DateTime(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value),
-                int.Parse(m.Groups[4].Value), int.Parse(m.Groups[5].Value), int.Parse(m.Groups[6].Value));
+            if (CrashLogs.NameTime(f) is not { } t) continue;
             if (t0 != null && t < t0 || t1 != null && t > t1.Value.AddMinutes(3)) continue;
             var log = CrashLogs.Parse(f);
-            var c = new SessionCrash { Time = t.ToString("yyyy-MM-dd HH:mm:ss"), File = Path.GetFileName(f), StackModules = log.Stack.Take(6).ToList() };
+            var c = new SessionCrash { Time = t.ToString("yyyy-MM-dd HH:mm:ss"), File = Path.GetRelativePath(skse, f).Replace('\\', '/'), StackModules = log.Stack.Take(6).ToList() };
             if (log.Location.Length == 0)
             {
                 var head = string.Join("\n", ReadLinesShared(f).Take(400));
@@ -643,7 +641,8 @@ public static partial class SessionReport
                 c.Instruction = Cut(log.Instruction ?? "", 80);
                 var probe = $"{log.Location} {log.AddressId} {string.Join(" ", log.Stack)}";
                 // the probable stack's own text (TeleportDoorSearch and the like) counts too
-                var stackText = string.Join("\n", ReadLinesShared(f).SkipWhile(l => !l.StartsWith("PROBABLE CALL STACK", StringComparison.Ordinal)).Take(14));
+                // (Crash Logger: "CALL STACK ([P]robable / [S]tack scan):", Trainwreck and older Crash Logger: "PROBABLE CALL STACK:")
+                var stackText = string.Join("\n", ReadLinesShared(f).SkipWhile(l => !l.Contains("CALL STACK", StringComparison.Ordinal)).Take(14));
                 var fam = rules.CrashFamilies.FirstOrDefault(x => Regex.IsMatch(probe + "\n" + stackText, x.Pattern));
                 if (fam != null) (c.Family, c.FamilyLabel) = (fam.Code, fam.Label);
                 known ??= KnownFixes.Load();

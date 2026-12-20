@@ -39,7 +39,7 @@ All of these read logs and saves only. They may run while the game runs, and the
 | SKSE plugins that did not load, when the game last ran | `concord_verify [my_games=]` | `concord verify [--my-games DIR]` | `state\verify.md` |
 | Will each SKSE plugin load on this game + SKSE | `concord_dlls` | `concord dlls [--my-games DIR]` | `state\skse-dlls.md` |
 | Papyrus log triage | `concord_papyrus [log=N or a file path]` | `concord papyrus [--log N\|FILE]` | `state\papyrus.md` |
-| Crash Logger logs by signature | `concord_crashes [since=yyyy-MM-dd] [dir=]` | `concord crashes [--since D] [--dir DIR]` | `state\crashes.md` |
+| Crash Logger / Trainwreck logs by signature | `concord_crashes [since=yyyy-MM-dd] [dir=]` | `concord crashes [--since D] [--dir DIR]` | `state\crashes.md` |
 | Store a verdict on a signature | `concord_crashes verdict=harmless\|understood\|fixed\|open number=N [mod=] [note=]` | `concord crashes verdict N VERDICT [--mod M] [--note T]` | |
 | A save's SKSE co-save (read-only) | `concord_cosave [save=<name or path>]` | `concord cosave [SAVE]` | `state\cosave.md` |
 | Sound files the game may not play | `concord_audio` | `concord audio` | `state\audio.md` |

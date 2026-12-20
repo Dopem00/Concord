@@ -34,7 +34,7 @@ The DevBench Companion skills (devbench-*, skyrim-*) may carry a "Local override
 | What | MCP | CLI |
 |---|---|---|
 | Release archives + SHA256SUMS, then the check over them | (CLI only) | `concord release package --dll F --pdb F --version V --name N --docs DIR` |
-| Page pictures 1920x1080, 1300x372 header, 1280x640 social | (CLI only) | `concord release art --title T --subtitle S --line L` |
+| Page pictures 1920x1080, 1300x372 header, 1280x640 social | (CLI only) | `concord release art --title T --subtitle S --line L [--mark --node N... \| --logo FILE] [--footer F]` |
 | The full release check | `concord_release action=release paths=[...] dll= rebuilt= repo= tag=` | `concord release check PATH... --dll F --rebuilt F --repo DIR --tag T` |
 | Other authors' code: permission, decision, sent state | `concord_release action="upstream status"` | `concord upstream status` |
 
@@ -60,7 +60,9 @@ The DevBench Companion skills (devbench-*, skyrim-*) may carry a "Local override
    `<name>-<version>-pdb.zip`, `SHA256SUMS`, and runs the release check over the zips (its report in %TEMP%: it names your account and paths, so it never
    sits beside the archives).
 5. **Pictures:** `release art` with the mod's name, a subtitle (what it is, which game versions) and one or two lines
-   (requirements, "port of X by Y"). Look at the three files before using them.
+   (requirements, "port of X by Y"). Plain text cards by default; `--logo FILE` puts your own logo beside the text on the
+   designed navy cards, `--mark` draws a mark by code instead (`--node NAME`, up to 8, labels its orbit; it also writes
+   the mark alone at 512x512), `--footer` adds a bottom band. Look at the files before using them.
 6. **The full check:** `release` over the zips and the repo folder, with `dll=` + `rebuilt=` (a second build from the
    tag: SAME-CODE expected) and `repo=` + `tag=` (the working tree equals the tag). It looks for the account name, the
    real name and e-mail (git's global identity unless the CLI's `--name` / `--email` give others), `C:\Users` and every local path,

@@ -264,7 +264,7 @@ public static partial class Program
                               "  chronicle compact plan [SAVE] [--keep N] [--min-run N] | check FILE | put FILE [--to P]   compact a save's history (S10)\n" +
                               "  update status [--no-extract] | renames [--apply] | accept   update runs: what changed since the accepted run (S12)\n" +
                               "  verify [--my-games DIR]   installed packages + the last session's logs (S11)\n" +
-                              "  crashes [--since yyyy-MM-dd] [--dir DIR]   Crash Logger logs grouped by signature, with the DLLs / plugins near each (S11)\n" +
+                              "  crashes [--since yyyy-MM-dd] [--dir DIR]   Crash Logger / Trainwreck logs by signature, with the DLLs / plugins near each (S11)\n" +
                               "  crashes verdict N|SIGNATURE harmless|understood|fixed|open [--mod MOD] [--note TEXT]   a verdict on a crash signature\n" +
                               "  ledger record --kind deploy|update|setting|mo2|revert --what TEXT [--files \"A;B\"] [--old \"SHA;SHA\"] [--why TEXT]\n" +
                               "      [--source user|reviewer|lead] [--backup PATH] [--when TIME]   one change into the append-only ledger (ledger\\changes.jsonl)\n" +
@@ -290,7 +290,8 @@ public static partial class Program
                               "                 | list | import REDO_AFTER_UPDATE.md | drop ID   hand edits an update undoes: still applied / lost / gone / changed\n" +
                               "  release check PATH... [--account NAME] [--name \"REAL NAME\"] [--email ADDR] [--terms \"a;b\"] [--dll SHIPPED --rebuilt REBUILT] [--repo DIR --tag T] [--out FILE]\n" +
                               "                 privacy (account, real name, e-mail, user folders, local paths in DLL / pdb / zips), licence files, zip layout, shipped DLL = tagged source\n" +
-                              "  release art --title TEXT [--subtitle TEXT] [--line TEXT]... [--font NAME] [--out DIR]   text-only page cards 1920x1080, 1300x372, 1280x640\n" +
+                              "  release art --title TEXT [--subtitle TEXT] [--line TEXT]... [--font NAME] [--out DIR] [--mark [--node N]... | --logo FILE] [--footer TEXT]\n" +
+                              "      page pictures 1920x1080, 1300x372, 1280x640: text cards, or designed with a mark drawn by code (+ the mark at 512) or your logo\n" +
                               "  release package --dll FILE [--pdb FILE] --version V --name NAME [--docs DIR] [--folder NAME] [--out DIR]   SKSE\\Plugins zip, pdb zip,\n" +
                               "                 SHA256SUMS, then the release check over them\n" +
                               "  upstream status | show ID | add ID --mod M --finding F [KEY=VALUE...] | set ID KEY=VALUE... | import FILE | check   findings in other mods\n" +
@@ -408,7 +409,7 @@ public static partial class Program
 
     /// <summary>Options that are switches: they never take the next argument as a value, so "dossier --full MOD" keeps MOD.</summary>
     private static readonly HashSet<string> Switches = new(StringComparer.OrdinalIgnoreCase)
-        { "accept", "all", "all-json", "apply", "check", "compare", "configs", "conflicts", "dialogue", "exact", "dry-run", "estimate", "force", "full", "list", "mo2", "mo2-may-run", "no-diff", "no-dialogs", "no-extract",
+        { "accept", "all", "all-json", "apply", "check", "compare", "configs", "conflicts", "dialogue", "exact", "dry-run", "estimate", "force", "full", "list", "mark", "mo2", "mo2-may-run", "no-diff", "no-dialogs", "no-extract",
           "no-pitfalls", "no-resaver", "no-skyrimnet", "offline", "redo", "refresh", "resync", "show", "write", "yes" };
 
     private static bool TakesValue(string[] a, int i) => !Switches.Contains(a[i][2..]) && i + 1 < a.Length && !a[i + 1].StartsWith("--");
@@ -2200,7 +2201,7 @@ public static partial class Program
         return result["error"] == null ? 0 : 2;
     }
 
-    /// <summary>concord crashes [--since yyyy-MM-dd] [--dir DIR] - stage S11: Crash Logger's crash-*.log (the SKSE log folder
+    /// <summary>concord crashes [--since yyyy-MM-dd] [--dir DIR] - stage S11: Crash Logger's crash-*.log and Trainwreck's Crashlogs\*.log (the SKSE log folder
     /// unless --dir) grouped by signature (exception + where), each with when, how long into play, the DLLs on the probable
     /// stacks and the mods shipping them, the plugins and object types near the crash. -> state\crashes.md, crashes.json</summary>
     private static int RunCrashes(Workspace ws, List<string> a, Dictionary<string, string> o)

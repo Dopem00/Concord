@@ -115,6 +115,35 @@ public static class BuildFourTests
     }
 
     [Test]
+    public static void Release_art_designed_draws_the_mark_or_a_logo()
+    {
+        var dir = Temp("art-designed");
+        try
+        {
+            var design = new ArtDesign { Mark = true, Nodes = ["MO2", "SKSE", "Papyrus"], Footer = "Skyrim SE / AE  ·  GPL-3.0-or-later" };
+            var files = ReleaseArt.Make("Example Fix", "A crash fix for a long-standing engine bug in every build", ["requires Address Library", "GPL v3"], dir, design: design);
+            Assert.Equal("ExampleFix_1920x1080.png,ExampleFix_header_1300x372.png,ExampleFix_1280x640.png,ExampleFix_mark_512.png",
+                string.Join(",", files.Select(f => Path.GetFileName(f.Path))), "three cards and the mark alone");
+            foreach (var f in files)
+            {
+                Assert.Equal((f.Width, f.Height), ReleaseArt.PngSize(f.Path) ?? (0, 0), $"{Path.GetFileName(f.Path)} is a PNG of its size");
+                // bright pixels only: the navy background never counts
+                Assert.True(f.Ink is > 0.01 and < 0.5, $"{Path.GetFileName(f.Path)}: mark and text drawn ({f.Ink:P1})");
+            }
+            // the author's own logo (here the mark just drawn) instead of the mark: no 512 picture of it
+            var logo = ReleaseArt.Make("Logo Fix", "SKSE plugin", [], Path.Combine(dir, "logo"), design: new ArtDesign { Logo = files[^1].Path });
+            Assert.Equal(3, logo.Count, "three cards with a logo");
+            Assert.True(logo.All(f => f.Ink > 0.01), "the logo and the text drawn");
+            var none = false;
+            try { ReleaseArt.Make("X", null, [], Path.Combine(dir, "bad"), design: new ArtDesign { Logo = Path.Combine(dir, "nope.png") }); }
+            catch (FileNotFoundException) { none = true; }
+            Assert.True(none, "a missing logo is an error, not a blank card");
+            Assert.Equal(0, Directory.GetFiles(dir, "*.tmp", SearchOption.AllDirectories).Length, "no temp file left");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Test]
     public static void Release_package_lays_out_the_plugin_and_passes_its_own_check()
     {
         var dir = Temp("pkg");

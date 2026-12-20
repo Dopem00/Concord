@@ -66,7 +66,22 @@ public static class KnownFixesTests
         const string both = "Skyrim SSE v1.7.104\nUnhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x1 SkyrimSE.exe+0123456\n(BGSWaterCollisionManager::bhkWaterfall*)";
         Assert.Equal("bgs-water-collision-crashfix", Ids(KnownFixes.ForCrash(fixes, "SkyrimSE.exe+0123456", () => both)), "the water object on an access violation");
         Assert.Equal("", Ids(KnownFixes.ForCrash(fixes, "SkyrimSE.exe+0123456", () => "Skyrim SSE v1.7.104\n(BGSWaterCollisionManager::bhkWaterfall*)")), "not without the access violation");
-        Assert.Equal("water-collision-crash-fix-ng", Ids(KnownFixes.ForCrash(fixes, "SkyrimSE.exe+051E253", () => "")), "the NG fix by its page's two addresses");
+        Assert.Equal("water-collision-crash-fix-ng", Ids(KnownFixes.ForCrash(fixes, "SkyrimSE.exe+051E253", () => "SkyrimSE v1.6.1170\n")), "the NG fix by its page's two AE addresses");
+        Assert.Equal("", Ids(KnownFixes.ForCrash(fixes, "SkyrimSE.exe+051E253", () => "Skyrim SSE v1.7.104\n")), "not on another build: the page gives AE 1.6.1170's");
+    }
+
+    [Test]
+    public static void Stack_all_searches_the_whole_log()
+    {
+        var fixes = KnownFixes.Load();
+        const string at = "SkyrimSE.exe+10EA1D2", head = "Skyrim SSE v1.6.1170\n";
+        // SmoothCam need not be on the stack: SmoothCam.dll in the plugin list (it is installed) is enough
+        Assert.Equal("cfc-smoothcam-load", Ids(KnownFixes.ForCrash(fixes, at, () => head + "SKSE PLUGINS:\n\tSmoothCam.dll v1.6\n")), "SmoothCam installed");
+        Assert.Equal("", Ids(KnownFixes.ForCrash(fixes, at, () => head + "SKSE PLUGINS:\n\tpo3_Tweaks.dll\n")), "not without SmoothCam");
+        // Chicken Soup's settings that carry addresses in chickensoup.ini (1.0.5)
+        Assert.Equal("cs-script-save-count", Ids(KnownFixes.ForCrash(fixes, "SkyrimSE.exe+14B6FCC", () => "Skyrim SSE v1.7.104\n")), "bScriptSaveCount on 1.7.104");
+        Assert.Equal("cs-missing-base", Ids(KnownFixes.ForCrash(fixes, "SkyrimSE.exe+02EDB5A", () => "Skyrim SSE v1.6.640\n")), "bMissingBaseObject on 1.6.640");
+        Assert.Equal("cfc-unequip-walk", Ids(KnownFixes.ForCrash(fixes, "SkyrimSE.exe+015F0D8", () => head + "ExtraDataList::IsWorn")), "UnequipWalk's fourth site");
     }
 
     [Test]
