@@ -173,6 +173,8 @@ public sealed class SessionCrash
     public bool Reopened { get; set; }
     public List<string> StackModules { get; set; } = [];
     public string Note { get; set; } = "";
+    /// <summary>The KNOWN FIX lines of the fix mods made for this crash (rules\knownfixes.json).</summary>
+    public List<string> KnownFixes { get; set; } = [];
 }
 
 public sealed class SessionHang
@@ -619,6 +621,7 @@ public static partial class SessionReport
     {
         var list = new List<SessionCrash>();
         if (!Directory.Exists(skse)) return list;
+        List<KnownFix>? known = null;
         foreach (var f in Directory.GetFiles(skse, "crash-*.log").Order(StringComparer.OrdinalIgnoreCase))
         {
             var m = Regex.Match(Path.GetFileName(f), @"^crash-(\d{4})-(\d\d)-(\d\d)-(\d\d)-(\d\d)-(\d\d)\.log$");
@@ -643,6 +646,8 @@ public static partial class SessionReport
                 var stackText = string.Join("\n", ReadLinesShared(f).SkipWhile(l => !l.StartsWith("PROBABLE CALL STACK", StringComparison.Ordinal)).Take(14));
                 var fam = rules.CrashFamilies.FirstOrDefault(x => Regex.IsMatch(probe + "\n" + stackText, x.Pattern));
                 if (fam != null) (c.Family, c.FamilyLabel) = (fam.Code, fam.Label);
+                known ??= KnownFixes.Load();
+                c.KnownFixes = KnownFixes.ForCrash(known, log.Location, () => string.Join("\n", ReadLinesShared(f))).Select(x => x.Line).ToList();
                 var v = verdicts?.LastOrDefault(x => x.Signature.Equals(c.Signature, StringComparison.OrdinalIgnoreCase));
                 if (v != null)
                 {
@@ -916,6 +921,14 @@ public static partial class SessionReport
         L($"- Ended: {r.Ended}");
         L($"- Files: Papyrus {r.PapyrusFile ?? "-"}, BlackBox {r.BlackBoxFile ?? "-"}");
         foreach (var n in r.Notes) L($"- NOTE: {n}");
+        // known fixes first: a crash a published fix mod is made for names that fix before anything else
+        if (r.Crashes.Where(c => c.KnownFixes.Count > 0).ToList() is { Count: > 0 } withFix)
+        {
+            L();
+            L("## Known fixes first");
+            foreach (var c in withFix)
+                foreach (var k in c.KnownFixes) L($"- crash {c.Time[11..]} ({c.Signature}): {k}");
+        }
         if (r.Watched.Count > 0)
         {
             L();

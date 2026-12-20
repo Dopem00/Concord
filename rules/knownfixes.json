@@ -1,5 +1,5 @@
 {
-  "_about": "Known fixes: crash and log signatures that a published fix mod is made for. 'concord crashes' (and the session and save reports) name the fix BEFORE anything else when a signature matches. A crash matches when one 'crash' pattern matches its location (module+offset as Crash Logger writes it, e.g. SkyrimSE.exe+01B4D9F) and, when 'stack' is given, one 'stack' pattern is in the log (a call-stack frame name). 'log' patterns match lines of a game or plugin log. Only what the fix's own page or a crash log we read proves; 'source' says which. 'own': made by Concord's author (said so plainly). A private rules pack's knownfixes.json adds entries; a pack setting '<id>_url' fills a link that is not public yet.",
+  "_about": "Known fixes: crash and log signatures that a published fix mod is made for. 'concord crashes' (and the session and save reports) name the fix BEFORE anything else when a signature matches. A crash matches when one 'crash' entry matches its location (module+offset as Crash Logger writes it, e.g. SkyrimSE.exe+01B4D9F) and, when 'stack' is given, one 'stack' pattern is in the log (a call-stack frame name), and every 'stack_all' pattern is. A 'crash' entry is a pattern (any game build) or {at, runtime}: an offset of one game build (1.6.1170, 1.7.104, 1.5.97, vr), matched only in a log written on that build (the log's 'Skyrim SSE v...' line). 'dll' patterns match the SKSE plugin check's lines (concord dlls, verify): 'FILE: verdict basis: why' and 'Address Library: no versionlib-....bin'. 'papyrus' patterns match the Papyrus log's error groups ('Script: message'). LOOT's own fix suggestions (a message that links a page) are passed through by 'concord loot'. 'log' patterns match lines of a game or plugin log. Only what the fix's own page or a crash log we read proves; 'source' says which. 'own': made by Concord's author (said so plainly). A private rules pack's knownfixes.json adds entries; a pack setting '<id>_url' fills a link that is not public yet.",
   "fixes": [
     {
       "id": "papyrus-long-string",
@@ -33,6 +33,466 @@
       "fixes": "a game freeze (no crash): a face morph from a .tri with more vertices than its head mesh is skipped without unlocking the mesh, and the next worker thread that morphs that face waits for the lock forever",
       "match": {},
       "source": "the mod's own page; a freeze writes no crash log, so no signature is matched yet"
+    },
+    {
+      "id": "cfc-audio-format",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch AudioFormat",
+      "fixes": "a sound file whose header or encoding XAudio2 cannot play crashes the audio thread; the file is kept silent",
+      "match": {"crash": ["^XAudio2_7\\.dll\\+0*25181$", {"at": "^SkyrimSE\\.exe\\+0*CC2080$", "runtime": "1.6.1170"}], "stack": ["BSXAudio2|BSAudioManagerThread"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/AudioFormat.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-collision-material",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch CollisionMaterialIndex",
+      "fixes": "a modded collision mesh whose triangle material index is past its table (0xFFFF) crashes when something touches it",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*EE448C$", "runtime": "1.6.1170"}]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/CollisionMaterialIndex.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-decal-vertex",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch DecalVertexTable",
+      "fixes": "a simple decal reads past its vertex table (BSTempEffectSimpleDecal::Initialize)",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*E53F5D$", "runtime": "1.6.1170"}], "stack": ["BSTempEffectSimpleDecal"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/DecalVertexTable.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-detection-listener",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch DetectionListener",
+      "fixes": "an actor's detection-listener list grows while it is walked (ActorKnowledge::DispatchDetectionListeners) and the freed list is read",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*7AF954$", "runtime": "1.6.1170"}, {"at": "^VCRUNTIME140\\.dll\\+", "runtime": "1.6.1170"}], "stack": ["ActorKnowledge"], "stack_all": ["SkyrimSE\\.exe\\+0*7AF9(54|98)"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/DetectionListener.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-disabled-attacker",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch DisabledAttacker",
+      "fixes": "Precision 2.0.6: an attacker disabled or unloaded between a queued hit and its run (PendingHit::Run)",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*70DB20$", "runtime": "1.6.1170"}], "stack": ["Precision\\.dll|PendingHit"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/DisabledAttacker.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-foot-ik",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch FootIkRaycast",
+      "fixes": "a 51st loaded actor grows the foot IK raycast table and frees it while animation jobs still read it",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*A8497F$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*5434A0$", "runtime": "1.6.1170"}], "stack": ["hkbFootIkDriver|hkaFootPlacementIkSolver"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/FootIkRaycast.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-free-camera",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch FreeCamera",
+      "fixes": "in the free camera (tfc or a mod's preview) two threads update the player's combat group when a fight starts or stops nearby",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CC90CF$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*83D0CD$", "runtime": "1.6.1170"}], "stack": ["CombatGroup"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/FreeCamera.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-freed-skeleton",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch FreedSkeletonLookup",
+      "fixes": "an unloaded actor's weapon sheath lookup reads its already freed skeleton root (BipedAnim::RemovePart)",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*E1868D$", "runtime": "1.6.1170"}], "stack": ["LookupBoneNodeByName|RemoveAllParts|BipedAnim"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/FreedSkeletonLookup.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-is-hostile",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch IsHostileToActor",
+      "fixes": "a script calls Actor.IsHostileToActor(None)",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*67984C$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*6797FB$", "runtime": "1.6.1170"}], "stack": ["IsHostileToActor"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/IsHostileToActor.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-is-in-combat",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch IsInCombat",
+      "fixes": "the IsInCombat condition tested on a non-actor while a console command runs",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CC90CF$", "runtime": "1.6.1170"}], "stack": ["GetDisplayFullName"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/IsInCombat.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-nif-string",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch NifStringIndex",
+      "fixes": "a malformed .nif whose block indexes past its header's string table",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CEC826$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*CEC83E$", "runtime": "1.6.1170"}], "stack": ["NiObjectNET"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/NifStringIndex.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-pack-freed-object",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch PackFreedObject",
+      "fixes": "Papyrus Extender's queued events (OnHitEx, OnProjectileHit, ...) pass a reference that was freed meanwhile into Papyrus",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*9A1DAC$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*9A1DB2$", "runtime": "1.6.1170"}], "stack": ["po3_PapyrusExtender\\.dll|PackHandle"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/PackFreedObject.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-path-follower-race",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch PathFollowerRace",
+      "fixes": "fast travel or background actor updates read a distant actor's path while another thread clears it",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*11BCBB0$", "runtime": "1.6.1170"}], "stack": ["MovementAgentPathFollowerVirtual"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/PathFollowerRace.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-path-idle",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch PathIdle",
+      "fixes": "a save with an NPC waiting to play a start, stop or turn idle crashes a second or two after it loads",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CEC680$", "runtime": "1.6.1170"}], "stack": ["MovementMessagePlayIdle|PathFollowerStatePlayIdle"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/PathIdle.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-racemenu-overlay",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch RaceMenuOverlayRoot",
+      "fixes": "RaceMenu's overlay install / revert runs while an actor's 3D is still loading (null skeleton)",
+      "match": {"crash": [{"at": "^skee64\\.dll\\+0*D9830$", "runtime": "1.6.1170"}, {"at": "^skee64\\.dll\\+0*194822$", "runtime": "1.6.1170"}, {"at": "^skee64\\.dll\\+0*D47E2$", "runtime": "1.6.1170"}, {"at": "^skee64\\.dll\\+0*18B08D$", "runtime": "1.6.1170"}], "stack": ["SKSETaskInstallOverlay|SKSETaskUpdateOverlays|SKSETaskRevertOverlay"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/RaceMenuOverlayRoot.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-racemenu-texture-set",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch RaceMenuTextureSet",
+      "fixes": "RaceMenu 0.5.0.0-beta queues a texture set task with the wrong pointer (BGSTextureSet::ToShaderTextureSet)",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*3271A0$", "runtime": "1.6.1170"}], "stack": ["BGSTextureSet|TESTexture"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/RaceMenuTextureSet.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-ragdoll-world-lock",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch RagdollWorldLock",
+      "fixes": "a ragdoll joint switched on or off before it is in the physics world (hkbRagdollDriver)",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*B6AA54$", "runtime": "1.6.1170"}], "stack": ["hkbRagdollDriver"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/RagdollWorldLock.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-sandbox-location",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch SandboxLocation",
+      "fixes": "the linked marker of an active sandbox package was deleted; the random-scene check calls the freed location",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*70A2EE$", "runtime": "1.6.1170"}]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/SandboxLocation.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-shout-empty-word",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch ShoutEmptyWord",
+      "fixes": "unlocking a shout with fewer than three words in the magic menu",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*93BA03$", "runtime": "1.6.1170"}], "stack": ["MagicMenu"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/ShoutEmptyWord.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-skinned-decal",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch SkinnedDecal",
+      "fixes": "two hits give an actor or tree its first decal in the same frame (NiNode::AttachChild race)",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*D1EEFE$", "runtime": "1.6.1170"}], "stack": ["AttachChild|BGSDecal|Skinned Decal Node"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/SkinnedDecal.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-skse-stack-lookup",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch SkseStackLookup",
+      "fixes": "saving while a script holds a ModEvent, UICallback or SpawnerTask handle (SKSE's co-save pass reads the stack with Skyrim LE's layout)",
+      "match": {"crash": ["^skse64_1_6_1170\\.dll\\+0*5D51F$", "^skse64_1_6_1170\\.dll\\+0*5D626$"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/SkseStackLookup.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-smoothcam-load",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch SmoothCamGameLoad",
+      "fixes": "SmoothCam 1.2+ reads the HUD movie during the first save load while the loading screen also uses its heap; only with SmoothCam installed",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*10EA1D2$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*1162240$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*FC74FB$", "runtime": "1.6.1170"}], "stack_all": ["SmoothCam"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/SmoothCamGameLoad.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-stale-item-rows",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch StaleItemRows",
+      "fixes": "hovering a container, inventory, barter or gift menu row that holds a freed ExtraDataList",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*17933D$", "runtime": "1.6.1170"}], "stack": ["Inventory3DManager"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/StaleItemRows.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-trap-body",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch TrapBodyEntry",
+      "fixes": "a trap disabled or moved while it touches an actor leaves a dangling trap entry",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*3FF101$", "runtime": "1.6.1170"}], "stack": ["TrapEntry|TrapTargetEntry|bhkTrapListener"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/TrapBodyEntry.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-trespass-pursue",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch TrespassPursue",
+      "fixes": "a trespass escort package resolves a location slot its builder left empty (BGSProcedurePursue)",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*454CEF$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*454CF3$", "runtime": "1.6.1170"}], "stack": ["BGSProcedurePursue"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/TrespassPursue.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cfc-unequip-walk",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "note": "switch UnequipWalk",
+      "fixes": "walking an actor's worn items (VisitWornItems) while they are unequipped",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*231AF8$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*231AE5$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*CC90CF$", "runtime": "1.6.1170"}], "stack": ["VisitWornItems|IsWorn|LockForRead"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/UnequipWalk.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+    },
+    {
+      "id": "cs-missing-master",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "a plugin needs a master file that is not installed (startup crash)",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*1D74A0$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*1DCB60$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*5E1F22$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*5EA5C2$", "runtime": "vr"}]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "cs-damaged-archive",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "a damaged archive, or one made for Skyrim 2011, at startup",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*D0656C$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*C413AE$", "runtime": "1.5.97"}]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "cs-missing-base",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "a placed object whose base record does not exist, when its cell loads",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*2DD773$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*2C9A46$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*32D88A$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*2CFA86$", "runtime": "1.7.104"}]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "cs-no-cell",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "a spell, object or NPC that has no cell",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*2B54D0$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*2BB140$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*262250$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*2737F0$", "runtime": "vr"}]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "cs-enable-light",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "a script enables an NPC that just put away a weapon, shield or torch",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*26FDD3$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*275513$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*21FFE3$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*2318D3$", "runtime": "vr"}]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "cs-quit-sound",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "a crash when quitting the game: a sound starts while the music outputs are removed",
+      "match": {"crash": ["^XAudio2_7\\.dll\\+0*28B53$"]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "cs-sound-header",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "a sound file whose header says 0 channels or a block size of 0 (with Crash Fix Compendium, its fix handles this)",
+      "match": {"crash": ["^XAudio2_7\\.dll\\+0*25181$", "^XAudio2_7\\.dll\\+0*3EB93$"]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "cs-xwma-table",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "a compressed sound or music file (xWMA) whose packet table is missing or too short",
+      "match": {"crash": ["^XAudio2_7\\.dll\\+0*2CD25$", "^XAudio2_7\\.dll\\+0*2CD36$"]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "cs-deleted-actor",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "a deleted horse or NPC that the game still uses (asked whether it follows the player)",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*6D6B70$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*6E9720$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*6441D0$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*64D520$", "runtime": "vr"}]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "cs-combat-range",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "combat AI and a spell without a working effect, or a bow whose arrows have no projectile",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*855C4E$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*855BC8$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*86AE1E$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*86AD98$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*7BED0F$", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*7BEC84$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*7EA05F$", "runtime": "vr"}, {"at": "^SkyrimVR\\.exe\\+0*7E9FD4$", "runtime": "vr"}]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "cs-combat-style",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "an NPC entering combat without a combat style",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*8DBFEB$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*8F1AEB$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*844C8B$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*86FF3B$", "runtime": "vr"}]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "cs-path-follower-race",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "background path following racing with a cleared path (fixed by Bethesda in 1.7.104+)",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*11BCBB0$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*10C6480$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*11231E0$", "runtime": "vr"}]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "cs-combat-path-cell",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "enemies working out a path to you while you change cell",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*4D0038$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*4D76C8$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*476D1E$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*486CFE$", "runtime": "vr"}]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "cs-animation-state",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "an animation state the behaviour files do not have (a save made with other animation mods)",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*ADDAD3$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*AF7EA3$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*A1BF03$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*A568CC$", "runtime": "vr"}]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "cs-face-anim-head",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "the face animation of a head attached to nothing",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*4328E9$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*432A29$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*439D09$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*3D8C67$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*3E85D7$", "runtime": "vr"}]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "cs-wrong-material",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "a mesh drawn with the wrong kind of material (for example a second head hung on a beheaded body)",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*14E0460$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*14E06B0$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*141A330$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*154C9A0$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*12F5590$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*133C1C0$", "runtime": "vr"}]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "cs-grouped-meshes",
+      "name": "Chicken Soup",
+      "author": "Asciim0v",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
+      "fixes": "too many grouped water or effect meshes in view (past 512, 1024 on VR)",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*14F2744$", "runtime": "1.6.1170"}]},
+      "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
+    },
+    {
+      "id": "havok-solver-crash-fix",
+      "name": "Havok Solver Crash Fix - SKSE",
+      "author": "Zzyxzz",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/194392",
+      "fixes": "Havok physics crashes: the solver's work buffer counted too small (fights, many creatures, ragdoll mods), and the cleanup of a removed object still attached to a physics body",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*BFC079$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*C0C455$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*B4BAD9$", "runtime": "1.6.1170"}], "stack": ["hkp|bhk"]},
+      "source": "the mod's Nexus page (1.4.0): Crash Logger examples on AE 1.6.1170 with hkpSimulationIsland / hkpRigidBody / bhkRigidBody objects"
+    },
+    {
+      "id": "water-collision-crash-fix-ng",
+      "name": "Water Collision Crash Fix NG",
+      "author": "Monitor221hz",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/190886",
+      "note": "use it or BGSWaterCollision - CrashFix, not both",
+      "fixes": "placed water's rigid body is freed but stays in the water collision manager's list (cell loads and unloads, interior/exterior changes)",
+      "match": {"crash": ["^SkyrimSE\\.exe\\+0*51E220$", "^SkyrimSE\\.exe\\+0*51E253$"]},
+      "source": "the mod's Nexus page (1.1.2): \"On Skyrim AE, these crashes manifest as SkyrimSE.exe+051E220, SkyrimSE.exe+051E253\""
+    },
+    {
+      "id": "bgs-water-collision-crashfix",
+      "name": "BGSWaterCollision - CrashFix",
+      "author": "Tesfantom",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/181562",
+      "note": "use it or Water Collision Crash Fix NG, not both",
+      "fixes": "a waterfall's or placeable water's collision is freed when a cell unloads while a job thread still walks the water list",
+      "match": {"crash": [".+"], "stack_all": ["EXCEPTION_ACCESS_VIOLATION", "BGSWaterCollisionManager::bhk(Waterfall|PlaceableWater)"]},
+      "source": "the mod's Nexus page (1.4.0): \"EXCEPTION_ACCESS_VIOLATION on a BSJobs::JobThread, object: BGSWaterCollisionManager::bhkWaterfall or ::bhkPlaceableWater\""
+    },
+    {
+      "id": "keyboard-offset-crash-fix",
+      "name": "Keyboard Offset Crash Fix SE-AE",
+      "author": "Ormcloakstay",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/187246",
+      "fixes": "DirectInput hands the game an impossible keyboard offset (0xFFFFFFFF) and it writes far outside its key table",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CDE0AE$", "runtime": "1.6.1170"}], "stack": ["BSWin32KeyboardDevice"]},
+      "source": "the mod's Nexus page (1.1.0): SkyrimSE.exe+0xCDE0AE mov [r14+rbx+0x168], r8b with RBX = BSWin32KeyboardDevice* on AE 1.6.1170"
+    },
+    {
+      "id": "address-library",
+      "name": "Address Library for SKSE Plugins",
+      "author": "meh321",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/32444",
+      "fixes": "SKSE plugins built on Address Library find no addresses without its database file for this game build (the file for the runtime: versionlib-*.bin on AE, version-*.bin on SE)",
+      "match": {"dll": ["^Address Library: no version(lib)?-"]},
+      "source": "the mod's Nexus page and SKSE's plugin loading rules (Concord's own check finds no database file for the runtime in an enabled mod)"
     }
   ]
 }

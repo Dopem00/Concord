@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.1 - unreleased
+
+### Community known fixes (20 Dec 2026, lane knownfixes1220)
+
+- **48 community fixes in `rules\knownfixes.json`**, each with its author, Nexus page and the source of its signature:
+  Crash Fix Compendium by Yuof (26 crashes, from its own write-ups' Crash Logger lines), Chicken Soup by Asciim0v
+  (17 crashes, its page's address per game version), Havok Solver Crash Fix by Zzyxzz, Water Collision Crash Fix NG by
+  Monitor221hz, BGSWaterCollision - CrashFix by Tesfantom (the two water fixes say "use one, not both"), Keyboard Offset
+  Crash Fix by Ormcloakstay, and Address Library for SKSE Plugins by meh321. A fix whose page gives no checkable
+  signature is left out.
+- **Offsets of one game build:** a `crash` entry may be `{at, runtime}`; it matches only a crash log written on that build
+  (the log's `Skyrim SSE v1.7.104` / `SkyrimSE v1.6.1170` / `Skyrim VR` line), so a 1.6.1170 offset never names a fix for
+  another function at the same offset on 1.7.104. `stack_all`: frames that must all be in the log.
+- **More answers name known fixes first:** `dlls` (and verify, from the last plugin check) names Address Library when a
+  plugin needs it and the database file for the game build is in no enabled mod (`dll` patterns over the check's lines);
+  `papyrus` (`papyrus` patterns over the error groups); `loot` passes LOOT's own fix suggestions through (a masterlist
+  message or requirement that links a page, "by LOOT's masterlist"); `session` names a crash's fix before anything else
+  in session.md and on screen. Same `KNOWN FIX: name by author (page) - what` line everywhere.
+- Tests: every new matcher, the three fixes sharing one address told apart by their frames, and signatures from real
+  crash logs (a 1.6.1170 NPC-enable crash and a broken xWMA sound name Chicken Soup; a GPU driver crash names nothing).
+
 ## 0.1.0 - 20 Dec 2026
 
 The first version: every stage of the pipeline (S0-S12), a command line and an MCP server for Claude Code, and the

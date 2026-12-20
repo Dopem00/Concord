@@ -300,6 +300,8 @@ public static partial class Program
         Json.Write(Path.Combine(ws.StateDir, "session.json"), r);
         var md = Path.Combine(ws.StateDir, "session.md");
         Concord.Core.Util.AtomicFile.WriteAllText(md, SessionReport.Render(r, rules, ownLabel: OwnLabel));
+        // known fixes first: named before anything else
+        foreach (var k in r.Crashes.SelectMany(c => c.KnownFixes).Distinct()) Console.WriteLine(k);
         Console.WriteLine(SessionReport.Summary(r));
         // what SkyrimDiag / The Watcher (and --diag folders) caught in this session's window; BlackBox's own folder is read above
         if (DiagBlock(o, t0 ?? cur.Start, t1 ?? (cur.WindowEnd > cur.End ? cur.WindowEnd : cur.End), skipBlackBox: true) is { Length: > 0 } diag)

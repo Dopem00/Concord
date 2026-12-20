@@ -640,7 +640,12 @@ public static partial class Program
     {
         var r = Concord.Core.Deps.Loot.Check(Concord.Core.Deps.Loot.DefaultMasterlist(), inst, vdata, g.Plugins, Path.Combine(ws.CacheDir, "crc32.json"));
         Json.Write(Path.Combine(ws.StateDir, "loot.json"), r);
-        Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "loot.md"), Concord.Core.Deps.Loot.Render(r));
+        // LOOT's own fix suggestions (a message or requirement that links a page) as known fixes, named first
+        var fixes = Concord.Core.Verify.KnownFixes.FromLoot(r);
+        Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "loot.md"),
+            (fixes.Count > 0 ? "## Known fixes first (LOOT's masterlist)\n\n" + string.Join("\n", fixes.Select(f => "- " + f)) + "\n\n" : "") + Concord.Core.Deps.Loot.Render(r));
+        foreach (var f in fixes.Take(20)) log.Info(f);
+        if (fixes.Count > 20) log.Info($"  ... {fixes.Count - 20} more known fixes from LOOT's masterlist in loot.md");
         int N(params string[] kinds) => r.Plugins.Count(p => p.Findings.Any(f => kinds.Contains(f.Kind)));
         log.Info(r.MasterlistDate == null
             ? $"LOOT: no masterlist at {r.Masterlist} - run LOOT once"
@@ -687,10 +692,18 @@ public static partial class Program
     {
         var r = Concord.Core.Deps.SkseDlls.Build(ctx, inst, myGames);
         Json.Write(Concord.Core.Deps.SkseDlls.FileFor(ws), r);
-        Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "skse-dlls.md"), Concord.Core.Deps.SkseDlls.Render(r));
+        var fixes = DllKnownFixes(r, ctx.Data);
+        Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "skse-dlls.md"),
+            (fixes.Count > 0 ? "## Known fixes first\n\n" + string.Join("\n", fixes.Select(f => $"- {f.Line}. Source: {f.Source}")) + "\n\n" : "") + Concord.Core.Deps.SkseDlls.Render(r));
         log.Info(Concord.Core.Deps.SkseDlls.Summary(r));
         return r;
     }
+
+    /// <summary>The known fixes (rules\knownfixes.json "dll" patterns) for what the SKSE plugin check found: a missing
+    /// Address Library database and the like.</summary>
+    private static List<Concord.Core.Verify.KnownFix> DllKnownFixes(Concord.Core.Deps.SkseDllReport r, VirtualData data) =>
+        Concord.Core.Verify.KnownFixes.ForDlls(Concord.Core.Verify.KnownFixes.Load(),
+            Concord.Core.Verify.KnownFixes.DllLines(r.Dlls, r.Runtime, f => data.Winner(f) != null));
 
     /// <summary>concord dlls [--my-games DIR] - will each SKSE plugin load on this game and SKSE (its declared version data
     /// by SKSE's own rules), and what SKSE's log of the last start said. -> state\skse-dlls.md</summary>
@@ -700,6 +713,7 @@ public static partial class Program
         var inst = new Instance(ws.Config.Instance);
         var ctx = LoadWithoutRecords(ws, inst, log, "the natives check is left out (it needs the scripts attached to records; records runs it)");
         var r = RunDllCheck(ws, inst, ctx, log, o.GetValueOrDefault("my-games"));
+        foreach (var f in DllKnownFixes(r, ctx.Data)) Console.WriteLine(f.Line);
         Console.WriteLine(Concord.Core.Deps.SkseDlls.Summary(r));
         foreach (var d in r.Dlls.Where(d => d.Wins && d.Verdict is "refused" or "unknown"))
             Console.WriteLine($"  {d.Verdict.ToUpperInvariant(),-8} {d.Mod}: {d.File} - {d.Why}{(d.Log != null ? $" [SKSE: {d.Log}]" : "")}");
@@ -727,7 +741,11 @@ public static partial class Program
         else if (pick == "0" && Concord.Core.Verify.Verifier.ForeignSession(Concord.Core.Verify.GameLogs.Read(o.GetValueOrDefault("my-games")).SkseDlls, ctx.Data) is { } foreign)
             r.Notes.Insert(0, "This Papyrus log comes from a game session of another list: " + foreign);
         Json.Write(Concord.Core.Verify.PapyrusTriage.FileFor(ws), r);
-        Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "papyrus.md"), Concord.Core.Verify.PapyrusTriage.Render(r));
+        // known fixes first: an error family a published fix mod is made for (rules\knownfixes.json "papyrus" patterns)
+        var fixes = Concord.Core.Verify.KnownFixes.ForPapyrus(Concord.Core.Verify.KnownFixes.Load(), r.Groups.Select(g => $"{g.Script}: {g.Template}"));
+        Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "papyrus.md"),
+            (fixes.Count > 0 ? "## Known fixes first\n\n" + string.Join("\n", fixes.Select(f => $"- {f.Line}. Source: {f.Source}")) + "\n\n" : "") + Concord.Core.Verify.PapyrusTriage.Render(r));
+        foreach (var f in fixes) Console.WriteLine(f.Line);
         Console.WriteLine(Concord.Core.Verify.PapyrusTriage.Summary(r));
         if (r.Notes.FirstOrDefault(x => x.Contains("comes from a game session")) is { } sessionNote) Console.WriteLine("  NOTE: " + sessionNote);
         foreach (var m in r.Mods.Where(m => m.CountingGroups > 0).Take(15))
@@ -2072,6 +2090,9 @@ public static partial class Program
         var ctx = LoadWithoutRecords(ws, new Instance(ws.Config.Instance), new RunLog { Quiet = true });
         var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs"));
         var r = Concord.Core.Verify.Verifier.Run(ws, ctx, snLog, o.GetValueOrDefault("my-games"));
+        // known fixes first: what the last SKSE plugin check (dlls / extract) found that a fix mod is made for
+        if (Json.Read<Concord.Core.Deps.SkseDllReport>(Concord.Core.Deps.SkseDlls.FileFor(ws)) is { } dllReport)
+            r.Findings.InsertRange(0, DllKnownFixes(dllReport, ctx.Data).Select(f => f.Line));
         var md = Concord.Core.Verify.Verifier.Render(r);
         Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "verify.md"), md);
         Console.WriteLine($"last session {r.Logs.PapyrusOpened:yyyy-MM-dd HH:mm}-{r.Logs.PapyrusLast:HH:mm}; SKSE {r.Logs.SkseLoaded}/{r.Logs.SkseChecked} plugins loaded" +
