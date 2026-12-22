@@ -43,7 +43,7 @@ build and content, and houseCARL's tool API.
 
 ## Steps
 
-`status` needs `concord_records` to have run once in the workspace (houseCARL; MO2 must have the workspace's profile
+`status` needs `concord_scan action=records` to have run once in the workspace (houseCARL; MO2 must have the workspace's profile
 selected). Otherwise it stops with "'concord records' has not run".
 
 1. `concord_update action=status`. It refreshes inventory and extraction first (`no_extract=true` skips that).
@@ -52,12 +52,12 @@ selected). Otherwise it stops with "'concord records' has not run".
 2. **Renamed folders first.** A mod renamed in MO2 (same files, or the same Nexus page) is listed under "Renamed",
    not as removed + new. `action=renames` previews; `apply=true` carries the workspace's files over (backup first).
 3. Re-check only what the report lists, in its order:
-   - plugins changed: `concord_records`, then `concord_hccheck`, and report new errors;
-   - SKSE plugins changed: `concord_dlls`;
-   - menus changed: `concord_menus`;
+   - plugins changed: `concord_scan action=records`, then `concord_scan action=hccheck`, and report new errors;
+   - SKSE plugins changed: `concord_scan action=dlls`;
+   - menus changed: `concord_scan action=menus`;
    - mods depending on a changed one: check them for new missing masters or broken script links;
    - SkyrimNet updated: the overrides of its own files it lists, because the new base may have changed under them;
-   - houseCARL updated: re-run `concord_records` before trusting the houseCARL steps;
+   - houseCARL updated: re-run `concord_scan action=records` before trusting the houseCARL steps;
    - newer files on Nexus: tell the user; never download.
 4. Report what changed and what is new or fixed since the last check.
 5. When the user is satisfied: `concord_update action=accept`. The previous baseline is kept as
@@ -70,6 +70,6 @@ selected). Otherwise it stops with "'concord records' has not run".
 ## If it fails
 
 - A rename shows as removed + new: run `action=renames` first. A rename that also changed files is not found; say so.
-- Lines that need plugin records are missing: `concord_records` must run after the change (MO2 needs the workspace's
+- Lines that need plugin records are missing: `concord_scan action=records` must run after the change (MO2 needs the workspace's
   profile selected).
 - Never `accept` with findings the user has not seen: the baseline is what the next check compares against.

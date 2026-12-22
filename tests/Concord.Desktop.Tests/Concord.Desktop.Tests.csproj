@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Concord Desktop's tests: the same small runner as Concord.Tests (no test framework package). The test exe is also
+       the fake concord.exe the runner tests start (CONCORD_FAKE, Fake.cs), and runs the smoke run against a real
+       concord.exe with smoke PATH (Smoke.cs). GPL-3.0. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsPackable>false</IsPackable>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Concord.Desktop\Concord.Desktop.csproj" />
+    <!-- the window loads Concord.Core.dll from concord.exe's folder; here that folder is this test's own bin -->
+    <ProjectReference Include="..\..\src\Concord.Core\Concord.Core.csproj" />
+    <!-- the real concord.exe is built first and run from its own bin (CommandLineTests, ToolDropTests); nothing of it is copied here -->
+    <ProjectReference Include="..\..\src\Concord\Concord.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
+  </ItemGroup>
+
+  <Target Name="DropWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+
+</Project>

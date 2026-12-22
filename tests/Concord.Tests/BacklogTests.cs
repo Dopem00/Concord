@@ -73,7 +73,7 @@ public static class BacklogTests
         string[] lines =
         [
             """{"housecarl_artifact":1,"tool":"housecarl_check","row_count":5,"total":5,"epoch":"e2-test"}""",
-            Row(new() { ["family"] = "errors", ["class"] = "dangling", ["plugin"] = "A.esp", ["formid"] = "000801:A.esp", ["record_type"] = "Static", ["target"] = "000028:Skyrim.esm" }),
+            Row(new() { ["family"] = "errors", ["class"] = "dangling", ["plugin"] = "A.esp", ["formid"] = "000801:A.esp", ["record_type"] = "Static", ["target"] = "0A1B2C:Skyrim.esm" }),
             Face("split_bake", "NpcOne", "A.esp"),
             Face("stale_bake", "NpcTwo", "A.esp"),
             Face("family_split", "NpcThree", "A.esp"),

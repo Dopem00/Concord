@@ -17,10 +17,14 @@ public static class LoadOrderKey
         var lines = new List<string> { "housecarl " + HouseCarlVersion() };
         lines.AddRange(profile.Plugins().Select(p => $"plugin {(p.Active ? "*" : "")}{p.Name}"));
         lines.AddRange(profile.LoadOrder().Select(l => "order " + l));
-        foreach (var (rel, providers) in v.Files.Where(kv => !kv.Key.Contains('/') && EspHeader.IsPlugin(kv.Key))
-                     .OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        var files = v.Files.Where(kv => !kv.Key.Contains('/') && EspHeader.IsPlugin(kv.Key)).OrderBy(kv => kv.Key, StringComparer.Ordinal).ToList();
+        using var meter = RunLog.Counting(null, "the load order's key (plugin hashes)", files.Count, "plugins");
+        foreach (var (rel, providers) in files)
+        {
+            using var counted = meter.One();
             if (providers[^1] is { Loose: true } w && new FileInfo(w.FullPath) is { Exists: true } fi)
                 lines.Add($"file {rel} {hashes.Get(w.FullPath, fi.Length, fi.LastWriteTimeUtc.Ticks)}");
+        }
         return Hashing.Lines(lines);
     }
 

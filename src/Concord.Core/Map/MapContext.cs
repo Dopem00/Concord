@@ -275,8 +275,10 @@ public sealed class MapContext
             recs = recs.Where(r => keep.Contains(r.Name)).ToList();
         }
         var read = new ModCatalog?[recs.Count];
+        using (var meter = log.Part("reading the mods' catalogs", recs.Count, "mods"))
         Parallel.For(0, recs.Count, i =>
         {
+            using var counted = meter.One();
             var file = Path.Combine(ws.CatalogDir, recs[i].Name, recs[i].EffectiveFingerprint + ".json");
             // lightCatalogs: a mod with no feature map (current or older) is read without its config files, which only
             // map work reads (FeatureMap.Basis); one mod's configs can be 600 MB

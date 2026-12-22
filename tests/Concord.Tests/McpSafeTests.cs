@@ -1,0 +1,191 @@
+using Concord.Cli;
+using Concord.Core.Steward.Catalog;
+using Concord.Core.Util;
+
+namespace Concord.Tests;
+
+/// <summary>Review fixes of lane mcpsafe020: the window's Internet = Never counts for the command line and the MCP server
+/// (C1); a path the AI names for a report, a lock or an export stays where it belongs and a file there is backed up (C2);
+/// without the client's form a write outside the workspace is not taken on the AI's word (C6); release / deploy check
+/// reports go into the workspace, not %TEMP% (C41).</summary>
+public static class McpSafeTests
+{
+    private static string Temp(string name)
+    {
+        var d = Path.Combine(Path.GetTempPath(), "concord-mcpsafe-" + name + "-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(d);
+        return d;
+    }
+
+    private static string Capture(Func<int> run, out int code)
+    {
+        var old = Console.Out;
+        var sw = new StringWriter();
+        Console.SetOut(sw);
+        try { code = run(); }
+        finally { Console.SetOut(old); }
+        return sw.ToString();
+    }
+
+    [Test]
+    public static void Window_internet_never_makes_concord_offline()
+    {
+        var dir = Temp("internet");
+        var file = Path.Combine(dir, "settings.json");
+        var env = Environment.GetEnvironmentVariable("CONCORD_OFFLINE");
+        var forced = Offline.Forced;
+        Environment.SetEnvironmentVariable("CONCORD_OFFLINE", null);
+        Offline.Forced = false;
+        Offline.WindowSettingsPath = file;
+        try
+        {
+            Assert.False(Offline.On, "no settings file: online as before");
+            File.WriteAllText(file, "{\n  \"version\": 1,\n  \"internet\": \"ask\"\n}");
+            Assert.False(Offline.On, "Internet = Ask: the command line and the AI apps keep asking Nexus");
+            File.WriteAllText(file, "{\n  \"version\": 1,\n  \"internet\": \"allow\"\n}");
+            Assert.False(Offline.On, "Internet = Allow: online");
+            File.WriteAllText(file, "{\n  \"version\": 1,\n  \"internet\": \"never\",\n  \"mode\": \"ai\"\n}");
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(5));
+            Assert.True(Offline.On, "Internet = Never: offline, as CONCORD_OFFLINE=1");
+            Assert.True(NexusPost.OfflineOn, "the catalogue's Nexus posts follow the same switch");
+            File.WriteAllText(file, "{\n  \"version\": 1,\n  \"internet\": \"allow\"\n}");
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(10));
+            Assert.False(Offline.On, "a changed file is read again (a long-running MCP server follows the switch)");
+            File.WriteAllText(file, "{ not json");
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(15));
+            Assert.False(Offline.On, "a broken file counts as Ask, as in the window");
+            File.WriteAllText(file, "{\"internet\": \"Never\"}");
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(20));
+            Assert.False(Offline.On, "only the window's own value counts (it resets 'Never' to ask)");
+            File.Delete(file);
+            Assert.False(Offline.On, "the file removed: online again");
+            Environment.SetEnvironmentVariable("CONCORD_OFFLINE", "1");
+            Assert.True(Offline.On, "CONCORD_OFFLINE=1 still works on its own");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CONCORD_OFFLINE", env);
+            Offline.Forced = forced;
+            Offline.WindowSettingsPath = null;
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Test]
+    public static void Window_settings_default_path_is_the_windows_own()
+    {
+        Offline.WindowSettingsPath = null;
+        var la = Environment.GetEnvironmentVariable("LOCALAPPDATA")!;
+        Assert.Equal(Path.Combine(la, "Concord", "gui", "settings.json"), Offline.WindowSettingsFile, "the file the window writes (WindowSettings.DefaultPath)");
+    }
+
+    [Test]
+    public static void Without_a_form_a_write_outside_needs_the_user_not_a_token()
+    {
+        var ws = Temp("noform");
+        McpServer.CanElicit = false;
+        McpServer.ChatApprovalForTests = false;
+        try
+        {
+            string[] cmd = ["deliver", "install", "--to", "Concord Test"];
+            var first = McpServer.Approval("install X", null, cmd, ws, CancellationToken.None).GetAwaiter().GetResult();
+            Assert.True(first.Refused != null && first.Approved == null, "refused");
+            Assert.False(first.Refused!.Contains("confirm=\"ok-"), "no token printed for the AI to send back");
+            Assert.Contains(".\\concord.exe deliver install --to \"Concord Test\"", first.Refused, "the user is told the exact command to run themselves");
+            Assert.Contains("Concord window", first.Refused, "or to use the window");
+            var said = McpServer.Approval("install X", "the user, in chat", cmd, ws, CancellationToken.None).GetAwaiter().GetResult();
+            Assert.True(said.Refused != null && said.Approved == null, "a confirm= the AI writes is not a yes");
+            Assert.False(File.Exists(Path.Combine(ws, "ledger", "approvals.jsonl")), "nothing approved, nothing logged");
+        }
+        finally { McpServer.ChatApprovalForTests = null; Directory.Delete(ws, true); }
+    }
+
+    [Test]
+    public static void Report_paths_named_by_the_ai_stay_inside()
+    {
+        var ws = Temp("ws");
+        var rel = Temp("rel");
+        var elsewhere = Temp("else");
+        var inst = Temp("inst");
+        try
+        {
+            File.WriteAllText(Path.Combine(ws, "workspace.json"),
+                $"{{\"instance\": {System.Text.Json.JsonSerializer.Serialize(inst)}, \"profile\": \"P\", \"created\": \"x\", \"concord_version\": \"x\"}}");
+            var zip = Path.Combine(rel, "mod.zip");
+            File.WriteAllText(zip, "x");
+            var victim = Path.Combine(elsewhere, "victim.txt");
+            Assert.Contains("outside the workspace", McpServer.PathRefusal(["release", "check", zip, "--out", victim], ws) ?? "",
+                "release check out= outside the workspace and the checked folders is refused");
+            Assert.Contains("outside", McpServer.PathRefusal(["release", "check", zip, "--out", Path.Combine(rel, "..", Path.GetFileName(elsewhere), "v.md")], ws) ?? "",
+                "a .. path out of the release folder too");
+            Assert.Contains("outside", McpServer.PathRefusal(["release", "check", "--dll", zip, "--rebuilt", zip, "--out", victim], null) ?? "",
+                "with no workspace and no checked folder nothing is inside");
+            Assert.Null(McpServer.PathRefusal(["release", "check", zip, "--out", Path.Combine(rel, "check.md")], ws), "beside the zip it checks");
+            Assert.Null(McpServer.PathRefusal(["release", "check", rel, "--out", Path.Combine(rel, "sub", "check.md")], null), "inside the folder it checks");
+            Assert.Null(McpServer.PathRefusal(["release", "check", zip, "--out", Path.Combine(ws, "state", "r.md")], ws), "inside the workspace");
+            Assert.Null(McpServer.PathRefusal(["release", "check", zip], ws), "no out=: the workspace default");
+
+            Assert.Contains("not a .lock file", McpServer.PathRefusal(["mo2", "begin", "--reason", "r", "--lock", victim, "--workspace", ws], ws) ?? "",
+                "mo2 lock= on another kind of file is refused");
+            Assert.Null(McpServer.PathRefusal(["mo2", "begin", "--reason", "r", "--lock", Path.Combine(inst, "MO2_WRITE.lock")], ws), "a .lock file is fine");
+
+            Assert.Contains("outside the workspace and the MO2 instance", McpServer.PathRefusal(["library", "export", "--to", elsewhere], ws) ?? "",
+                "library export to= outside is refused");
+            Assert.Contains("outside", McpServer.PathRefusal(["library", "decisions", "export", "--to", elsewhere], ws) ?? "", "the decision library too");
+            Assert.Null(McpServer.PathRefusal(["library", "export", "--to", Path.Combine(inst, "Concord", "library", "maps")], ws), "inside the instance");
+            Assert.Null(McpServer.PathRefusal(["library", "export", "--to", Path.Combine(ws, "lib")], ws), "inside the workspace");
+            Assert.Null(McpServer.PathRefusal(["library", "match", "--from", elsewhere], ws), "a read is not limited");
+        }
+        finally { foreach (var d in new[] { ws, rel, elsewhere, inst }) Directory.Delete(d, true); }
+    }
+
+    [Test]
+    public static void A_report_never_replaces_another_file_without_a_backup()
+    {
+        var dir = Temp("backup");
+        try
+        {
+            var victim = Path.Combine(dir, "victim.txt");
+            File.WriteAllText(victim, "precious");
+            var backup = Concord.Cli.Program.WriteReport(victim, "# Release check\n\nok\n");
+            Assert.True(backup != null && File.ReadAllText(backup) == "precious", "the file that was there is kept as a .bak");
+            Assert.Contains("# Release check", File.ReadAllText(victim), "and the report written");
+            Assert.Null(Concord.Cli.Program.WriteReport(victim, "# Release check\n\nagain\n"), "an earlier report of the same kind is replaced plainly");
+            Assert.Equal(1, Directory.GetFiles(dir, "*.bak").Length, "one backup");
+            Assert.Null(Concord.Cli.Program.WriteReport(Path.Combine(dir, "new.md"), "# Deploy check\n"), "a new file needs none");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Test]
+    public static void Release_and_deploy_check_reports_go_into_the_workspace_not_temp()
+    {
+        var ws = Temp("ws41");
+        var none = Temp("none41");
+        var rel = Temp("rel41");
+        try
+        {
+            File.WriteAllText(Path.Combine(ws, "workspace.json"), "{\"instance\": \"x\", \"profile\": \"P\", \"created\": \"x\", \"concord_version\": \"x\"}");
+            Directory.CreateDirectory(Path.Combine(ws, "state"));
+            var o = new Dictionary<string, string> { ["workspace"] = ws };
+            Assert.Equal(Path.Combine(Path.GetFullPath(ws), "state", "release-check.md"), Concord.Cli.Program.ReportInWorkspace(o, "release-check.md"), "the workspace's state folder");
+            Assert.Null(Concord.Cli.Program.ReportInWorkspace(new Dictionary<string, string> { ["workspace"] = none }, "x.md"), "no workspace: printed only");
+
+            File.WriteAllText(Path.Combine(rel, "readme.txt"), "hello");
+            var text = Capture(() => Concord.Cli.Program.Dispatch(["release", "check", rel, "--workspace", ws, "--account", "nobodyhere"]), out _);
+            Assert.True(File.Exists(Path.Combine(ws, "state", "release-check.md")), "release check wrote into the workspace: " + text);
+            Assert.False(File.Exists(Path.Combine(Path.GetTempPath(), "concord-release-check.md")) &&
+                         File.GetLastWriteTimeUtc(Path.Combine(Path.GetTempPath(), "concord-release-check.md")) > DateTime.UtcNow.AddMinutes(-1),
+                "and not into %TEMP%");
+
+            var deploy = Path.Combine(rel, "DEPLOY.md");
+            File.WriteAllText(deploy, "Live mod: " + rel + "\n");
+            Capture(() => Concord.Cli.Program.Dispatch(["deploy", "check", deploy, "--workspace", ws]), out _);
+            Assert.True(File.Exists(Path.Combine(ws, "state", "deploy-check.md")), "deploy check too");
+            var printed = Capture(() => Concord.Cli.Program.Dispatch(["deploy", "check", deploy, "--workspace", none]), out _);
+            Assert.Contains("not written to a file", printed, "with no workspace the report is printed only");
+            Assert.Contains("# Deploy check", printed, "the whole report");
+        }
+        finally { foreach (var d in new[] { ws, none, rel }) Directory.Delete(d, true); }
+    }
+}

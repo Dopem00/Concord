@@ -130,6 +130,8 @@ public static partial class Program
         var r = Conflicts.Find(ws, v, o.GetValueOrDefault("under"), o.GetValueOrDefault("mod"), budget);
         var outFile = InWorkspace(ws, o.GetValueOrDefault("out")) ?? Path.Combine(ws.StateDir, "conflicts.jsonl");
         Json.WriteLines(outFile, r.Rows);
+        // the Which-mod-wins card's counts (M9), beside the rows
+        Json.Write(Path.ChangeExtension(outFile, ".summary.json"), Conflicts.Summary(r, o.GetValueOrDefault("under"), o.GetValueOrDefault("mod"), outFile));
         var md = Path.ChangeExtension(outFile, ".md");
         // atomic like every other state file (Grok p181 2): a reader never sees half a report
         AtomicFile.Write(md, s =>

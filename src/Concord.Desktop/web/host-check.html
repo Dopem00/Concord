@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concord</title>
+<link rel="stylesheet" href="css/app.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<!-- Placeholder page of the host lane: one button per bridge message, so every part of the host can be tried by hand.
+     Lane gui-web replaces this file with the real screens and keeps js/bridge.js. -->
+<header>
+  <h1>Concord <span class="muted">window host check</span></h1>
+  <p class="muted" id="hello">Not connected yet.</p>
+</header>
+<main>
+  <section>
+    <h2>Settings</h2>
+    <div class="row">
+      <button id="settings-get">settings.get</button>
+      <label>Internet
+        <select id="internet"><option value="never">Never</option><option value="ask">Ask me each time</option><option value="allow">Allow</option></select>
+      </label>
+      <label><input type="checkbox" id="show-commands"> Show commands</label>
+      <button id="pick-housecarl">Set houseCARL file...</button>
+      <button id="clear-housecarl">Clear houseCARL</button>
+      <button id="pick-resaver">Set ReSaver++ folder...</button>
+    </div>
+  </section>
+  <section>
+    <h2>Your list</h2>
+    <div class="row">
+      <input id="instance" placeholder="MO2 instance folder (with ModOrganizer.ini)" size="60">
+      <input id="profile" placeholder="profile" size="20">
+      <button id="workspace-use">workspace.use</button>
+      <button id="selected-profile">mo2.selectedProfile</button>
+      <button id="pick-folder">Pick another folder...</button>
+    </div>
+    <div class="dropzone" id="dropzone" data-drop="setup">or drop the Mod Organizer folder here</div>
+  </section>
+  <section>
+    <h2>Run</h2>
+    <div class="row">
+      <input id="args" value="status" size="40" aria-label="command and arguments, space separated">
+      <label><input type="checkbox" id="track"> track (a check: queued, gui\running.json)</label>
+      <label><input type="checkbox" id="nexus-once"> Allow Nexus this time</label>
+      <button id="preview">run.preview</button>
+      <button id="run">run</button>
+      <button id="confirm">confirm.request, then run</button>
+      <button id="stop">stop last</button>
+      <button id="current">runs.current</button>
+    </div>
+    <div class="row"><button id="run-help">help</button><button id="run-version">--version</button><button id="run-refused">run saves clean without token (refused)</button></div>
+  </section>
+  <section>
+    <h2>Workspace files</h2>
+    <div class="row">
+      <input id="path" value="state" size="40" aria-label="workspace-relative path">
+      <button id="list">list</button><button id="read">read</button><button id="open-path">openPath</button>
+      <button id="read-outside">read ..\.. (refused)</button>
+    </div>
+  </section>
+  <section>
+    <h2>Links</h2>
+    <div class="row">
+      <button id="link-ok">openExternal nexusmods.com</button>
+      <button id="link-bad">openExternal example.com (refused)</button>
+      <a href="https://github.com/Dopem00">a plain link to github.com (opens in the browser)</a>
+    </div>
+  </section>
+  <section>
+    <h2>Log</h2>
+    <div class="row"><button id="clear">clear</button></div>
+    <pre id="log" aria-live="polite"></pre>
+  </section>
+</main>
+<div id="veil" hidden><div>Drop your Mod Organizer folder: anywhere on this window. Concord checks it before using it.</div></div>
+</body>
+</html>

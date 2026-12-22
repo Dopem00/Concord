@@ -166,7 +166,7 @@ public static class Upstream
             }
             if (r.Draft != null && !File.Exists(r.Draft)) flags.Add(new UpstreamFlag(r.Id, "draft-missing", $"draft not found: {r.Draft}"));
             if (r.Sent == "ready") flags.Add(new UpstreamFlag(r.Id, "to-send", "ready, not sent"));
-            if (r.Sent == "sent" && r.SentOn != null && DateTime.TryParse(r.SentOn, out var on) && DateTime.Now - on > TimeSpan.FromDays(14) && r.Answer == null)
+            if (r.Sent == "sent" && r.SentOn != null && DateTime.TryParse(r.SentOn, out var on) && Util.Ages.WholeDays(on) >= 14 && r.Answer == null)
                 flags.Add(new UpstreamFlag(r.Id, "no-answer", $"sent {r.SentOn}, no answer after two weeks"));
         }
         return flags;

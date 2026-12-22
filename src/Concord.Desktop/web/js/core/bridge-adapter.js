@@ -1,0 +1,342 @@
+// The bridge adapter: the data adapter interface (adapter.js) on top of the host's protocol (Bridge/Protocol.cs,
+// js/bridge.js of the host lane). Thin on purpose: the host checks paths, builds the argument list (--workspace,
+// --resaver, --offline), sets the environment and owns the write tokens; this file only turns a plan into one host
+// "run" per step and the run.* events into the job the pages draw.
+window.Concord = window.Concord || {};
+(function (C) {
+  const LOG_KEEP = 400;
+  // the pages' setting names (snake_case, as web B reads them) <-> the host's (WindowSettings, camelCase)
+  const TO_HOST = { show_commands: "showCommands", larger_text: "largerText", reduce_motion: "reduceMotion", check_on_start: "checkOnStart",
+    internet: "internet", mode: "mode", housecarl: "houseCarl", resaver: "reSaver", workspace: "workspace", picked_folders: "pickedFolders",
+    ai_apps: "aiApps" };
+  const FROM_HOST = Object.fromEntries(Object.entries(TO_HOST).map(([k, v]) => [v, k]));
+  function fromHost(h) {
+    const s = {};
+    for (const [k, v] of Object.entries(h || {})) s[FROM_HOST[k] || k] = v;
+    return s;
+  }
+  // the host adds the list's own --instance / --profile / --no-default or --default-if-none to init (CommandPolicy, M18,
+  // Grok p402 (a)) and refuses them from the page: a page that names them (the wizard's init step) has them taken out
+  // here; the host's workspace.use set them
+  function forHost(args) {
+    if (!Array.isArray(args) || args[0] !== "init") return args;
+    const out = [];
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === "--instance" || args[i] === "--profile") { i++; continue; }
+      if (args[i] === "--no-default" || args[i] === "--default-if-none") continue;
+      out.push(args[i]);
+    }
+    return out;
+  }
+  const okOutcome = (o) => o === "ok" || o === "warnings";
+  // connect exits 2 for every end that is not the change asked for (unavailable, exists-outside, edited, damaged,
+  // toml-error: Connect.cs), so for it "warnings" is not done; it says why on its last stdout line, "state: message"
+  // (p402 Q3: claude gone between the dry run and the run said Done)
+  const CONNECT_ENDS = /^(unavailable|exists-outside|edited|damaged|toml-error|failed|needs-yes): (.+)$/;
+  function connectEnd(step, d, stdout) {
+    if (!step.args || step.args[0] !== "connect" || d.outcome !== "warnings") return null;
+    const said = stdout.slice().reverse().map((l) => CONNECT_ENDS.exec(String(l).trim())).find(Boolean);
+    return said ? said[2] : d.errorLine || "Concord did not make the change (exit " + d.code + ")";
+  }
+
+  class BridgeAdapter {
+    constructor(bridge) {
+      this.kind = "bridge";
+      this.b = bridge;
+      this.handlers = {};
+      this.jobList = [];
+      this.byRun = new Map();      // runId -> { job, step } (a step of a plan) or { call } (a read-only call)
+      this.early = new Map();      // events of a runId that came before its reply
+      this.nextJob = 1;
+      for (const ev of ["run.started", "run.output", "run.progress", "run.waiting", "run.exit"]) this.b.on(ev, (d) => this.runEvent(ev, d));
+      this.b.on("files.changed", (d) => this.emit("changed", { paths: (d && d.paths) || [] }));
+      this.b.on("settings.changed", (d) => this.emit("settings", { settings: fromHost(d) }));
+      this.b.on("drag.over", () => this.emit("drag", { over: true }));
+      this.b.on("drag.leave", () => this.emit("drag", { over: false }));
+      this.b.on("drop", (d) => this.drop(d));
+    }
+
+    emit(event, data) { (this.handlers[event] || []).forEach((h) => { try { h(data); } catch (e) { console.error(e); } }); }
+    on(event, handler) {
+      (this.handlers[event] = this.handlers[event] || []).push(handler);
+      return () => { this.handlers[event] = (this.handlers[event] || []).filter((h) => h !== handler); };
+    }
+
+    // ---- reads ----
+    async info() {
+      const h = await this.b.call("hello");
+      this.hello = h;
+      if (h.running && h.running.adopted) this.adopt(h.running.adopted);
+      if (h.settings && h.settings.workspace) await this.loadHistory();
+      return { app: h.app, concord: h.concord, capabilities: h.capabilities || [], workspace: (h.settings && h.settings.workspace) || null, settings: fromHost(h.settings) };
+    }
+    async read(path) {
+      try {
+        const r = await this.b.call("read", { path });
+        return r.kind === "json" ? r.json : r.text;
+      } catch (e) {
+        if (e && (e.code === "not-found" || e.code === "no-workspace")) return null;
+        if (e && e.code === "bad-json") throw { code: "damaged", message: e.message };
+        throw e;
+      }
+    }
+    async readText(path) {
+      try { const r = await this.b.call("read", { path }); return r.kind === "text" ? r.text : JSON.stringify(r.json, null, 2); }
+      catch (e) { if (e && e.code === "not-found") return null; throw e; }
+    }
+    async list(dir, opts) {
+      try { const all = await this.b.call("list", { path: dir }); return opts && opts.folders ? all : all.filter((e) => !e.folder); }
+      catch (e) { if (e && (e.code === "not-found" || e.code === "no-workspace")) return []; throw e; }
+    }
+
+    // ---- runs ----
+    runEvent(ev, d) {
+      if (!d || !d.runId) return;
+      const owner = this.byRun.get(d.runId);
+      if (!owner) { (this.early.get(d.runId) || this.early.set(d.runId, []).get(d.runId)).push([ev, d]); return; }
+      if (owner.call) return this.callEvent(owner.call, ev, d);
+      const { job, step } = owner;
+      // the step's own clock from every line it sends: the host's elapsedS comes only with counted lines, so a step that
+      // only writes "still working" lines looked frozen at its last count (test_noai finding 10)
+      if (step.t0 && step.state === "running") step.elapsed_s = Math.max(step.elapsed_s || 0, d.elapsedS || 0, (Date.now() - step.t0) / 1000);
+      if (ev === "run.output") {
+        job.log.push(d.line);
+        if (job.log.length > LOG_KEEP) job.log.splice(0, job.log.length - LOG_KEEP);
+        if (d.stream === "stdout") job.stdout.push(d.line);
+      } else if (ev === "run.progress") {
+        // the count of the step's current part; a new part starts its count and its estimate again (C.util.noteProgress)
+        C.util.noteProgress(step, d, Date.now());
+        Object.assign(step, { elapsed_s: Math.max(step.elapsed_s || 0, d.elapsedS || 0), waiting: null });
+      } else if (ev === "run.waiting") {
+        step.waiting = d.line;
+        job.log.push(d.line);
+      } else if (ev === "run.started") {
+        step.state = "running";
+        step.waiting = null;
+        step.t0 = Date.now();
+        this.ticking(job);
+      } else if (ev === "run.exit") {
+        step.elapsed_s = d.seconds;
+        step.exit_code = d.code;
+        step.state = okOutcome(d.outcome) ? "done" : d.outcome === "stopped" || d.outcome === "killed" ? "stopped" : "failed";
+        // a list with no save yet is not a failed check: the Saves card says "No saves yet" (found on the real window's
+        // first check, guiint1221); the later steps still run. The CLI names it by key (its jsonl end event, capability
+        // error-keys), not by the text of its message (Grok p338 note 2)
+        if (step.state === "failed" && d.errorKey === "no-saves") { step.state = "done"; step.note = "No saves yet"; }
+        // a Nexus lookup whose answer is saved but not complete ends with exit 1: done, the page shows "Incomplete" (B3)
+        if (step.state === "done" && d.errorKey === "incomplete") step.incomplete = true;
+        const notMade = connectEnd(step, d, job.stdout);
+        if (notMade) step.state = "failed";
+        if (step.state === "failed") job.error = { exit_code: d.code, first_line: notMade || d.errorLine || "", error_key: d.errorKey, outcome: d.outcome, tail: d.tail && d.tail.length ? d.tail : job.log.slice(-10) };
+        this.byRun.delete(d.runId);
+        if (step.resolve) step.resolve(step.state);
+      }
+      this.emit("job", { job: this.view(job) });
+    }
+
+    callEvent(c, ev, d) {
+      if (ev === "run.output") (d.stream === "stdout" ? c.stdout : c.stderr).push(d.line);
+      else if (ev === "run.exit") {
+        this.byRun.delete(d.runId);
+        c.resolve({ exit_code: d.code, outcome: d.outcome, stdout: c.stdout.join("\n"), stderr: c.stderr.join("\n"), error_line: d.errorLine, error_key: d.errorKey, tail: d.tail || [] });
+      }
+    }
+
+    own(runId, owner) {
+      this.byRun.set(runId, owner);
+      for (const [ev, d] of this.early.get(runId) || []) this.runEvent(ev, d);
+      this.early.delete(runId);
+    }
+
+    // a read-only command that answers on stdout (status --json): not tracked, not queued behind a check
+    async call(args, opts) {
+      const r = await this.b.call("run", { args: forHost(args), track: false, allowNexusOnce: !!(opts && opts.online) });
+      return new Promise((resolve) => this.own(r.runId, { call: { stdout: [], stderr: [], resolve } }));
+    }
+
+    async run(plan, opts) {
+      const o = opts || {};
+      const job = { id: "j" + this.nextJob++, title: plan.title, state: "running", started: new Date().toISOString(), offline: !o.online,
+        steps: plan.steps.map((s) => ({ id: s.id, label: s.label, args: s.args, state: "wait", done: 0, total: 0, elapsed_s: 0 })), log: [], stdout: [] };
+      this.jobList.push(job);
+      this.emit("job", { job: this.view(job) });
+      this.drive(job, plan, o);
+      return { job_id: job.id };
+    }
+
+    async drive(job, plan, o) {
+      for (const step of job.steps) {
+        if (job.stopping) { step.state = "skipped"; continue; }
+        try {
+          const r = await this.b.call("run", { args: forHost(step.args), track: true, steps: job.steps.map((s) => s.id), allowNexusOnce: !!o.online,
+            token: (o.tokens && o.tokens[step.id]) || null });
+          step.runId = r.runId;
+          if (r.queued === true) step.waiting = "waiting for the check before this one to finish";
+          const done = new Promise((resolve) => { step.resolve = resolve; });
+          this.own(r.runId, { job, step });
+          const state = await done;
+          if (state !== "done") { job.stopping = true; }
+        } catch (e) {
+          step.state = "failed";
+          job.error = { exit_code: null, first_line: (e && e.message) || String(e), error_key: e && e.code, tail: [] };
+          job.stopping = true;
+        }
+      }
+      const states = job.steps.map((s) => s.state);
+      job.state = states.includes("failed") ? "failed" : states.includes("stopped") || job.stoppedByUser ? "stopped" : "done";
+      if (job.ticker) { clearInterval(job.ticker); job.ticker = null; }
+      job.ended = new Date().toISOString();
+      this.emit("job", { job: this.view(job) });
+      this.remember(job);
+    }
+
+    // ---- the finished checks over a restart (runs.history / runs.remember; test_noai finding 14) ----
+    // the host keeps what the page hands it (gui\history.json) and the runs that ended while no window watched; their ids
+    // get a prefix, because this window counts its own jobs from j1 again
+    async loadHistory() {
+      const h = await this.b.call("runs.history").catch(() => null);
+      if (!h) { this.past = []; this.stepTimes = {}; return; }
+      const kept = (h.jobs || []).filter((j) => j && j.id && j.state && j.state !== "running").map((j) => Object.assign({}, j, { id: "h-" + j.id + "-" + (j.ended || ""), orig: j.id, past: true }));
+      const unwatched = (h.unwatched || []).map((u) => ({ id: "u-" + u.runId, runId: u.runId, title: "Ended while the window was closed: concord " + (u.argv || []).join(" "), state: "unwatched", unwatched: true,
+        started: u.started, ended: u.ended, steps: (u.steps && u.steps.length ? u.steps : [(u.argv || [])[0] || "check"]).map((s) => ({ id: s, label: s, args: [s], state: "done", done: 0, total: 0, elapsed_s: 0 })), log: [], stdout: [] }));
+      // each step's last times, however old (the total of a running check weighs by them: C.ui.jobPct)
+      this.stepTimes = h.times || {};
+      this.past = kept.concat(unwatched).sort((p, q) => String(p.ended || p.started).localeCompare(String(q.ended || q.started)));
+    }
+    remember(job) { if (job.state !== "running") this.b.call("runs.remember", { job: this.view(job) }).catch(() => null); }
+
+    // another Concord writing this list, in the host's words ("busy: concord extract (pid 123, since 03:10:00)"); null
+    // when nobody does, or when the holder is one of this window's own runs
+    async busy() {
+      const cur = await this.b.call("runs.current").catch(() => null);
+      const b = cur && cur.busy;
+      if (!b || !b.line) return null;
+      const pid = /pid (\d+)/.exec(b.holder || b.line);
+      if (pid && (cur.runs || []).some((r) => String(r.pid) === pid[1])) return null;
+      return b.line;
+    }
+
+    // a check an earlier window started and that still runs (gui\running.json): shown, Stop reaches it
+    adopt(a) {
+      const job = { id: "j" + this.nextJob++, title: "A check started before this window opened", state: "running", adopted: true, started: a.started,
+        steps: (a.steps || []).map((s) => ({ id: s, label: s, args: [s], state: s === a.step ? "running" : "wait", done: 0, total: 0, elapsed_s: 0, runId: a.runId })),
+        log: ["This check runs in a Concord that an earlier window started. Its live lines are in its run folder; its results show on the cards when it ends."], stdout: [] };
+      if (!job.steps.length) job.steps.push({ id: "check", label: (a.argv || []).join(" "), args: a.argv || [], state: "running", done: 0, total: 0, elapsed_s: 0, runId: a.runId });
+      job.runId = a.runId;
+      this.jobList.push(job);
+      const poll = setInterval(async () => {
+        const cur = await this.b.call("runs.current").catch(() => null);
+        if (cur && (!cur.adopted || cur.adopted.runId !== a.runId)) {
+          clearInterval(poll);
+          job.state = "done";
+          job.ended = new Date().toISOString();
+          job.steps.forEach((s) => { if (s.state !== "done") s.state = "done"; });
+          this.emit("job", { job: this.view(job) });
+          this.remember(job);
+          this.emit("changed", { paths: ["state\\"] });
+        }
+      }, 5000);
+    }
+
+    view(job) { const { stopping, ticker, ...rest } = job; return JSON.parse(JSON.stringify(rest, (k, v) => (k === "resolve" || k === "t0" ? undefined : v))); }
+    // a running step's time moves every second, with or without a line from Concord: its elapsed time, its estimate
+    // counting down, "taking longer than expected" (the owner's 0.2.0 test: nothing on the window moved for minutes)
+    ticking(job) {
+      if (job.ticker) return;
+      job.ticker = setInterval(() => {
+        const step = job.steps.find((s) => s.state === "running");
+        if (job.state !== "running" || !step) { if (job.state !== "running") { clearInterval(job.ticker); job.ticker = null; } return; }
+        if (step.t0) step.elapsed_s = Math.max(step.elapsed_s || 0, (Date.now() - step.t0) / 1000);
+        this.emit("job", { job: this.view(job) });
+      }, 1000);
+    }
+    // this window's own jobs first (in the order they started), then the kept ones; Running sorts by time itself. A kept
+    // job that IS one of this window's (remembered when it ended, read back by a later loadHistory: same id and start, or
+    // one of its runs) is left out, so Finished today lists it once (re-tests 21 Dec: every check twice until a restart)
+    async jobs() {
+      const own = new Set(this.jobList.map((j) => j.id + "|" + j.started));
+      const runs = new Set(this.jobList.flatMap((j) => [j.runId].concat((j.steps || []).map((s) => s.runId))).filter(Boolean));
+      const past = (this.past || []).filter((p) => !(p.orig && own.has(p.orig + "|" + p.started)) && !(p.runId && runs.has(p.runId)));
+      return this.jobList.map((j) => this.view(j)).concat(past.map((j) => JSON.parse(JSON.stringify(j))));
+    }
+
+    async stop(jobId) {
+      const job = this.jobList.find((j) => j.id === jobId);
+      if (!job || job.state !== "running") return { result: "ended" };
+      job.stopping = true;
+      job.stoppedByUser = true;
+      const step = job.steps.find((s) => s.state === "running" || (s.runId && s.state === "wait"));
+      const runId = (step && step.runId) || job.runId;
+      return runId ? this.b.call("stop", { runId }) : { result: "ended" };
+    }
+
+    // a write: the host issues a one-time token for exactly these arguments; the confirm dialog asks for it
+    token(args) { return this.b.call("confirm.request", { args: forHost(args) }); }
+
+    openFolder(path) { return this.b.call("openPath", { path }); }
+    openFile(path) { return this.b.call("openPath", { path }); }
+    openExternal(url) { return this.b.call("openExternal", { url }); }
+    async copyText(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) { try { await navigator.clipboard.writeText(text); return { ok: true }; } catch { /* below */ } }
+      const t = document.createElement("textarea");
+      t.value = text;
+      document.body.appendChild(t);
+      t.select();
+      const ok = document.execCommand("copy");
+      t.remove();
+      return { ok };
+    }
+    async settings() { return fromHost(await this.b.call("settings.get")); }
+    async setSetting(key, value) {
+      return fromHost(await this.b.call("settings.set", { patch: { [TO_HOST[key] || key]: value } }));
+    }
+
+    // ---- drops (route B: the window takes the drop and posts where it landed) ----
+    // the zone under the pointer decides: a [data-drop] element's value, else setup on #setup/*, settings on #settings,
+    // else none (the host then forgets the path). The host runs the folder check (M21); the page gets the verdict. A tool
+    // row's zone (data-drop="tool:<name>", the full version's zip install) gets the path back unchecked; a tool row or
+    // panel on Settings / Your tools (settool:<name> | settool:any) gets the host's answer as d.tool (tooldrop020).
+    async drop(d) {
+      const el = document.elementFromPoint(d.x, d.y);
+      const zone = el && el.closest("[data-drop]");
+      const route = location.hash.replace(/^#/, "");
+      const target = zone ? zone.dataset.drop : /^setup(\/|$)/.test(route) ? "setup" : /^settings(\/|$)/.test(route) ? "settings" : "none";
+      try {
+        const r = await this.routeDrop(d.dropId, ["setup", "settings", "logs"].includes(target) || /^(set)?tool:/.test(target) ? target : "none");
+        if (target === "none" || r.ignored) return;
+        this.emit("drop", { target, path: r.path, verdict: r.final || r.verdict, first: r.verdict, remembered: r.remembered, how: r.how, more: d.more || 0, zone: zone ? zone.dataset.drop : null, logs: r.logs, tool: /^settool:/.test(target) ? r : undefined });
+      } catch (e) { this.emit("drop", { target, error: e }); }
+    }
+    routeDrop(dropId, target) { return this.b.call("drop.route", { dropId, target }); }
+
+    // ---- web B's extras (wizard, Settings, Your tools) ----
+    async pickFolder(opts) {
+      const r = await this.b.call("pickFolder", { target: (opts && opts.target) || "none" });
+      return r && r.cancelled ? null : r;
+    }
+    async pickTool(tool) {
+      const r = await this.b.call("settings.pickTool", { tool: tool === "resaverpp" ? "resaver" : tool });
+      if (r && r.cancelled) return null;
+      const s = fromHost(r);
+      // 7-Zip, WHAM, ffmpeg, Papyrus Pitfalls: the host names the file picked (toolscheck020)
+      return { path: r.path || (tool === "housecarl" ? s.housecarl : s.resaver), settings: s };
+    }
+    async clearTool(tool) { await this.b.call("settings.clearTool", { tool: tool === "resaverpp" ? "resaver" : tool }); return { ok: true }; }
+    // the kept checks of the list just picked (hello reads them only when a list was set at start; Grok p357 (2))
+    async useWorkspace(w) {
+      const r = await this.b.call("workspace.use", { instance: w.instance, profile: w.profile });
+      await this.loadHistory();
+      return Object.assign({ root: r.workspace && r.workspace.root }, r);
+    }
+    // Concord's tools folder (beside concord.exe) or one tool's folder in it; the host opens only there (H1)
+    openToolsFolder(tool) { return this.b.call("tools.open", tool ? { tool } : {}); }
+    // the game logs folder every log reader uses (concord logs where / tools set logs / tools forget logs, the CLI's own
+    // setting): Settings > Game logs folder
+    logsWhere() { return this.b.call("logs.where"); }
+    async pickLogs() { const r = await this.b.call("logs.pick"); return r && r.cancelled ? null : r; }
+    resetLogs() { return this.b.call("logs.reset"); }
+    selectedProfile(instance) { return this.b.call("mo2.selectedProfile", instance ? { instance } : {}); }
+  }
+
+  C.BridgeAdapter = BridgeAdapter;
+})(window.Concord);

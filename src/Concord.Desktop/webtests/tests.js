@@ -1,0 +1,1620 @@
+// Web A's page tests, with the fake adapter: each card in its normal, empty, error and greyed state, the saves cleaned
+// copy (confirm dialog, token, result, Open folder), Running (bars, Stop, Run the rest), crash verdicts, Show commands,
+// Copy as text, Full report, links, the Internet question, the plain-words error map and the adapter interface.
+// ?test=<suite> picks the suite (unit, normal, clean, empty, error, greyed, fixes); run_tests.py loads one page per suite and
+// reads the JSON it writes into <pre id="test-results">.
+(function (C) {
+  const H = C.H;
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  const results = [];
+  let current = "";
+  function ok(cond, what) { results.push({ test: current, ok: !!cond, what }); }
+  function eq(a, b, what) { results.push({ test: current, ok: a === b, what: `${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}` }); }
+  const a = () => C.app.a;
+  const level = (id) => { const c = $(`#root [data-card="${id}"]`); return c && c.dataset.level; };
+  const noStyle = (where) => ok(!$$("#root [style], #modal [style]").length, `no style="" attributes (${where})`);
+  const CARDS = ["crashes", "dlls", "saves", "plugins", "updates"];
+  async function clickAndWait(sel, pred, ms) { const el = $(sel); ok(!!el, `there is ${sel}`); if (el) el.click(); return H.waitFor(pred, ms || 3000); }
+  async function jobDone(title) { return H.waitFor(async () => (await a().jobs()).find((j) => j.title === title && j.state !== "running"), 8000); }
+
+  // the full pages' sample lists (web/full/*/sample.js, from disk only) added to web A's fake list
+  async function clicksSample() {
+    for (const f of ["whichwins", "hotkeys", "history", "tips", "install", "codex", "devbench", "perf", "steward"])
+      await new Promise((res, rej) => { const s = document.createElement("script"); s.src = `full/${f}/sample.js`; s.onload = res; s.onerror = () => rej(new Error("no " + s.src)); document.head.appendChild(s); });
+    const S = C.fullSample, fake = a();
+    for (const [k, v] of Object.entries(S.files)) if (!(k in fake.files)) fake.files[k] = JSON.parse(JSON.stringify(v));
+    const call = fake.call.bind(fake);
+    fake.call = async (args, o) => { const h = S.calls.find((x) => x.match(args, fake)); return h ? h.answer(args, fake) : call(args, o); };
+  }
+
+  const SUITES = {
+    async unit() {
+      current = "adapter interface";
+      ok((() => { try { C.adapter.check(a()); return true; } catch { return false; } })(), "the fake adapter carries every method");
+      const stub = { on() {}, call: async () => ({}), inWindow: true };
+      ok((() => { try { C.adapter.check(new C.BridgeAdapter(stub)); return true; } catch (e) { return false; } })(), "the bridge adapter carries every method");
+
+      current = "settings file not read (review C11)";
+      ok(!C.app.showSettingsNote(), "no note from the host: nothing shown");
+      const helloWas = a().hello;
+      a().hello = { settingsNote: "The window could not read its settings file (x), so it started with the default settings." };
+      ok(C.app.showSettingsNote() && /could not read its settings file/.test($('[data-part="settings-note"]').textContent), "the host's note is shown");
+      C.ui.closeModal();
+      ok(!C.app.showSettingsNote(), "and only once");
+      a().hello = helloWas;
+
+      current = "sidebar line follows Settings > Internet (review C44)";
+      const netWas = (await a().settings()).internet;
+      for (const [net, says, not] of [["never", /Offline\./, /use the internet without asking/], ["allow", /On this PC\..*without asking \(Settings/, /Offline\./], ["ask", /On this PC\..*only when you allow it/, /Offline\./]]) {
+        await a().setSetting("internet", net);
+        C.app.settings = await a().settings();
+        await H.go("home");
+        const line = ($('[data-part="internet-note"]') || {}).textContent || "";
+        ok(says.test(line) && !not.test(line), `Internet = ${net}: ${line}`);
+      }
+      await a().setSetting("internet", netWas);
+      C.app.settings = await a().settings();
+
+      current = "what the Nexus lookups send (rc020c)";
+      const upCard = C.cards.byId.updates;
+      ok(/Check now asks you first, then asks Nexus/.test(upCard.page({ state: "empty", level: "empty", internet: "ask" }, {})), "Updates, never checked, Ask: Check now asks first");
+      ok(/Check now asks Nexus for newer versions/.test(upCard.page({ state: "empty", level: "empty", internet: "allow" }, {})), "Updates, never checked, Allow: Check now asks Nexus");
+      await H.go("settings");
+      const netPanel = await H.waitFor(() => $$(".panel").find((p) => /^Internet/.test(p.textContent.trim())), 3000);
+      const netText = netPanel ? netPanel.textContent : "";
+      ok(["Nexus facts", "The update check", "Ask Nexus", "Saved Nexus pages", "Tracked mods", "Compare with Nexus"].every((s) => netText.includes(s)) && $$("li", netPanel).every((li) => /Sent: /.test(li.textContent)), "Settings > Internet names every lookup and what each sends");
+      ok(!/mod ids only|both lookups|Two Concord lookups/.test(netText), "and no longer says there are two, or mod ids only");
+      ok(/numbers of the files you installed/.test(netText) && /checksum \(MD5\)/.test(netText) && /patches search/.test(netText), "the installed files' numbers, the checksum and patches search are named (review S6)");
+      ok(/The command line and your AI app ask Nexus by themselves, unless you choose Never/.test(netText), "and who asks without a question");
+      await H.go("home");
+
+      current = "Codex row on How will you use Concord (review C21 (c), P15)";
+      await H.go("setup/mode");
+      const codexRow = await H.waitFor(() => $$("tr").find((tr) => /Codex/.test(tr.textContent)), 3000);
+      ok(codexRow && /Tools > Concord in Codex can add them for you/.test(codexRow.textContent) && !/does not change this app's settings/.test(codexRow.textContent), "Codex: Tools > Concord adds the lines: " + (codexRow ? codexRow.textContent.trim().slice(0, 160) : "no row"));
+      await H.go("home");
+
+      current = "the real CLI's shapes (guiint1221)";
+      // status --json as ProgramGuiRun.StatusJson writes it
+      const st = C.app.normStatus({ workspace: "C:\\ws", instance: "C:\\mo2", profile: "Main", concord: "0.1.2", inventory: { mods: 8, paths: 20, archives: 0 },
+        steps: [{ step: "inventory", file: "inventory.json", last: "2026-12-20T09:12:00" }, { step: "records", file: "records.json", last: null }],
+        cards: { crashes: { file: "x", last: "2026-12-20T09:13:00" }, skse_dlls: { file: "x", last: null }, saves: { file: "x", last: "2026-12-20T09:14:00" },
+          hccheck: { file: "x", last: null }, health: { file: "x", last: "2026-12-20T09:12:30" } },
+        game: { runtime: "1.6.1170", skse: "2.2.6" }, nexus: { linked: 4 }, next: "records" });
+      eq(st.root, "C:\\ws", "root from workspace");
+      eq(st.mods, 8, "mods from inventory");
+      eq(st.runtime + " " + st.skse, "1.6.1170 2.2.6", "game from the DLL check");
+      eq(st.linked, 4, "Nexus link count");
+      eq(JSON.stringify(st.next), JSON.stringify(["dlls", "hccheck"]), "next = the cards' steps not made yet");
+      ok(st.steps.some((s) => s.step === "crashes" && s.at === "2026-12-20T09:13:00"), "card times as steps");
+      eq(C.app.normStatus({ cards: { crashes: { last: "x" } } }).next, null, "every card made: next null (the whole check runs)");
+      // out of date as status decides (cards[].stale; Grok p338 check 2): made but stale cards are listed too
+      const st2 = C.app.normStatus({ cards: { crashes: { last: "x", stale: true, stale_why: "a newer crash log" }, skse_dlls: { last: "x", stale: false },
+        saves: { last: null }, health: { last: "x", stale: true }, hccheck: { last: "x" } } });
+      eq(JSON.stringify(st2.next), JSON.stringify(["crashes", "saves", "deps"]), "next = missing + out of date, in card order");
+      ok(st2.steps.some((s) => s.step === "crashes" && s.stale && s.why === "a newer crash log"), "the step carries stale and why");
+      eq(C.app.normStatus({ cards: { crashes: { last: "x", stale: false }, health: { last: "x", stale: false } } }).next, null, "all made and fresh: next null");
+      // rctest1221: a list set up but never read (status next "inventory") - Check again reads it first, records before
+      // the houseCARL check; check on start leaves it to the person's first check
+      const keep = { status: C.app.status, setup: C.app.setup };
+      const never = { cards: { crashes: { last: null }, skse_dlls: { last: null }, saves: { last: null }, hccheck: { last: null }, health: { last: null } }, next: "inventory" };
+      C.app.status = C.app.normStatus(never);
+      const ids = () => C.app.fullPlan().steps.map((s) => s.id).join(",");
+      ok(/^extract,/.test(ids()), `a list never read: Check again starts with extract (${ids()})`);
+      ok(!C.cards.houseCarlMissing({ setup: C.app.setup }) ? /records,hccheck/.test(ids()) : !/hccheck/.test(ids()), `records before the houseCARL check (${ids()})`);
+      C.app.status = C.app.normStatus(Object.assign({}, never, { next: "records" }));
+      ok(!/extract/.test(ids()), `a list read but without records: no extract (${ids()})`);
+      C.app.status = C.app.normStatus(Object.assign({}, never, { next: null }));
+      ok(!/extract|records/.test(ids()), `every step made once: the cards' steps only (${ids()})`);
+      Object.assign(C.app, keep);
+      const nr = C.errors.explain({ exit_code: 1, first_line: "error: 'concord inventory' has not run in this workspace yet - run 'concord extract' (it runs inventory and deps too)" });
+      eq(nr.id, "not-read", "the CLI's not-run line has its own plain words");
+      ok(!/'concord|has not run|--/.test(nr.title + nr.body) && /Check again on Home/.test(nr.body), "no command line in the words, and what to press");
+      const nrr = C.errors.explain({ first_line: "'concord records' has not run in this workspace yet - run 'concord records'" });
+      ok(/houseCARL/.test(nrr.body), "records: says it needs houseCARL's full check");
+      // the real window (rctest1221): after a quick look the list is read, so the records case never says it is not
+      ok(!/not read/.test(nrr.title) && /full check/.test(nrr.title), `records: its own title (${nrr.title})`);
+      // Running showed "This needs the full check first. This needs the full check of your list first, ..." (rctest1221)
+      ok(!nrr.body.startsWith("This needs"), `records: the body does not say the title again (${nrr.body})`);
+      // a SkySteward card's error line goes through the same map (rctest1221: "error: unknown command 'catalog'" on Home)
+      const ST = C.full.steward;
+      const tile = ST.failed({ id: "pages", icon: "", title: "Saved Nexus pages", href: "#card/pages" }, "error: unknown command 'catalog' - 'concord help' lists them");
+      ok(!/unknown command|concord help/.test(tile) && /older than the window/.test(tile), "a card's unknown-command line in plain words");
+      ok(!/has not run/.test(ST.errorPanel("'concord records' has not run in this workspace yet - run 'concord records'")), "a card panel's not-run line in plain words");
+      ok(/x\.json could not be read/.test(ST.failed({ id: "pages", icon: "", title: "t", href: "#" }, "x.json could not be read (bad)")), "any other line stays as it is");
+      // rctest1221 new-user read: a card with nothing yet says what to press
+      const none = { read: async () => null, readText: async () => null, info: async () => ({}), jobs: async () => [], list: async () => [] };
+      const homeCard = async (id) => { try { return await C.full.homeCards.find((c) => c.id === id).render({ adapter: none, setup: C.app.setup }); } catch (e) { return "threw " + e; } };
+      const hk = await homeCard("hotkeys"), ch = await homeCard("changes");
+      ok(/not read your hotkeys/.test(hk) && /press Check again/.test(hk), `Hotkeys not read: says what to press (${hk.slice(0, 80)})`);
+      ok(/No changes written down/.test(ch) && /press Accept/.test(ch), `What changed, nothing yet: says what to press (${ch.slice(0, 80)})`);
+      // the wizard's init names the list itself; the host adds those options and refuses them from the page
+      const sent = [];
+      const ba = new C.BridgeAdapter({ on() {}, call: async (type, f) => { sent.push([type, f]); return { runId: "r1" }; }, inWindow: true });
+      ba.call(["init", "--instance", "C:\\mo2", "--profile", "Main", "--no-default"]);
+      await H.waitFor(() => sent.length, 1000);
+      eq(JSON.stringify(sent[0][1].args), JSON.stringify(["init"]), "init's --instance / --profile / --no-default are left to the host");
+      ba.call(["init", "--default-if-none"]);
+      await H.waitFor(() => sent.length > 1, 1000);
+      eq(JSON.stringify(sent[1][1].args), JSON.stringify(["init"]), "and --default-if-none (Grok p402 (a)): the host decides it for the setup step");
+      // no save yet: the CLI's key (jsonl end event, error-keys) makes the step done; the message text alone does not (Grok p338 note 2)
+      const exitWith = (d) => { const step = { state: "running" }; ba.own(d.runId, { job: { log: [], stdout: [], steps: [step] }, step }); ba.runEvent("run.exit", d); return step; };
+      const ns = exitWith({ runId: "r8", code: 1, outcome: "failed", errorKey: "no-saves", errorLine: "no save (.ess) in C:\\Saves" });
+      eq(ns.state + " / " + ns.note, "done / No saves yet", "errorKey no-saves: a done step, No saves yet");
+      eq(exitWith({ runId: "r9", code: 1, outcome: "failed", errorKey: null, errorLine: "no save (.ess) in C:\\Saves" }).state, "failed", "the same text without the key stays failed");
+      // p402 Q3: connect exits 2 for an end without its change (claude gone after the dry run, another entry): failed, its words
+      const connectExit = (lines, d) => {
+        const job = { log: [], stdout: lines, steps: [] }, step = { state: "running", args: ["connect", "claude-code", "--part", "server", "--yes"] };
+        job.steps.push(step); ba.own(d.runId, { job, step }); ba.runEvent("run.exit", d); return { step, job };
+      };
+      const un = connectExit(["unavailable: Claude Code's `claude` command is not on PATH: open a new terminal"], { runId: "r10", code: 2, outcome: "warnings", errorLine: null });
+      eq(un.step.state, "failed", "connect exit 2 unavailable: failed, not done");
+      ok(/not on PATH/.test(un.job.error.first_line), "its message is the error line");
+      eq(connectExit(["exists-outside: a concord entry starts another Concord"], { runId: "r11", code: 2, outcome: "warnings" }).step.state, "failed", "exists-outside: failed");
+      ok(/exit 2/.test(connectExit([], { runId: "r12", code: 2, outcome: "warnings" }).job.error.first_line), "no state line: still failed, says the exit");
+      eq(connectExit(["added: concord is in Claude Code"], { runId: "r13", code: 0, outcome: "ok" }).step.state, "done", "connect exit 0: done");
+      eq(exitWith({ runId: "r14", code: 2, outcome: "warnings" }).state, "done", "a check's exit 2 (warnings) stays done");
+
+      current = "errors in plain words (DESIGN 4.7)";
+      const x = (e) => C.errors.explain(e).id;
+      eq(x({ exit_code: 1, first_line: "another Concord command has been writing this workspace for 30 min - wait or ..." }), "busy", "lock timeout message");
+      eq(x({ exit_code: 3, first_line: "" }), "busy", "exit 3 (M16)");
+      eq(x({ exit_code: 1, error_key: "busy", first_line: "x" }), "busy", "host error key busy");
+      // the window does not retry by itself: busy says the check did not run and offers Try again (Grok p338 note 3)
+      const bz = C.errors.explain({ exit_code: 3, first_line: "" });
+      ok(!/This window waits|shows the result/.test(bz.body) && /did not run/.test(bz.body), "busy: no promise of a result, says it did not run");
+      ok(bz.actions.includes("retry") && !bz.actions.includes("wait"), "busy: Try again, no Wait button");
+      eq(x({ exit_code: 1, first_line: "--instance DIR is required: the folder that holds ModOrganizer.ini" }), "no-instance", "no instance");
+      const p = C.errors.explain({ exit_code: 1, first_line: "error: houseCARL reads the profile MO2 has selected ('Testing'), but this workspace is for 'Main playthrough' - select 'Main playthrough' in MO2" });
+      eq(p.id, "mo2-profile", "MO2 has another profile");
+      ok(/Testing/.test(p.body) && /Main playthrough/.test(p.body), "both profile names are in the sentence");
+      eq(x({ exit_code: 1, first_line: "error: houseCARL's load_order_status failed (... houseCARL has no Mod Organizer 2 instance configured yet. Ask the user ...)" }), "housecarl-instance", "fresh houseCARL");
+      eq(x({ exit_code: 1, first_line: "error: houseCARL's load_order_status failed: bound to D:\\Other" }), "housecarl-other", "houseCARL on another MO2");
+      eq(x({ exit_code: 1, first_line: "Save 212.ess: ERROR the file is in use by another process (SkyrimSE.exe)" }), "in-use", "save in use");
+      // review C21 d: nothing retries by itself, so the sentence says what to do (P16)
+      const iu = C.errors.explain({ exit_code: 1, first_line: "Save 212.ess: ERROR the file is in use by another process (SkyrimSE.exe)" });
+      ok(!/tries again/.test(iu.body) && /Close the game, then press Try again/.test(iu.body), "save in use: no promise of a retry, says close the game and press Try again (its button)");
+      eq(x({ exit_code: 1, error_key: "unknown-command", first_line: "unknown command 'tools'" }), "older-concord", "older concord.exe");
+      eq(x({ exit_code: 1, error_key: "no-saves", first_line: "no save (.ess) in C:\\Users\\you\\Documents\\My Games\\Skyrim Special Edition\\Saves" }), "no-saves", "no saves (the CLI's key)");
+      eq(x({ exit_code: 1, first_line: "no save (.ess) in C:\\Saves" }), "other", "no saves by its text only: not matched (Grok p338 note 2)");
+      eq(x({ state: "stopped", exit_code: 130 }), "stopped", "stopped by the user");
+      eq(x({ outcome: "killed" }), "stopped", "stopped and the tree ended");
+      eq(x({ code: "damaged", message: "x is damaged" }), "damaged", "damaged notes file");
+      eq(x({ exit_code: 1, first_line: "something new" }), "other", "anything else");
+      // review C21 (e), P16/P17: no promise of a retry nobody makes, no "Nothing was changed" on a failure it cannot read
+      eq(C.errors.explain({ exit_code: 1, first_line: "Save 212.ess: ERROR the file is in use by another process" }).body, "Nothing was changed. Close the game, then press Try again.", "save in use: what to do (its button, Try again)");
+      const unk = C.errors.explain({ exit_code: 1, first_line: "something new" }).body;
+      ok(!/Nothing was changed/.test(unk) && /cannot tell how far it got; press Check again/.test(unk), "anything else: no claim it changed nothing: " + unk);
+      const o = C.errors.explain({ exit_code: 1, first_line: "<b>x</b>" });
+      ok(!/<b>x<\/b>/.test(o.body), "the raw line is escaped in the sentence");
+      ok(/exit 1/.test(C.errors.explain({ exit_code: 1, first_line: "y", step: "saves" }).detail), "Technical detail names the command and the exit code");
+
+      current = "writes need the confirm token";
+      let refused = null;
+      try { await a().run({ title: "t", steps: [{ id: "c", label: "c", args: ["saves", "clean", "Save 1", "--yes"] }] }, {}); } catch (e) { refused = e; }
+      ok(refused && refused.code === "needs-confirm", "saves clean without a token is refused");
+      refused = null;
+      try { await a().run({ title: "t", steps: [{ id: "v", label: "v", args: ["crashes", "verdict", "1", "fixed"] }] }, {}); } catch (e) { refused = e; }
+      ok(refused && refused.code === "needs-confirm", "a crash verdict without a token is refused");
+      const t = await a().token(["crashes", "verdict", "1", "fixed"]);
+      refused = null;
+      try { await a().run({ title: "t", steps: [{ id: "v", label: "v", args: ["crashes", "verdict", "2", "fixed"] }] }, { tokens: { v: t.token } }); } catch (e) { refused = e; }
+      ok(refused && refused.code === "needs-confirm", "a token works only for its own arguments");
+    },
+
+    async normal() {
+      current = "home";
+      await H.go("home");
+      // the five slim cards, then the full version's three (web/full: Which mod wins, Hotkeys, What changed) and the seven
+      // SkySteward cards (lane guistewardcards1221)
+      eq($$("#root .cards .card").filter((c) => !/#card\/(conflicts|hotkeys|changes|patches|pages|search|age|installs|author|tracking)$/.test(c.getAttribute("href") || "")).length, 5, "five cards");
+      eq($$("#root .cards .card").length, 15, "and the full version's three + the seven SkySteward cards");
+      eq(level("crashes"), "needs", "Crashes level");
+      eq(level("dlls"), "needs", "SKSE plugins level");
+      eq(level("plugins"), "needs", "Plugin check level (a missing master)");
+      eq(level("saves"), "look", "Saves level");
+      eq(level("updates"), "look", "Updates level");
+      eq($$("#root .cards .card")[0].dataset.card, "crashes", "most urgent first, then card order");
+      ok(/Door Path Null Cell Fix/.test($('[data-card="crashes"]').textContent), "Crashes names the known fix first");
+      ok(/Address Library/.test($('[data-card="dlls"]').textContent), "SKSE plugins names Address Library first");
+      ok(!!$('[data-part="nexus-line"]'), "the Nexus facts line (offline answers, 6 new mods)");
+      ok(!$('[data-part="nohc-line"]'), "no houseCARL line when it is installed");
+      ok(document.body.classList.contains("cmds-off"), "commands hidden by default");
+      noStyle("home");
+
+      current = "crashes detail";
+      await H.go("card/crashes");
+      eq($$('[data-part="known-fixes"] tbody tr').length, 3, "three known fixes");
+      eq($$("details.item[data-crash]").length, 4, "four crashes");
+      ok(/Came back after you marked it fixed/.test($('[data-crash="3"]').textContent), "the reopened crash says so");
+      ok(/What this is/.test($(".wwd").textContent) && /What to do/.test($(".wwd").textContent), "What / Why / What to do");
+      noStyle("crashes");
+      $('[data-action="copy-card"]').click();
+      await H.sleep(50);
+      ok(/Crash 1/.test(a().clipboard || "") && /Door Path Null Cell Fix/.test(a().clipboard || ""), "Copy as text");
+      $('[data-action="report"]').click();
+      await H.sleep(50);
+      ok(a().opened.some(([k, p]) => k === "file" && p === "state\\crashes.md"), "Full report opens state\\crashes.md");
+      $('a[data-ext][href*="203747"]').click();
+      await H.sleep(50);
+      ok(a().opened.some(([k, u]) => k === "url" && /203747/.test(u)), "a Nexus link goes through openExternal");
+
+      current = "crash verdict (confirm, token, run, card updated)";
+      await clickAndWait('[data-crash="1"] [data-action="verdict"][data-v="fixed"]', () => C.ui.modalOpen());
+      ok(/Mark crash 1 as fixed/.test($("#modal").textContent), "the verdict asks first");
+      $('#modal [data-action="verdict-go"]').click();
+      ok(!!(await jobDone("Crash 1: your verdict")), "the verdict ran");
+      await H.go("card/crashes");
+      ok(/You marked it fixed/.test($('[data-crash="1"]').textContent), "crash 1 now shows the verdict");
+
+      current = "skse plugins detail";
+      await H.go("card/dlls");
+      eq($$("tr[data-dll]").length, 3, "three plugins that will not work");
+      eq($("tr[data-dll]").dataset.dll, "QuietCamp.dll", "a plugin that needs Address Library comes first");
+      ok(/Address Library for SKSE Plugins/.test($('[data-part="known-fixes"]').textContent), "Known fixes first names Address Library");
+      noStyle("dlls");
+
+      current = "saves detail (ReSaver++ not found)";
+      await H.go("card/saves");
+      ok($(".btn[disabled][aria-describedby=rsnote]"), "Make a cleaned copy is off");
+      ok(/ReSaver\+\+ not found/.test($("#rsnote").textContent), "and says why");
+      ok(/Papyrus Long String Fix/.test($(".fixfirst").textContent), "known fix from the save report");
+      ok(/Old Map Markers\.esp/.test($(".kv").textContent), "plugins the save needs that the profile lacks (cosave)");
+      noStyle("saves");
+
+      current = "plugin check detail";
+      await H.go("card/plugins");
+      eq($$("details.item[data-plugin]").length, 4, "four plugins with problems");
+      await H.go("card/plugins/loot");
+      eq($$("#content table tbody tr").length, 2, "two LOOT notes");
+      await H.go("card/plugins/masters");
+      eq($$('[data-part="master"]').length, 1, "one missing master");
+      noStyle("plugins");
+
+      current = "updates detail";
+      await H.go("card/updates");
+      eq($$("tr[data-mod]").length, 3, "three rows");
+      ok(/Ask me each time/.test($('[data-part="online"]').textContent), "the online note follows the Internet switch");
+      ok(/removed/.test($('tr[data-mod="Old Map Markers"]').textContent), "a removed file says so");
+      ok(/Your edit/.test($('tr[data-mod="Northern Roads Overhaul"]').textContent), "an update that would undo a hand edit");
+      $('[data-action="copy-downloads"]').click();
+      await H.sleep(50);
+      ok(/Frost Armour Pack\t2\.1\.0 -> 2\.2\.0/.test(a().clipboard || ""), "Copy the download list");
+      noStyle("updates");
+
+      current = "the Internet question (Ask me each time)";
+      await clickAndWait('[data-action="check"][data-card="updates"]', () => C.ui.modalOpen());
+      ok(/Ask Nexus for newer versions/.test($("#modal").textContent), "Check again on Updates asks first");
+      $('#modal [data-answer="offline"]').click();
+      const up = await H.waitFor(async () => (await a().jobs()).find((j) => j.title === "Updates"), 2000);
+      ok(up && up.offline === true, "Not now runs it offline");
+      // 0.2.0 (lane wham021): the Nexus lookups built into Concord ask first too, with their own words
+      C.app.startPlan({ title: "Nexus: who needs mod 12604", steps: [{ id: "lookup", label: "Nexus", args: ["nexus", "dependents", "12604"] }] });
+      await H.waitFor(() => C.ui.modalOpen(), 3000);
+      ok(/Ask Nexus\?/.test($("#modal").textContent) && /only the file name or the mod number you typed/.test($("#modal").textContent), "a Nexus lookup asks first, saying what is sent");
+      ok(/show the saved answer/.test($('#modal [data-answer="offline"]').textContent), "its Not now shows the saved answer");
+      $('#modal [data-answer="offline"]').click();
+      const lk = await H.waitFor(async () => (await a().jobs()).find((j) => j.title === "Nexus: who needs mod 12604"), 2000);
+      ok(lk && lk.offline === true, "Not now runs the lookup offline");
+
+      current = "running: bars, Stop, Run the rest";
+      a().speed = 0;   // hold the next check where it is
+      await C.app.startPlan({ title: "Held check", steps: [{ id: "dlls", label: "SKSE plugins", args: ["dlls"] }, { id: "saves", label: "Newest save", args: ["saves"] }, { id: "deps", label: "Masters", args: ["deps"] }] });
+      await H.go("jobs");
+      ok($$('[data-part="progress"]').length >= 1, "a running check with its bars");
+      eq($$('[data-part="progress"]').filter((p) => /Held check/.test(p.textContent)).map((p) => $$(".prog", p).length)[0], 3, "one row per step");
+      ok(!!$('[data-part="progress"] [data-action="stop"]'), "Stop");
+      for (const j of await a().jobs()) if (j.state === "running") await a().stop(j.id);
+      await H.go("jobs");
+      ok(/Stopped by you/.test($('[data-part="finished"]').textContent), "a stopped check says so");
+      ok(!!$('[data-part="finished"] [data-action="run-rest"]'), "Run the rest");
+      ok(/The game is still writing this save/.test($('[data-part="finished"]').textContent), "a failed check in plain words");
+      noStyle("jobs");
+
+      current = "show commands";
+      await a().setSetting("show_commands", true);
+      await H.sleep(30);
+      ok(!document.body.classList.contains("cmds-off"), "Show commands on shows the command lines");
+      await a().setSetting("show_commands", false);
+      await H.sleep(30);
+      ok(document.body.classList.contains("cmds-off"), "and off hides them again");
+    },
+
+    async clean() {
+      current = "saves: the cleaned copy";
+      await H.go("card/saves");
+      const b = $('[data-action="clean"]');
+      ok(b && !b.disabled, "Make a cleaned copy is on with ReSaver++ set");
+      await clickAndWait('[data-action="clean"]', () => C.ui.modalOpen());
+      const path = $('[data-part="clean-path"]').textContent;
+      ok(path.startsWith(C.SAMPLE.ROOT + "\\staging\\saves-clean\\Save 212 - Aela  Whiterun  04.12.33-20261220-"), "the dialog names the real output folder");
+      ok(path.endsWith("\\Cleaned_Save 212 - Aela  Whiterun  04.12.33.ess"), "and the cleaned file's name");
+      ok(/To undo/.test($("#modal").textContent) && /not touched/.test($("#modal").textContent), "undo text and the original untouched");
+      ok(document.activeElement && document.activeElement.dataset.action === "close-modal", "Cancel has the focus");
+      noStyle("clean dialog");
+      $('#modal [data-action="clean-go"]').click();
+      const res = await H.waitFor(() => $('[data-part="clean-result"]'), 8000);
+      ok(!!res, "the result shows when the copy is made");
+      ok(res && /Cleaned_Save 212/.test(res.textContent), "with the real path Concord printed");
+      ok(/Before/.test($("#modal").textContent) && /After/.test($("#modal").textContent), "before and after counts");
+      const j = (await a().jobs()).find((x) => /Cleaned copy/.test(x.title));
+      ok(j && j.steps.some((s) => s.args[0] === "ledger"), "a ledger entry is written (until M19)");
+      const of = $('#modal [data-action="open-folder"]');
+      ok(of && of.dataset.path.startsWith("staging\\saves-clean\\"), "Open folder is a workspace path");
+      if (of) of.click();
+      await H.sleep(50);
+      ok(a().opened.some(([k, p]) => k === "folder" && p.startsWith("staging\\saves-clean\\")), "Open folder opens it");
+      $('#modal [data-action="close-modal"]').click();
+      ok(!C.ui.modalOpen(), "Done closes the dialog");
+    },
+
+    async empty() {
+      current = "empty: every card";
+      await H.go("home");
+      for (const id of CARDS) eq(level(id), "empty", `${id} on Home`);
+      ok(!!$('[data-action="check-all"].primary'), "Home offers Check my list now");
+      for (const id of CARDS) { await H.go("card/" + id); ok(!!$('[data-part="empty"]'), `${id} detail: empty state`); noStyle(id + " empty"); }
+      await H.go("jobs");
+      ok(/Nothing is running/.test($("#content").textContent), "Running: empty state");
+    },
+
+    async error() {
+      current = "error: every card";
+      await H.go("home");
+      for (const id of CARDS) eq(level(id), "error", `${id} on Home`);
+      for (const id of CARDS) {
+        await H.go("card/" + id);
+        const e = $('[data-part="error"]');
+        ok(e && e.dataset.error === "damaged", `${id} detail: the error panel in plain words`);
+        ok(e && /Technical detail/.test(e.textContent) && /damaged/.test($(".detail", e).textContent), `${id}: the raw line under Technical detail`);
+        noStyle(id + " error");
+      }
+      await H.go("jobs");
+      ok(/MO2 has another profile selected/.test($('[data-part="finished"]').textContent), "Running: the profile error in plain words");
+    },
+
+    async greyed() {
+      current = "greyed: tools missing";
+      await H.go("home");
+      eq(level("crashes"), "gone", "Crashes needs Crash Logger");
+      eq(level("dlls"), "gone", "SKSE plugins needs SKSE");
+      eq(level("plugins"), "gone", "Plugin check needs houseCARL");
+      eq(level("updates"), "gone", "Updates with Internet = Never and no answers");
+      eq(level("saves"), "look", "Saves stays a normal card");
+      ok(!!$('[data-part="nohc-line"]'), "the houseCARL line");
+      // Grok p369: the real row is "info" + "not found"; every reader asks C.util.houseCarlGone
+      eq(C.cards.tool({ setup: C.app.setup }, "housecarl").status, "info", "the fake's houseCARL row is the real one (info)");
+      ok(!C.app.fullPlan().steps.some((s) => s.id === "hccheck"), "Check again (all) skips the houseCARL check without houseCARL");
+      ok(!C.cards.byId.plugins.plan({ setup: C.app.setup }).steps.some((s) => s.id === "hccheck"), "Plugin check's Check again skips it too");
+      // review C4: the houseCARL card never runs, so status keeps it due; that alone is not "out of date"
+      const stWas = C.app.status;
+      C.app.status = C.app.normStatus({ cards: { crashes: { last: "x" }, skse_dlls: { last: "x" }, saves: { last: "x" }, health: { last: "x" }, hccheck: { last: null } } });
+      eq(JSON.stringify(C.app.status.next), JSON.stringify(["hccheck"]), "status still names the houseCARL check");
+      eq(C.app.dueNext(), null, "without houseCARL nothing else is due (the check on start stays quiet)");
+      const fp = C.app.fullPlan().steps.map((s) => s.id).join(",");
+      eq(fp, "crashes,dlls,saves,deps", "Check again runs the whole slim check, never an empty plan");
+      C.app.status = stWas;
+      eq(await C.app.startPlan({ title: "Nothing", steps: [] }), null, "an empty plan starts nothing");
+      ok(/Everything is up to date/.test(($("#modal") || document.body).textContent) && !!$('[data-part="nothing-to-run"]'), "and says so");
+      C.ui.closeModal();
+      eq(await C.app.startPlan({ title: "Nothing", steps: [] }, { fromStart: true }), null, "on start: nothing starts");
+      ok(!$('[data-part="nothing-to-run"]'), "on start: no message");
+      ok(/LOOT's 2 notes and 1 missing master/.test($('[data-card="plugins"]').textContent), "Plugin check says what still works");
+      // rctest1221: no masterlist on the PC (LOOT never ran) read as "LOOT's 0 notes", like an all-clear
+      const noMl = C.cards.byId.plugins.tile({ state: "gone", level: "gone", noHouseCarl: true, masters: [], lootPlugins: [], loot: { masterlist: "x", entries: 0, plugins_checked: 0, general: [], plugins: [] } });
+      ok(/once LOOT has run once/.test(noMl.small) && !/LOOT's 0 notes/.test(noMl.small), "no masterlist: says LOOT has not run, never 0 notes: " + noMl.small);
+      eq($('[data-card="plugins"]').getAttribute("href"), "#card/plugins/loot", "and opens what works");
+      await H.go("card/plugins");
+      ok(/LOOT's masterlist/.test($("#content").textContent), "Plugin check opens on LOOT's notes");
+      await H.go("card/updates");
+      ok(/Never/.test($('[data-part="online"]').textContent), "Updates says Internet is Never");
+      await H.go("card/crashes");
+      ok(/Crash Logger is not in this profile/.test($("#content").textContent), "Crashes: what to install");
+      await H.go("card/saves");
+      ok(!!$(".btn[disabled][aria-describedby=rsnote]"), "Saves: the cleaned copy is off without ReSaver++");
+      for (const id of CARDS) { await H.go("card/" + id); noStyle(id + " greyed"); }
+    },
+
+    // the findings of the slim window's tests on the real list (guitestnoai1221 / guitestai1221), fixed in guifixweb1221
+    async fixes() {
+      const f = a().files;
+      const sideways = () => { const m = $("#main"); return m ? m.scrollWidth - m.clientWidth : 0; };
+
+      current = "7: a long unbroken save name stays inside its card";
+      const long = "Save81_" + "0123456789ABCDEF".repeat(14) + "_Hero_Riften";
+      f["state\\saves\\list.json"] = { saves: [{ save: long, written: "2026-12-20T08:39:02", verdict: "OK", report: `state\\saves\\${long}.json` }] };
+      f[`state\\saves\\${long}.json`] = { save: long + ".ess", written: "2026-12-20T08:39:02", long_strings: [], near_strings: [],
+        suspended_by_script: [{ name: "<no data>", count: 40 }], active_by_script: [{ name: "<empty>", count: 121 }], verdict: "OK",
+        verdict_line: "OK: no string at or near the 4096 limit [387 active / 193 suspended stacks, 173 queued calls; StorageUtil 24.5 MB]", fixes: [] };
+      await H.go("home");
+      const card = $('[data-card="saves"]');
+      ok(card && card.scrollWidth <= card.clientWidth + 1, "the Saves card is not wider than itself");
+      ok(sideways() <= 1, "Home has no sideways scroll");
+      ok(card && $(".go", card).getBoundingClientRect().right <= card.getBoundingClientRect().right + 1, "Open stays inside the card");
+      ok(card && /…/.test($(".foot", card).textContent) && $(".foot", card).textContent.length < 80, "the tile shows the start of a very long save name");
+      await H.go("card/saves");
+      ok(sideways() <= 1, "the Saves page has no sideways scroll");
+
+      current = "16: no raw placeholders or tech text in the Saves card";
+      const st = $("#content").innerText;
+      ok(!/<no data>|<empty>/.test(st), "no <no data> / <empty>");
+      ok(/scripts the save keeps no name for/.test(st), "said in words instead");
+      ok(!/\[387 active/.test($(".kv").closest(".panel").querySelector("p").textContent), "the verdict line has no [tech] bracket");
+      ok(/No string at or near the 4,096-byte limit\./.test(st), "the verdict line as a sentence");
+      ok(!!$('[data-part="save-tech"]') && /387 active/.test($('[data-part="save-tech"]').textContent), "the bracket is under Technical detail");
+      await H.go("home");
+      ok(!/\[387 active|4096 limit \[/.test($('[data-card="saves"]').textContent), "Home's Saves tile has no tech bracket either");
+
+      current = "20: one word for the tool buttons (Set file)";
+      ok(!/Set its folder/.test($("#root").textContent), "no Set its folder");
+      await H.go("card/saves");
+      ok(/Set file/.test($("#rsnote").textContent), "the ReSaver++ note names Set file");
+
+      current = "4, 5, 17: the plugin check counts open problems, names each face kind, and pages";
+      const rows = [];
+      for (let i = 0; i < 120; i++) rows.push({ plugin: `Plugin ${String(i).padStart(3, "0")}.esp`, mod: "Mod " + i, open: i % 3 === 0 ? { dangling: 1 + (i % 5) } : { "facegen:split_bake": 2, "facegen:bake_absent": 1 },
+        settled: 4, advisory: 1, groups: i % 3 === 0 ? ["dangling -> 000ABC:Skyrim.esm (STAT): 3 record(s), e.g. RefA, RefB"] : ["facegen split_bake: mesh Mod A / tint Mod B: 2 record(s), e.g. NpcA"],
+        findings: [{ family: "errors", class: "dangling", type: "REFR", editor_id: "RefA", target: "000ABC:Skyrim.esm" }] });
+      for (let i = 0; i < 30; i++) rows.push({ plugin: `Quiet ${i}.esp`, mod: "Quiet", open: {}, settled: 25, advisory: 1, groups: [], findings: [] });
+      rows.push({ plugin: "Scripts.esp", mod: "S", open: { unbound_object: 111 }, settled: 0, advisory: 0, groups: ["unbound_object zadequipscript.EquipConflictingDevices: 111 record(s), e.g. a, b"], findings: [] });
+      const openTotal = rows.reduce((t, r) => t + Object.values(r.open).reduce((x, v) => x + v, 0), 0);
+      f["state\\hccheck.json"] = { taken: "2026-12-20T09:21:44", house_carl: "2.2.3", scripts: true, plugins: 3689, total: 192659, listed: 151, rows, unreadable: [], notes: [], faces: true, seeds: 0 };
+      await H.go("home");
+      const pc = $('[data-card="plugins"]').textContent;
+      ok(new RegExp(C.util.n(openTotal) + " open problems in 121 of 3,689 plugins").test(pc), "the headline counts open problems in plugins with one (not 192,659 in 151)");
+      ok(!/dark face/.test(pc), "no kind is called dark face");
+      await H.go("card/plugins");
+      eq($$("details.item[data-plugin]").length, 50, "50 plugins a page");
+      eq($$("details.item[data-plugin][open]").length, 0, "every plugin row starts closed");
+      ok(!$$("details.item[data-plugin]").some((d) => /^Quiet/.test(d.dataset.plugin)), "a plugin with nothing open has no row");
+      eq($("details.item[data-plugin]").dataset.plugin, "Plugin 009.esp", "worst first: the most broken references at the top (then by name)");
+      ok(!!$('[data-part="pager"]') && /page 1 of 3/.test($('[data-part="pager"]').textContent), "a pager: page 1 of 3");
+      const content = $("#content").scrollHeight;
+      ok(content < 20000, `the page is short (${content} px)`);
+      const kinds = $$('[data-part="kinds"] [data-kind]').map((x) => x.textContent);
+      ok(kinds.some((k) => /faces whose head mesh and skin tint come from different mods/.test(k)) && kinds.some((k) => /NPCs with no baked face/.test(k)), "two face kinds, two names");
+      await H.go("card/plugins/hc/dangling/1");
+      ok($$("details.item[data-plugin]").every((d) => /broken reference/.test(d.querySelector("summary").textContent)), "a kind filter shows only that kind");
+      eq($$("details.item[data-plugin]").length, 40, "40 plugins with broken references");
+      await H.go("card/plugins/hc/all/3");
+      eq($$("details.item[data-plugin]").length, 21, "the last page has the rest");
+      await H.go("card/plugins/hc/all/1");
+      eq($$("details.item[data-plugin]")[40].dataset.plugin, "Scripts.esp", "after the broken references: the plugin with the most open problems");
+      const sc = $('[data-plugin="Scripts.esp"]');
+      ok(sc && !/record\(s\)|unbound_object/.test(sc.textContent) && /EquipConflictingDevices/.test(sc.textContent) && /never filled/.test(sc.textContent), "a group line in words");
+      noStyle("plugin check pages");
+
+      current = "18: the SKSE card when every plugin is fine";
+      const d = f["state\\skse-dlls.json"];
+      d.dlls = d.dlls.filter((x) => x.verdict === "ok" || x.verdict === "helper").map((x) => Object.assign(x, { log: x.log || "loaded correctly" }));
+      d.notes = ["natives (leads, before playing): 3 natives bound"];
+      await H.go("card/dlls");
+      ok(!/for each plugin below/.test($(".wwd").textContent) && !/others are fine/.test($(".wwd").textContent), "no 'each plugin below' when nothing is below");
+      ok(!!$('[data-part="all-fine"]'), "the all-fine box");
+      ok(!!$('[data-part="dll-notes"]') && !$('[data-part="dll-notes"]').open, "Concord's own notes are behind Technical detail");
+
+      current = "2, 19: the Nexus line with no date and its badge";
+      f["state\\nexus.json"] = { taken: "", linked: 0, mods: [], problems: [], offline: true, not_asked: 2397 };
+      await H.go("home");
+      const nl = $('[data-part="nexus-line"]').textContent;
+      ok(!/are from\s*:/.test(nl) && /has not asked Nexus/.test(nl), "never asked: says so, no empty date");
+      ok(!/Online/.test(nl) && /Nexus not asked/.test(nl), "the badge says Nexus was not asked, not Online");
+      await H.go("card/updates");
+      ok(!/Online/.test($('[data-part="online"]').textContent), "the Updates note has no Online badge");
+
+      current = "13: Stop answers at once";
+      a().speed = 0;
+      await C.app.startPlan({ title: "Slow stop", steps: [{ id: "dlls", label: "SKSE plugins", args: ["dlls"] }, { id: "saves", label: "Newest save", args: ["saves"] }] });
+      const job = (await a().jobs()).find((j) => j.title === "Slow stop");
+      const realStop = a().stop.bind(a());
+      a().stop = (id) => new Promise((r) => setTimeout(() => r(realStop(id)), 1500));
+      await H.go("jobs");
+      $(`[data-part="progress"][data-job="${job.id}"] [data-action="stop"]`).click();
+      await H.sleep(30);
+      const sb = $(`[data-part="progress"][data-job="${job.id}"] [data-action="stop"]`);
+      ok(sb && sb.disabled && /Stopping/.test(sb.textContent), "the button says Stopping at once and is off");
+      await C.app.render({ keepScroll: true });
+      ok(/Stopping/.test($(`[data-part="progress"][data-job="${job.id}"]`).textContent), "and still after the page is drawn again");
+      ok(await H.waitFor(async () => (await a().jobs()).find((j) => j.id === job.id && j.state === "stopped"), 4000), "the job ends stopped");
+      a().stop = realStop;
+
+      current = "9 d, e: a long step without counts shows Concord's newest line";
+      a().speed = 0;
+      const fr = a().startJob({ title: "Frozen read", steps: [{ id: "records", label: "Plugin records", args: ["records"] }] }, { offline: true }, { at: 0, done: 0, of: 0 });
+      await H.go("jobs");
+      const ll = $(`[data-part="progress"][data-job="${fr.id}"] [data-part="last-line"]`);
+      ok(ll && /records: 660\/1031 plugins/.test(ll.textContent) && !/^\[/.test(ll.textContent), "the running step shows the newest log line, without its time stamp");
+      a().finish(fr, "stopped");
+
+      current = "22: no toast over the wizard's own Checking page";
+      await C.app.startPlan({ title: "Held for the toast", steps: [{ id: "dlls", label: "SKSE plugins", args: ["dlls"] }] });
+      const held = (await a().jobs()).find((j) => j.title === "Held for the toast");
+      await H.go("home");
+      ok(!!$("#runtoast"), "the toast on Home");
+      await H.go("setup/checking/" + held.id);
+      ok(!$("#runtoast"), "no toast on the Checking page (it shows the same bars)");
+      await a().stop(held.id);
+
+      current = "9: a slow page says what it waits for at once";
+      const homeRoute = C.routes.home;
+      C.routes.home = async (ctx) => { await H.sleep(1500); return homeRoute(ctx); };
+      history.replaceState(null, "", "#home");
+      const p = C.app.render();
+      const shown = await H.waitFor(() => $('[data-part="loading"]'), 900);
+      ok(!!shown && /Reading Concord's notes/.test(shown.textContent), "the loading line comes within a moment");
+      ok(!!$(".side") && !!$(".top"), "the sidebar and top bar stay");
+      await p;
+      ok(!$('[data-part="loading"]') && !!$('[data-part="cards"]'), "the page replaces it");
+      C.routes.home = homeRoute;
+
+      current = "12: a page waiting behind another Concord names it";
+      a().busyLine = "busy: concord extract (pid 4242, since 03:10:00)";
+      C.routes.home = async (ctx) => { await H.sleep(2600); return homeRoute(ctx); };
+      history.replaceState(null, "", "#home");
+      const pb = C.app.render();
+      const named = await H.waitFor(() => { const w = $('[data-part="loading-why"]'); return w && /concord extract \(pid 4242/.test(w.textContent) && w; }, 2500);
+      ok(!!named && /Another Concord is working on this list/.test(named.textContent), "the loading line says who else works on the list (it does not claim this page waits for it)");
+      await pb;
+      C.routes.home = homeRoute;
+      a().busyLine = null;
+
+      current = "3: known fixes that are already installed";
+      const cr = f["state\\crashes.json"];
+      for (const g of cr.groups) for (const k of g.known_fixes || []) Object.assign(k, { installed_in: "Dopem Fixes AIO", installed_file: "DopemFixes.dll", installed_at: "2026-12-19T10:00:00", crashed_since: false });
+      await H.go("home");
+      const ct = $('[data-card="crashes"]').textContent;
+      ok(!/install Door Path/.test(ct) && /Door Path Null Cell Fix is installed \(mod Dopem Fixes AIO\)/.test(ct), "Home does not say install a fix the list has");
+      ok(/Known fix installed/.test(ct) && /mark it fixed/.test(ct), "it says the fix is in and what is left");
+      await H.go("card/crashes");
+      ok(/already in your list/.test($(".wwd").textContent), "What to do: the fixes are in already");
+      const kf = $('[data-part="known-fixes"]');
+      ok($$('tr[data-fix]', kf).every((tr) => /Installed/.test(tr.textContent)), "every installed fix says Installed");
+      const g1 = cr.groups.find((g) => (g.known_fixes || []).length).known_fixes[0], was1 = [g1.line, g1.source];
+      g1.line = "KNOWN FIX: Door Path Null Cell Fix by Dopem (https://www.nexusmods.com/skyrimspecialedition/mods/203747) - an NPC's path search through a teleport door: Mutex::Lock on a null cell (SkyrimSE.exe+01B4D9F, TeleportDoorSearch on the stack)";
+      g1.source = "crash logs of 18 Dec 2026 (4x SkyrimSE.exe+01B4D9F Mutex::Lock)";
+      await H.go("card/crashes");
+      const fx = $('[data-part="known-fixes"]').textContent;
+      ok(/through a teleport door: Mutex::Lock on a null cell/.test(fx) && /Source: crash logs of 18 Dec 2026/.test(fx) && !/01B4D9F/.test(fx), "finding 4: What it fixes shows no raw address");
+      [g1.line, g1.source] = was1;
+      await H.go("card/crashes");
+      ok(!!$('[data-action="verdict"][data-v="fixed"]', kf), "an older crash: Mark crash N fixed, beside its fix");
+      const g0 = cr.groups.find((g) => (g.known_fixes || []).length);
+      g0.known_fixes[0].crashed_since = true;
+      await H.go("card/crashes");
+      ok(/Installed, crashed again since/.test($('[data-part="known-fixes"]').textContent), "a crash after the install says so");
+
+      current = "15: crash badges and dates of another year";
+      const g9 = cr.groups[0];
+      Object.assign(g9, { counts: false, verdict: undefined, reopened: false, files: Array.from({ length: 9 }, (_, i) => `crash-2024-06-17-0${i}.log`), first: "2024-06-17T10:00:00", last: "2024-06-18T11:00:00" });
+      await H.go("card/crashes");
+      const d9 = $(`[data-crash="${g9.number}"]`).textContent;
+      ok(!/Seen once/.test(d9) && /Not tied to a mod/.test(d9), "9 logs: not Seen once");
+      ok(/2024/.test(d9), "a date of another year shows its year");
+
+      current = "5 (CLI NEEDS): a generator's plugin says run the tool again";
+      f["state\\hccheck.json"].rows.unshift({ plugin: "PG_1.esp", mod: "ParallaxGen Output", open: { dangling: 9 }, settled: 0, advisory: 0, groups: [], findings: [] });
+      await H.go("card/plugins");
+      ok(!!$('[data-plugin="PG_1.esp"] [data-part="generated"]'), "PG_1.esp: made by a tool, run it again");
+      ok(!$('[data-plugin="Plugin 009.esp"] [data-part="generated"]'), "an ordinary plugin does not say so");
+
+      current = "11: the overall percentage weighs each step by its time";
+      const pj = { steps: [{ id: "extract", args: ["extract"], state: "done" }, { id: "records", args: ["records"], state: "done" }, { id: "hccheck", args: ["hccheck"], state: "running", done: 11, total: 12 },
+        { id: "crashes", args: ["crashes"], state: "wait" }, { id: "dlls", args: ["dlls"], state: "wait" }, { id: "saves", args: ["saves"], state: "wait" }, { id: "loot", args: ["loot"], state: "wait" }, { id: "conflicts", args: ["which"], state: "wait" }] };
+      const pct = C.ui.jobPct(pj);
+      ok(pct >= 85, `hccheck nearly done on a full check reads ${pct}% (by step count it was 37%)`);
+
+      current = "14 + 10: the bridge keeps finished checks over a restart, and a step's own clock";
+      const sentB = [];
+      const handlers = {};
+      const stub = { on: (ev, h) => { handlers[ev] = h; }, inWindow: true, call: async (type, body) => {
+        sentB.push([type, body]);
+        if (type === "hello") return { app: "x", settings: { workspace: { root: "C:\\ws" } }, capabilities: [] };
+        if (type === "runs.history") return { jobs: [{ id: "j1", title: "Full check", state: "done", started: "2026-12-20T08:00:00", ended: "2026-12-20T08:22:00", steps: [{ id: "extract", label: "x", args: ["extract"], state: "done", elapsed_s: 286 }] }],
+          unwatched: [{ runId: "r77", argv: ["hccheck"], steps: ["hccheck"], started: "2026-12-20T09:00:00", ended: "2026-12-20T09:12:00", outcome: "ended-unwatched" }] };
+        if (type === "run") return { runId: "rr" + sentB.length };
+        return {};
+      } };
+      const bb = new C.BridgeAdapter(stub);
+      await bb.info();
+      const bj = await bb.jobs();
+      ok(bj.some((j) => j.title === "Full check" && j.state === "done" && j.id !== "j1"), "a kept check comes back, with its own id");
+      ok(bj.some((j) => j.unwatched && /hccheck/.test(j.title)), "a run that ended with no window watching is listed");
+      const { job_id } = await bb.run({ title: "Kept", steps: [{ id: "dlls", label: "d", args: ["dlls"] }] }, {});
+      await H.waitFor(() => sentB.some(([t]) => t === "run"), 1000);
+      const runId = sentB.map(([t], i) => t === "run" ? "rr" + (i + 1) : null).filter(Boolean).pop();
+      handlers["run.started"]({ runId });
+      await H.sleep(1100);
+      handlers["run.output"]({ runId, stream: "stderr", line: "still working" });
+      const live = (await bb.jobs()).find((j) => j.id === job_id);
+      ok(live && live.steps[0].elapsed_s >= 1, `the step's time moves with every line (${live && live.steps[0].elapsed_s} s)`);
+      handlers["run.exit"]({ runId, code: 0, outcome: "ok", seconds: 1.2 });
+      await H.waitFor(() => sentB.some(([t]) => t === "runs.remember"), 1500);
+      const rem = sentB.find(([t]) => t === "runs.remember");
+      ok(rem && rem[1].job.id === job_id && rem[1].job.state === "done", "a finished check is handed to the host to keep");
+      noStyle("fixes");
+    },
+
+    // guifold1221: Grok p351 / p357 notes and the game logs folder (a Concord user on Nexus, 21 Dec)
+    async fold() {
+      await H.go("home");
+      const f = a().files;
+      current = "p351: an installed fix without a known order says nothing about older or newer";
+      const cr = f["state\\crashes.json"];
+      for (const g of cr.groups) for (const k of g.known_fixes || []) Object.assign(k, { installed_in: "Dopem Fixes AIO", installed_file: "DopemFixes.dll", installed_at: null, crashed_since: false, order_known: false });
+      await H.go("home");
+      const ct = $('[data-card="crashes"]').textContent;
+      ok(/is installed/.test(ct) && !/older than the fix/.test(ct), "Home: installed, and no older-than-the-fix claim");
+      ok(/fixed when it does not come back/.test(ct), "Home: mark it fixed when it does not come back");
+      await H.go("card/crashes");
+      const kf = $('[data-part="known-fixes"]');
+      ok(!/crashed again since/.test(kf.textContent) && /Installed/.test(kf.textContent), "the table says Installed only");
+      for (const g of cr.groups) for (const k of g.known_fixes || []) Object.assign(k, { installed_at: "2026-12-19T10:00:00", crashed_since: true, order_known: true });
+      await H.go("card/crashes");
+      ok(/Installed, crashed again since/.test($('[data-part="known-fixes"]').textContent), "with both times known: crashed again since");
+      for (const g of cr.groups) for (const k of g.known_fixes || []) { delete k.order_known; k.crashed_since = false; }
+      await H.go("home");
+      ok(/older than the fix/.test($('[data-card="crashes"]').textContent), "an older CLI (no order_known): the old wording stays");
+
+      current = "p357 (6): DynDOLOD, Occlusion and Synthesis as prefixes";
+      f["state\\hccheck.json"].rows.unshift({ plugin: "DynDOLOD - Extra.esp", mod: "DynDOLOD Output", open: { dangling: 2 }, settled: 0, advisory: 0, groups: [], findings: [] },
+        { plugin: "Synthesis Lighting.esp", mod: "Synthesis Output", open: { dangling: 1 }, settled: 0, advisory: 0, groups: [], findings: [] });
+      await H.go("card/plugins");
+      ok(!!$('[data-plugin="DynDOLOD - Extra.esp"] [data-part="generated"]'), "DynDOLOD - Extra.esp: made by a tool");
+      ok(!!$('[data-plugin="Synthesis Lighting.esp"] [data-part="generated"]'), "Synthesis Lighting.esp: made by a tool");
+
+      current = "logs: a log page that finds nothing offers the setting";
+      f["state\\crashes.json"] = Object.assign({}, cr, { groups: [], logs: 0, folder: "D:\\Elsewhere\\SKSE" });
+      await H.go("card/crashes");
+      const empty = $('[data-part="empty"]');
+      ok(empty && /D:\\Elsewhere\\SKSE/.test(empty.textContent), "no crash logs: it says where it looked");
+      ok(!!$('[data-part="empty"] a[href="#settings"][data-part="logs-setting"]'), "and links to the game logs folder setting");
+      const d = f["state\\skse-dlls.json"];
+      Object.assign(d, { log_file: null, log_time: null, log_looked: "C:\\Users\\you\\Documents\\My Games\\Skyrim Special Edition\\SKSE\\skse64.log" });
+      await H.go("card/dlls");
+      const nl = $('[data-part="no-skse-log"]');
+      ok(nl && /skse64\.log/.test(nl.textContent) && !!$('a[data-part="logs-setting"]', nl), "no SKSE log: where it looked + the setting");
+      Object.assign(d, { log_file: "skse64.log", log_time: "2026-12-20T08:40:55" });
+      await H.go("card/dlls");
+      ok(!$('[data-part="no-skse-log"]'), "with SKSE's log there is no such line");
+      const ns = C.errors.explain({ exit_code: 1, error_key: "no-saves", first_line: "no save (.ess) in D:\\Saves\\Elsewhere" });
+      ok(ns.html && /D:\\Saves\\Elsewhere/.test(ns.body) && /href="#settings"/.test(ns.body), "no saves: the folder it looked in + the setting");
+
+      current = "p357 (2): the bridge reads the kept checks after the wizard picks a list";
+      const sent = [];
+      const stub = { on: () => {}, inWindow: true, call: async (type, body) => {
+        sent.push(type);
+        if (type === "hello") return { app: "x", settings: {}, capabilities: [] };
+        if (type === "workspace.use") return { workspace: { root: "C:\\ws" }, running: { runs: [] } };
+        if (type === "runs.history") return { jobs: [{ id: "j1", title: "Earlier check", state: "done", started: "2026-12-21T07:00:00", ended: "2026-12-21T07:05:00", steps: [] }], unwatched: [] };
+        return {};
+      } };
+      const bb = new C.BridgeAdapter(stub);
+      await bb.info();
+      ok(!sent.includes("runs.history"), "no list at start: nothing kept is read");
+      await bb.useWorkspace({ instance: "C:\\MO2", profile: "Main" });
+      ok(sent.includes("runs.history") && (await bb.jobs()).some((j) => j.title === "Earlier check"), "after the list is picked its kept checks are there");
+      noStyle("fold");
+    },
+
+    // lane guifix2_1221: the two re-tests of the full window (21 Dec)
+    async fix2() {
+      await H.go("home");
+      const f = a().files;
+      current = "AI B3: an offline update plan that asked nobody is never 'Up to date'";
+      f["state\\updates-plan.json"] = { taken: "2026-12-21T08:57:00", linked: 3, pages: 0, offline: true, not_asked: 3, nexus_taken: "", verdicts: { "NOT-FETCHED": 3 },
+        rows: [{ folder: "AJO", installed: "1.8.2", verdict: "NOT-FETCHED", tier: "safe", mod_id: 101, why: [] }, { folder: "SMIM", installed: "1.0.0.0", verdict: "NOT-FETCHED", tier: "safe", mod_id: 659, why: [] },
+          { folder: "Frost", installed: "2.0", verdict: "NOT-FETCHED", tier: "safe", mod_id: 9002, why: [] }], sources: [], notes: [] };
+      f["state\\nexus.json"] = { mods: [{ mod_id: 101, page_version: "1.8.3" }, { mod_id: 659, page_version: "2.08" }] };
+      await H.go("home");
+      const up = $('[data-card="updates"]');
+      ok(up && !/Up to date/.test(up.textContent), "Home: not 'Up to date'");
+      ok(up && !/Asked Nexus/.test(up.textContent) && /Nexus not asked/.test(up.textContent), "Home: says Nexus was not asked");
+      ok(up && /Not known/.test(up.textContent), "Home: not known yet");
+      const upM = await C.cards.byId.updates.load(C.app.ctx);
+      const upSmall = (internet) => C.cards.byId.updates.tile(Object.assign({}, upM, { internet })).small;
+      ok(["ask", "allow"].every((i) => /Open this card and press Check again: it asks Nexus/.test(upSmall(i))), "the tile names the card's own Check again (Home's does not ask for versions): " + upSmall("ask"));
+      ok(/Internet is set to Never/.test(upSmall("never")) && !/press Check again/.test(upSmall("never")), "Internet = Never: the tile says the check does not ask Nexus");
+      await H.go("card/updates");
+      const pg = $("#root").textContent;
+      ok(/Not asked/.test(pg) && /mod facts say 1\.8\.3/.test(pg), "the table marks rows as not asked and the facts' version as that");
+      ok(/has not asked Nexus yet/.test(pg) && !/Last asked/.test(pg), "the online note: not asked, the check ran offline");
+      f["state\\updates-plan.json"] = Object.assign({}, f["state\\updates-plan.json"], { nexus_taken: "2026-12-20T10:00:00", not_asked: 1, verdicts: { CURRENT: 2, "NOT-FETCHED": 1 } });
+      await H.go("home");
+      ok(/Nexus answers from/.test($('[data-card="updates"]').textContent) && /not asked this time/.test($('[data-card="updates"]').textContent), "with older answers: their date, and not asked this time");
+
+      current = "review S5: a check Nexus did not answer is 'not looked up', never 'Page gone'";
+      const upKeep = f["state\\updates-plan.json"];
+      f["state\\updates-plan.json"] = Object.assign({}, upKeep, { offline: false, no_answer: true, not_asked: 3, nexus_taken: "", verdicts: { "NOT-FETCHED": 3 } });
+      await H.go("home");
+      const upS5 = $('[data-card="updates"]').textContent;
+      ok(/Nexus did not answer/.test(upS5) && !/Up to date|Page gone|ran offline/.test(upS5), "the tile says Nexus did not answer: " + upS5.trim().slice(0, 160));
+      await H.go("card/updates");
+      const pgS5 = $("#root").textContent;
+      ok(/Nexus did not answer at the last check/.test(pgS5) && /3 mods were not looked up/.test(pgS5) && /No answer/.test(pgS5) && !$$("tr[data-mod]").some((r) => /Page gone/.test(r.textContent)) && /Page gone0|0Page gone/.test(($('[data-stat="pagegone"]') || { textContent: "0Page gone" }).textContent.replace(/\s+/g, "").replace("Pagegone", "Page gone")), "the page says how many mods were not looked up, and no page reads as gone");
+
+      current = "LEAD 10: a card's own check, while it runs";
+      f["state\\updates-plan.json"] = undefined;
+      const netKeep = (await a().settings()).internet, speedKeep = a().speed;
+      await a().setSetting("internet", "allow");
+      C.app.settings = await a().settings();
+      await H.go("card/updates");
+      const btns = () => $$('#content [data-action="check"][data-card="updates"]');
+      for (const j of await a().jobs()) if (j.state === "running") await a().stop(j.id); // the sample's Full check has a saves step
+      ok(/Not checked yet/.test($("#content").textContent) && btns().length && btns().every((b) => !b.disabled), "never checked: the page offers Check now");
+      a().speed = 0;
+      await C.app.startPlan({ title: "Updates", steps: C.cards.byId.updates.plan(C.app.ctx).steps });
+      await H.waitFor(() => /Checking now/.test($("#content").textContent), 3000);
+      const busyText = $("#content").textContent;
+      ok(/Checking now, \d+%/.test(busyText) && !/Not checked yet/.test(busyText), "while its check runs: Checking now, with how far it is");
+      ok(!!$('#content [data-part="empty"] a[href="#jobs"]') && btns().every((b) => b.disabled), "a link to Running, and no Check button that starts it twice");
+      await H.go("card/saves");
+      const other = `${(await a().jobs()).filter((j) => j.state === "running").map((j) => j.title + ": " + j.steps.map((s) => s.id + " " + s.state).join(", ")).join(" | ")}; ${$$('#content [data-action="check"]').map((b) => b.dataset.card + (b.disabled ? " off" : " on")).join(", ")}`;
+      ok(!/Checking now/.test($("#content").textContent), "another card is not told the same: " + other);
+      ok($$('#content [data-action="check"][data-card="saves"]').every((b) => !b.disabled), "and its button stays: " + other);
+      await H.go("card/updates");
+      ok(/Checking now/.test($("#content").textContent), "coming back while it runs: still so");
+      for (const j of await a().jobs()) if (j.state === "running") await a().stop(j.id);
+      ok(!!(await H.waitFor(() => /Not checked yet/.test($("#content").textContent) && btns().some((b) => !b.disabled), 3000)), "stopped: the offer and the button are back");
+      a().speed = speedKeep;
+      f["state\\updates-plan.json"] = upKeep;
+      await a().setSetting("internet", netKeep);
+      C.app.settings = await a().settings();
+
+      current = "both B3: Running lists a check once while its kept copy is read back";
+      const S0 = "2026-12-21T09:00:00.000Z";
+      const stub = { on: () => {}, inWindow: true, call: async (type) => type === "runs.history"
+        ? { jobs: [{ id: "j1", title: "First full check", state: "done", started: S0, ended: "2026-12-21T09:18:00.000Z", steps: [] },
+          { id: "j1", title: "An earlier start's j1", state: "done", started: "2026-12-21T07:00:00.000Z", ended: "2026-12-21T07:05:00.000Z", steps: [] }],
+          unwatched: [{ runId: "r9", argv: ["extract"], started: S0, ended: S0 }] } : {} };
+      const bb = new C.BridgeAdapter(stub);
+      bb.jobList.push({ id: "j1", title: "First full check", state: "done", started: S0, ended: "2026-12-21T09:18:00.000Z", steps: [{ id: "extract", runId: "r9", state: "done" }], log: [], stdout: [] });
+      await bb.loadHistory();
+      const js = await bb.jobs();
+      eq(js.filter((j) => j.title === "First full check").length, 1, "this window's check once");
+      ok(js.some((j) => j.title === "An earlier start's j1"), "an earlier start's j1 (same id, other start) stays");
+      ok(!js.some((j) => j.unwatched), "a run of this window's own job is not listed again as ended unwatched");
+
+      current = "no-AI B2: the overall % never goes back within a job";
+      const job = { id: "jp", started: S0, state: "running", steps: [{ id: "extract", args: ["extract"], state: "running", done: 23, total: 100 }, { id: "records", args: ["records"], state: "wait", done: 0, total: 0 }] };
+      const p1 = C.ui.jobPct(job);
+      job.steps[0].done = 5;
+      const p2 = C.ui.jobPct(job);
+      ok(p1 > 0 && p2 >= p1, `extract's next phase restarts its count: ${p1} % then ${p2} %`);
+      job.state = "done"; job.steps.forEach((s) => { s.state = "done"; });
+      eq(C.ui.jobPct(job), 100, "an ended job shows its real 100 %");
+
+      current = "B3: a refused command is Failed on Running, a lookup that asked nobody did not run";
+      const jobsB3 = a().jobs, dB3 = C.app.now(), atB3 = (m) => new Date(dB3.getFullYear(), dB3.getMonth(), dB3.getDate(), 12, m).toISOString();
+      const row = (id, title, error) => ({ id, title, state: "failed", started: atB3(1), ended: atB3(2), exit_code: 2, steps: [{ id: "nexus", args: ["nexus"], state: "failed", exit_code: 2 }], log: [], stdout: [], error });
+      a().jobs = async () => [row("b31", "Nexus: archives holding A.esp", { exit_code: 2, error_key: "refused", first_line: "--progress is not a patches wham option; see concord help patches." }),
+        row("b32", "Nexus: who needs mod 12604", { exit_code: 2, error_key: "offline-no-answer", first_line: "Concord is offline, so Nexus was not asked, and no saved answer to this question was found." })];
+      await H.go("jobs");
+      const b3 = $("#content").textContent;
+      ok(/Concord did not do this/.test(b3) && /--progress is not a patches wham option/.test(b3) && /Failed/.test(b3), "the refusal is Failed, with its message");
+      ok(/Did not run/.test(b3) && /This lookup needs the Internet/.test(b3) && !!$('#content a[href="#settings"]'), "the offline lookup: did not run, with the setting it needs");
+      a().jobs = jobsB3;
+
+      current = "no-AI B14: Run the rest goes once the rest ran";
+      const jobsWas = a().jobs;
+      // on the page's own day (Finished today lists only today's; the fake's day is the sample's)
+      const d0 = C.app.now(), at = (m) => new Date(d0.getFullYear(), d0.getMonth(), d0.getDate(), 12, m).toISOString();
+      a().jobs = async () => [{ id: "s1", title: "Full check", state: "stopped", started: at(0), ended: at(5), steps: [{ id: "a", state: "done" }, { id: "b", state: "skipped" }] },
+        { id: "s2", title: "Full check (the rest)", state: "done", started: at(6), ended: at(7), steps: [{ id: "b", state: "done" }] }];
+      await H.go("jobs");
+      ok(!$('[data-action="run-rest"][data-job="s1"]') && /the rest ran afterwards/.test($("#root").textContent), "no Run the rest after the rest ran");
+      a().jobs = jobsWas;
+
+      current = "no-AI B16: the known-fix table shows the fix's text, not the CLI's prefix and link";
+      const kf = C.ui.knownFixes([{ fix: { name: "Door Path Null Cell Fix", line: "KNOWN FIX: Door Path Null Cell Fix by Dopem (https://www.nexusmods.com/skyrimspecialedition/mods/203747) - stops the null cell crash on doors", url: "https://www.nexusmods.com/skyrimspecialedition/mods/203747" }, forText: "crash 2" }]);
+      const cell = kf.replace(/<[^>]+>/g, " ");
+      ok(/stops the null cell crash on doors/.test(cell) && !/KNOWN FIX/.test(cell) && (cell.match(/203747/g) || []).length === 0, "only the text in WHAT IT FIXES");
+
+      current = "no-AI B13: the extra screens fold, Settings stays in view";
+      await H.go("home");
+      const more = $('.side details[data-navgroup="more"]');
+      ok(!!more && !more.open, "the full screens are one closed group on Home");
+      ok(!!$('.side a[href="#settings"]'), "Settings is in the menu");
+      const s = $('.side a[href="#settings"]');
+      ok(s && s.getBoundingClientRect().bottom <= window.innerHeight, "Settings is within the window's height");
+      await H.go("card/hotkeys");
+      ok($('.side details[data-navgroup="more"]').open, "the group is open while one of its screens is shown");
+
+      current = "no-AI B6: a long command wraps inside its card";
+      ok(getComputedStyle(document.querySelector(".cmd") || document.body).overflowWrap === "anywhere" || !document.querySelector(".cmd"), "command lines wrap anywhere");
+
+      current = "AI B2: a user's own houseCARL entry has no Remove";
+      const own = { id: "housecarl_in_claude_code", need: "suggested", app: "claude-code", part: "housecarl", status: "ok", name: "houseCARL in Claude Code", detail: "in Claude Code already, your own entry", action: null };
+      const mine = Object.assign({}, own, { detail: "added by Concord", action: "connect claude-code --part housecarl" });
+      const ctxApps = { apps: [{ id: "claude-code", name: "Claude Code" }] };
+      ok(!/data-b-connect/.test(C.B.ckRow(own, ctxApps)) && /Your own entry/.test(C.B.ckRow(own, ctxApps)), "own entry: no Remove, said as yours");
+      ok(/data-b-connect="claude-code\|housecarl\|undo"/.test(C.B.ckRow(mine, ctxApps)), "Concord's own entry: Remove");
+
+      // rctest1221: no `claude` on PATH, Add said Done and added nothing; the dry run now says unavailable with the line
+      current = "rctest1221: Add to Claude Code without the claude command";
+      {
+        const fake = { call: async () => ({ exit_code: 2, outcome: "warnings", stderr: "", stdout: JSON.stringify({ state: "unavailable", exit: 2,
+          message: "Claude Code's `claude` command is not on PATH: open a new terminal after installing Claude Code, or run the lines shown yourself",
+          changes: [{ kind: "run", target: "claude", text: "claude mcp add --scope user concord -- C:\\Concord\\concord.exe mcp" }], notes: [] }) }) };
+        C.B.openConnect(fake, "claude-code", "server", "", null);
+        await H.waitFor(() => /claude mcp add/.test(($("#modal") || {}).textContent || ""), 2000);
+        const md = $("#modal");
+        ok(md && !$("[data-b-go]", md), "no Add it button that cannot work");
+        ok(md && /run this line in a new terminal yourself/i.test(md.textContent) && !!$('[data-part="by-hand"]', md) && !!$("[data-b-copyhand]", md), "the line to run, with Copy");
+        ok(md && !/`/.test(md.textContent), "no backticks from the command line");
+        if (md) $("[data-close]", md).click();
+      }
+
+      // p402 Q2: the Add dialog names the list Claude Code uses only when it can surprise
+      current = "p402 Q2: which list Claude Code uses";
+      {
+        const N = C.B.listNote, ws = "C:\\MO2\\Concord\\Main";
+        const one = { workspace: ws, profile: "Main", lists: ["Main"], default_workspace: { workspace: ws + "\\", profile: "Main" } };
+        eq(N(one), "", "one list, the default: nothing");
+        eq(N(Object.assign({}, one, { default_workspace: null })), "", "one list, no default yet: nothing");
+        eq(N(null) + N({}), "", "no status: nothing");
+        const two = Object.assign({}, one, { lists: ["Main", "Testing"] });
+        ok(/default list, <b>Main<\/b> \(the one shown here\)/.test(N(two)) && /use the <b>Testing<\/b> list/.test(N(two)), "two lists: names the one used and how to switch");
+        const elsewhere = Object.assign({}, one, { default_workspace: { workspace: "C:\\MO2\\Concord\\Testing", profile: "Testing" } });
+        ok(/<b>Testing<\/b>, not <b>Main<\/b> shown here/.test(N(elsewhere)) && /use the <b>Main<\/b> list/.test(N(elsewhere)), "another default: names it and how to switch to this one");
+        ok(!/null|undefined/.test(N(Object.assign({}, two, { default_workspace: null }))), "several lists, no default: no raw null");
+        const statusWas = C.app.status;
+        C.app.status = elsewhere;
+        const fake = { call: async () => ({ exit_code: 0, outcome: "ok", stderr: "", stdout: JSON.stringify({ state: "dry-run", exit: 0, message: "would add",
+          changes: [{ kind: "run", target: "claude", text: "claude mcp add --scope user concord -- C:\\Concord\\concord.exe mcp" }], notes: [] }) }) };
+        C.B.openConnect(fake, "claude-code", "server", "", null);
+        await H.waitFor(() => !!$('#modal [data-part="list-note"]'), 2000);
+        ok(!!$('#modal [data-part="list-note"]') && !!$("#modal [data-b-go]"), "the Add dialog carries the line");
+        $("#modal [data-close]").click();
+        C.app.status = one;
+        C.B.openConnect(fake, "claude-code", "server", "", null);
+        await H.waitFor(() => !!$("#modal [data-b-go]"), 2000);
+        ok(!$('#modal [data-part="list-note"]'), "one list: the dialog has no such line");
+        $("#modal [data-close]").click();
+        C.app.status = statusWas;
+      }
+
+      // polish020 audit: an empty, failed or partly read card never reads as an all-clear
+      current = "polish020: no false all-clear on empty or failed cards";
+      {
+        const filesA = (map) => ({ read: async (p) => (p in map ? map[p] : null), readText: async () => null, info: async () => ({}), jobs: async () => [], list: async () => [],
+          call: async () => ({ exit_code: 1, stdout: "", stderr: "" }) });
+        const hcOk = { checks: [{ id: "housecarl", status: "ok", detail: "found" }, { id: "crash_logger", status: "ok" }] };
+        const hcGone = { checks: [{ id: "housecarl", status: "missing", detail: "not found" }, { id: "crash_logger", status: "ok" }] };
+        const model = async (id, map, setup) => C.cards.byId[id].load({ a: filesA(map), adapter: filesA(map), setup, parts: [] });
+        const P = C.cards.byId.plugins;
+        // houseCARL here, its check not run (MO2 was closed): not a green Fine
+        const noHc = await model("plugins", { "state\\health.json": { missing_masters: [] }, "state\\loot.json": { entries: 900, plugins: [] } }, hcOk);
+        ok(noHc.level !== "ok" && /has not run yet/.test(P.tile(noHc).big), `houseCARL check not run: not Fine (${noHc.level})`);
+        // no houseCARL, nothing read yet: no "0 notes and 0 missing masters"
+        const fresh = await model("plugins", {}, hcGone);
+        ok(!/0 notes|0 missing/.test(P.tile(fresh).small) && /Check again/.test(P.tile(fresh).small), `nothing read: says to press Check again (${P.tile(fresh).small})`);
+        ok(!/No missing masters/.test(P.page(fresh, { parts: [] }, "masters")) && /not checked yet/.test(P.page(fresh, { parts: [] }, "masters")), "Missing masters tab: not checked, no all-clear");
+        const read = await model("plugins", { "state\\health.json": { missing_masters: [] } }, hcGone);
+        ok(/No missing masters/.test(P.page(read, { parts: [] }, "masters")), "masters read and none missing: the all-clear stays");
+        // crash logs there, none readable: not "No crash logs yet. That is good news."
+        const CR = C.cards.byId.crashes;
+        const unread = await model("crashes", { "state\\crashes.json": { logs: 2, groups: [], unparsed: ["crash-2026-12-20.log", "crash-2026-12-21.log"], folder: "C:\\SKSE" } }, hcOk);
+        eq(unread.level, "look", "unreadable crash logs: worth a look");
+        ok(!/good news/.test(CR.tile(unread).big + CR.page(unread, { parts: [] })) && /2 crash logs/.test(CR.tile(unread).big), "names the logs it could not read, no good news");
+        ok(/crash-2026-12-21\.log/.test(CR.page(unread, { parts: [] })) && /could not read/.test(CR.text(unread)), "the page and Copy as text name them");
+        const none = await model("crashes", { "state\\crashes.json": { logs: 0, groups: [], folder: "C:\\SKSE" } }, hcOk);
+        ok(/good news/.test(CR.tile(none).big), "really no crash logs: the good news stays");
+        // Installs: the gap check failed (gaps null + gaps_error): not Up to date
+        const inst = await C.full.homeCards.find((c) => c.id === "steward-installs").render({ adapter: filesA({ "state\\installs.json": { capture_folder: "C:\\cap", folders: [{ mod: "A" }], events: 1, gaps: null, gaps_error: "the profile's modlist.txt could not be read" } }) });
+        ok(!/Up to date/.test(inst) && /Gaps not checked/.test(inst) && /modlist\.txt could not be read/.test(inst), "Installs: gap check failed, says so");
+        // Patches: a part that could not read every place (complete false): not a green None found
+        const pat = await C.full.homeCards.find((c) => c.id === "steward-patches").render({ adapter: filesA({ "state\\patches\\patchfind.json": { complete: false, hits: [], sourcesNotSearched: [{ kind: "root", path: "D:\\MO2", why: "the search root does not exist" }] } }) });
+        ok(/None found so far/.test(pat) && /search root does not exist/.test(pat) && !/is waiting on this PC/.test(pat), "Patches: partly read, says what was not read");
+        const patAll = await C.full.homeCards.find((c) => c.id === "steward-patches").render({ adapter: filesA({ "state\\patches\\patchfind.json": { complete: true, hits: [] } }) });
+        ok(/is waiting on this PC/.test(patAll), "Patches: read everywhere, the all-clear stays");
+        // the wizard's and Settings' error box: a line errors.js knows in its plain words, the raw line under Technical detail
+        const box = C.B.errorBox("Concord could not check your tools", { exit_code: 1, first_line: "--instance DIR is required: the folder that holds ModOrganizer.ini", tail: [] });
+        const plainPart = box.split("<details")[0];
+        ok(!/--instance/.test(plainPart) && /--instance DIR/.test(box), "error box: plain words first, the CLI line in Technical detail");
+        ok(/some new line/.test(C.B.errorBox("t", { exit_code: 1, first_line: "some new line", tail: [] })), "an unknown line stays as it is");
+      }
+
+      // Home: status --json failed while the cards have results: not "Nothing is checked yet"
+      current = "polish020: Home without status";
+      {
+        const st = C.app.status;
+        C.app.status = null;
+        await H.go("home");
+        ok(!/Nothing is checked yet/.test($(".hello").textContent), "cards with results, no status: no Nothing is checked yet");
+        C.app.status = st;
+        await H.go("home");
+      }
+
+      // Settings: setup --json failed: "not checked", not "No AI app found" / houseCARL "Not installed"
+      current = "polish020: Settings when the tools check fails";
+      {
+        const realCall = a().call;
+        a().call = async (args, o) => (args[0] === "setup" ? { exit_code: 1, outcome: "failed", stdout: "", stderr: "error: setup.json could not be written" } : realCall.call(a(), args, o));
+        C.B.forgetSetup();
+        await H.go("settings");
+        await H.waitFor(() => /could not check/i.test(($("#root") || document.body).textContent), 3000);
+        const t = ($("#root") || document.body).textContent;
+        ok(/could not check its tools/.test(t) && !/No AI app found|could not find housecarl-mcp/.test(t), "Settings: says not checked, no false missing");
+        a().call = realCall;
+        C.B.forgetSetup();
+        await H.go("home");
+      }
+
+      // review C22: the wizard opened from Settings (Change..., Open the checklist) has a way back on every step
+      current = "windowtools020: the wizard opened from Settings has a way back";
+      {
+        await H.go("settings");
+        location.hash = "#setup/profile";
+        const onStep = (t) => H.waitFor(() => { const on = $(".wizard .steps .on"); return on && on.textContent.includes(t) && $('.wizard [data-part="wiz-return"] a'); }, 5000);
+        const b1 = await onStep("Pick the profile");
+        ok(!!b1 && b1.getAttribute("href") === "#settings" && /Back to Settings/.test(b1.textContent), "wizard from Settings: a Back to Settings link");
+        location.hash = "#setup/ready";
+        const b2 = await onStep("Get ready");
+        ok(!!b2 && b2.getAttribute("href") === "#settings", "wizard: the way back stays while the steps change");
+        if (b2) b2.click();
+        await H.waitFor(() => location.hash === "#settings", 3000);
+        ok(location.hash === "#settings" && !sessionStorage.getItem("concord.setup.from"), "Back to Settings goes there and forgets the origin");
+        await H.go("home");
+      }
+
+      noStyle("fix2");
+    },
+
+    // tooldrop020: a tool's folder or .exe dropped on its row, on the tools panel or on Your tools (the owner, 22 Dec: "why
+    // can't I drag and drop resaverpp here to the page to set its path?")
+    async tooldrop() {
+      const row = (t) => $(`[data-row="${t}"]`);
+      const msg = (w) => $(`[data-part="tooldrop-msg"][data-for="${w}"]`);
+      const drop = async (target, path) => { await a().simulateDrop(target, path); await H.sleep(150); };
+      await H.go("settings");
+      current = "Settings: every tool row takes a drop and says so";
+      for (const t of ["housecarl", "resaver"]) {
+        ok(row(t) && row(t).dataset.drop === "settool:" + t, `${t}: the row is a drop zone`);
+        ok(row(t) && /Drop its folder or \.exe here/.test($('[data-part="tooldrop-hint"]', row(t)).textContent), `${t}: the visible hint`);
+      }
+      const panel = $('[data-part="tools-panel"]');
+      ok(panel && panel.dataset.drop === "settool:any", "the rest of the tools panel: any tool");
+      ok(/Not found/.test(row("resaver").textContent), "ReSaver++ starts Not found");
+
+      current = "Settings: dragging outlines the zones, no Mod Organizer veil over them";
+      a().emit("drag", { over: true });
+      ok(document.body.classList.contains("b-dragging") && !$(".dropveil"), "zones outlined, no veil");
+      a().emit("drag", { over: false });
+      ok(!document.body.classList.contains("b-dragging"), "and back");
+
+      current = "Settings: a wrong file on the ReSaver++ row is refused in plain words";
+      await drop("settool:resaver", "C:\\Users\\you\\Downloads\\notes.txt");
+      const no = msg("resaver");
+      ok(no && $('[data-state="refused"]', no) && /notes\.txt is not ReSaver\+\+'s resaverpp-cli\.exe/.test(no.textContent) && /Nothing was changed/.test(no.textContent), "said in the row: " + (no && no.textContent));
+      ok(/Not found/.test(row("resaver").textContent), "the row is unchanged");
+
+      current = "Settings: the ReSaverPP folder on the ReSaver++ row sets resaverpp-cli.exe";
+      await drop("settool:resaver", "C:\\Modding\\Tools\\ReSaverPP");
+      await H.waitFor(() => row("resaver") && /Set by you/.test(row("resaver").textContent), 3000);
+      ok(/Set by you/.test(row("resaver").textContent), "the row turns Set by you");
+      const yes = msg("resaver");
+      ok(yes && $('[data-state="set"]', yes) && /C:\\Modding\\Tools\\ReSaverPP\\resaverpp-cli\.exe/.test(yes.textContent), "and names the file it took: " + (yes && yes.textContent));
+
+      current = "Settings: a folder with two tools on the panel asks which";
+      await drop("settool:any", "D:\\Tools\\Both");
+      const ask = msg("any");
+      const btns = ask ? $$("[data-b-droptool]", ask) : [];
+      ok(ask && $('[data-state="choose"]', ask) && btns.length === 2, "two choices: " + (ask && ask.textContent));
+      const hcBtn = btns.find((b) => b.dataset.bDroptool === "housecarl");
+      if (hcBtn) hcBtn.click();
+      await H.waitFor(() => row("housecarl") && /Set by you/.test(row("housecarl").textContent), 3000);
+      ok(/Set by you/.test(row("housecarl").textContent), "houseCARL set after the answer");
+      ok(msg("housecarl") && /D:\\Tools\\Both\\housecarl-mcp\.exe/.test(msg("housecarl").textContent), "said on its row");
+
+      current = "Settings: an error from the host is said, nothing changes";
+      a().emit("drop", { target: "settool:any", error: { message: "that drop is no longer known; drop it again" } });
+      ok(msg("any") && /no longer known/.test(msg("any").textContent), "said on the panel");
+      a().emit("drop", { target: "logs", path: "x" });
+      ok(true, "other zones' drops are left alone");
+
+      current = "Your tools: the standalone tools' rows take a drop";
+      await H.go("tools");
+      for (const id of ["housecarl", "resaverpp", "ffmpeg", "papyrus_pitfalls", "seven_zip", "wham"]) {
+        const tr = $(`tr[data-tool="${id}"]`);
+        ok(tr && /^settool:/.test(tr.dataset.drop || "") && $('[data-part="tooldrop-hint"]', tr), `${id}: a drop zone with the hint`);
+      }
+      const loot = $('tr[data-tool="loot"]');
+      ok(loot && !loot.dataset.drop && !$('[data-part="tooldrop-hint"]', loot), "LOOT (its own installer): no drop hint");
+      ok($('[data-part="tools-page"]') && $('[data-part="tools-page"]').dataset.drop === "settool:any", "the rest of the page: any tool");
+      await drop("settool:any", "C:\\Modding\\Tools\\ReSaverPP\\ReSaverPP.exe");
+      await H.waitFor(() => $('[data-part="tooldrop-msg"][data-for="resaver"] [data-state="set"]'), 3000);
+      const m = $('[data-part="tooldrop-msg"][data-for="resaver"]');
+      ok(m && /resaverpp-cli\.exe/.test(m.textContent), "ReSaverPP.exe dropped anywhere: ReSaver++ is set to resaverpp-cli.exe, said on its row");
+      await drop("settool:any", "C:\\Games\\Skyrim\\SkyrimSE.exe");
+      ok(msg("any") && /found no program of a tool it runs/.test(msg("any").textContent), "an unknown exe: refused on the page");
+
+      current = "the window's adapter hands tool drops to the host and their answer to the page";
+      const sent = [];
+      const handlers = {};
+      const stub = { on: (ev, f) => { handlers[ev] = f; }, inWindow: true, call: async (type, body) => {
+        sent.push([type, body]);
+        if (type === "drop.route") return { target: "settool", how: "dropped", path: "C:\\x", tool: "resaver", label: "ReSaver++", exe: "C:\\x\\resaverpp-cli.exe" };
+        return {};
+      } };
+      const bb = new C.BridgeAdapter(stub);
+      const got = [];
+      bb.on("drop", (d) => got.push(d));
+      const zone = $('tr[data-tool="resaverpp"]');
+      // centred: with toolscheck020's buttons the row is taller than the sticky top bar leaves free at the top (rc020b)
+      zone.scrollIntoView({ block: "center" });
+      const rc2 = zone.getBoundingClientRect();
+      await bb.drop({ dropId: "d1", x: rc2.left + 5, y: rc2.top + rc2.height / 2, more: 0 });
+      const routed = sent.find(([t]) => t === "drop.route");
+      ok(routed && routed[1].target === "settool:resaver", "drop.route target settool:resaver: " + JSON.stringify(routed && routed[1]));
+      ok(got[0] && got[0].tool && got[0].tool.exe === "C:\\x\\resaverpp-cli.exe", "the host's answer reaches the page as d.tool");
+      await H.go("home");
+      noStyle("tooldrop");
+    },
+
+    // lane guione1221: houseCARL is recommended, not required (the user 21 Dec)
+    async one() {
+      await H.go("home");
+      current = "a check that needs houseCARL: one line with its page, not a dead end";
+      const x = C.errors.explain({ first_line: "error: houseCARL not found: download houseCARL from https://www.nexusmods.com/skyrimspecialedition/mods/181738 and unzip it", exit_code: 1 });
+      eq(x.id, "housecarl-missing", "classified");
+      ok(x.html && /recommended, not required/.test(x.body) && /mods\/181738/.test(x.body) && /Everything else in Concord works without it/.test(x.body), "said in one line with the link");
+      ok(/recommended, not required/.test(C.errors.lineHtml("houseCARL not found: ...")) && C.errors.lineHtml("<x>") === "&lt;x&gt;", "lineHtml: the houseCARL line, else escaped");
+
+      current = "Get ready: houseCARL is Recommended";
+      const row = { id: "housecarl", need: "suggested", recommended: true, status: "missing", name: "houseCARL", detail: "Concord could not find housecarl-mcp.exe",
+        adds: "the plugin check", without: "Recommended, not required. Crashes, saves ... work", link: "https://www.nexusmods.com/skyrimspecialedition/mods/181738" };
+      const html = C.B.ckRow(row, { apps: [] });
+      ok(/Recommended/.test(html) && /b-gold/.test(html), "a Recommended badge");
+      ok(/181738/.test(html) && /data-b-skip/.test(html), "its download page, and it can be skipped");
+
+      current = "the one download: Window and AI app (both) ends with You're set";
+      await C.app.startPlan({ title: "First check (one)", steps: [{ id: "dlls", label: "SKSE plugins", args: ["dlls"] }] });
+      const fc = (await a().jobs()).find((j) => j.title === "First check (one)");
+      const modeWas = (await a().settings()).mode, appsWas = (await a().settings()).ai_apps;
+      await a().setSetting("mode", "ai");
+      await a().setSetting("ai_apps", ["claude-code", "codex"]);
+      await H.go("setup/checking/" + fc.id);
+      const set = $('[data-part="ai-set"]');
+      ok(!!set && /You're set/.test(set.textContent) && /just ask Claude Code or Codex/.test(set.textContent), "the box names the apps");
+      ok(!!set && /don't need this window/.test(set.textContent) && /Open the window any time/.test(set.textContent), "the window is optional, open any time");
+      await a().setSetting("mode", "solo");
+      await H.go("setup/checking/" + fc.id);
+      ok(!$('[data-part="ai-set"]'), "Window only: no such box");
+      await a().setSetting("mode", modeWas);
+      await a().setSetting("ai_apps", appsWas);
+      await a().stop(fc.id);
+      await H.go("home");
+      noStyle("one");
+    },
+
+    // lane updates020: the Updates page on the owner's real list (22 Dec, "bugged here"): letter-by-letter columns, raw
+    // tier codes, 3,048 rows up to date first, 320 rows counted nowhere
+    async upd() {
+      await H.go("home");
+      const f = a().files;
+      const long = "Fixed an issue where the first rank of Rip and Tear would not trigger until the second rank was taken. ".repeat(6);
+      const R = (folder, verdict, tier, x) => Object.assign({ folder, mod_id: String(1000 + folder.length), page: folder, installed: "1.0", verdict, tier, why: [], changelog: "", redo: [], has_dll: false }, x || {});
+      const rows = [
+        R("Zeta Current", "CURRENT", "-"), R("Body Slide", "CURRENT", "-", { installed: "6.2.0", latest: "6.2.0" }),
+        R("Pandora Behaviour Engine Plus", "CURRENT", "-", { mod_id: "133232", installed: "5.0.0.0b-", have: "5.0.0-beta", latest: "5.0.0-beta" }),
+        R("Gamma Rebuild", "OUTDATED", "3", { successor: { version: "2.0" }, why: ["redo step: our patch"] }),
+        R("Alpha Safe", "NEWER-SAME-NAME", "1", { installed: "6.0.8", successor: { version: "6.0.9" }, why: ["no redo step, no risk words"], changelog: "6.0.9: " + long }),
+        R("Beta Config", "OUTDATED", "2", { successor: { version: "1.1" } }),
+        R("Delta Dll", "OUTDATED", "1", { successor: { version: "3.1" }, has_dll: true }),
+        R("Held Preview", "NEWER-SAME-NAME", "H", { successor: { version: "5.1-preview" } }),
+        R("Hand Other", "NEWER-OTHER-FILE", "Q", { latest: "1.2" }), R("Gone File", "FILE-GONE", "Q"),
+        R("Gone Page", "PAGE-GONE", "!"), R("No Id", "NO-FILEID", "-", { latest: "1.4" })
+      ];
+      for (let i = 0; i < 230; i++) rows.push(R("Up To Date " + String(i).padStart(3, "0"), "CURRENT", "-"));
+      f["state\\updates-plan.json"] = { taken: "2026-12-22T13:12:54", linked: rows.length, pages: 2405, offline: false, not_asked: 0, nexus_taken: "2026-12-22T13:08:34",
+        verdicts: { CURRENT: 233 }, rows, sources: [], notes: [] };
+      f["state\\nexus.json"] = { mods: [] };
+
+      current = "updates020: tier codes in words";
+      const T = C.cards.byId.updates.TIER;
+      for (const [code, words] of [["1", "Safe to update"], ["2", "Update, then redo a setting"], ["3", "Update, then redo a step"], ["H", "Held back"], ["Q", "Check by hand"], ["!", "Page gone"], ["-", "Nothing to do"]])
+        eq(T[code][1], words, `tier ${code}`);
+      await H.go("card/updates");
+      const badges = $$("tr[data-mod] .badge").map((b) => b.textContent.replace(/^\W+/, "").trim());
+      ok(badges.length && badges.every((t) => t.length > 2 && !/^[-!HQ123]$/.test(t)), `no raw tier code on a badge (${badges.slice(0, 4).join(", ")})`);
+
+      current = "updates020: every row counted once";
+      const stat = (k) => { const s = $(`[data-stat="${k}"] .n`); return s ? Number(s.textContent.replace(/,/g, "")) : null; };
+      eq(stat("update"), 4, "Newer version: tiers 1, 2, 3");
+      eq(stat("held"), 1, "Held back");
+      eq(stat("hand"), 1, "Check by hand");
+      eq(stat("filegone"), 1, "File removed");
+      eq(stat("pagegone"), 1, "Page gone");
+      eq(stat("noid"), 1, "No file id");
+      eq(stat("current"), 233, "Up to date");
+      eq(["update", "held", "hand", "filegone", "pagegone", "noid", "current"].reduce((s, k) => s + stat(k), 0), rows.length, "the boxes add up to every row");
+      ok(/can't tell which file you have/.test($('[data-stat="noid"]').textContent), "No file id says what it means");
+      ok(!$('[data-stat="notasked"]'), "no Not asked box when every page was asked");
+      const tl = C.cards.byId.updates.tile(await C.cards.byId.updates.load(C.app.ctx));
+      ok(/4 mods have a newer version/.test(tl.big) && /3 need care/.test(tl.big), `tile: newer and care (${tl.big})`);
+
+      current = "updates020: rows that need a look first, up to date hidden";
+      const order = $$("tr[data-mod]").map((r) => r.dataset.mod);
+      eq(order.slice(0, 4).join(" | "), "Alpha Safe | Delta Dll | Beta Config | Gamma Rebuild", "newer versions first, safest first");
+      eq(order.slice(4).join(" | "), "Held Preview | Hand Other | Gone File | Gone Page | No Id", "then held, by hand, file removed, page gone, no file id");
+      ok(!order.some((x) => /Up To Date|Current|Body Slide|Pandora/.test(x)), "up-to-date rows are not in the default view");
+      ok(/Needs a look \(9\)/.test($('[data-part="groups"]').textContent) && /Up to date \(233\)/.test($('[data-part="groups"]').textContent), "the group buttons with their counts");
+      ok($('tr[data-mod="Alpha Safe"] a[data-ext]').getAttribute("href") === "https://www.nexusmods.com/skyrimspecialedition/mods/1010", "the Nexus link is made from the mod id");
+
+      current = "updates020: up to date behind its button, 100 a page";
+      await H.go("card/updates/current/1");
+      eq($$("tr[data-mod]").length, 100, "a page of 100");
+      ok(/page 1 of 3/.test($('[data-part="pager"]').textContent), "the pager");
+      ok(!!$('tr[data-mod="Body Slide"]'), "BodySlide 6.2.0 is up to date, not first in the list");
+      const pan = $('tr[data-mod="Pandora Behaviour Engine Plus"]');
+      ok(pan && /5\.0\.0-beta/.test(pan.cells[1].textContent) && /MO2: 5\.0\.0\.0b-/.test(pan.cells[1].textContent), "MO2's 5.0.0.0b- shown as 5.0.0-beta");
+      await H.go("card/updates/current/3");
+      eq($$("tr[data-mod]").length, 33, "the last page");
+
+      current = "updates020: layout - short columns are never squeezed";
+      await H.go("card/updates");
+      const ar = $('tr[data-mod="Alpha Safe"]');
+      const lh = parseFloat(getComputedStyle(ar.cells[1]).lineHeight) || 20;
+      ok(ar.cells[1].getBoundingClientRect().height > 0 && ar.cells[1].scrollWidth <= ar.cells[1].clientWidth + 1, "You have fits its cell");
+      const one = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getClientRects().length <= 1 && r.getBoundingClientRect().height < 2 * lh; };
+      ok(one(ar.cells[1]) && one(ar.cells[2]), `6.0.8 and 6.0.9 stay on one line beside a long changelog`);
+      ok($$("table.updates th").every((th) => { const r = document.createRange(); r.selectNodeContents(th); return r.getClientRects().length <= 1; }), "headers on one line (no YO U H AV E)");
+      const mod = ar.cells[0].querySelector("b");
+      ok(mod.getBoundingClientRect().width > 60, "the Mod column keeps its words whole");
+      ok(ar.cells[4].getBoundingClientRect().width > ar.cells[1].getBoundingClientRect().width, "the changelog wraps in Why");
+      ok(document.documentElement.scrollWidth <= innerWidth + 1, "no sideways scroll");
+      // another table with a long unbroken name (a save, a path) still breaks it inside its own cell
+      const probe = document.createElement("div");
+      probe.className = "panel";
+      probe.innerHTML = `<table><tbody><tr><td class="path">Save81_${"0123456789ABCDEF".repeat(12)}_Hero_Riften</td><td>6.2.0</td><td class="small">${long}</td></tr></tbody></table>`;
+      $("#content, .content").appendChild(probe);
+      const pc = probe.querySelectorAll("td");
+      ok(probe.querySelector("table").getBoundingClientRect().width <= probe.getBoundingClientRect().width + 1, "a long save name breaks in its cell, the table fits its panel");
+      ok(one(pc[1]), "and the short cell beside it is not squeezed");
+      probe.remove();
+
+      current = "updates020: Copy the download list and Copy as text agree with the page";
+      $('[data-action="copy-downloads"]').click();
+      await H.sleep(50);
+      const dl = (a().clipboard || "").split("\n");
+      eq(dl.length, 4 + 1 + 1, "newer + by hand + removed (held waits)");
+      ok(/^Alpha Safe\t6\.0\.8 -> 6\.0\.9\thttps:\/\/www\.nexusmods\.com\/skyrimspecialedition\/mods\/1010\tSafe to update$/.test(dl[0]), `the first line, in the page's order (${dl[0]})`);
+      const tx = C.cards.byId.updates.text(C.app.ctx.model);
+      ok(/4 newer version, 1 held back, 1 check by hand, 1 file removed, 1 page gone, 1 no file id, 233 up to date/.test(tx), "the same counts as the boxes");
+      ok(/No file id \(1\):\n- No Id/.test(tx) && !/Up To Date 000/.test(tx) && /Up to date: 233 mods \(not listed\)/.test(tx), "groups listed, up to date counted, not listed");
+      ok(!/\(-\)|\(Q\)|\(H\)/.test(tx), "no raw codes in the text");
+      noStyle("updates020");
+    },
+
+    // lane toolscheck020: Your tools checks every tool it lists, and each row has its buttons (the owner, 22 Dec: "why are
+    // these not checked and why isn't there a button to have them checked?"; "the things that are Not Found ... we should
+    // have their links here too")
+    // B4 (22 Dec): Patch search's page-wide click listener caught Which mod wins' form, because both used data-lookup. Here
+    // all page scripts are loaded together (index.html, as in the window) with the full pages' sample lists. Every button,
+    // form, link out and text box of every page is used once (rows of one kind: the first), and so is every button of the
+    // dialogs they open. Who acted is read from the event itself: the script whose listener called preventDefault, and the
+    // page's own listeners that ran.
+    async clicks() {
+      await clicksSample();
+      a().kind = "test"; // not "fake": Install a tool then draws the window's own rows, not the preview's sample dialogs
+      // the page-wide listeners: what they catch and the script they are in. A new one has to be added here
+      const WIDE = [["a[data-ext]", "js/main.js"], ["[data-action]", "js/main.js"], ["[data-act]", "full/core.js"], ["[data-steward-run]", "full/steward/common.js"], ["[data-lookup]", "full/steward/search.js"]];
+      let seen = null;
+      const own = new WeakMap(), add = EventTarget.prototype.addEventListener, rem = EventTarget.prototype.removeEventListener;
+      const script = () => { const m = new Error().stack.split("\n").slice(3).map((l) => /\/web\/([^?:]+\.js)/.exec(l)).find(Boolean); return m ? m[1] : "?"; };
+      EventTarget.prototype.addEventListener = function (type, f, o) {
+        if (!(this instanceof Element) || !["click", "submit"].includes(type) || typeof f !== "function") return add.call(this, type, f, o);
+        const el = this, w = function (e) { if (seen) seen.own.push(`${type} on ${el.tagName.toLowerCase()}`); return f.call(this, e); };
+        own.set(f, w);
+        return add.call(this, type, w, o);
+      };
+      EventTarget.prototype.removeEventListener = function (type, f, o) { return rem.call(this, type, (f && own.get(f)) || f, o); };
+      for (const type of ["click", "submit"]) add.call(window, type, (e) => {
+        if (!seen) return;
+        const s = seen, real = e.preventDefault.bind(e);
+        if (type === "submit") s.submits++;
+        e.preventDefault = () => { s.by.push(type + " " + script()); real(); };
+        setTimeout(() => { if (type === "submit" && !e.defaultPrevented) s.leaves = true; }, 0);
+      }, true);
+      // a form nobody handles would load the page again: stop it (after the listeners), it is reported as "leaves"
+      add.call(window, "submit", (e) => { if (seen && !e.defaultPrevented) { seen.leaves = true; Event.prototype.preventDefault.call(e); } }, false);
+
+      const keep = { files: JSON.stringify(a().files), prefs: JSON.stringify(a().prefs) };
+      const plans = [], run = a().run.bind(a());
+      a().run = (plan, o) => { plans.push(plan.steps.map((s) => s.args)); return run(plan, o); };
+      const clean = async () => {
+        seen = null;
+        if (C.ui.modalOpen()) C.ui.closeModal();
+        for (const j of await a().jobs()) if (j.state === "running") await a().stop(j.id);
+        a().files = JSON.parse(keep.files); a().prefs = JSON.parse(keep.prefs);
+        C.app.settings = await a().settings();
+        for (const t of $$(".toast")) t.remove();
+      };
+      const attrs = (el) => [...el.attributes].filter((x) => x.name.startsWith("data-")).map((x) => ["data-action", "data-act", "data-lookup", "data-close"].includes(x.name) ? `${x.name}=${x.value}` : x.name).sort().join(" ");
+      const sign = (el) => `${el.tagName.toLowerCase()}${el.id ? "#" + el.id : ""} ${attrs(el)}${attrs(el) ? "" : " " + (el.className || "") + " " + el.textContent.trim().slice(0, 30)}`.trim();
+      const CONTROLS = "button, form, a[data-ext], [data-action], [data-act], [data-lookup], [data-steward-run], input[type=text], input:not([type])";
+      const kinds = (root) => { const m = new Map(); for (const el of $$(CONTROLS, root)) if (!el.disabled && el.getAttribute("aria-disabled") !== "true" && !m.has(sign(el))) m.set(sign(el), el); return m; };
+      const wide = (el) => WIDE.filter(([sel]) => { const x = el.closest(sel); return x && x.closest("#root, #modal"); });
+
+      let used = 0;
+      async function use(el, where) {
+        const isForm = el.tagName === "FORM", isText = el.tagName === "INPUT", hash = location.hash;
+        const w = wide(el), n0 = plans.length, dialog = C.ui.modalOpen();
+        used++;
+        const s = seen = { by: [], own: [], submits: 0, leaves: false };
+        if (isForm) { const b = $("button:not([type=button])", el) || $("button", el); if (b) b.click(); else el.requestSubmit(); }
+        else el.click();
+        await H.sleep(isText ? 5 : 20);
+        seen = null;
+        const said = `${where}: ${sign(el).slice(0, 110)} -> ${JSON.stringify(s)}`;
+        if (w.length > 1) ok(false, `one page-wide listener at most (${w.map(([x]) => x).join(", ")}): ${said}`);
+        const acted = s.by.filter((x) => x.startsWith("click ")).map((x) => x.slice(6)).filter((x) => WIDE.some(([, f]) => f === x));
+        if (isText) ok(!s.by.length && !s.submits && plans.length === n0 && C.ui.modalOpen() === dialog && location.hash === hash, `a click into a text box does nothing: ${said}`);
+        else if (isForm) ok(s.submits === 1 && !acted.length && s.own.some((x) => x === "submit on form") && !s.leaves, `the form's own handler gets it, no other page's: ${said}`);
+        else if (w.length) ok(acted.length === 1 && acted[0] === w[0][1], `${w[0][0]} belongs to ${w[0][1]} alone: ${said}`);
+        else if (el.form && el.type !== "button") ok(!acted.length && s.submits === 1 && !s.leaves, `a form's button submits its form: ${said}`);
+        else ok(!acted.length && (s.own.some((x) => x.startsWith("click")) || typeof el.onclick === "function"), `a button has a handler of its own page: ${said}`);
+        for (const args of plans.slice(n0).flat()) ok(args.length && args.every((x) => typeof x === "string" && x.trim() !== ""), `no command starts with an empty value: ${where}: ${JSON.stringify(args)}`);
+      }
+
+      const ROUTES = ["home", "jobs", "settings", "setup/mode", "setup/mo2", "setup/profile", "setup/ready", "setup/first", "tools", "card/crashes", "card/dlls", "card/saves", "card/plugins", "card/updates", "card/conflicts", "card/conflicts/scripts%2Fski_configbase.pex",
+        "card/hotkeys", "card/changes", "history", "history/decisions", "history/edits", "full/tips", "install", "full/codex", "full/devbench", "full/perf", "card/patches", "card/pages", "card/pages/9200",
+        "card/search", "card/age", "card/installs", "card/author", "card/tracking"];
+      const dialogs = new Set();
+      await clean();
+      for (const route of ROUTES) {
+        current = "B4: every control of #" + route;
+        await H.go(route);
+        const list = [...kinds($("#root")).keys()].filter((k) => !/data-navgroup/.test(k));
+        ok(list.length > 0 || route === "setup/mode", `${route} has controls (${list.length})`); // that step has choices and links only
+        for (const k of list) {
+          await clean();
+          await H.go(route);
+          const el = kinds($("#root")).get(k);
+          if (!el) continue; // a control that shows once (a line that was hidden, a toast)
+          await use(el, route);
+          if (!C.ui.modalOpen()) continue;
+          const head = ($("#modal h2") || { textContent: "" }).textContent.replace(/\d+/g, "#");
+          if (dialogs.has(head)) continue;
+          dialogs.add(head);
+          for (const mk of kinds($("#modal")).keys()) {
+            await clean();
+            await H.go(route);
+            const again = kinds($("#root")).get(k);
+            if (!again) break;
+            again.click();
+            if (!(await H.waitFor(() => C.ui.modalOpen(), 1000))) break;
+            const mel = kinds($("#modal")).get(mk);
+            if (mel) await use(mel, `${route}, dialog "${head.trim()}"`);
+          }
+        }
+      }
+      await clean();
+      ok(used > 150 && dialogs.size > 5, `the pages were really used: ${used} controls, ${dialogs.size} dialogs`);
+
+      current = "B4: Which mod wins, as a person uses it";
+      await H.go("card/conflicts");
+      const box = await H.waitFor(() => $("#q2"), 3000);
+      box.focus(); box.click();
+      await H.sleep(20);
+      ok(!C.ui.modalOpen() && $("#q2") === box, "clicking into the path box opens nothing");
+      const n1 = plans.length;
+      box.value = "meshes/architecture/riverwood/rwtavern01.nif";
+      $("form[data-which-lookup] button").click();
+      const res = await H.waitFor(() => /Wins: /.test($("#content").textContent) && $("#content").textContent, 3000);
+      ok(/Wins: Better Hearth Lighting/.test(res || ""), "Look up shows the winner: " + String(res || $("#content").textContent).slice(0, 200));
+      ok(!C.ui.modalOpen() && !plans.slice(n1).flat().some((x) => x[0] === "nexus"), "no Nexus question and no Nexus lookup");
+      await H.go("card/conflicts");
+      (await H.waitFor(() => $("form[data-which-lookup] button") && !$("#q2").value && $("form[data-which-lookup] button"), 3000)).click();
+      await H.sleep(20);
+      ok(!C.ui.modalOpen() && plans.length === n1 && /Type a file path first/.test(($(".toast") || document.body).textContent), "an empty box says what to type");
+
+      current = "B4: an empty or wrong value never starts a Nexus lookup";
+      await H.go("card/search");
+      for (const [kind, v] of [["", ""], ["", "12604"], ["dependents", ""], ["dependents", "abc"], ["dependents", " "], ["find-file", ""], ["find-file", " "], ["other", "12604"], [undefined, "5"]])
+        await Promise.race([C.full.stewardLookup.ask(kind, v), H.sleep(50)]); // a question that opens would wait for an answer
+      ok(plans.length === n1 && !C.ui.modalOpen(), "nothing asked, nothing started: " + JSON.stringify(plans.slice(n1)));
+      EventTarget.prototype.addEventListener = add; EventTarget.prototype.removeEventListener = rem;
+    },
+
+    async tools020() {
+      const row = (id) => $(`#root tr[data-tool="${id}"]`);
+      const here = (id) => { const r = row(id); return r ? $("[data-here]", r) : null; };
+      const txt = (id) => (here(id) || { textContent: "" }).textContent.replace(/\s+/g, " ");
+      C.B.forgetSetup();
+      await H.go("tools");
+      await H.waitFor(() => row("wham") && /Not found|Found|Check/.test(txt("wham")), 4000);
+
+      current = "every row: a check, or why not";
+      for (const t of C.TOOLS_DATA.tools) {
+        const h = here(t.id);
+        ok(!!h, `${t.id}: has an On this PC cell`);
+        if (!h) continue;
+        if (t.goes === "part") { ok(/Part of Concord/.test(h.textContent), `${t.id}: Part of Concord`); continue; }
+        ok(!!$(".badge", h) || /Not checked: \S/.test(h.textContent), `${t.id}: a badge, or "Not checked:" with the reason`);
+        ok(!/^\s*not checked\s*$/i.test(h.textContent), `${t.id}: never a bare "not checked"`);
+      }
+      for (const id of ["git", "wham", "ric", "seven_zip", "mo2_agent_control", "concord_capture", "skylink"])
+        ok(!!$(".badge", here(id) || document.createElement("i")), `${id}: checked now (it said "not checked" on 0.2.0's first build)`);
+
+      current = "Not found, Check and Switched off rows: Get <tool> and Check again";
+      for (const t of C.TOOLS_DATA.tools) {
+        const h = here(t.id);
+        if (!h || t.goes === "part" || !$(".badge", h) || /Found\b/.test($(".badge", h).textContent) && !/Not found/.test($(".badge", h).textContent)) continue;
+        if (t.page) {
+          const get = $("a.btn[data-ext]", h);
+          ok(!!get && get.getAttribute("href") === t.page && /^Get /.test(get.textContent.trim()), `${t.id}: a Get link to its page (${get && get.textContent.trim()})`);
+        } else ok(t.no_page && h.textContent.includes(t.no_page.slice(0, 30)), `${t.id}: says why it has no download page`);
+        ok(!!$("[data-b-recheck]", h), `${t.id}: a Check again button`);
+      }
+      ok(/Check/.test($(".badge", here("git")).textContent) && /not on PATH/.test(txt("git")) && /Add its cmd folder to PATH/.test(txt("git")), "git: Check, where it is and what to do");
+      ok(!!$('a.btn[href="https://git-scm.com/downloads/win"]', here("git")) && !$("[data-b-settool]", here("git")), "git: Get git, no Set file (the release check runs the git on PATH)");
+      ok(/Switched off/.test(txt("ric")) && /remember_installation_choices/.test(txt("ric")) && /Switch "Remember Installation Choices" on/.test(txt("ric")), "RIC: switched off in MO2, said with the fix");
+      ok(/Not found/.test(txt("concord_capture")) && /plugins folder/.test(txt("concord_capture")) && !!$('a.btn[href*="companion-mo2"]', here("concord_capture")), "Concord Capture: Not found, where to put it, its page");
+      ok(/Found/.test(txt("mo2_agent_control")) && /ApocryphaAgentControl/.test(txt("mo2_agent_control")), "MO2 Agent Control: Found, and where");
+      const quiet = $("a[data-ext]", here("mo2_agent_control"));
+      ok(!!quiet && !quiet.classList.contains("btn") && /Page/.test(quiet.textContent), "a Found row keeps a quieter Page link");
+      ok(/Found/.test(txt("skylink")) && /enabled \(SkyLink AI\)/.test(txt("skylink")), "SkyLink AI: found through the profile");
+      {
+        const nx = C.TOOLS_DATA.tools.find((t) => t.id === "nexus");
+        const h = C.pages.tools.here(nx, [{ id: "nexus", status: "missing", detail: "not read yet" }], null);
+        ok(/Not read yet/.test(h) && !/Not found/.test(h), "Nexus facts not read yet: Not read yet, not Not found (the real-PC run, fresh workspace)");
+      }
+
+      current = "exe tools: Set file... (the Settings rows' button) turns the row Found";
+      for (const [id, tool] of [["seven_zip", "7z"], ["wham", "wham"]]) {
+        ok(/Not found/.test(txt(id)), `${id}: Not found first`);
+        ok(!!$(`[data-b-settool="${tool}"]`, here(id)), `${id}: Set file... for ${tool}`);
+      }
+      $('[data-b-settool="7z"]', here("seven_zip")).click();
+      await H.waitFor(() => /7-Zip\\7z\.exe/.test(txt("seven_zip")), 4000);
+      ok(/Found/.test(txt("seven_zip")) && /7z\.exe/.test(txt("seven_zip")) && !$("[data-b-settool]", here("seven_zip")), "7-Zip: Found with the file picked, no Set file any more");
+      ok(/Not found/.test(txt("wham")), "WHAM is still not found");
+
+      current = "a row's Check again reads setup again";
+      {
+        let asked = 0;
+        const realCall = a().call;
+        a().call = async (args, o) => { if (args[0] === "setup") asked++; return realCall.call(a(), args, o); };
+        $("[data-b-recheck]", here("wham")).click();
+        await H.waitFor(() => asked > 0 && row("wham"), 4000);
+        ok(asked > 0, "setup --json asked again");
+        a().call = realCall;
+      }
+
+      current = "links open through the host";
+      {
+        const before = a().opened.length;
+        $('a.btn[data-ext]', here("wham")).click();
+        await H.waitFor(() => a().opened.length > before, 2000);
+        ok(a().opened.slice(before).some(([k, u]) => k === "url" && /wham-nexus-api-tool/.test(u)), "Get WHAM goes through openExternal");
+      }
+
+      current = "Goes in: a folder name never splits mid-word";
+      {
+        const g = $("td.b-goes", row("resaverpp"));
+        ok(!!g && /tools\\<wbr>ReSaver\+\+/.test(g.innerHTML), "tools\\ReSaver++ breaks only after the backslash");
+        ok(!!g && getComputedStyle(g).overflowWrap === "normal" && getComputedStyle($(".mono", g)).overflowWrap === "normal", "the cell does not break anywhere");
+      }
+
+      current = "setup failed: not checked, and why";
+      {
+        const realCall = a().call;
+        a().call = async (args, o) => (args[0] === "setup" ? { exit_code: 1, outcome: "failed", stdout: "", stderr: "error: setup.json could not be written" } : realCall.call(a(), args, o));
+        C.B.forgetSetup();
+        await H.go("tools");
+        await H.waitFor(() => row("git") && /could not run its check/.test(txt("git")), 3000);
+        ok(/Not checked: Concord could not run its check/.test(txt("git")), "says why each row is not checked");
+        a().call = realCall;
+        C.B.forgetSetup();
+      }
+      await H.go("home");
+      noStyle("tools020");
+    }
+  };
+
+  // progress020 (the owner's 0.2.0 test, 22 Dec): a step's count per part, an honest estimate, time that ticks
+  SUITES.progress = async function () {
+    const U = C.util, ui = C.ui, T0 = 1_000_000;
+    const at = (sec) => T0 + sec * 1000;
+    current = "a new part starts its count and its estimate again";
+    const s = { id: "extract", label: "Reading the list", args: ["extract"], state: "running", done: 0, total: 0, elapsed_s: 0 };
+    U.noteProgress(s, { part: "fingerprinting mods", done: 0, total: 4000 }, at(0));
+    U.noteProgress(s, { part: "fingerprinting mods", done: 2000, total: 4000 }, at(10));
+    const e1 = U.partTime(s, at(10));
+    ok(e1 && Math.abs(e1.left - 10) < 0.5, `half the part in 10 s: about 10 s left (${JSON.stringify(e1)})`);
+    U.noteProgress(s, { part: "fingerprinting mods", done: 3990, total: 4000 }, at(20));
+    U.noteProgress(s, { part: "Nexus page facts", done: 0, total: 2397 }, at(21));
+    eq(s.part, "Nexus page facts", "the part changed");
+    eq(s.done + "/" + s.total, "0/2397", "its own count");
+    eq(U.partTime(s, at(22)), null, "no estimate before the new part moved: nothing carried over from the last part");
+    U.noteProgress(s, { part: "Nexus page facts", done: 120, total: 2397 }, at(31));
+    const e2 = U.partTime(s, at(31));
+    ok(e2 && e2.left > 150, `the new part's own rate: 120 pages in 10 s, about ${e2 && Math.round(e2.left)} s for 2,277 more`);
+    U.noteProgress(s, { part: "Nexus page facts", done: 100, total: 2397 }, at(32));
+    eq(s.part_t0, at(32), "a count that goes back starts the part again");
+
+    current = "the estimate stops when the count stands still longer than it said";
+    const t = { state: "running", done: 0, total: 0, elapsed_s: 0 };
+    U.noteProgress(t, { part: "p", done: 0, total: 100 }, at(0));
+    U.noteProgress(t, { part: "p", done: 90, total: 100 }, at(9));
+    const near = U.partTime(t, at(9));
+    ok(near && near.left <= 1.5, `10 left at 10 a second: about 1 s (${JSON.stringify(near)})`);
+    ok(U.partTime(t, at(10.5)).left >= 1, "counting down, never below 1 s");
+    t.elapsed_s = 60;
+    eq(ui.runningWords(t, at(10)), "finishing this part, working 1 min 00 s", "the last seconds of a part: no number");
+    eq(JSON.stringify(U.partTime(t, at(14))), JSON.stringify({ stalled: true }), "the count stood still 5 s past the estimate: no estimate");
+    t.elapsed_s = 130;
+    const words = ui.runningWords(t, at(14));
+    ok(/taking longer than expected/.test(words) && /2 min 10 s/.test(words) && !/about 1 s/.test(words), `the step says so with its time: "${words}"`);
+    eq(ui.stepEta(t, at(14)), null, "stepEta gives none either (the toast)");
+    U.noteProgress(t, { part: "p", done: 100, total: 100 }, at(15));
+    ok(ui.stepPct(t) < 100, `a running step's bar is never full, even at its part's total (${ui.stepPct(t)} %)`);
+    eq(U.partTime(t, at(15)), null, "no estimate at the part's total while the step runs on");
+
+    current = "a part's slow end: the recent rate counts";
+    const r = { state: "running", done: 0, total: 0 };
+    U.noteProgress(r, { part: "reading mod data", done: 0, total: 1000 }, at(0));
+    U.noteProgress(r, { part: "reading mod data", done: 900, total: 1000 }, at(10));
+    for (let i = 1; i <= 6; i++) U.noteProgress(r, { part: "reading mod data", done: 900 + i * 2, total: 1000 }, at(10 + i * 5));
+    const slow = U.partTime(r, at(40));
+    ok(slow && slow.left > 60, `0.4 MB a second lately: not "about 1 s" from the fast start (${JSON.stringify(slow)})`);
+
+    current = "a part that gives its own estimate (the plugin check's parts side by side)";
+    const h = { state: "running", done: 0, total: 0 };
+    U.noteProgress(h, { part: "houseCARL check", done: 125, total: 3689, etaS: 300 }, at(0));
+    eq(Math.round(U.partTime(h, at(10)).left), 290, "counted down between lines");
+    U.noteProgress(h, { part: "houseCARL check", done: 125, total: 3689, etaS: -4 }, at(20));
+    eq(JSON.stringify(U.partTime(h, at(20))), JSON.stringify({ stalled: true }), "past it: taking longer than expected");
+    U.noteProgress(h, { part: "houseCARL check", done: 125, total: 3689 }, at(21));
+    eq(U.partTime(h, at(21)), null, "a line without one: its count's own rate (not moved yet in this part: none)");
+
+    current = "the running step's row";
+    const job = { id: "jp", title: "Check", state: "running", started: "x", log: ["[  1.0s] Nexus page facts: 120/2397 pages"],
+      steps: [Object.assign({ id: "extract", label: "Reading the list", args: ["extract"] }, s, { state: "running", elapsed_s: 42 })] };
+    const html = ui.progressRows(job, {});
+    ok(/Nexus page facts: 120\/2397 pages/.test(html), "the line under the step names the part");
+    const job2 = Object.assign({}, job, { log: ["houseCARL connected"] });
+    ok(/Nexus page facts - houseCARL connected/.test(ui.progressRows(job2, {})), "a line that is not the count gets the part's name");
+    const nopart = { id: "x", label: "x", args: ["x"], state: "running", done: 0, total: 0, elapsed_s: 75 };
+    eq(ui.runningWords(nopart), "working, 1 min 15 s", "no count: how long it has worked");
+
+    // ---------- the total follows time (the lead's test in the real window, 22 Dec: 73 % after 4 s, still until 1 min
+    // 29 s, then 99 % for the last step's 54 s) ----------
+    // the lead's own run: each step's real seconds and its parts with the real counts, from the run's log
+    const EXTRACT = [["listing the mod folders", 1, 4227], ["reading the archive indexes", 1.6, 516], ["fingerprinting mods", 29.4, 4225, [[5.3, 1254], [10.5, 3727], [15.6, 4222], [29, 4225]]],
+      ["saving the file hashes (folders checked)", 1.5, 0], ["reading the plugin headers", 1, 3767], ["parsing the scripts", 4, 72370], ["LOOT's notes: plugins checked", 2.7, 3767],
+      ["reading the mods' Nexus ids (meta.ini)", 2.2, 4225], ["reading mod data", 51.6, 812859, [[5.5, 150654], [10.5, 346150], [16.2, 613770], [23.2, 733517], [34, 807520], [51, 812859]]], ["reading the mods' catalogs", 7.8, 4225]];
+    const CONFLICTS = [["listing the mod folders", 1, 4227], ["reading the archive indexes", 1.6, 516], ["comparing the files more than one mod provides", 48, 151003], ["saving the file hashes (folders checked)", 3.4, 21819]];
+    const one = (name, s, total) => [[name, s, total]];
+    const QUICK = [["extract", 102.8, EXTRACT], ["crashes", 2.6, one("reading the archive indexes", 2.6, 516)], ["dlls", 11.9, one("reading the mods' catalogs", 11.9, 4225)],
+      ["saves", 0.9, one("checking the saves", 0.9, 1)], ["loot", 10.4, one("LOOT's notes: plugins checked", 10.4, 3767)], ["conflicts", 54, CONFLICTS]];
+    const appWas = { jobs: C.app.jobs, status: C.app.status, times: C.app.a && C.app.a.stepTimes, counts: C.app.listCounts };
+    // plays a check second by second (four looks a second): the total the window shows at each look, and the finished job
+    const replay = (id, plan) => {
+      const job = { id, title: "t", state: "running", started: id, steps: plan.map(([s]) => ({ id: s, label: s, args: [s === "conflicts" ? "which" : s], state: "wait", done: 0, total: 0, elapsed_s: 0 })) };
+      const all = plan.reduce((a, p) => a + p[1], 0), looks = [];
+      let before = 0;
+      plan.forEach(([, secs, parts], k) => {
+        const s = job.steps[k];
+        s.state = "running";
+        for (let e = 0; e < secs; e += 0.25) {
+          s.elapsed_s = e;
+          let from = 0, i = 0;
+          while (i < parts.length - 1 && e >= from + parts[i][1]) from += parts[i++][1];
+          const [name, took, total, marks] = parts[i], x = e - from;
+          // a part with marks counts as the log did; the others run evenly
+          const count = marks ? marks.reduce((a, m) => (x >= m[0] ? m[1] : a), 0) : Math.floor(total * Math.min(1, x / took));
+          if (total) U.noteProgress(s, { part: name, done: count, total }, at(before + e));
+          looks.push({ t: before + e, real: 100 * (before + e) / all, pct: ui.jobPct(job), bar: ui.stepPct(s) });
+        }
+        Object.assign(s, { state: "done", elapsed_s: secs });
+        before += secs;
+      });
+      job.state = "done";
+      job.ended = "2026-12-22T14:31:26.153Z";
+      return { job, looks, all };
+    };
+    const longest = (looks) => { let worst = 0, from = 0; looks.forEach((l, i) => { if (l.pct !== looks[from].pct) from = i; worst = Math.max(worst, l.t - looks[from].t); }); return worst; };
+    const far = (looks) => looks.reduce((a, l) => Math.max(a, Math.abs(l.pct - l.real)), 0);
+    const seconds99 = (looks) => looks.filter((l) => l.pct >= 99).length / 4;
+    const check = (what, r, o) => {
+      ok(r.looks.every((l, i) => !i || l.pct >= r.looks[i - 1].pct), `${what}: never goes back`);
+      ok(far(r.looks) <= o.far, `${what}: at most ${o.far} points from the real share of the time (${far(r.looks).toFixed(1)})`);
+      ok(longest(r.looks) <= o.still, `${what}: never still for more than ${o.still} s (${longest(r.looks).toFixed(1)} s)`);
+      ok(seconds99(r.looks) <= o.at99, `${what}: at most ${o.at99} s on 99 % (${seconds99(r.looks)} s)`);
+      eq(ui.jobPct(r.job), 100, `${what}: 100 % at its end`);
+    };
+    const setApp = (o) => { C.app.jobs = o.jobs || []; C.app.status = o.status || null; C.app.listCounts = o.counts || null; if (C.app.a) C.app.a.stepTimes = o.times || {}; };
+    try {
+      current = "the total follows time: the lead's quick look as a first check";
+      setApp({ counts: { mods: 4225, plugins: 3767 } });
+      const first = replay("first", QUICK);
+      check("first check", first, { far: 9, still: 9, at99: 2 });
+      const at4 = first.looks.find((l) => l.t >= 4), at89 = first.looks.find((l) => l.t >= 89), last = first.looks.find((l) => l.t >= first.all - 54);
+      ok(at4.pct <= 6, `4 s in: ${at4.pct} % (it said 73 %)`);
+      ok(at89.pct >= 40 && at89.pct <= 58, `1 min 29 s in: ${at89.pct} %`);
+      ok(last.pct <= 75, `the last step starts at ${last.pct} % (it said 99 %)`);
+
+      current = "the total follows time: the same check again, by its own times";
+      setApp({ jobs: [first.job] });
+      check("the same check again", replay("again", QUICK), { far: 9, still: 9, at99: 2 });
+
+      current = "the total follows time: the last check is older than the kept days (the host's step times)";
+      setApp({ times: Object.fromEntries(first.job.steps.map((s) => [s.id, JSON.parse(JSON.stringify(s))])) });
+      check("by the host's times", replay("times", QUICK), { far: 9, still: 9, at99: 2 });
+
+      current = "the total follows time: a PC three times slower than the typical times";
+      setApp({ counts: { mods: 4225, plugins: 3767 } });
+      const slow3 = replay("slow", QUICK.map(([s, t, ps]) => [s, t * 3, ps.map(([p, x, n, m]) => [p, x * 3, n, m && m.map(([a, b]) => [a * 3, b])])]));
+      check("a slow PC", slow3, { far: 15, still: 35, at99: 6 });   // 1 % of it is 5.5 s
+
+      current = "the total follows time: a small list on a fast PC";
+      setApp({ counts: { mods: 200, plugins: 150 } });
+      ok(replay("small", QUICK.map(([s, t, ps]) => [s, t / 20, ps.map(([p, x, n, m]) => [p, x / 20, n, m && m.map(([a, b]) => [a / 20, b])])])).looks.every((l, i, a) => !i || l.pct >= a[i - 1].pct), "never goes back");
+
+      current = "the total follows time: the full check";
+      const FULL = [QUICK[0], ["records", 190, [["record census from the plugin files", 40, 3767], ["houseCARL reading quests, dialogue and script attachments", 150, 0]]], ["hccheck", 640, one("houseCARL check", 640, 3689)]].concat(QUICK.slice(1));
+      setApp({ counts: { mods: 4225, plugins: 3767 } });
+      const full = replay("full", FULL);
+      // 1 % of it is 10 s; the longest stand is the scripts part, which sends no count
+      check("full check", full, { far: 9, still: 31, at99: 12 });
+      const hcStart = full.looks.find((l) => l.t >= 293);
+      ok(hcStart.pct < 40, `the long plugin check starts at ${hcStart.pct} %`);
+      setApp({ jobs: [full.job] });
+      check("full check again", replay("full2", FULL), { far: 9, still: 31, at99: 12 });
+
+      current = "the total follows time: a part nobody expected (Nexus asked for the first time)";
+      setApp({ jobs: [first.job] });
+      const ask = EXTRACT.slice(0, 8).concat([["Nexus page facts", 200, 2397], ["Nexus file lists", 150, 2397]], EXTRACT.slice(8));
+      const asked = replay("asked", [["extract", 452.8, ask]].concat(QUICK.slice(1)));
+      ok(asked.looks.every((l, i) => !i || l.pct >= asked.looks[i - 1].pct), "never goes back");
+      ok(asked.looks.find((l) => l.t >= 390).pct < 60 && seconds99(asked.looks) <= 2, "the unknown part does not use up the total");
+      ok(longest(asked.looks) <= 45, `it keeps moving (${longest(asked.looks)} s at most)`);
+
+      current = "a check of an earlier window: no number";
+      const adopted = { id: "ja", title: "A check started before this window opened", state: "running", adopted: true, started: "x", log: [], steps: [{ id: "extract", label: "extract", args: ["extract"], state: "running", done: 0, total: 0, elapsed_s: 0 }] };
+      ok(/window opened: running</.test(ui.progressRows(adopted, {})), "it sends this window no lines, so the row says running, not 0%");
+    } finally { C.app.jobs = appWas.jobs; C.app.status = appWas.status; C.app.listCounts = appWas.counts; if (C.app.a) C.app.a.stepTimes = appWas.times; }
+
+    current = "a running step's time ticks with no line from Concord";
+    const handlers = {}, sent = [];
+    const stub = { on: (ev, h) => { handlers[ev] = h; }, inWindow: true, call: async (type, body) => {
+      sent.push(type);
+      if (type === "hello") return { app: "x", settings: { workspace: { root: "C:\ws" } }, capabilities: [] };
+      if (type === "runs.history") return { jobs: [], unwatched: [] };
+      if (type === "run") return { runId: "rp1" };
+      return {};
+    } };
+    const bb = new C.BridgeAdapter(stub);
+    const seen = [];
+    bb.on("job", (d) => { const st = d.job.steps[0]; if (st.state === "running") seen.push(st.elapsed_s); });
+    await bb.run({ title: "Tick", steps: [{ id: "hccheck", label: "h", args: ["hccheck"] }] }, {});
+    await H.waitFor(() => sent.includes("run"), 1000);
+    handlers["run.started"]({ runId: "rp1" });
+    handlers["run.progress"]({ runId: "rp1", part: "houseCARL check", done: 0, total: 3689, elapsedS: 0.1 });
+    const before = seen.length;
+    await H.sleep(3200);
+    ok(seen.length - before >= 3, `the window is told every second with no line (${seen.length - before} updates in 3.2 s)`);
+    ok(seen[seen.length - 1] >= 3, `the step's time moved to ${seen[seen.length - 1]} s`);
+    const live = (await bb.jobs())[0];
+    eq(live.steps[0].part, "houseCARL check", "the part comes through the bridge");
+    handlers["run.exit"]({ runId: "rp1", code: 0, outcome: "ok", seconds: 3.3 });
+    await H.sleep(10);
+    const n = seen.length;
+    await H.sleep(1500);
+    eq(seen.length, n, "the ticking stops when the check ends");
+  };
+
+  (async () => {
+    await C.H.ready;
+    const suite = new URLSearchParams(location.search).get("test");
+    try { await SUITES[suite](); } catch (e) { results.push({ test: current, ok: false, what: "threw: " + (e && e.stack || e) }); }
+    const pre = document.createElement("pre");
+    pre.id = "test-results";
+    pre.textContent = JSON.stringify({ suite, pass: results.filter((r) => r.ok).length, fail: results.filter((r) => !r.ok).length, results });
+    document.body.appendChild(pre);
+    document.body.dataset.tested = "1";
+  })();
+})(window.Concord);

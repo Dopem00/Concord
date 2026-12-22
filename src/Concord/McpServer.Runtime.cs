@@ -38,7 +38,9 @@ public static partial class McpServer
             loose["properties"]!["action"]!.AsObject().Remove("enum");
             if (Invalid(loose, args) is { } bad) return (null, $"{name}: {bad}");
             var action = Text(args["action"])!;
-            Func<CancellationToken, Task<(string, bool)>>? own = action switch
+            // the server's own actions only in the groups that list them: concord_map action=jobs is the job scan, not
+            // this server's background jobs (review C16)
+            Func<CancellationToken, Task<(string, bool)>>? own = !OwnActions(name).Contains(action) ? null : action switch
             {
                 "help" => _ => Task.FromResult((Help(name, Text(args["topic"])), false)),
                 "jobs" => _ => JobsAction(args),
@@ -48,7 +50,7 @@ public static partial class McpServer
             };
             if (own != null) return (new Call(name, action, null, own, detail, false, null, confirm), null);
             var (resolved, ownArgs, problem) = Resolve(name, args);
-            if (problem != null) return (null, $"{name} action={action}: {problem}");
+            if ((problem ?? OptionText(ownArgs)) is { } wrongCall) return (null, $"{name} action={action}: {wrongCall}");
             var cmd = resolved!.Tool.Args(ownArgs);
             return (new Call(resolved.Tool.Name, $"{name} {action}", cmd, null, detail,
                 background ?? BackgroundByDefault.Contains(resolved.Command), OutsideWrite(resolved.Command, ownArgs), confirm), null);
@@ -60,9 +62,22 @@ public static partial class McpServer
             if (k is not ("detail" or "background" or "confirm")) rest[k] = v?.DeepClone();
         foreach (var (k, kind) in new[] { ("detail", "summary|full"), ("background", "boolean"), ("confirm", "string") })
             if (args[k] is { } v && Invalid(Schema((k, kind, k, false)), new JsonObject { [k] = v.DeepClone() }) is { } wrong) return (null, $"{name}: {wrong}");
-        if ((Invalid(tool.Schema, rest) ?? Unmet(tool, rest)) is { } p) return (null, $"{name}: {p}");
+        if ((Invalid(tool.Schema, rest) ?? Unmet(tool, rest) ?? OptionText(rest)) is { } p) return (null, $"{name}: {p}");
         var c = tool.Args(rest);
         return (new Call(tool.Name, name, c, null, detail, background ?? false, OutsideWrite(c[0], rest), confirm), null);
+    }
+
+    /// <summary>The refusal for a text that the command line would read as an option of its own: one that starts with
+    /// "--". The question to the user is decided from the arguments, so a text must never add an option to the command
+    /// (review S1: skse_logs="--apply", saves=[..., "--yes"]). args= (catalog, installs, author) is the command's own
+    /// words, options included: none of the three is a command the user is asked about.</summary>
+    internal static string? OptionText(JsonObject args)
+    {
+        static bool Option(JsonNode? n) => Text(n) is { } s && s.StartsWith("--", StringComparison.Ordinal);
+        foreach (var (k, v) in args)
+            if (k != "args" && (v is JsonArray list ? list.Any(Option) : Option(v)))
+                return $"{k}: a value may not start with '--' (nothing was run). An option of the command is an argument of this tool, if the tool has it.";
+        return null;
     }
 
     // ---------- short answers ----------
@@ -106,7 +121,7 @@ public static partial class McpServer
                 else added.Add(l);
             var removed = left.Where(kv => kv.Value > 0).SelectMany(kv => Enumerable.Repeat(kv.Key, kv.Value)).ToList();
             var ago = (now ?? DateTime.Now) - when;
-            var at = $"{when:yyyy-MM-dd HH:mm}{(ago.TotalHours < 48 ? $", {(ago.TotalMinutes < 90 ? $"{ago.TotalMinutes:0} min" : $"{ago.TotalHours:0} h")} ago" : "")}";
+            var at = $"{when:yyyy-MM-dd HH:mm}{(ago.TotalHours < 48 ? $", {(ago.TotalMinutes < 90 ? $"{(int)ago.TotalMinutes} min" : $"{(int)ago.TotalHours} h")} ago" : "")}";
             if (added.Count == 0 && removed.Count == 0) note = $"Since this tool's last answer here ({at}): no change.";
             else
             {
@@ -169,6 +184,8 @@ public static partial class McpServer
         public string? Text;
         public int Lines;
         public string Last = "";
+        /// <summary>The job's concord process while it runs (killed with its children by Cancel or StopJobs).</summary>
+        public System.Diagnostics.Process? Child;
         public readonly CancellationTokenSource Cancel = new();
         public readonly TaskCompletionSource Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -191,16 +208,34 @@ public static partial class McpServer
                 {
                     Interlocked.Increment(ref job.Lines);
                     if (l.Trim().Length > 0) job.Last = l.Length > 200 ? l[..200] : l;
-                });
+                }, p => job.Child = p);
                 job.Code = code;
                 job.Text = text;
             }
             catch (Exception e) { job.Code = -1; job.Text = e.Message; }
+            job.Child = null;
             job.Ended = DateTime.Now;
             job.Done.TrySetResult();
             ended?.Invoke(job);
         });
         return job;
+    }
+
+    /// <summary>Stops every job still running (the server is ending): each one's concord process and its children are
+    /// killed, so none keeps state\.write.lock after the AI app closed; waits up to `wait` for them to end. The number
+    /// stopped.</summary>
+    internal static int StopJobs(TimeSpan wait)
+    {
+        var running = Jobs.Values.Where(j => j.Ended == null).ToList();
+        foreach (var j in running)
+            try { j.Cancel.Cancel(); }
+            catch (ObjectDisposedException) { }
+        Task.WaitAll(running.Select(j => j.Done.Task).ToArray(), wait);
+        // a process the cancel did not reach in time (it had not started its wait yet): killed directly
+        foreach (var j in running.Where(j => j.Ended == null))
+            try { j.Child?.Kill(entireProcessTree: true); }
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        return running.Count;
     }
 
     /// <summary>The first answer of a job: plainly not its results yet, how to wait for them, and a lock wait it starts with.</summary>
@@ -347,12 +382,18 @@ public static partial class McpServer
         ("chronicle", "compact") when Text(own["step"]) == "put" => "put a Chronicle compaction into the profile (applied at that save's next load)",
         ("live", "apply") when own["write"]?.GetValueKind() == JsonValueKind.True => "SET MCM values in the running game",
         ("update", "renames") when own["apply"]?.GetValueKind() == JsonValueKind.True => "move maps, decisions and hand-offs to renamed mod folders",
+        ("perf", "on") => PerfOnWhat + " until Performance mode is turned off",
+        ("perf", "next game") => PerfOnWhat + " for the next game only (it ends when the game exits)",
+        ("perf", "off") => "turn Performance mode OFF: stop its watcher and put the game's and the helper programs' cores and priority back",
         ("mo2", "rollback") => "RESTORE the MO2 profile's modlist.txt / plugins.txt / loadorder.txt from the 'mo2 begin' backup (MO2 and the game must be closed)",
         ("saves", "clean") => own["saves"] is JsonArray { Count: 1 } one
             ? $"write a CLEANED COPY of the save '{Text(one[0])}' with ReSaver++ (into the workspace; the original save is never touched)"
             : "write a CLEANED COPY of a save with ReSaver++ - but no single save is named (saves=[\"NAME\"]), so the call will refuse",
         _ => null,
     };
+
+    private const string PerfOnWhat = "turn Performance mode ON: a hidden watcher gives the game the fast cores and High priority and " +
+                                      "moves the listed helper programs to the slow cores while it runs (all put back when it ends)";
 
     /// <summary>How long a printed approval token stays valid.</summary>
     internal static readonly TimeSpan TokenLife = TimeSpan.FromMinutes(10);
@@ -371,11 +412,21 @@ public static partial class McpServer
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
     }
 
+    /// <summary>The user turned on yes-in-the-chat for a client with no form: CONCORD_APPROVE_IN_CHAT=1 in this server's
+    /// environment (the AI app's MCP settings, which the user writes; tests set it). Off by default (review C6): a token
+    /// printed to the AI reaches the user only if the AI passes the question on, so without the form the default is no.</summary>
+    internal static bool? ChatApprovalForTests;
+
+    internal static bool ChatApproval => ChatApprovalForTests ?? Environment.GetEnvironmentVariable("CONCORD_APPROVE_IN_CHAT") is { } v &&
+        (v == "1" || v.Equals("true", StringComparison.OrdinalIgnoreCase) || v.Equals("yes", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>The user's yes for a write outside the workspace. A client that can ask the user always gets the form
-    /// (confirm= never skips it). Without one, the refusal prints a one-time token bound to this exact command and workspace,
-    /// valid TokenLife; only that token passes, once; any other confirm= is refused with the question again (and a new
-    /// token). Every yes is logged (LogApproval). Refused: the answer when it may not go ahead; Approved: a line for the
-    /// answer saying how it was approved and where that is logged.</summary>
+    /// (confirm= never skips it). Without one the write is refused: the user runs the command themselves (a terminal, or the
+    /// window), since nothing the AI sends back can prove the user said yes (review C6). Only when the user set
+    /// CONCORD_APPROVE_IN_CHAT=1 does the refusal print a one-time token bound to this exact command and workspace, valid
+    /// TokenLife; only that token passes, once; any other confirm= is refused with the question again (and a new token).
+    /// Every yes is logged (LogApproval). Refused: the answer when it may not go ahead; Approved: a line for the answer
+    /// saying how it was approved and where that is logged.</summary>
     internal static async Task<(string? Refused, string? Approved)> Approval(string what, string? confirm, string[] cmd, string? workspace,
         CancellationToken cancel)
     {
@@ -394,6 +445,13 @@ public static partial class McpServer
             return (null, $"approved by the user through the client's form{(confirm is { Length: > 0 } ? " (confirm= is not used when the client can ask)" : "")}; " +
                           LogApproval(workspace, "form", line, what));
         }
+        if (!ChatApproval)
+            return ($"This would {what}. Nothing was done.\nCommand: concord {line}\n" +
+                    "This AI app cannot show Concord's question to the user, and Concord does not take a yes passed on through the " +
+                    "chat. Tell the user what it would do and ask them to run it themselves: in a terminal (PowerShell) in " +
+                    $"Concord's folder, .\\concord.exe {string.Join(" ", cmd.Select(c => c.Length == 0 || c.Any(char.IsWhiteSpace) ? $"\"{c}\"" : c))}" +
+                    " - or to do it in the Concord window. (A user who wants to answer in the chat instead can set " +
+                    "CONCORD_APPROVE_IN_CHAT=1 in this AI app's settings for the Concord server.) confirm= is not taken.", null);
         var now = Now();
         foreach (var (t, old) in Tokens) if (old.Until < now) Tokens.TryRemove(t, out _);
         string why;

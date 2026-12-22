@@ -209,13 +209,17 @@ public static class PapyrusLint
 
     // ---- Papyrus Pitfalls (none-array) ----
 
-    /// <summary>How to run the Papyrus Pitfalls tool: its folder (option or a private pack's "pitfalls" setting,
-    /// CONCORD_PITFALLS) run with Python, else "papyrus-pitfalls" on PATH; null when neither is there.</summary>
+    /// <summary>How to run the Papyrus Pitfalls tool: its folder (option or a private pack's "pitfalls" setting) run with
+    /// Python, else papyrus-pitfalls.exe set with `concord tools set pitfalls` or in Concord's tools folder, else the
+    /// CONCORD_PITFALLS folder with Python, else "papyrus-pitfalls" on PATH; null when none is there.</summary>
     public static (string Exe, List<string> Prefix, string Label)? FindPitfalls(string? dir)
     {
-        foreach (var d in new[] { dir, Environment.GetEnvironmentVariable("CONCORD_PITFALLS") }.Where(x => !string.IsNullOrWhiteSpace(x)))
-            if (Directory.Exists(Path.Combine(d!, "papyrus_pitfalls")))
-                return ("python", ["-I", "-c", "import sys; sys.path.insert(0, sys.argv.pop(1)); from papyrus_pitfalls.cli import run; sys.exit(run(sys.argv[1:]))", d!], d!);
+        static (string, List<string>, string)? Python(string? d) => !string.IsNullOrWhiteSpace(d) && Directory.Exists(Path.Combine(d, "papyrus_pitfalls"))
+            ? ("python", ["-I", "-c", "import sys; sys.path.insert(0, sys.argv.pop(1)); from papyrus_pitfalls.cli import run; sys.exit(run(sys.argv[1:]))", d], d)
+            : null;
+        if (Python(dir) is { } given) return given;
+        if (Setup.ToolFinder.Find("pitfalls").Path is { } exe) return (exe, [], exe);
+        if (Python(Environment.GetEnvironmentVariable("CONCORD_PITFALLS")) is { } env) return env;
         foreach (var p in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
         {
             if (string.IsNullOrWhiteSpace(p)) continue;
@@ -236,13 +240,14 @@ public static class PapyrusLint
         void Run()
         {
             if (chunk.Count == 0) return;
-            var psi = new ProcessStartInfo(tool.Exe) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, StandardOutputEncoding = Encoding.UTF8 };
+            var psi = new ProcessStartInfo(tool.Exe) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, StandardOutputEncoding = Encoding.UTF8 };
             foreach (var a in tool.Prefix) psi.ArgumentList.Add(a);
             foreach (var a in new[] { "--format", "json", "--fail-on", "never", "--check", "none-array" }) psi.ArgumentList.Add(a);
             foreach (var f in chunk) psi.ArgumentList.Add(f);
             try
             {
                 using var p = Process.Start(psi)!;
+                Concord.Core.Util.ChildInput.Close(p);
                 var outText = p.StandardOutput.ReadToEndAsync();
                 var err = p.StandardError.ReadToEnd();
                 p.WaitForExit();

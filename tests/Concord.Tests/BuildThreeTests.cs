@@ -240,12 +240,61 @@ public static class BuildThreeTests
             .Where(w => !string.IsNullOrWhiteSpace(w)).Select(w => w!.ToLowerInvariant()).Distinct().ToList();
         foreach (var asm in new[] { typeof(McpServer).Assembly.Location, typeof(AtomicFile).Assembly.Location })
         {
-            var bytes = File.ReadAllBytes(asm);
-            var ascii = Encoding.Latin1.GetString(bytes).ToLowerInvariant();
-            var utf16 = Encoding.Unicode.GetString(bytes).ToLowerInvariant() + Encoding.Unicode.GetString(bytes, 1, bytes.Length - 1).ToLowerInvariant();
+            // the texts a name could ride in: string literals (#US), identifiers (#Strings) and embedded resources. A scan of
+            // every raw byte also met table bytes that happened to spell a short name (stewardmerge1221: a method table row of the
+            // SkySteward merge's Concord.Core.dll), which change with any edit and are no name.
+            var texts = new StringBuilder();
+            var blobText = "";
+            using (var pe = new System.Reflection.PortableExecutable.PEReader(File.OpenRead(asm)))
+            {
+                var md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
+                for (var h = System.Reflection.Metadata.Ecma335.MetadataTokens.UserStringHandle(1); !h.IsNil; h = System.Reflection.Metadata.Ecma335.MetadataReaderExtensions.GetNextHandle(md, h))
+                    texts.Append(md.GetUserString(h)).Append('\n');
+                for (var h = System.Reflection.Metadata.Ecma335.MetadataTokens.StringHandle(1); !h.IsNil; h = System.Reflection.Metadata.Ecma335.MetadataReaderExtensions.GetNextHandle(md, h))
+                    texts.Append(md.GetString(h)).Append('\n');
+                // #Blob: custom attribute values and constants (Grok p345 (2)); signature bytes there are no text, so the
+                // short word counts only between non-letters, as in the raw scan below
+                var blobs = new StringBuilder();
+                for (var h = System.Reflection.Metadata.Ecma335.MetadataTokens.BlobHandle(1); !h.IsNil; h = System.Reflection.Metadata.Ecma335.MetadataReaderExtensions.GetNextHandle(md, h))
+                {
+                    var b = md.GetBlobBytes(h);
+                    blobs.Append(Encoding.Latin1.GetString(b)).Append('\n').Append(Encoding.Unicode.GetString(b)).Append('\n');
+                    // a UTF-16 string that starts at an odd byte of its blob (Grok p356 (5))
+                    if (b.Length > 1) blobs.Append(Encoding.Unicode.GetString(b, 1, b.Length - 1)).Append('\n');
+                }
+                blobText = blobs.ToString().ToLowerInvariant();
+                foreach (var d in pe.ReadDebugDirectory().Where(d => d.Type == System.Reflection.PortableExecutable.DebugDirectoryEntryType.CodeView))
+                    texts.Append(pe.ReadCodeViewDebugDirectoryData(d).Path).Append('\n');   // the PDB path the build wrote
+                foreach (var rh in md.ManifestResources)
+                {
+                    var r = md.GetManifestResource(rh);
+                    if (!r.Implementation.IsNil) continue;
+                    var block = pe.GetSectionData(pe.PEHeaders.CorHeader!.ResourcesDirectory.RelativeVirtualAddress).GetReader();
+                    block.Offset = (int)r.Offset;
+                    var bytes = block.ReadBytes(block.ReadInt32());
+                    texts.Append(Encoding.Latin1.GetString(bytes)).Append('\n').Append(Encoding.Unicode.GetString(bytes)).Append('\n');
+                }
+            }
+            var all = texts.ToString().ToLowerInvariant();
+            Assert.True(all.Contains("concord"), $"{Path.GetFileName(asm)}: its strings were read");
             foreach (var w in words)
-                Assert.False(ascii.Contains(w) || utf16.Contains(w), $"{Path.GetFileName(asm)} holds '{w}'");
+                Assert.False(all.Contains(w) || Holds(blobText, w), $"{Path.GetFileName(asm)} holds '{w}'");
+            // every other byte (gui-full's scan): the long words anywhere (a longer word that holds one is caught too)
+            var raw = File.ReadAllBytes(asm);
+            var ascii = Encoding.Latin1.GetString(raw).ToLowerInvariant();
+            var utf16 = Encoding.Unicode.GetString(raw).ToLowerInvariant() + Encoding.Unicode.GetString(raw, 1, raw.Length - 1).ToLowerInvariant();
+            foreach (var w in words.Where(w => w.Length > 4))
+                Assert.False(Holds(ascii, w) || Holds(utf16, w), $"{Path.GetFileName(asm)} holds '{w}'");
         }
+    }
+
+    private static bool Holds(string text, string word)
+    {
+        if (word.Length > 4) return text.Contains(word, StringComparison.Ordinal);
+        for (var i = text.IndexOf(word, StringComparison.Ordinal); i >= 0; i = text.IndexOf(word, i + 1, StringComparison.Ordinal))
+            if ((i == 0 || !char.IsAsciiLetter(text[i - 1])) && (i + word.Length >= text.Length || !char.IsAsciiLetter(text[i + word.Length])))
+                return true;
+        return false;
     }
 
     [Test]

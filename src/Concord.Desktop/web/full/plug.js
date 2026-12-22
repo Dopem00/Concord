@@ -1,0 +1,110 @@
+// The full version's pages inside web A's window shell (js/main.js): only in the window's index.html, after main.js. It
+// gives main.js's router the full routes (C.full.match), its nav the full entries (C.navExtra) and Home the full cards,
+// gives the pages a dialog that answers with the button pressed (ctx.openModal resolves data-close), and hands the
+// host's drops on a tool row to the zip install. A later screen shows only when the concord.exe beside the window has
+// what it reads (capabilities --json); an older one keeps the slim window as it was.
+window.Concord = window.Concord || {};
+(function (C) {
+  const F = (C.full = C.full || { pages: [], homeCards: [], dialogs: {} });
+  const ui = C.ui;
+
+  // route prefix -> [nav label, icon, capabilities it needs]
+  const SCREENS = [
+    ["card/conflicts", "Which mod wins", "&#x21C4;", ["conflicts-summary"]],
+    ["card/hotkeys", "Hotkeys", "&#x2328;", ["hotkeys-summary"]],
+    ["card/changes", "What changed", "&#x2195;", ["update-status-json"]],
+    ["history", "History", "&#x1F4D6;", ["decisions-json"]],
+    ["full/devbench", "Run a test", "&#x25B6;", ["devbench"]],
+    ["full/perf", "Performance mode", "&#x23E9;", ["perf-status-json"]],
+    // the SkySteward port's cards (lane guistewardcards1221)
+    ["card/patches", "Patches you already have", "&#x1F9E9;", ["steward-patches"]],
+    ["card/pages", "Saved Nexus pages", "&#x1F4C4;", ["steward-catalog"]],
+    ["card/search", "Patch search", "&#x1F50E;", ["steward-search"]],
+    ["card/age", "Patch age", "&#x231B;", ["steward-age"]],
+    ["card/installs", "Installs", "&#x1F4E5;", ["installs-json"]],
+    ["card/author", "Author advice", "&#x1F4AC;", ["steward-author"]],
+    ["card/tracking", "Patch tracking", "&#x1F4CC;", ["steward-tracking"]],
+  ];
+  const TOOLS = [
+    ["install", "Install a tool", "&#x1F4E6;", ["tools-install"]],
+    ["full/tips", "Tool tips", "&#x1F4A1;", []],
+    ["full/codex", "Concord in Codex", "&#x1F4AC;", ["connect"]],
+  ];
+  const HOME_NEEDS = { conflicts: "conflicts-summary", hotkeys: "hotkeys-summary", changes: "update-status-json",
+    "steward-patches": "steward-patches", "steward-pages": "steward-catalog", "steward-search": "steward-search", "steward-age": "steward-age",
+    "steward-installs": "installs-json", "steward-author": "steward-author", "steward-tracking": "steward-tracking" };
+
+  function caps() {
+    const a = C.app && C.app.a;
+    if (!a || a.kind !== "bridge") return null; // the fake (from disk): everything
+    return new Set((C.app.info && C.app.info.capabilities) || []);
+  }
+  const allowed = (need) => { const c = caps(); return !c || need.every((x) => c.has(x)); };
+
+  // ---------- the dialog: resolves with the data-close value of the button pressed (null: Esc, Cancel, closed) ----------
+  let pending = null;
+  function openModal(html, bind) {
+    if (pending) { const p = pending; pending = null; p(null); }
+    return new Promise((resolve) => {
+      pending = resolve;
+      const done = (v) => { if (pending === resolve) { pending = null; C.app.onModalClosed = null; resolve(v); } };
+      ui.openModal(html, (m) => {
+        m.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => { const v = b.dataset.close || null; done(v); ui.closeModal(); }));
+        if (bind) bind(m);
+        if (C.app.applyBars) C.app.applyBars(m);
+      });
+      C.app.onModalClosed = () => done(null);
+    });
+  }
+  function closeModal(v) {
+    const p = pending;
+    pending = null;
+    if (C.app) C.app.onModalClosed = null;
+    ui.closeModal();
+    if (p) p(v === undefined ? null : v);
+  }
+
+  // ---------- routes ----------
+  // main.js asks: is "<name>/<parts>" a full page? -> { route (for the nav), render(ctx), mount(root, ctx) }
+  F.match = function (name, parts) {
+    // main.js decodes each segment; the full pages read them as the hash has them (encoded), as their own router did
+    const segs = [name].concat((parts || []).map((s) => encodeURIComponent(s)));
+    const h = segs.join("/");
+    const page = F.pages.find((p) => p.route.test(h));
+    if (!page) return null;
+    const screen = SCREENS.concat(TOOLS).find(([r]) => h === r || h.startsWith(r + "/"));
+    if (screen && !allowed(screen[3])) return null;
+    return {
+      route: screen ? screen[0] : h,
+      render: (ctx) => { Object.assign(ctx, { openModal, closeModal }); F.ctx = ctx; return page.render(ctx, segs); },
+      // a page's bind may return a function that ends what it started (a job listener): run when the page is left
+      mount: (root, ctx) => {
+        const off = page.bind ? page.bind(root, ctx, segs) : null;
+        return () => { if (typeof off === "function") off(); if (pending) closeModal(null); };
+      }
+    };
+  };
+
+  // the nav: the later screens after the five cards, the tool screens in the Tools group
+  C.navExtra = () => SCREENS.filter(([, , , need]) => allowed(need)).map(([r, t, ic]) => [r, ic, t]);
+  C.navTools = () => TOOLS.filter(([, , , need]) => allowed(need)).map(([r, t, ic]) => [r, ic, t]);
+
+  // Home: the full cards after the slim ones, in their order
+  C.homeExtra = async (ctx) => {
+    Object.assign(ctx, { openModal, closeModal });
+    const cards = F.homeCards.filter((c) => allowed(HOME_NEEDS[c.id] ? [HOME_NEEDS[c.id]] : [])).sort((p, q) => p.order - q.order);
+    const html = await Promise.all(cards.map((c) => c.render(ctx).catch(() => "")));
+    return html.filter(Boolean).join("");
+  };
+
+  // ---------- drops on a tool row (route B: the host gives the page the path it kept) ----------
+  function hookDrops() {
+    const a = C.app && C.app.a;
+    if (!a || F._dropsHooked) return;
+    F._dropsHooked = true;
+    a.on("drop", (d) => { if (d && /^tool:/.test(d.target || "") && F.install) F.install.onDrop(d); });
+  }
+  const t = setInterval(() => { if (C.app && C.app.a) { clearInterval(t); hookDrops(); } }, 200);
+
+  F.shell = { openModal, closeModal, allowed };
+})(window.Concord);

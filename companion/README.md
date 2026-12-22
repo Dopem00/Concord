@@ -6,26 +6,9 @@ sessions, confirmation boxes, timeouts and pausing the game while it writes; the
 
 - Needs: MCM Bridge (as THE MCM host - it replaces SkyUI's SKI_ConfigBase / SKI_ConfigManager and conflicts with MCM
   Unlocked), FLICK or SKSE Menu Framework, MCM Helper, SKSE, Address Library. A save must be loaded.
-- Use it where MCM Bridge already hosts your MCMs. Reading is harmless; it writes MCM options only on
-  `concord live apply FILE --write`, after your yes.
-- Built against the MCM Bridge 1.1.0 header (`include/MCMBridge/API/MCMBridgeHost.h`, unchanged from upstream). 1.2.0
-  still exports `MCMBridge_GetHost`; its source is not published, so the first in-game `status` / single-menu `dump`
-  is also the ABI check.
-- Labels and states: Bridge's `acquire_data` leaves every option's label empty (1.1.0 publishes `rawLabel`, which only
-  its localizer fills; 1.2.0 behaves the same in game) and most states too. The companion reads them from the open
-  menu's own script, SKI_ConfigBase's `_textBuf` / `_stateOptionMap` (raw `$KEY` labels as the script passed them),
-  when the script's `_currentPage` is the host's current page; what the host gives wins. Unit tests:
-  `tests\run-option-reader-test.cmd`.
-- Why a label is empty, per page: every dumped page with controls carries `label_read`: `ok` (with `labels_filled`),
-  `no_script` (the menu's script buffers could not be read) or `other_page` (the script's page is another one), the
-  last two with `label_detail`; and `labels_empty`, the controls still without a label after the read
-  (`ReadScriptInto`, `src/OptionReader.h`).
-- Which option a change means: `setting_id`, `state` or `label` (a `label` with the dump's `index` needs the same label
-  at that index). An index alone names a slot, not an option, so a change with none of the three is `bad_request`
-  ("dump the menu again ... make the change from the new dump").
-- Page check: before matching, apply refuses a change when the host's current page is not the change's page (names
-  compared exactly; the title page `""` must also have index -1), even after SetPage returned OK (the mod redirected):
-  status `wrong_page`, the detail names both pages (`WrongPage`, `src/OptionReader.h`).
+- Use it where MCM Bridge already hosts your MCMs. Reading sets no option, but it opens and closes every menu as you
+  would by hand, so each mod's own open/close code runs. It writes MCM options only on
+  `concord live apply FILE --write`; the command line does not ask again.
 - GPL-3.0-or-later, like Concord (CommonLib and MCM Bridge's header are GPL-3.0). It is published with Concord: the
   source is `companion\` in the Concord repository, and the archive carries LICENSE, NOTICE and THIRD-PARTY-NOTICES.
 
@@ -55,7 +38,43 @@ SKSE/Plugins/ConcordCompanion/THIRD-PARTY-NOTICES.md
 The companion writes only into `Documents\My Games\Skyrim Special Edition\SKSE\ConcordCompanion` (below), never into
 the Data folder.
 
-## Build and package
+## Uninstall
+
+Uninstall: remove the mod in MO2. Nothing is stored in saves. You may delete
+`Documents\My Games\<your Skyrim folder>\SKSE\ConcordCompanion`.
+
+## Use
+
+- `concord live status`: is the companion there, and which menus MCM Bridge hosts. `concord live dump [MENU...]`: every
+  option of those menus (it opens and closes each menu, see above). `concord live apply FILE`: a dry run that says what
+  it would set; `--write` sets it.
+- `--write` is refused when the companion's version is not Concord's, when MCM Bridge is not a version the companion
+  was tested on (1.1.0, 1.2.0), and, per option, when the option's id no longer matches and only its label and
+  position found it (a mod update may have moved it). `--force` writes anyway.
+- A write that timed out is reported `timed_out`: it may still land, so check the option in game.
+
+## For developers
+
+- Built against the MCM Bridge 1.1.0 header (`include/MCMBridge/API/MCMBridgeHost.h`, unchanged from upstream). 1.2.0
+  still exports `MCMBridge_GetHost`; its source is not published, so the first in-game `status` / single-menu `dump`
+  is also the ABI check.
+- Labels and states: Bridge's `acquire_data` leaves every option's label empty (1.1.0 publishes `rawLabel`, which only
+  its localizer fills; 1.2.0 behaves the same in game) and most states too. The companion reads them from the open
+  menu's own script, SKI_ConfigBase's `_textBuf` / `_stateOptionMap` (raw `$KEY` labels as the script passed them),
+  when the script's `_currentPage` is the host's current page; what the host gives wins. Unit tests:
+  `tests\run-option-reader-test.cmd`.
+- Why a label is empty, per page: every dumped page with controls carries `label_read`: `ok` (with `labels_filled`),
+  `no_script` (the menu's script buffers could not be read) or `other_page` (the script's page is another one), the
+  last two with `label_detail`; and `labels_empty`, the controls still without a label after the read
+  (`ReadScriptInto`, `src/OptionReader.h`).
+- Which option a change means: `setting_id`, `state` or `label` (a `label` with the dump's `index` needs the same label
+  at that index). An index alone names a slot, not an option, so a change with none of the three is `bad_request`
+  ("dump the menu again ... make the change from the new dump").
+- Page check: before matching, apply refuses a change when the host's current page is not the change's page (names
+  compared exactly; the title page `""` must also have index -1), even after SetPage returned OK (the mod redirected):
+  status `wrong_page`, the detail names both pages (`WrongPage`, `src/OptionReader.h`).
+
+### Build and package
 
 ```
 .\tools\package-companion.ps1 [-BuildRoot <build root>] [-NoBuild]
@@ -85,13 +104,13 @@ release zip as `companion\` (checked again) when it is there for that version.
 - CommonLib comes from `<CommonLib path>` (cache variable `COMMONLIB_PATH`; vcpkg from `<your vcpkg>`); the build logs
   are in `<build root>\out\ConcordCompanion`.
 
-## Protocol (files)
+### Protocol (files)
 
 Folder: the SKSE log folder + `ConcordCompanion`, i.e. `Documents\My Games\Skyrim Special Edition\SKSE\ConcordCompanion`.
 
 | File | Who writes it | What |
 |---|---|---|
-| `status.json` | companion | `{companion, source, bridge_loaded, state: idle / running <id>, updated}` - at the main menu and around every job |
+| `status.json` | companion | `{companion, source, bridge_loaded, bridge_version, state: idle / running <id>, updated}` - at the main menu and around every job |
 | `request.json` | Concord (temp file + rename) | one request; the companion checks for it once a second |
 | `requests\<id>.json` | companion | the request, moved here BEFORE it runs (a crash never runs it twice) |
 | `results\<id>.json` | companion (temp file + rename) | the result |
@@ -100,7 +119,7 @@ Folder: the SKSE log folder + `ConcordCompanion`, i.e. `Documents\My Games\Skyri
 Concord: `concord live status | dump [MENU...] [--no-dialogs] | apply FILE [--write]` (MCP `concord_decisions action="live status"`, `"live dump"`, `"live apply"`) writes the
 request, waits, and keeps the result in the workspace's `state\live\<id>.json`.
 
-### Requests
+#### Requests
 
 ```json
 { "id": "optional", "action": "status" }
@@ -114,12 +133,14 @@ request, waits, and keeps the result in the workspace's `state\live\<id>.json`.
 - `dump` without `mods`: every menu Bridge hosts. `dialogs: false` skips opening the dialogs (no ranges / items).
 - `apply`: **`dry_run` defaults to true** - a real apply must say `"dry_run": false`. `value`: toggle true/false;
   slider a number (must be inside the dialog's range); menu an item's text or index; color `0xRRGGBB` or an integer;
-  input text; keymap a key code (unbinding stays manual).
+  input text; keymap a key code (unbinding stays manual). `allow_fallback` (default true; Concord sends false on
+  `--write` without `--force`): false refuses a change whose `setting_id` / `state` matched no single control.
 - Option identity, most stable first: `setting_id` (MCM Helper / explicit id), `state` (state options), then `label`
-  with the dump's `index`, or the `nth` control with that label and type. Labels are raw (`$KEY` translation keys as
+  with the dump's `index`, or the `nth` control with that label and type. A change that names a `setting_id` or
+  `state` which matches no single control, found by its label instead, carries `fallback` (why) in its result. Labels are raw (`$KEY` translation keys as
   the script passes them) - take them from a dump.
 
-### Results
+#### Results
 
 - `status`: `mods[]` - `mcm_id, name, script, owner_plugin, quest, page_scoped_state`.
 - `dump`: `mods[]` with `status` (ok / partial / failed), `errors`, `pages[]` (`name, index`; `""` / -1 is the title
@@ -136,13 +157,16 @@ request, waits, and keeps the result in the workspace's `state\live\<id>.json`.
   `not_found`, `disabled`, `skipped_text`, `out_of_range`, `bad_value`, `declined` (the mod asked to confirm),
   `failed`, `page_not_found`, `unknown_mod`, `not_run`, `bad_request`.
   Also `wrong_page`: the host's current page is not the change's page (the mod redirected); nothing changed.
+  `fallback_refused`: the change's id matched no single control and the request said `allow_fallback: false`; nothing
+  changed. `timed_out`: the setter timed out; it may still land, so the option must be checked in game.
   A menu change reads its index back as the dump does, its dialog requested again: `before` / `after` are indexes
   (`after_text` the item), `set` when the index read back is the one asked for; `set_unverified` (with `detail`) only
   when the dialog gives no index or another one.
-- `error` on any result: the job could not run or stopped (Bridge not loaded / not ready, the host busy for 60 s, the
-  game session changed).
+- `error` on any result: the job could not run or stopped (Bridge not loaded / not ready, the game did not answer
+  within 60 s - "timed out", not "load a save first" -, the host busy for 60 s, the game session changed). Every result
+  also carries `companion`, `source` and `bridge_version` (MCMBridge.dll's file version, `unknown` without one).
 
-## How it drives a menu
+### How it drives a menu
 
 Every host call runs on the game's task queue (the API requires it); the worker thread waits for each completion.
 
@@ -160,14 +184,14 @@ Every host call runs on the game's task queue (the API requires it); the worker 
 - A call that times out or returns invalid data makes Bridge quarantine that menu for the session; the companion then
   ends the context (Bridge closes the menu) and begins a new one for the next menu.
 
-## Limits
+### Limits
 
 - No help texts (Bridge's data view has none) and no option -> script variable link (no probe mode): Concord's offline
   menu reading covers both.
 - No globals / quest stages: DevBench reads those.
 - Menus Bridge does not host (DLL menus: SKSE Menu Framework, PrismaUI, ImGui) are outside it; Concord reads those offline.
 
-## First in-game test (in a test profile: MCM Bridge on, MCM Unlocked off, companion enabled)
+### First in-game test (in a test profile: MCM Bridge on, MCM Unlocked off, companion enabled)
 
 1. Main menu: `status.json` appears with `bridge_loaded: true`; `ConcordCompanion.log` says the host API was found.
 2. Load a test save. `concord live status`: the menus Bridge hosts.

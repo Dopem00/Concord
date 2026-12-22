@@ -11,11 +11,14 @@ public sealed class WorkspaceLock : IDisposable
 
     /// <param name="who">What holds the lock ("concord papyrus lint, pid 123, since 12:31:05"): written beside it
     /// (state\.write.lock.who) so a command that has to wait can say which one it waits for.</param>
-    public static WorkspaceLock Acquire(string workspaceRoot, TimeSpan? timeout = null, Action<string>? waiting = null, string? who = null)
+    /// <param name="file">The lock file in state\: .write.lock (every writer), or a lock of one command among its own runs
+    /// (SetupLock).</param>
+    public static WorkspaceLock Acquire(string workspaceRoot, TimeSpan? timeout = null, Action<string>? waiting = null, string? who = null,
+        string file = ".write.lock")
     {
         var dir = Path.Combine(workspaceRoot, "state");
         Directory.CreateDirectory(dir);
-        var path = Path.Combine(dir, ".write.lock");
+        var path = Path.Combine(dir, file);
         var until = DateTime.UtcNow + (timeout ?? TimeSpan.FromMinutes(30));
         var told = false;
         while (true)
@@ -29,11 +32,22 @@ public sealed class WorkspaceLock : IDisposable
             }
             catch (IOException) when (DateTime.UtcNow < until)
             {
-                if (!told) { waiting?.Invoke("waiting for another Concord command that writes this workspace to finish" + (Holder(workspaceRoot) is { } h ? $": {h}" : "")); told = true; }
+                if (!told)
+                {
+                    waiting?.Invoke(file == SetupLock ? "waiting for another concord setup of this workspace to finish"
+                        : "waiting for another Concord command that writes this workspace to finish" + (Holder(workspaceRoot) is { } h ? $": {h}" : ""));
+                    told = true;
+                }
                 Thread.Sleep(500);
+                // a stop while it waits ends the wait (it was killed after the window's grace: guiintnotes1221 found)
+                Util.Cancel.Check();
             }
         }
     }
+
+    /// <summary>setup is no workspace writer (it runs beside extract or records), but two setups write the same three
+    /// reports; they take turns on this lock so one run's setup.json, setup.md and checklist.json belong together (Grok p351 (3)).</summary>
+    public const string SetupLock = ".setup.lock";
 
     /// <summary>True while any process (another CLI run, another session's MCP server, a job or inline call of this one)
     /// holds the lock: the lock file cannot be opened beside it. Creates nothing and holds nothing.</summary>

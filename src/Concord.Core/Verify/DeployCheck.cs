@@ -188,7 +188,7 @@ public static class Mo2WriteGuard
         var plugins = Path.Combine(profileDir, "plugins.txt");
         if (File.Exists(plugins))
         {
-            var lines = File.ReadAllLines(plugins).Where(l => l.Length > 0 && !l.StartsWith('#')).ToList();
+            var lines = Util.LiveFile.ReadLines(plugins, out _).Where(l => l.Length > 0 && !l.StartsWith('#')).ToList();
             r.PluginLines = lines.Count;
             r.Ticked = lines.Count(l => l.StartsWith('*'));
             r.Checks.Add(new GuardCheck("ticked plugins", minTicked <= 0 || r.Ticked >= minTicked,

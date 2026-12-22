@@ -47,21 +47,20 @@ public static class Inventory
         var mods = profile.EnabledModsLowToHigh();
         var prio = profile.ModList().ToDictionary(m => m.Name, m => m.Priority, StringComparer.OrdinalIgnoreCase);
         var result = new System.Collections.Concurrent.ConcurrentDictionary<string, Scan>(StringComparer.OrdinalIgnoreCase);
-        var done = 0;
         if (cache.Known == 0)
             log.Info($"first run: every plugin, script and archive of {mods.Count} mods is hashed once - minutes on a big list; later runs reuse the hashes");
         // one mod at a time per thread (no buffering): a few huge mods (texture packs, generated outputs) must not end up
         // queued behind each other on one thread
         var work = System.Collections.Concurrent.Partitioner.Create(mods, System.Collections.Concurrent.EnumerablePartitionerOptions.NoBuffering);
-        Parallel.ForEach(work, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount) }, mod =>
-        {
-            var dir = Path.Combine(profile.Instance.ModsDir, mod);
-            if (!Directory.Exists(dir)) return;
-            result[mod] = Fingerprint(mod, dir, prio.GetValueOrDefault(mod), vdata, cache);
-            var n = Interlocked.Increment(ref done);
-            // a progress line per quarter of the list (and at least 500 mods apart), not one per 100 mods
-            if (n % Math.Max(500, mods.Count / 4) == 0) log.Info($"fingerprinted {n}/{mods.Count} mods ({cache.Misses:N0} files hashed so far)");
-        });
+        // the count by time (RunLog.Meter), not every quarter of the list: 4 lines in a 4,225-mod part left the window's
+        // bar near full and its estimate at "about 1 s" for minutes (22 Dec)
+        using (var meter = log.Part("fingerprinting mods", mods.Count, "mods").With(() => $"{cache.Misses:N0} files hashed so far"))
+            Parallel.ForEach(work, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount) }, mod =>
+            {
+                var dir = Path.Combine(profile.Instance.ModsDir, mod);
+                if (Directory.Exists(dir)) result[mod] = Fingerprint(mod, dir, prio.GetValueOrDefault(mod), vdata, cache);
+                meter.Tick();
+            });
         log.Info($"fingerprinted {result.Count} mods (hash cache: {cache.Hits:N0} reused, {cache.Misses:N0} hashed)");
         // overrides by these layers do not count in the basis: a tool re-derives them, or the game / a tool wrote them
         var generated = result.Values.Where(s => s.GeneratedMarker || ChangeRules.RuntimeLayer(s.Rec.Name))

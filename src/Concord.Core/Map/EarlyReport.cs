@@ -29,8 +29,8 @@ public static class EarlyReport
         if (ctx.Dlls?.OtherProfile is { } dlls) caveats.Add(dlls);
         if (ctx.Papyrus?.Notes.FirstOrDefault(n => n.Contains("comes from a game session")) is { } papyrus) caveats.Add(papyrus);
         if (ctx.Loot?.MasterlistDate is { } md && DateTime.TryParse(md, System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.None, out var mdDate) && (DateTime.Now - mdDate).TotalDays > 14)
-            caveats.Add($"LOOT's masterlist is from {md} ({(DateTime.Now - mdDate).TotalDays:0} days old) - open LOOT once to update it, then run 'concord loot'");
+                System.Globalization.DateTimeStyles.None, out var mdDate) && Ages.WholeDays(mdDate) > 14)
+            caveats.Add($"LOOT's masterlist is from {md} ({Ages.Old(mdDate)}) - open LOOT once to update it, then run 'concord loot'");
         if (caveats.Count > 0)
         {
             sb.AppendLine().AppendLine("## Read first");
@@ -75,8 +75,8 @@ public static class EarlyReport
                 : $"- LOOT's masterlist ({date}): {act.Count} finding(s) to look at (all of them: state\\loot.md):");
             foreach (var (p, f) in act.Take(25))
                 sb.AppendLine($"  - {p.Plugin} ({p.Mod}{(p.Active ? "" : ", inactive")}): {f.Kind}: {(f.Text.Length > 200 ? f.Text[..200] + "…" : f.Text)}");
-            if (DateTime.TryParse(date, out var d) && (DateTime.Now - d).TotalDays > 30)
-                sb.AppendLine($"  - the masterlist is {(DateTime.Now - d).TotalDays:0} days old: run LOOT once to refresh it");
+            if (DateTime.TryParse(date, out var d) && Ages.WholeDays(d) > 30)
+                sb.AppendLine($"  - the masterlist is {Ages.Old(d)}: run LOOT once to refresh it");
         }
         else sb.AppendLine("- LOOT's masterlist was not read (no LOOT data, or deps / extract not run since this was added).");
 
@@ -98,9 +98,11 @@ public static class EarlyReport
         {
             var bad = nx.Mods.Where(m => m.Verdict is "removed" or "outdated" or "gone").ToList();
             var missing = Deps.NexusFacts.Missing(nx, "required").Concat(Deps.NexusFacts.Missing(nx, "offsite")).ToList();
-            sb.AppendLine(bad.Count + missing.Count == 0
-                ? $"- Nexus ({nx.Taken[..10]}): every linked file is current and every Nexus requirement is installed (state\\nexus.md)."
-                : $"- Nexus ({nx.Taken[..10]}): {bad.Count} installed file(s) retired for a newer one or withdrawn, {missing.Count} requirement(s) not installed (all of it: state\\nexus.md):");
+            var unasked = nx.Mods.Count(m => m.Verdict == "not-asked");
+            if (unasked > 0) sb.AppendLine($"- Nexus: {unasked} of {nx.Mods.Count} linked mod(s) not looked up yet (Concord was offline).");
+            if (bad.Count + missing.Count > 0 || unasked == 0) sb.AppendLine(bad.Count + missing.Count == 0
+                ? $"- Nexus ({Deps.NexusFacts.Day(nx)}): every linked file is current and every Nexus requirement is installed (state\\nexus.md)."
+                : $"- Nexus ({Deps.NexusFacts.Day(nx)}): {bad.Count} installed file(s) retired for a newer one or withdrawn, {missing.Count} requirement(s) not installed (all of it: state\\nexus.md):");
             foreach (var m in bad.OrderBy(m => m.Verdict != "removed").ThenBy(m => m.Mod, StringComparer.OrdinalIgnoreCase).Take(20))
                 sb.AppendLine($"  - {m.Mod}: {m.Verdict}{(m.Newest != null ? $" - newest {m.Newest}" : "")}");
             foreach (var (mod, q) in missing.Take(20))

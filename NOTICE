@@ -13,5 +13,15 @@ versions named in THIRD-PARTY-NOTICES.md).
 
 Third-party libraries and their licenses: THIRD-PARTY-NOTICES.md.
 
+Parts of Concord (src/Concord.Core/Steward, companion-mo2/concord_capture and their tests) are ported from
+SkySteward by A Piranha (https://github.com/Piranha91/SkySteward), with permission; A Piranha is their co-author.
+Those files are licensed under the GNU General Public License version 3 only; each one says so at its top. A release
+that contains them is distributed under GPL-3.0. SkySteward's own sources include work from SkyWright and HappyCRappy
+by the same author; see THIRD-PARTY-NOTICES.md.
+
+Concord's two Nexus lookups (src/Concord.Core/Steward/Wham/NexusLookup.cs: `concord nexus find-file` and
+`concord nexus dependents`) are ported from WHAM nexus-api-tool by Cecell (https://github.com/cecell/wham-nexus-api-tool,
+GPL-3.0), its search-files and dependents commands; the file says so at its top. WHAM's program is not included.
+
 Skyrim, The Elder Scrolls and Bethesda are trademarks of their owners; Concord is not made or endorsed by them.
 Mod Organizer 2, SKSE, MCM Bridge, houseCARL, SkyrimNet and the other tools named are the work of their authors.

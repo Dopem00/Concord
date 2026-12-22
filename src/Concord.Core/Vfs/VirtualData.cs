@@ -47,10 +47,11 @@ public sealed class VirtualData
         var archivesByName = new Dictionary<string, (string Layer, string Path)>(StringComparer.OrdinalIgnoreCase);
         var listed = new List<(string Key, string Full)>?[layers.Count];
         var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 };
+        using (var meter = RunLog.Counting(log, "listing the mod folders", layers.Count, "folders"))
         Parallel.For(0, layers.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount) }, i =>
         {
             var (name, dir) = layers[i];
-            if (!Directory.Exists(dir)) return;
+            if (!Directory.Exists(dir)) { meter.Tick(); return; }
             var files = new List<(string, string)>();
             foreach (var full in Directory.EnumerateFiles(dir, "*", opts))
             {
@@ -60,6 +61,7 @@ public sealed class VirtualData
                 files.Add((key, full));
             }
             listed[i] = files;
+            meter.Tick();
         });
         for (var i = 0; i < layers.Count; i++)
         {
@@ -84,8 +86,10 @@ public sealed class VirtualData
         // 3. archived files: low -> high archive order, all of them BELOW every loose file; an archive's index comes from
         //    the workspace cache unless the archive changed
         var index = order.Count > 0 && IndexCacheDir is { } cacheDir ? ArchiveIndexCache.Load(cacheDir) : null;
+        using var archiveMeter = order.Count > 0 ? RunLog.Counting(log, "reading the archive indexes", order.Count, "archives") : null;
         foreach (var bsaName in order)
         {
+            archiveMeter!.Tick();
             var (layer, path) = archivesByName[bsaName];
             v.LoadedArchives.Add((layer, path));
             string[] entries;

@@ -43,11 +43,11 @@ public static partial class Program
             case "record":
             {
                 if (!o.TryGetValue("kind", out var kind) || !o.TryGetValue("what", out var what))
-                    return Fail("usage: concord ledger record --kind deploy|update|setting|mo2|revert --what TEXT [--files \"A;B\"] [--old \"SHA;SHA\"] [--why TEXT] [--source user|reviewer|lead] [--backup PATH] [--when TIME]");
+                    return Fail("usage: concord ledger record --kind deploy|update|setting|mo2|revert|save-clean|tool --what TEXT [--files \"A;B\"] [--old \"SHA;SHA\"] [--why TEXT] [--source user|reviewer|lead] [--backup PATH] [--when TIME]");
                 var when = o.TryGetValue("when", out var w) ? SessionReport.When(w, DateTime.Now) : DateTime.Now;
                 if (when == null) return Fail($"--when '{w}': use HH:mm, yyyy-MM-dd HH:mm or yyyy-MM-dd");
                 var e = Ledger.Make(kind, what, when.Value, Split(o.GetValueOrDefault("files")), Split(o.GetValueOrDefault("old")).Cast<string?>().ToList(),
-                    o.GetValueOrDefault("why"), o.GetValueOrDefault("source") ?? "lead", o.GetValueOrDefault("backup"));
+                    o.GetValueOrDefault("why"), o.GetValueOrDefault("source") ?? "user", o.GetValueOrDefault("backup"));
                 var missing = e.Files.Where(f => f.New == null).Select(f => f.Path).ToList();
                 var added = Ledger.Append(file, [e]);
                 Console.WriteLine(added.Count > 0 ? $"recorded {e.Id}: {Ledger.Short(e)}" : $"already in the ledger: {e.Id}");
@@ -271,7 +271,21 @@ public static partial class Program
     {
         var myGames = MyGames(o);
         var sessions = SessionReport.Sessions(myGames);
-        if (sessions.Count == 0) return Fail($"no game session in the logs under {myGames} (BlackBox Session_*.log or Logs\\Script\\Papyrus.*.log)");
+        if (sessions.Count == 0 && !(o.ContainsKey("list") && o.ContainsKey("json"))) return Fail($"no game session in the logs under {myGames} (BlackBox Session_*.log or Logs\\Script\\Papyrus.*.log)");
+        if (o.ContainsKey("list") && o.ContainsKey("json"))
+        {
+            // Concord Desktop's bisect picker: newest first, the ids bisect --good / --bad take; "ended" = what the next
+            // launch's BlackBox said about how this one ended (a crash, a freeze), when it said anything
+            Console.WriteLine(Json.Serialize(new
+            {
+                Sessions = Enumerable.Range(0, sessions.Count).Reverse().Select(i => sessions[i]).Select(x => new
+                {
+                    x.Id, Started = x.Start.ToString("s"), Ended = x.End.ToString("s"), Minutes = (int)Math.Round((x.End - x.Start).TotalMinutes),
+                    Papyrus = x.Papyrus != null, BlackBox = x.BlackBox != null, EndedNote = x.EndedNote,
+                }),
+            }));
+            return 0;
+        }
         if (o.ContainsKey("list"))
         {
             for (var i = sessions.Count - 1; i >= 0; i--)
@@ -290,7 +304,11 @@ public static partial class Program
         if (cur == null) return Fail($"no session '{o.GetValueOrDefault("session")}' - 'concord session --list' shows them");
         var rules = SessionRules.Load(ws.AnswersDir);
         var verdicts = (Json.Read<CrashVerdictFile>(CrashLogs.VerdictFile(ws)) ?? new()).Verdicts;
-        var r = SessionReport.Summarize(myGames, cur, t0, t1, rules, verdicts, !o.ContainsKey("no-skyrimnet"), OwnPrefix);
+        // the profile's files: a known fix already in the list is said as installed, as concord crashes says it
+        VirtualData? vdata = null;
+        try { vdata = VirtualData.Build(ws.OpenProfile(new Instance(ws.Config.Instance)), new RunLog { Quiet = true }); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { }
+        var r = SessionReport.Summarize(myGames, cur, t0, t1, rules, verdicts, !o.ContainsKey("no-skyrimnet"), OwnPrefix, vdata);
         if (Sessions.Note(ws.Config.Instance, ws.Config.Profile, cur.Papyrus ?? cur.BlackBox ?? "", "This session") is { } other) r.Notes.Add(other);
         if (!o.ContainsKey("no-diff") && SessionReport.Previous(sessions, cur, o.GetValueOrDefault("prev")) is { } prev)
         {
@@ -351,7 +369,7 @@ public static partial class Program
         if (files.Count == 0)
         {
             var newest = Directory.Exists(folder) ? new DirectoryInfo(folder).GetFiles("*.ess").OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault() : null;
-            if (newest == null) return Fail($"no save (.ess) in {folder}");
+            if (newest == null) return Fail($"no save (.ess) in {folder}", ErrorKeys.NoSaves);
             files.Add(newest.FullName);
         }
         if (clean) return CleanSave(ws, files, o, resaver, timeout);
@@ -362,8 +380,14 @@ public static partial class Program
         var dir = Path.Combine(ws.StateDir, "saves");
         Directory.CreateDirectory(dir);
         var reports = new List<SaveHealthReport>();
+        // the count by time (RunLog.Meter), the save being read named on its lines; a stop asked for ends between saves (M15)
+        var now = "";
+        using var meter = RunLog.Counting(null, "checking the saves", files.Count, "saves").With(() => now.Length > 0 ? "now: " + now : "");
         foreach (var f in files)
         {
+            using var counted = meter.One();
+            now = Path.GetFileName(f);
+            Cancel.Check();
             SaveHealthReport r;
             try { r = SaveHealth.Check(f, th, families); }
             catch (Exception e) when (e is SaveHealth.ParseException or IOException or ArgumentOutOfRangeException or IndexOutOfRangeException)
@@ -393,6 +417,12 @@ public static partial class Program
             if (rs != null) foreach (var l in ReSaver.Lines(rs)) Console.WriteLine("  " + l);
             Console.WriteLine($"-> {stem}.md");
         }
+        // saves\list.json follows every report (M7): the Saves card reads the newest save's verdict from it
+        if (Directory.Exists(folder))
+        {
+            var listProblems = new List<string>();
+            WriteSaveListJson(dir, SaveList.List(folder, 20, listProblems), folder, listProblems);
+        }
         if (o.ContainsKey("compare") && reports.Count >= 2)
         {
             var md = Path.Combine(dir, "compare.md");
@@ -416,7 +446,7 @@ public static partial class Program
         var check = int.TryParse(o.GetValueOrDefault("strings"), out var sN) && sN >= 0 ? sN : 3;
         var problems = new List<string>();
         var rows = SaveList.List(folder, top, problems);
-        if (rows.Count == 0 && problems.Count == 0) return Fail($"no save (.ess) in {folder}");
+        if (rows.Count == 0 && problems.Count == 0) return Fail($"no save (.ess) in {folder}", ErrorKeys.NoSaves);
         var th = new SaveThresholds(3800, 250, 500, 96, 25);
         var checkedRows = rows.Take(check).AsParallel().AsOrdered().Select(r =>
         {
@@ -428,6 +458,7 @@ public static partial class Program
         Directory.CreateDirectory(dir);
         var md = Path.Combine(dir, "list.md");
         Concord.Core.Util.AtomicFile.WriteAllText(md, SaveList.Render(rows, folder));
+        WriteSaveListJson(dir, rows, folder, problems);
         Console.WriteLine($"{rows.Count} save(s), newest first ({folder}):");
         foreach (var r in rows)
             Console.WriteLine($"  {r.Number,5}  {r.Character} (level {r.Level}), {r.Location}, {r.GameTime} - {r.Written:yyyy-MM-dd HH:mm}, {SaveList.Size(r.Size)}" +
@@ -436,6 +467,15 @@ public static partial class Program
         Console.WriteLine("  next: concord saves SAVE (the full report; SAVE = the file name), concord launch-check --save SAVE");
         Console.WriteLine($"-> {md}");
         return 0;
+    }
+
+    /// <summary>state\saves\list.json (M7): the rows, each with its last report's verdict; long-string answers of the last
+    /// list kept for saves not checked this time.</summary>
+    private static void WriteSaveListJson(string dir, IReadOnlyList<SaveRow> rows, string folder, List<string> problems)
+    {
+        var file = Path.Combine(dir, "list.json");
+        var earlier = File.Exists(file) ? Json.Read<SaveListFile>(file) : null;
+        Json.Write(file, SaveListFile.Build(rows, folder, dir, problems, earlier));
     }
 
     /// <summary>concord saves clean SAVE [--actions "remove-undefined;clear-floods;..."] --yes: ReSaver++ cleans a COPY into
@@ -466,6 +506,21 @@ public static partial class Program
         Console.WriteLine($"  after:  {Line(after)}{(after.Error != null ? " - " + after.Error : "")}");
         Console.WriteLine($"  the original {ess} was not changed (sha256 checked); log {log}");
         Console.WriteLine("  next: the user load-tests the cleaned copy (put it in the saves folder under a NEW name); the original stays");
+        // M19: the ledger entry (kind save-clean), so the history shows the cleaned copy like every other change; the save's
+        // file is listed with the same sha256 before and after (it was not changed), the copy as a new file
+        try
+        {
+            var sha = Ledger.Sha256(ess);
+            var entry = Ledger.Make("save-clean", Ledger.Clean($"cleaned copy of {Path.GetFileName(ess)} with ReSaver++ {version} ({string.Join(", ", actions)}): " +
+                                                              $"before {Line(before)}; after {Line(after)}{(after.Error != null ? " - " + after.Error : "")}", 600),
+                DateTime.Now, [ess, cleaned], [sha, null], "a cleaned copy in staging; the original save was not changed", "user", outDir);
+            Ledger.Append(Ledger.FileFor(ws.Root), [entry]);
+            Console.WriteLine($"  ledger: {entry.Id} (kind save-clean) in {Ledger.FileFor(ws.Root)}");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.WriteLine($"  ledger: not written ({e.Message})");
+        }
         return after.Error != null ? 2 : 0;
     }
 }

@@ -36,33 +36,33 @@ All of these read logs and saves only. They may run while the game runs, and the
 
 | What | MCP | CLI | Writes |
 |---|---|---|---|
-| SKSE plugins that did not load, when the game last ran | `concord_verify [my_games=]` | `concord verify [--my-games DIR]` | `state\verify.md` |
-| Will each SKSE plugin load on this game + SKSE | `concord_dlls` | `concord dlls [--my-games DIR]` | `state\skse-dlls.md` |
-| Papyrus log triage | `concord_papyrus [log=N or a file path]` | `concord papyrus [--log N\|FILE]` | `state\papyrus.md` |
-| Crash Logger / Trainwreck logs by signature | `concord_crashes [since=yyyy-MM-dd] [dir=]` | `concord crashes [--since D] [--dir DIR]` | `state\crashes.md` |
-| Store a verdict on a signature | `concord_crashes verdict=harmless\|understood\|fixed\|open number=N [mod=] [note=]` | `concord crashes verdict N VERDICT [--mod M] [--note T]` | |
-| A save's SKSE co-save (read-only) | `concord_cosave [save=<name or path>]` | `concord cosave [SAVE]` | `state\cosave.md` |
-| Sound files the game may not play | `concord_audio` | `concord audio` | `state\audio.md` |
+| SKSE plugins that did not load, when the game last ran | `concord_logs action=verify [my_games=]` | `concord verify [--my-games DIR]` | `state\verify.md` |
+| Will each SKSE plugin load on this game + SKSE | `concord_scan action=dlls` | `concord dlls [--my-games DIR]` | `state\skse-dlls.md` |
+| Papyrus log triage | `concord_logs action=papyrus [log=N or a file path]` | `concord papyrus [--log N\|FILE]` | `state\papyrus.md` |
+| Crash Logger / Trainwreck logs by signature | `concord_logs action=crashes [since=yyyy-MM-dd] [dir=]` | `concord crashes [--since D] [--dir DIR]` | `state\crashes.md` |
+| Store a verdict on a signature | `concord_logs action=crashes verdict=harmless\|understood\|fixed\|open number=N [mod=] [note=]` | `concord crashes verdict N VERDICT [--mod M] [--note T]` | |
+| A save's SKSE co-save (read-only) | `concord_logs action=cosave [save=<name or path>]` | `concord cosave [SAVE]` | `state\cosave.md` |
+| Sound files the game may not play | `concord_scan action=audio` | `concord audio` | `state\audio.md` |
 
 ## Steps
 
-1. `concord_verify`. Did the game run since the last change? Which SKSE plugins did not load, and why?
-2. For a crash: `concord_crashes` (add `since=` to skip old logs), then read `state\crashes.md`.
+1. `concord_logs action=verify`. Did the game run since the last change? Which SKSE plugins did not load, and why?
+2. For a crash: `concord_logs action=crashes` (add `since=` to skip old logs), then read `state\crashes.md`.
    - Logs are grouped by signature (exception + the code it crashed in). A repeating signature is the lead.
    - Code puts a crash on a mod only when it happened in that mod's own DLL. DLLs on the probable stack and the
      plugins and objects near the crash are leads, not verdicts. Check them: the mod's page or known issues, and the
-     DLL's version for this runtime (`concord_dlls`).
+     DLL's version for this runtime (`concord_scan action=dlls`).
    - A crash in the game's code, a graphics driver or Windows is not put on a mod. Say so plainly.
-   - `XAudio2_7.dll` crashes: run `concord_audio` for non-PCM WAV files.
-3. For errors or a mod that does nothing: `concord_papyrus`, then read `state\papyrus.md`. Errors are grouped by kind
+   - `XAudio2_7.dll` crashes: run `concord_scan action=audio` for non-PCM WAV files.
+3. For errors or a mod that does nothing: `concord_logs action=papyrus`, then read `state\papyrus.md`. Errors are grouped by kind
    (None calls, invalid objects, missing scripts, bind failures, properties left in the save, soft-dependency
    probes), by script, and by the mod whose .pex wins. Soft-dependency probes are usually harmless; say so. `log=1`
    reads the session before the last one.
-4. For a save problem: `concord_cosave save="<save name>"`, then read `state\cosave.md`. It shows which SKSE plugins
+4. For a save problem: `concord_logs action=cosave save="<save name>"`, then read `state\cosave.md`. It shows which SKSE plugins
    keep data in the save, and the plugins it was saved with against the active plugins now. A plugin missing now is
    the usual cause.
 5. Report: what happened, the evidence lines, what is proven and what is a lead, and what the user can try.
-6. Store a crash verdict only with the user: `concord_crashes verdict=... number=N note="why"`. A crash after `fixed`
+6. Store a crash verdict only with the user: `concord_logs action=crashes verdict=... number=N note="why"`. A crash after `fixed`
    reopens that signature.
 
 ## Done when

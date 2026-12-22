@@ -1,0 +1,110 @@
+# Concord Desktop: page <-> host protocol (version 1)
+
+The page (embedded web UI, `https://app.concord.local/`) and the host (`ConcordDesktop.exe`) talk only through
+`window.chrome.webview.postMessage` and `CoreWebView2.PostWebMessageAsJson`. No network port, no host objects.
+`web/js/bridge.js` is the page side: `call(type, fields)` returns a Promise of the reply's `data` (rejected with
+`{code, message}`), `on(event, fn)` subscribes. Code: `Bridge/Protocol.cs` (the lists), `Bridge/BridgeHost.cs` (the
+answers).
+
+## Envelopes
+
+| Direction | Shape |
+|---|---|
+| page -> host request | `{"v":1, "id":"p7", "type":"run", ...fields}` |
+| host -> page reply | `{"v":1, "re":"p7", "ok":true, "data":{...}}` or `{"v":1, "re":"p7", "ok":false, "error":{"code":"...","message":"..."}}` |
+| host -> page event | `{"v":1, "event":"run.progress", "data":{...}}` |
+
+Messages from any origin but `https://app.concord.local/` are dropped. A wrong `v` gets `bad-version`; bad JSON or a
+missing id/type `bad-message`; an unknown type `unknown-type`. `code` is stable (the page maps it to plain words,
+DESIGN 4.7); `message` is the technical detail.
+
+## Requests
+
+| type | fields | data | notes |
+|---|---|---|---|
+| `hello` | - | `protocol, app, concord{exe, found, version}, capabilities[], settings, settingsNote?, running` (settingsNote: why the window started with the default settings) | first call of the page |
+| `settings.get` | - | settings | |
+| `settings.set` | `patch{mode?, internet?, showCommands?, largerText?, reduceMotion?, checkOnStart?}` | settings | other keys: `bad-field` (tool paths and the list have their own requests) |
+| `settings.pickTool` | `tool: housecarl\|resaver` | settings, or `{cancelled}` | native picker; houseCARL must be `housecarl-mcp.exe` |
+| `settings.clearTool` | `tool` | settings | |
+| `workspace.use` | `instance, profile` | `{workspace{instance,profile,root}, running}` | root = `<instance>\Concord\<profile>` (Concord's default place, passed as `--workspace` on every command) |
+| `run` | `args[]`, `token?`, `track?`, `steps?[]`, `allowNexusOnce?` | `{runId, argv, online, queued}` | then events `run.*`; see Runs |
+| `run.preview` | `args[]`, `allowNexusOnce?` | `{exe, argv, env, online, needsToken}` | the exact command line (Show commands, dialogs); runs nothing |
+| `stop` | `runId` | `{runId, result: gentle\|killed\|ended}` | cancel file, 10 s, then the whole tree |
+| `runs.current` | - | `{runs[], adopted}` | `adopted`: a check an earlier window started that still runs (gui\running.json) |
+| `runs.history` | - | `{jobs[], unwatched[], times{}}` | the last two days: `jobs` = what the page kept with `runs.remember` (gui\history.json), `unwatched` = runs that ended while no window watched (gui\finished\, outcome `ended-unwatched`); `times` = each step's last seconds and parts, whatever its age (the total of a running check) |
+| `runs.remember` | `job{id, state, ...}` | `{kept}` | the page keeps a finished job (not `running`, at most 64 KB; the same id replaces the older copy; the last 100) so Running shows it after a restart |
+| `confirm.request` | `args[]` | `{token, argv, expiresInSec}` | only for writes (`not-a-write` otherwise); the dialog shows `argv`, the click sends `run` with `token` |
+| `read` | `path` (workspace-relative) | `{path, kind: json\|text, json\|text, modified, bytes}` | refused: outside / `..` / absolute / UNC / `:` / devices / `*.tmp` / through a junction |
+| `list` | `path?` | `[{name, folder, bytes, modified}]` | temporary files left out |
+| `openExternal` | `url` | `{opened}` | https only, hosts: www.nexusmods.com, nexusmods.com, github.com, loot.github.io, dotnet.microsoft.com |
+| `openPath` | `path` (workspace-relative) | `{opened}` | a folder in Explorer, or a report (.md .txt .log .json .jsonl .csv) in its program; nothing else |
+| `pickFolder` | `target: setup\|settings` | folder result, or `{cancelled}` | native folder picker, then the folder check |
+| `drop.route` | `dropId, target: setup\|settings\|none` | folder result, or `{ignored}` | the page says which drop zone was under the pointer |
+| `mo2.selectedProfile` | `instance?` | `{instance, profile, workspaceProfile, matches}` | read by Concord.Core.dll's `Instance` beside concord.exe (the pre-check before records / hccheck) |
+| `logs.where` | - | `concord logs where --json` (+ `--workspace` when a list is set): `{my_games, source: setting\|detected\|default, why, setting, notes[], readers[], editions[], missing[], saves?}` | where every log reader looks (capability `logs-folder`; older CLI: `cli-too-old`) |
+| `logs.pick` | - | `{target: logs, how, path, logs}`, or `{cancelled}` | native folder picker, then `concord tools set logs DIR`; `logs` = the new `logs.where` answer |
+| `logs.reset` | - | the `logs.where` answer | `concord tools forget logs`: back to the folder Concord finds itself |
+
+`drop.route` also takes `target: logs` (Settings' Game logs folder zone): the dropped folder, or a log file's folder, is set
+with `concord tools set logs` and the answer is `{target: logs, how: dropped, path, logs}`.
+
+`drop.route` also takes `target: settool:<tool>` (a tool's row on Settings or Your tools; housecarl, resaver, ffmpeg,
+pitfalls, 7z, wham) and `settool:any` (the rest of the tools panel / page). The host works out which tool's program the
+dropped exe, folder (and the folders right inside it) or shortcut is (`ToolDrop`) and sets it with `concord tools set
+TOOL EXE`, as Set file... does. The answer is `{target: settool, how: dropped, path, tool, label, exe}` when it was set,
+`{..., refused}` (plain words, nothing changed) when not, and `{..., choose[{tool, label, exe}], dropId}` when the folder
+holds several tools: nothing is set, and the page answers `drop.route` with that new `dropId` and `settool:<tool>`.
+
+Folder result: `{target, how: picked|dropped, path, verdict{path, verdict, use, game, profiles[], usedBy[]}, final?, remembered?}`.
+`verdict` is the M21 answer for the path; for `inside-mo2` the host checks `use` again and `final` is that answer.
+`remembered` is set only when the folder to use is `ok` (then it is in `settings.pickedFolders`).
+
+## Events
+
+| event | data |
+|---|---|
+| `run.started` | `runId, pid, argv` |
+| `run.output` | `runId, stream: stdout\|stderr, line` (M3 JSON progress lines are not repeated here) |
+| `run.progress` | `runId, step, done, total?, elapsedS?` (M3 JSON lines; until M3, the run log's `[  44.0s] step: N/M` lines) |
+| `run.waiting` | `runId, reason: queued\|workspace-lock, line` |
+| `run.exit` | `runId, code, outcome: ok\|warnings\|failed\|busy\|stopped\|killed, errorKey?, errorLine?, seconds` |
+| `files.changed` | `paths[]` workspace-relative under state\ runs\ ledger\ decisions\ gui\ (+ workspace.json); `["*"]` = reload everything |
+| `settings.changed` | settings |
+| `drag.over` | `count` (no names or paths: the page shows the veil) |
+| `drag.leave` | - |
+| `drop` | `dropId, count, more, shortcut, x, y` (page pixels; answer with `drop.route`) |
+
+`errorKey` (from the `error:` line): `busy`, `no-instance`, `profile-not-selected`, `housecarl-other-instance`,
+`housecarl-missing`, `no-workspace`, `profile-gone`, `unknown-command` (`Bridge/Progress.cs`, `Outcome.Known`).
+A key the CLI names itself wins over the text: the jsonl end event's `"error"` (capability `error-keys`), today
+`no-saves` (`saves` / `saves list` found no .ess: the page counts it as a done step, "No saves yet"), `refused` (the
+command did not do what it was given: exit 2, outcome `failed`), `offline-no-answer` (`nexus find-file` / `dependents`
+offline with no saved answer: exit 2, outcome `failed`) and `incomplete` (their answer is saved but not complete: exit 1,
+outcome `warnings`). Every other exit 2 is `warnings`, unless stderr has an `error: ` or `REFUSED: ` line (a CLI run
+without `--progress jsonl` sends no end event).
+
+## Runs
+
+- The page sends the command only (`["crashes"]`, `["saves","clean","Save 12"]`). The host adds: `--workspace <root>`
+  to every workspace command; `--instance --profile --no-default` to `init` (refused as `cli-too-old` without M18);
+  `--resaver` to `saves` when set; `--offline` to `updates plan` when offline, and to `extract` / `nexus` (refused as
+  `cli-too-old` without M17); `--progress jsonl` to long steps when the CLI has M3. The page may not pass
+  `--workspace --instance --profile --no-default --resaver --progress` (`refused`); `mcp` is never run.
+- Environment per child: `CONCORD_UTF8=1`; `CONCORD_WORKSPACE` removed; `CONCORD_OFFLINE=1` when offline, removed
+  when online; `CONCORD_HOUSECARL` when set; `HouseCarl__Mo2InstanceDir` = the list's instance when the window's own
+  is unset or empty.
+- Online = Internet `allow`, or `ask` and the page sends `allowNexusOnce: true` (the user's "Allow this time"). `never`
+  is never online.
+- A write is every command not known to be a check (`Bridge/CommandPolicy.cs`): `saves clean`, `crashes verdict`,
+  `ledger record|import`, `ignore add|remove`, `connect` without `--dry-run|--print`, `tools set|install|remove`,
+  `updates` other than `plan`, and anything unknown. It runs only with a token from `confirm.request` for exactly
+  those arguments, once, within 10 minutes.
+- `track: true` (and every write) runs one at a time (`run.waiting` reason `queued`) and is written to
+  `<workspace>\gui\running.json` (pid, start ticks, argv, steps, step now). At the end it moves to
+  `gui\finished\<stamp>-<pid>.json` with the outcome; a window that starts later adopts a live one (same pid and start
+  time) or moves a dead one there. A command that takes no workspace (`perf ...`) takes no list lock: it is tracked
+  but not in the list queue, and starts at once beside a running check (guiperf1221). `perf on` / `perf off` wait in a
+  queue of their own, so two of them never run at once (`run.waiting` says so; guifinal1221, Grok p370).
+- Stop: `<workspace>\gui\cancel` (M15), wait 10 s, then `Kill(entireProcessTree)`; the cancel file is removed after
+  either. Closing the window never stops a run.

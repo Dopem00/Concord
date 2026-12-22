@@ -1,0 +1,694 @@
+using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
+
+namespace Concord.Desktop.Bridge;
+
+/// <summary>What the bridge needs from the window: posting to the page and the native pieces (pickers, the browser,
+/// Explorer). The tests give it a fake; MainForm gives it the real window.</summary>
+public interface IHostUi
+{
+    /// <summary>Sends one message to the page; callable from any thread.</summary>
+    void Post(string json);
+    Task<string?> PickFolderAsync(string title);
+    Task<string?> PickFileAsync(string title, string fileName);
+    void OpenExternal(Uri url);
+    /// <summary>Opens a workspace folder in Explorer, or a report file in its default program.</summary>
+    void OpenPath(string fullPath, bool folder);
+}
+
+public sealed class BridgeOptions
+{
+    public required string ConcordExe { get; init; }
+    /// <summary>Arguments before the command (tests: a fake concord run through its own exe).</summary>
+    public IReadOnlyList<string>? LeadingArgs { get; init; }
+    public string? SettingsPath { get; init; }
+    public TimeSpan StopGrace { get; init; } = TimeSpan.FromSeconds(10);
+    public string AppVersion { get; init; } = "0.1.0";
+}
+
+/// <summary>The bridge: one request from the page in, one reply out, events posted as they happen (Protocol). Owns the
+/// window settings, the runner and its running checks, the workspace reader and watcher, the write tokens and the drops.
+/// Nothing here writes outside the window's own files; every change to anything else is a concord.exe command, and the
+/// ones that change more than Concord's own analysis need a confirm token.</summary>
+public sealed class BridgeHost : IDisposable
+{
+    private readonly BridgeOptions _o;
+    private readonly IHostUi _ui;
+    private readonly ConcordRunner _runner;
+    private readonly IConcordCli _cli;
+    private readonly WriteTokens _tokens = new();
+    private readonly Drops _drops = new();
+    private readonly ConcurrentDictionary<string, (RunHandle Handle, bool Track, List<string> Steps)> _runs = new();
+    /// <summary>Runs waiting in the queue (not started yet): Stop takes them out before they start (Grok p327 note 1).</summary>
+    private readonly ConcurrentDictionary<string, CancellationTokenSource> _waiting = new();
+    /// <summary>Held while a run moves from _waiting to _runs and while Stop looks it up, so a Stop always finds it in one
+    /// of the two (Grok p338 note 1).</summary>
+    private readonly object _handover = new();
+    /// <summary>Tests only: called after a queued run got its turn and before it starts.</summary>
+    internal Func<string, Task>? AfterQueueTurn;
+    /// <summary>One check or write at a time per window (Concord's lock would make a second one wait anyway; queued
+    /// here, the page can say "waiting for the check before"). Commands without a workspace take no list lock and skip it
+    /// (CommandPolicy.RunsBesideChecks).</summary>
+    private readonly SemaphoreSlim _queue = new(1, 1);
+    /// <summary>perf on / off one at a time, apart from the list queue (CommandPolicy.QueueOf; Grok p370).</summary>
+    private readonly SemaphoreSlim _perfQueue = new(1, 1);
+    private WorkspaceWatcher? _watcher;
+    private RunningInfo? _adopted;
+
+    public WindowSettings Settings { get; }
+
+    public BridgeHost(BridgeOptions options, IHostUi ui, IConcordCli? cli = null)
+    {
+        _o = options;
+        _ui = ui;
+        _runner = new ConcordRunner(options.ConcordExe, options.LeadingArgs);
+        _cli = cli ?? new ConcordCli(_runner);
+        Settings = WindowSettings.Load(options.SettingsPath);
+        OpenWorkspace();
+    }
+
+    private WorkspaceReader Reader() =>
+        Settings.Workspace is { } w ? new WorkspaceReader(w.Root) : throw new BridgeError("no-workspace", "pick a Mod Organizer profile first");
+
+    /// <summary>The page's message in, the reply out. Never throws.</summary>
+    public async Task<string> HandleAsync(string json)
+    {
+        Request r;
+        try { r = Request.Parse(json); }
+        catch (BridgeError e) { return Protocol.Error(null, e.Code, e.Message); }
+        try
+        {
+            if (!Protocol.Types.Contains(r.Type)) throw new BridgeError("unknown-type", $"no message type '{r.Type}'");
+            return Protocol.Reply(r.Id, await DispatchAsync(r).ConfigureAwait(false));
+        }
+        catch (BridgeError e) { return Protocol.Error(r.Id, e.Code, e.Message); }
+        catch (Exception e) { return Protocol.Error(r.Id, "host-error", e.GetType().Name + ": " + e.Message); }
+    }
+
+    private async Task<object?> DispatchAsync(Request r) => r.Type switch
+    {
+        "hello" => await HelloAsync().ConfigureAwait(false),
+        "settings.get" => SettingsView(),
+        "settings.set" => SetSettings(r),
+        "settings.pickTool" => await PickToolAsync(r).ConfigureAwait(false),
+        "settings.clearTool" => await ClearToolAsync(r).ConfigureAwait(false),
+        "workspace.use" => UseWorkspace(r),
+        "run" => await RunAsync(r).ConfigureAwait(false),
+        "run.preview" => await PreviewAsync(r).ConfigureAwait(false),
+        "stop" => await StopAsync(r).ConfigureAwait(false),
+        "runs.current" => Current(),
+        "runs.history" => History(),
+        "runs.remember" => Remember(r),
+        "confirm.request" => await ConfirmAsync(r).ConfigureAwait(false),
+        "read" => Reader().Read(r.Need("path")),
+        "list" => Reader().List(r.Str("path") ?? ""),
+        "openExternal" => OpenExternal(r),
+        "openPath" => OpenPath(r),
+        "pickFolder" => await PickFolderAsync(r).ConfigureAwait(false),
+        "drop.route" => await RouteDropAsync(r).ConfigureAwait(false),
+        "mo2.selectedProfile" => SelectedProfile(r),
+        "tools.open" => OpenToolsFolder(r),
+        "logs.where" => await LogsWhereAsync().ConfigureAwait(false),
+        "logs.pick" => await LogsPickAsync().ConfigureAwait(false),
+        "logs.reset" => await LogsResetAsync().ConfigureAwait(false),
+        _ => throw new BridgeError("unknown-type", r.Type),
+    };
+
+    // ---- hello, settings, workspace ----
+
+    private async Task<object> HelloAsync()
+    {
+        var found = File.Exists(_o.ConcordExe);
+        return new
+        {
+            protocol = Protocol.Version,
+            app = _o.AppVersion,
+            concord = new { exe = _o.ConcordExe, found, version = found ? await _cli.VersionAsync().ConfigureAwait(false) : null },
+            capabilities = found ? (await _cli.CapabilitiesAsync().ConfigureAwait(false)).Order().ToList() : new List<string>(),
+            settings = SettingsView(),
+            settingsNote = Settings.LoadNote,
+            running = Current(),
+        };
+    }
+
+    private JsonObject SettingsView() => new()
+    {
+        ["mode"] = Settings.Mode,
+        ["internet"] = Settings.Internet,
+        ["houseCarl"] = Settings.HouseCarl,
+        ["reSaver"] = Settings.ReSaver,
+        ["showCommands"] = Settings.ShowCommands,
+        ["largerText"] = Settings.LargerText,
+        ["reduceMotion"] = Settings.ReduceMotion,
+        ["checkOnStart"] = Settings.CheckOnStart,
+        ["workspace"] = Protocol.ToNode(Settings.Workspace),
+        ["pickedFolders"] = new JsonArray(Settings.PickedFolders.Select(p => (JsonNode)p!).ToArray()),
+        ["aiApps"] = new JsonArray(Settings.AiApps.Select(p => (JsonNode)p!).ToArray()),
+        ["file"] = _o.SettingsPath ?? WindowSettings.DefaultPath,
+    };
+
+    private void SaveSettings()
+    {
+        Settings.Save(_o.SettingsPath);
+        _ui.Post(Protocol.Event("settings.changed", SettingsView()));
+    }
+
+    private JsonObject SetSettings(Request r)
+    {
+        if (r.Body["patch"] is not JsonObject patch) throw new BridgeError("bad-field", "settings.set needs the object 'patch'");
+        Settings.Apply(patch);
+        SaveSettings();
+        return SettingsView();
+    }
+
+    private async Task<JsonObject> PickToolAsync(Request r)
+    {
+        switch (r.Need("tool"))
+        {
+            case "housecarl":
+                var exe = await _ui.PickFileAsync("Pick housecarl-mcp.exe (in houseCARL's server folder)", "housecarl-mcp.exe").ConfigureAwait(false);
+                if (exe == null) return new JsonObject { ["cancelled"] = true };
+                if (!string.Equals(Path.GetFileName(exe), "housecarl-mcp.exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(exe))
+                    throw new BridgeError("wrong-file", "that is not housecarl-mcp.exe");
+                await RememberToolAsync("housecarl", exe).ConfigureAwait(false);
+                Settings.HouseCarl = Path.GetFullPath(exe);
+                break;
+            case "resaver":
+                var dir = await _ui.PickFolderAsync("Pick the ReSaver++ folder (the one with resaverpp-cli.exe in it)").ConfigureAwait(false);
+                if (dir == null) return new JsonObject { ["cancelled"] = true };
+                if (!Directory.Exists(dir)) throw new BridgeError("not-found", "that folder is not there");
+                await RememberToolAsync("resaver", dir).ConfigureAwait(false);
+                Settings.ReSaver = Path.GetFullPath(dir);
+                break;
+            default:
+                // the other standalone tools (Your tools page, toolscheck020): their program file, kept only in the CLI's
+                // own setting (`concord tools set`), the one `setup --json` reads
+                if (!PickPrograms.TryGetValue(r.Need("tool"), out var pick)) throw new BridgeError("bad-field", $"tool is housecarl, resaver or {string.Join(", ", PickPrograms.Keys)}");
+                var file = await _ui.PickFileAsync($"Pick {pick.Program} ({pick.Label})", pick.Program).ConfigureAwait(false);
+                if (file == null) return new JsonObject { ["cancelled"] = true };
+                if (!string.Equals(Path.GetFileName(file), pick.Program, StringComparison.OrdinalIgnoreCase) || !File.Exists(file))
+                    throw new BridgeError("wrong-file", $"that is not {pick.Program}");
+                // the window keeps no copy of these: a concord.exe without `tools set` for them is said, not ignored
+                if (!(await _cli.CapabilitiesAsync().ConfigureAwait(false)).Contains(Capability.LogsFolder))
+                    throw new BridgeError("cli-too-old", $"this Concord is older than the window: it cannot remember {pick.Label} yet");
+                await _cli.SetToolAsync(r.Need("tool"), file).ConfigureAwait(false);
+                var view = SettingsView();
+                view["path"] = Path.GetFullPath(file);
+                return view;
+        }
+        SaveSettings();
+        return SettingsView();
+    }
+
+    /// <summary>The standalone tools Set file... takes besides houseCARL and ReSaver++: `concord tools set` name -> program
+    /// file (ToolFinder.Known's names and programs).</summary>
+    private static readonly IReadOnlyDictionary<string, (string Program, string Label)> PickPrograms = new Dictionary<string, (string, string)>(StringComparer.Ordinal)
+    {
+        ["ffmpeg"] = ("ffmpeg.exe", "ffmpeg"), ["pitfalls"] = ("papyrus-pitfalls.exe", "Papyrus Pitfalls"), ["7z"] = ("7z.exe", "7-Zip"),
+        ["wham"] = ("nexus-api-tool.exe", "WHAM nexus-api-tool"),
+    };
+
+    /// <summary>The pick also goes to the CLI's own setting (`concord tools set`), the one `setup --json` reads: kept
+    /// only in the window's settings, Settings went on saying "Not found" for ReSaver++ after "Concord remembers ..."
+    /// and never "Set by you" (audit020). A folder without the program is refused with the CLI's words. A concord.exe
+    /// older than the window (no logs-folder capability, the same release as these words) keeps the window-only pick.</summary>
+    private async Task RememberToolAsync(string tool, string path)
+    {
+        if ((await _cli.CapabilitiesAsync().ConfigureAwait(false)).Contains(Capability.LogsFolder))
+            await _cli.SetToolAsync(tool, path).ConfigureAwait(false);
+    }
+
+    private async Task<JsonObject> ClearToolAsync(Request r)
+    {
+        var tool = r.Need("tool");
+        switch (tool)
+        {
+            case "housecarl": Settings.HouseCarl = null; break;
+            case "resaver": Settings.ReSaver = null; break;
+            default: if (!PickPrograms.ContainsKey(tool)) throw new BridgeError("bad-field", $"tool is housecarl, resaver or {string.Join(", ", PickPrograms.Keys)}"); break;
+        }
+        if ((await _cli.CapabilitiesAsync().ConfigureAwait(false)).Contains(Capability.LogsFolder))
+            await _cli.ForgetToolAsync(tool).ConfigureAwait(false);
+        SaveSettings();
+        return SettingsView();
+    }
+
+    private JsonObject UseWorkspace(Request r)
+    {
+        var choice = WorkspaceChoice.For(r.Need("instance"), r.Need("profile"));
+        if (!File.Exists(Path.Combine(choice.Instance, "ModOrganizer.ini"))) throw new BridgeError("not-mo2", $"no ModOrganizer.ini in {choice.Instance}");
+        Settings.Workspace = choice;
+        SaveSettings();
+        (_cli as ConcordCli)?.ForgetCapabilities();
+        OpenWorkspace();
+        return new JsonObject { ["workspace"] = Protocol.ToNode(choice), ["running"] = Protocol.ToNode(Current()) };
+    }
+
+    /// <summary>The chosen workspace: a check that outlived the last window is found again (running.json), and the
+    /// watcher follows its folders. A workspace that does not exist yet (before init) is watched after its first run.</summary>
+    private void OpenWorkspace()
+    {
+        _watcher?.Dispose();
+        _watcher = null;
+        _adopted = null;
+        if (Settings.Workspace is not { } w || !Directory.Exists(w.Root)) return;
+        try { _adopted = RunningFile.Adopt(w.Root); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        try { _watcher = new WorkspaceWatcher(w.Root, paths => _ui.Post(Protocol.Event("files.changed", new { paths }))); }
+        catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { }
+    }
+
+    // ---- runs ----
+
+    private async Task<RunContext> ContextAsync(Request r) => new()
+    {
+        Workspace = Settings.Workspace,
+        // Ask me each time: online only when the page's Nexus question got "Allow this time" for this run (DESIGN 8)
+        Online = Settings.Internet == "allow" || (Settings.Internet == "ask" && r.Bool("allowNexusOnce")),
+        HouseCarl = Settings.HouseCarl,
+        ReSaver = Settings.ReSaver,
+        Capabilities = await _cli.CapabilitiesAsync().ConfigureAwait(false),
+    };
+
+    private async Task<object> PreviewAsync(Request r)
+    {
+        var args = r.Strings("args");
+        var ctx = await ContextAsync(r).ConfigureAwait(false);
+        var (argv, env) = CommandPolicy.Build(args, ctx);
+        return new { exe = _o.ConcordExe, argv, env, online = ctx.Online, needsToken = CommandPolicy.NeedsToken(args) };
+    }
+
+    private async Task<object> ConfirmAsync(Request r)
+    {
+        var args = r.Strings("args");
+        if (!CommandPolicy.NeedsToken(args)) throw new BridgeError("not-a-write", "this command needs no confirm; run it directly");
+        // the command must be one the window would run, before the dialog promises it
+        var (argv, _) = CommandPolicy.Build(args, await ContextAsync(r).ConfigureAwait(false));
+        return new { token = _tokens.Issue(args), argv, expiresInSec = (int)WriteTokens.Life.TotalSeconds };
+    }
+
+    private async Task<object> RunAsync(Request r)
+    {
+        var args = r.Strings("args");
+        var write = CommandPolicy.NeedsToken(args);
+        // the command line first: a refused one (no list yet, ...) does not use up the confirm (Grok p327 note 2)
+        var ctx = await ContextAsync(r).ConfigureAwait(false);
+        var (argv, env) = CommandPolicy.Build(args, ctx);
+        if (write && !_tokens.Consume(r.Str("token"), args))
+            throw new BridgeError("needs-confirm", $"'concord {args[0]}' changes something; it runs only from its confirm dialog");
+        var track = r.Bool("track") || write;
+        var steps = r.Body["steps"] is JsonArray ? r.Strings("steps") : [];
+        var runId = ConcordRunner.NewId();
+        var root = CommandPolicy.TakesNoWorkspace(args) ? null : Settings.Workspace?.Root;
+        // a tracked run waits in its queue: list commands in the list queue; perf on / off in their own, so they start beside
+        // a check but never beside each other; the other commands without a workspace in none
+        var q = !track ? RunQueue.None : CommandPolicy.QueueOf(args);
+        var lane = q == RunQueue.List ? _queue : q == RunQueue.Perf ? _perfQueue : null;
+        var queued = lane != null && lane.CurrentCount == 0;
+        if (track) _waiting[runId] = new CancellationTokenSource();
+        _ = Task.Run(() => DriveAsync(runId, argv, env, root, track, lane, steps));
+        return new { runId, argv, online = ctx.Online, queued };
+    }
+
+    private async Task DriveAsync(string runId, List<string> argv, Dictionary<string, string?> env, string? root, bool track, SemaphoreSlim? lane, List<string> steps)
+    {
+        if (lane != null)
+        {
+            var wait = _waiting.TryGetValue(runId, out var cts) ? cts.Token : CancellationToken.None;
+            try
+            {
+                if (!await lane.WaitAsync(0).ConfigureAwait(false))
+                {
+                    _ui.Post(Protocol.Event("run.waiting", new { runId, reason = "queued", line = lane == _perfQueue
+                        ? "waiting for the Performance mode change before this one to finish" : "waiting for the check before this one to finish" }));
+                    await lane.WaitAsync(wait).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // stopped while it waited: it never started
+                _waiting.TryRemove(runId, out _);
+                PostStoppedBeforeStart(runId);
+                return;
+            }
+            if (AfterQueueTurn is { } hook) await hook(runId).ConfigureAwait(false);
+        }
+        try
+        {
+            RunHandle h;
+            // the run stays in _waiting until it is in _runs; a Stop that came after its turn was given still keeps it
+            // from starting (Grok p338 note 1)
+            lock (_handover)
+            {
+                if (track)
+                {
+                    _waiting.TryRemove(runId, out var cts);
+                    if (cts?.IsCancellationRequested == true)
+                    {
+                        PostStoppedBeforeStart(runId);
+                        return;
+                    }
+                }
+                try { h = _runner.Start(argv, env, root, OnRunEvent, runId); }
+                catch (BridgeError e)
+                {
+                    _ui.Post(Protocol.Event("run.exit", new { runId, code = -1, outcome = Outcome.Failed, errorKey = e.Code, errorLine = e.Message }));
+                    return;
+                }
+                _runs[runId] = (h, track, steps);
+            }
+            _ui.Post(Protocol.Event("run.started", new { runId, pid = h.Pid, argv }));
+            if (track && root != null)
+                TryWriteRunning(root, new RunningInfo { RunId = runId, Pid = h.Pid, StartTicks = h.StartTicks, Argv = argv, Steps = steps, Started = DateTime.Now.ToString("s") });
+            var res = await h.Completion.ConfigureAwait(false);
+            if (track && root != null && RunningFile.Read(root) is { } info && info.RunId == runId)
+                try { RunningFile.Finish(root, info, res.Outcome, res.Code); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            // init made the workspace: watch it from now on
+            if (_watcher == null && root != null && Directory.Exists(root)) OpenWorkspace();
+        }
+        finally
+        {
+            _runs.TryRemove(runId, out _);
+            lane?.Release();
+        }
+    }
+
+    private void PostStoppedBeforeStart(string runId) =>
+        _ui.Post(Protocol.Event("run.exit", new { runId, code = -1, outcome = Outcome.Stopped, errorKey = (string?)null, errorLine = "stopped before it started", seconds = 0.0, tail = Array.Empty<string>() }));
+
+    private static void TryWriteRunning(string root, RunningInfo info)
+    {
+        try { RunningFile.Write(root, info); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    private void OnRunEvent(RunEvent e)
+    {
+        switch (e)
+        {
+            case RunEvent.Output o:
+                _ui.Post(Protocol.Event("run.output", new { runId = o.RunId, stream = o.Stream, line = o.Line }));
+                break;
+            case RunEvent.Progressed p:
+                _ui.Post(Protocol.Event("run.progress", new { runId = p.RunId, step = p.Line.Step, done = p.Line.Done, total = p.Line.Total, elapsedS = p.Line.ElapsedS, part = p.Line.Part, etaS = p.Line.EtaS }));
+                if (_runs.TryGetValue(p.RunId, out var run) && run.Track && run.Handle.WorkspaceRoot is { } root &&
+                    RunningFile.Read(root) is { } info && info.RunId == p.RunId && info.Step != p.Line.Step)
+                    TryWriteRunning(root, info with { Step = p.Line.Step });
+                break;
+            case RunEvent.Waiting w:
+                _ui.Post(Protocol.Event("run.waiting", new { runId = w.RunId, reason = "workspace-lock", line = w.Line }));
+                break;
+            case RunEvent.Exited x:
+                _ui.Post(Protocol.Event("run.exit", new
+                {
+                    runId = x.RunId, code = x.Result.Code, outcome = x.Result.Outcome, errorKey = x.Result.ErrorKey,
+                    errorLine = x.Result.ErrorLine, seconds = Math.Round(x.Result.Took.TotalSeconds, 1), tail = x.Result.Tail ?? [],
+                }));
+                break;
+        }
+    }
+
+    private async Task<object> StopAsync(Request r)
+    {
+        var id = r.Need("runId");
+        (RunHandle Handle, bool Track, List<string> Steps) run;
+        lock (_handover)
+        {
+            if (_waiting.TryGetValue(id, out var queued))
+            {
+                queued.Cancel();
+                return new { runId = id, result = "dequeued" };
+            }
+            if (!_runs.TryGetValue(id, out run)) run = default;
+        }
+        if (run.Handle != null) return new { runId = id, result = await run.Handle.StopAsync(_o.StopGrace).ConfigureAwait(false) };
+        if (_adopted is { } a && a.RunId == id && Settings.Workspace is { } w)
+        {
+            var result = await RunningFile.StopAdoptedAsync(w.Root, a, _o.StopGrace).ConfigureAwait(false);
+            _adopted = null;
+            return new { runId = id, result };
+        }
+        return new { runId = id, result = "ended" };
+    }
+
+    private object Current() => new
+    {
+        runs = _runs.Values.Select(x => new { runId = x.Handle.Id, pid = x.Handle.Pid, argv = x.Handle.Argv, track = x.Track }).ToList(),
+        // a check started by an earlier window that is still running: shown on Running, Stop reaches it
+        adopted = AdoptedStillRunning() is { } adopted ? Protocol.ToNode(adopted) : null,
+        // another Concord writing this list (an AI app's job, a CLI run): a page says "busy: <holder>" at once instead of
+        // waiting silently behind the lock (AI test 21 Dec, finding 4)
+        busy = Settings.Workspace?.Root is { } root ? Busy(root) : null,
+    };
+
+    /// <summary>The adopted check while its process lives. Once it is gone (it ended with no window watching), its
+    /// running.json moves to finished\ and it is no longer reported, so the page's poll ends its job (review C12: it
+    /// showed as running for ever).</summary>
+    private RunningInfo? AdoptedStillRunning()
+    {
+        if (_adopted is not { } a) return null;
+        if (RunningFile.IsAlive(a)) return a;
+        if (Settings.Workspace is { } w && RunningFile.Read(w.Root) is { } info && info.RunId == a.RunId)
+            try { RunningFile.Finish(w.Root, info, null, null); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        Interlocked.CompareExchange(ref _adopted, null, a);
+        return null;
+    }
+
+    /// <summary>Who holds the workspace's write lock (state\.write.lock, its holder line in .write.lock.who), or null when
+    /// nobody does. The same file convention Concord.Core's WorkspaceLock uses; no lock is taken.</summary>
+    internal static object? Busy(string root)
+    {
+        var path = Path.Combine(root, "state", ".write.lock");
+        try { using var _ = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); return null; }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+        catch (IOException) { }
+        string? who = null;
+        try { who = File.ReadAllText(path + ".who").Trim(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return new { held = true, holder = string.IsNullOrEmpty(who) ? null : who, line = "busy: " + (string.IsNullOrEmpty(who) ? "another Concord is writing this list" : who) };
+    }
+
+    /// <summary>The finished checks the window keeps over a restart (no-AI test 21 Dec: "Finished today" was empty after a
+    /// close + start though four had run, while the page promised "the next start shows the result"): the jobs the page
+    /// remembered (gui\history.json, newest last) and the runs that ended while no window watched (gui\finished\,
+    /// outcome ended-unwatched), both of the last two days; and each step's last times, however old.</summary>
+    private object History()
+    {
+        var root = Settings.Workspace?.Root;
+        if (root == null) return new { jobs = new JsonArray(), unwatched = new JsonArray(), times = new JsonObject() };
+        return new { jobs = RunHistory.Read(root), unwatched = RunHistory.Unwatched(root), times = RunHistory.Times(root) };
+    }
+
+    private object Remember(Request r)
+    {
+        var root = Settings.Workspace?.Root ?? throw new BridgeError("no-workspace", "no list is open");
+        if (r.Body["job"] is not JsonObject job) throw new BridgeError("bad-field", "'runs.remember' needs the object field 'job'");
+        return new { kept = RunHistory.Remember(root, job) };
+    }
+
+    // ---- links, files ----
+
+    private object OpenExternal(Request r)
+    {
+        if (!Links.IsAllowed(r.Str("url"), out var uri)) throw new BridgeError("link-refused", "the window opens only Nexus, GitHub, LOOT, .NET, SKSE, ffmpeg, 7-Zip, git and the Creation Kit's Steam pages");
+        _ui.OpenExternal(uri!);
+        return new { opened = uri!.AbsoluteUri };
+    }
+
+    private static readonly IReadOnlySet<string> OpenableFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".md", ".txt", ".log", ".json", ".jsonl", ".csv" };
+
+    private object OpenPath(Request r)
+    {
+        var rel = r.Str("path") ?? "";
+        var full = Reader().Resolve(rel);
+        if (Directory.Exists(full)) _ui.OpenPath(full, folder: true);
+        else if (File.Exists(full) && OpenableFiles.Contains(Path.GetExtension(full))) _ui.OpenPath(full, folder: false);
+        else if (File.Exists(full)) throw new BridgeError("refused", "the window opens reports and folders only");
+        else throw new BridgeError("not-found", $"'{rel}' does not exist");
+        return new { opened = rel };
+    }
+
+    /// <summary>Folders inside Concord's tools folder (beside concord.exe) the page may open: one per tool.</summary>
+    private static readonly IReadOnlyDictionary<string, string> ToolFolders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["housecarl"] = "houseCARL", ["resaver"] = "ReSaver++", ["resaverpp"] = "ReSaver++", ["ffmpeg"] = "ffmpeg",
+        ["7z"] = "7-Zip", ["wham"] = "WHAM nexus-api-tool", ["pitfalls"] = "Papyrus Pitfalls",
+    };
+
+    /// <summary>Opens Concord's tools folder (or one tool's folder in it) in Explorer: only there, never a path the page
+    /// names (web A's H1). The tools folder is made when it is missing, so the person can unzip a tool into it.</summary>
+    private object OpenToolsFolder(Request r)
+    {
+        var tools = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_o.ConcordExe))!, "tools");
+        var tool = r.Str("tool");
+        string? sub = null;
+        if (tool is { Length: > 0 } && !ToolFolders.TryGetValue(tool, out sub)) throw new BridgeError("bad-field", $"tool is one of {string.Join(", ", ToolFolders.Keys)}");
+        Directory.CreateDirectory(tools);
+        var open = sub != null && Directory.Exists(Path.Combine(tools, sub)) ? Path.Combine(tools, sub) : tools;
+        _ui.OpenPath(open, folder: true);
+        return new { path = open };
+    }
+
+    private object SelectedProfile(Request r)
+    {
+        var instance = r.Str("instance") ?? Settings.Workspace?.Instance ?? throw new BridgeError("no-workspace", "no instance given");
+        var profile = new Mo2Ini(Path.GetDirectoryName(Path.GetFullPath(_o.ConcordExe))!).SelectedProfile(instance);
+        var want = Settings.Workspace?.Profile;
+        return new { instance, profile, workspaceProfile = want, matches = want == null ? (bool?)null : string.Equals(profile, want, StringComparison.OrdinalIgnoreCase) };
+    }
+
+    // ---- the game logs folder (Settings > Game logs folder): the CLI's own setting, so the command line, the AI apps and
+    // this window read the same folder ----
+
+    private Task<JsonObject> LogsWhereAsync() => _cli.LogsWhereAsync(Settings.Workspace?.Root is { } root && Directory.Exists(root) ? root : null);
+
+    private async Task<JsonObject> LogsPickAsync()
+    {
+        var dir = await _ui.PickFolderAsync(@"Pick the folder the game writes its logs to (My Games\Skyrim Special Edition, or the SKSE folder in it)").ConfigureAwait(false);
+        if (dir == null) return new JsonObject { ["cancelled"] = true };
+        return await SetLogsAsync(dir, "picked").ConfigureAwait(false);
+    }
+
+    private async Task<JsonObject> SetLogsAsync(string path, string how)
+    {
+        if (!Directory.Exists(path) && !File.Exists(path)) throw new BridgeError("not-found", "that folder is not there");
+        await _cli.SetLogsAsync(path).ConfigureAwait(false);
+        return new JsonObject { ["target"] = "logs", ["how"] = how, ["path"] = path, ["logs"] = await LogsWhereAsync().ConfigureAwait(false) };
+    }
+
+    private async Task<JsonObject> LogsResetAsync()
+    {
+        await _cli.ResetLogsAsync().ConfigureAwait(false);
+        return await LogsWhereAsync().ConfigureAwait(false);
+    }
+
+    // ---- folders: pick and drop ----
+
+    private async Task<object> PickFolderAsync(Request r)
+    {
+        var target = Target(r);
+        var path = await _ui.PickFolderAsync("Pick the Mod Organizer folder (the one with ModOrganizer.exe in it)").ConfigureAwait(false);
+        if (path == null) return new { cancelled = true };
+        return await CheckAndRememberAsync(path, target, "picked").ConfigureAwait(false);
+    }
+
+    private static string Target(Request r)
+    {
+        var t = r.Need("target");
+        return t is "setup" or "settings" or "logs" or "none" ? t : throw new BridgeError("bad-field", "target is setup, settings, logs or none");
+    }
+
+    /// <summary>The standalone tools a drop zone can take a zip for (`concord tools install`'s names).</summary>
+    private static readonly HashSet<string> DropTools = new(StringComparer.OrdinalIgnoreCase) { "housecarl", "resaver", "ffmpeg", "pitfalls" };
+
+    private async Task<object> RouteDropAsync(Request r)
+    {
+        var raw = r.Need("target");
+        // a tool row's drop zone (the full version's zip install): the path goes back to the page, which runs
+        // `tools install ARCHIVE --dry-run` on it; nothing is checked or remembered here, and a write still needs the
+        // confirm dialog's token
+        if (raw.StartsWith("tool:", StringComparison.Ordinal))
+        {
+            var tool = raw[5..];
+            if (!DropTools.Contains(tool)) throw new BridgeError("bad-field", "a tool drop zone is tool:housecarl, tool:resaver, tool:ffmpeg or tool:pitfalls");
+            var dropped = _drops.Claim(r.Need("dropId"));
+            return new { tool = tool.ToLowerInvariant(), path = dropped, folder = Directory.Exists(dropped), file = File.Exists(dropped) };
+        }
+        // a standalone tool's row (settool:<name>) or the tools panel (settool:any) on Settings and Your tools: set the
+        // tool's path, as Set file... does (tooldrop020)
+        if (raw.StartsWith("settool:", StringComparison.Ordinal))
+        {
+            var which = raw[8..];
+            if (which != "any" && ToolDrop.Get(which) == null)
+                throw new BridgeError("bad-field", "a tool drop is settool:any or settool:<tool> (" + string.Join(", ", ToolDrop.Known.Select(k => k.Name)) + ")");
+            return await SetDroppedToolAsync(_drops.Claim(r.Need("dropId")), which == "any" ? null : which).ConfigureAwait(false);
+        }
+        var target = Target(r);
+        var path = _drops.Claim(r.Need("dropId"));
+        if (target == "none") return new { ignored = true };
+        // the game logs folder's drop zone (Settings): remembered as the folder every log reader uses
+        if (target == "logs") return await SetLogsAsync(path, "dropped").ConfigureAwait(false);
+        return await CheckAndRememberAsync(path, target, "dropped").ConfigureAwait(false);
+    }
+
+    /// <summary>A dropped exe or folder on a tool row or the tools panel: which tool's program it is (ToolDrop), then the
+    /// CLI's own setting (`concord tools set`, the one Set file... writes, `concord tools` and the AI apps read) and the
+    /// window's own copy for houseCARL and ReSaver++. Never an error for a wrong drop: the answer says why ("refused"),
+    /// and nothing is changed. Several tools in one folder: nothing is set, the page asks which ("choose") and answers
+    /// drop.route with the new dropId and settool:&lt;name&gt;.</summary>
+    private async Task<JsonObject> SetDroppedToolAsync(string path, string? name)
+    {
+        var answer = ToolDrop.Resolve(path, name);
+        var reply = new JsonObject { ["target"] = "settool", ["how"] = "dropped", ["path"] = path, ["tool"] = name == null ? null : ToolDrop.Get(name)!.Name };
+        if (answer.Refused != null) { reply["refused"] = answer.Refused; return reply; }
+        if (answer.Matches.Count > 1)
+        {
+            reply["choose"] = new JsonArray(answer.Matches.Select(m => (JsonNode)new JsonObject { ["tool"] = m.Name, ["label"] = m.Label, ["exe"] = m.Exe }).ToArray());
+            reply["dropId"] = _drops.Keep(path);
+            return reply;
+        }
+        var hit = answer.Matches[0];
+        var caps = await _cli.CapabilitiesAsync().ConfigureAwait(false);
+        if (!caps.Contains(Capability.LogsFolder) && hit.Name is not ("housecarl" or "resaver"))
+        {
+            reply["refused"] = $"this concord.exe is older than the window and cannot remember {hit.Label} yet; update Concord's main files";
+            return reply;
+        }
+        try { await RememberToolAsync(hit.Name, hit.Exe).ConfigureAwait(false); }
+        catch (BridgeError e) when (e.Code is "wrong-file" or "not-found" or "cli-failed")
+        {
+            reply["refused"] = e.Message;
+            return reply;
+        }
+        if (hit.Name == "housecarl") Settings.HouseCarl = hit.Exe;
+        if (hit.Name == "resaver") Settings.ReSaver = Path.GetDirectoryName(hit.Exe);
+        SaveSettings();
+        reply["tool"] = hit.Name;
+        reply["label"] = hit.Label;
+        reply["exe"] = hit.Exe;
+        return reply;
+    }
+
+    /// <summary>The folder check (M21) on a picked or dropped path. Remembered only when the folder to use checks "ok":
+    /// an inside-mo2 answer is checked again on its MO2 folder, and that folder's own answer counts (Grok round 3).</summary>
+    private async Task<object> CheckAndRememberAsync(string path, string target, string how)
+    {
+        // a shortcut that did not resolve: Grok's .lnk row
+        var first = path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
+            ? new FolderVerdict(path, "not-a-folder", null, null, [], [])
+            : await _cli.CheckFolderAsync(path).ConfigureAwait(false);
+        var final = first;
+        if (first.Verdict == "inside-mo2" && first.Use is { Length: > 0 } use) final = await _cli.CheckFolderAsync(use).ConfigureAwait(false);
+        string? remembered = null;
+        if (final.Verdict == "ok")
+        {
+            remembered = final.Use is { Length: > 0 } u ? u : final.Path;
+            if (!Settings.PickedFolders.Contains(remembered, StringComparer.OrdinalIgnoreCase))
+            {
+                Settings.PickedFolders.Add(remembered);
+                SaveSettings();
+            }
+        }
+        return new { target, how, path, verdict = first, final = ReferenceEquals(first, final) ? null : final, remembered };
+    }
+
+    // ---- drag and drop from the window (route B) ----
+
+    public void DragEnter(int count) => _ui.Post(Protocol.Event("drag.over", new { count }));
+
+    public void DragLeave() => _ui.Post(Protocol.Event("drag.leave", null));
+
+    /// <summary>Windows dropped these paths at (x, y) in page pixels. The page answers drop.route with the zone there.</summary>
+    public void Drop(IReadOnlyList<string> paths, double x, double y)
+    {
+        _ui.Post(Protocol.Event("drag.leave", null));
+        if (_drops.Take(paths) is not { } d) return;
+        _ui.Post(Protocol.Event("drop", new { dropId = d.DropId, count = d.Count, more = d.Count - 1, shortcut = d.Shortcut, x, y }));
+    }
+
+    /// <summary>The window closes: running checks keep running (DESIGN 8, "Lifetime"); the next window finds them.</summary>
+    public void Dispose()
+    {
+        foreach (var r in _runs.Values) r.Handle.Detach();
+        _watcher?.Dispose();
+    }
+}

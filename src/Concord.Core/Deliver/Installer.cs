@@ -31,7 +31,10 @@ public static class Installer
     /// <summary>The plugins of Concord's own packages (bridges, the Chronicle): their mods are Concord's too.</summary>
     private static readonly string[] OwnPlugins = [Bridges.BridgePackage.PatchName + ".esp", Chronicle.ChroniclePackage.PatchName + ".esp"];
 
-    public static List<string> RunningBlockers() =>
+    public static List<string> RunningBlockers() => Running();
+
+    /// <summary>What RunningBlockers asks (tests swap it).</summary>
+    internal static Func<List<string>> Running = () =>
         Blocking.SelectMany(n => Process.GetProcessesByName(n).Select(p => p.ProcessName)).Distinct().ToList();
 
     /// <summary>Collisions: files in MO2's overwrite folder that beat the delivered copy (relative paths).</summary>
@@ -46,7 +49,7 @@ public static class Installer
     public static Profile MakeProfile(Profile source, string name, string globalIniFolder, string configModName, string backupsDir, bool resync, RunLog log) =>
         MakeProfile(source, name, globalIniFolder, configModName, backupsDir, resync, log, checkBlockers: true);
 
-    private static Profile MakeProfile(Profile source, string name, string globalIniFolder, string configModName, string backupsDir, bool resync, RunLog log, bool checkBlockers)
+    internal static Profile MakeProfile(Profile source, string name, string globalIniFolder, string configModName, string backupsDir, bool resync, RunLog log, bool checkBlockers)
     {
         name = name.Trim();
         if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
@@ -84,6 +87,7 @@ public static class Installer
         var local = File.Exists(settings) && IniFile.Load(settings).Get("General", "LocalSettings") is "true";
         if (!local)
         {
+            var fromGlobal = new List<string>();
             foreach (var ini in GameIniFiles)
                 if (Directory.Exists(globalIniFolder) &&
                     Directory.EnumerateFiles(globalIniFolder, "*.ini").FirstOrDefault(f => Path.GetFileName(f).Equals(ini, StringComparison.OrdinalIgnoreCase)) is { } g &&
@@ -91,9 +95,17 @@ public static class Installer
                 {
                     File.Copy(g, Path.Combine(dir, Path.GetFileName(g)));
                     copied.Add(Path.GetFileName(g));
+                    fromGlobal.Add(Path.GetFileName(g));
                 }
-            SetLocalSettings(settings);
-            log.Info($"profile '{name}' uses its own game INIs (copied from {globalIniFolder})");
+            // no game INI to copy (another edition's folder, or the game never ran): own INIs on would leave the new
+            // profile with none, so it keeps reading the same global INIs as the played one (review 22 Dec, C9)
+            if (fromGlobal.Count > 0)
+            {
+                SetLocalSettings(settings);
+                log.Info($"profile '{name}' uses its own game INIs ({string.Join(", ", fromGlobal)} copied from {globalIniFolder})");
+            }
+            else log.Warn($"profile '{name}' reads the same global game INIs as '{source.Name}': none found in {globalIniFolder} to copy " +
+                          "(the game's My Games folder elsewhere? 'concord tools set logs <its My Games folder>' names it)");
         }
         Json.Write(Path.Combine(dir, Marker), new { MadeBy = "Concord", From = source.Name, At = DateTime.Now.ToString("s"), Copied = copied });
         log.Info($"made profile '{name}' from '{source.Name}': {string.Join(", ", copied)} (no saves: a new game)");
@@ -181,10 +193,10 @@ public static class Installer
         }
         lines.Add($"copied {string.Join(", ", ListFiles.Where(f => File.Exists(Path.Combine(source.Path, f))))} from '{source.Name}' (the old lists in {backup})");
         var modlist = Path.Combine(target.Path, "modlist.txt");
-        var ml = File.ReadAllLines(modlist).ToList();
+        var ml = Concord.Core.Util.LiveFile.ReadLines(modlist, out var mlEncoding);
         ml.RemoveAll(l => l.Length > 1 && l[0] is '+' or '-' && ownOn.Contains(l[1..], StringComparer.OrdinalIgnoreCase));
         ml.InsertRange(ml.TakeWhile(l => l.StartsWith('#')).Count(), ownOn.Select(m => "+" + m));
-        Concord.Core.Util.AtomicFile.WriteAllLines(modlist, ml, new UTF8Encoding(false));
+        Concord.Core.Util.LiveFile.WriteLines(modlist, ml, mlEncoding);
         if (ownOn.Count > 0) lines.Add($"Concord's own mods enabled at the top again: {string.Join(", ", ownOn)}");
         foreach (var p in ownActive)
         {
@@ -344,7 +356,7 @@ public static class Installer
             problems.Add("--resync did not back up the old modlist.txt");
     }
 
-    private static InstallResult Install(Profile target, string stagingMod, string? stagingInis, string modName, string backupsDir, RunLog log, bool checkBlockers)
+    internal static InstallResult Install(Profile target, string stagingMod, string? stagingInis, string modName, string backupsDir, RunLog log, bool checkBlockers)
     {
         var running = checkBlockers ? RunningBlockers() : [];
         if (running.Count > 0) throw new InvalidOperationException($"close {string.Join(", ", running)} first (MO2 and the game must be closed)");
@@ -388,18 +400,29 @@ public static class Installer
                       "move it into a mod (MO2: right-click Overwrite > Create Mod) and keep that mod below the delivery in the new profile");
         }
 
-        // 5. enable the mod at the top of the new profile's modlist (first line after MO2's comment header = highest priority)
-        var ml = File.ReadAllLines(modlist).ToList();
+        // 5. enable the mod at the top of the new profile's modlist (first line after MO2's comment header = highest priority).
+        // Asked again first: MO2 started during the copy would overwrite the list on its exit (review C29)
+        if (checkBlockers && RunningBlockers() is { Count: > 0 } late)
+            throw new InvalidOperationException($"{string.Join(", ", late)} started during the install: '{modName}' was copied to {mod} but is NOT " +
+                                                $"enabled in '{target.Name}' and its INIs are not patched - close {string.Join(", ", late)} and run the install again");
+        var ml = Concord.Core.Util.LiveFile.ReadLines(modlist, out var mlEncoding);
         ml.RemoveAll(l => l.Length > 1 && l[1..].Equals(modName, StringComparison.OrdinalIgnoreCase) && l[0] is '+' or '-');
         var at = ml.TakeWhile(l => l.StartsWith('#')).Count();
         ml.Insert(at, "+" + modName);
-        Concord.Core.Util.AtomicFile.WriteAllLines(modlist, ml, new UTF8Encoding(false));
+        Concord.Core.Util.LiveFile.WriteLines(modlist, ml, mlEncoding);
         lines.Add($"'{modName}' enabled at the top of {modlist}");
 
-        // 6. the patched game INIs into the new profile (it uses its own INIs - MakeProfile saw to that)
+        // 6. the patched game INIs into the new profile (it uses its own INIs when MakeProfile found the global ones to copy)
+        var ownInis = File.Exists(Path.Combine(target.Path, "settings.ini")) &&
+                      IniFile.Load(Path.Combine(target.Path, "settings.ini")).Get("General", "LocalSettings") is "true";
         if (stagingInis != null && Directory.Exists(stagingInis))
             foreach (var ini in Directory.GetFiles(stagingInis, "*.ini"))
             {
+                if (!ownInis)
+                {
+                    lines.Add($"NOT INSTALLED {Path.GetFileName(ini)}: '{target.Name}' reads the global game INIs, so a copy in the profile would not be read - set its keys by hand (MANUAL.md)");
+                    continue;
+                }
                 var dest = Directory.EnumerateFiles(target.Path, "*.ini").FirstOrDefault(f => Path.GetFileName(f).Equals(Path.GetFileName(ini), StringComparison.OrdinalIgnoreCase))
                            ?? Path.Combine(target.Path, Path.GetFileName(ini));
                 if (File.Exists(dest))

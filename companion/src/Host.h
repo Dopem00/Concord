@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include "MCMBridge/API/MCMBridgeHost.h"
 
 namespace Companion
@@ -78,8 +80,11 @@ namespace Companion
 
 		bool Load();
 		bool Loaded() const { return api != nullptr; }
+		// MCMBridge.dll's file version ("1.2.0"), "unknown" when it has none, "" when it is not loaded.
+		const std::string& BridgeVersion() const { return bridgeVersion; }
 
-		bool          Ready();
+		// is_ready on the game thread; nullopt when the game did not run the task in time (a loading screen).
+		std::optional<bool> Ready();
 		MCMHostResult Begin(const std::string& a_owner, bool a_restore, MCMHostContext& a_context);
 		MCMHostResult End(MCMHostContext a_context, bool a_cancel);
 		// One classic call (OpenConfig, SetPage, SelectOption ...). Confirmation boxes are always declined.
@@ -90,6 +95,7 @@ namespace Companion
 
 	private:
 		const MCMBridgeHost* api{};
+		std::string          bridgeVersion;
 	};
 
 	MCMHostArgument Int(std::int32_t a_value);

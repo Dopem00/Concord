@@ -146,10 +146,10 @@ public static class ModPackageInstaller
 
         // enable the mod (top of the modlist; its files are unique) and activate the plugin
         var modlist = Path.Combine(profile.Path, "modlist.txt");
-        var ml = File.ReadAllLines(modlist).ToList();
+        var ml = Concord.Core.Util.LiveFile.ReadLines(modlist, out var mlEncoding);
         ml.RemoveAll(l => l.Length > 1 && l[0] is '+' or '-' && l[1..].Equals(modName, StringComparison.OrdinalIgnoreCase));
         ml.Insert(ml.TakeWhile(l => l.StartsWith('#')).Count(), "+" + modName);
-        Concord.Core.Util.AtomicFile.WriteAllLines(modlist, ml, new UTF8Encoding(false));
+        Concord.Core.Util.LiveFile.WriteLines(modlist, ml, mlEncoding);
         lines.Add($"'{modName}' enabled at the top of modlist.txt");
         Activate(Path.Combine(profile.Path, "plugins.txt"), "*" + p.PluginFile, lines);
         Activate(Path.Combine(profile.Path, "loadorder.txt"), p.PluginFile, lines);
@@ -164,23 +164,34 @@ public static class ModPackageInstaller
             ? Directory.EnumerateDirectories(inst.ModsDir).FirstOrDefault(d => File.Exists(Path.Combine(d, pluginFile)))
             : null;
 
-    /// <summary>Adds the plugin line before generated outputs that must load last (DynDOLOD, Occlusion, Synthesis, bashed
-    /// patches) - Concord's plugins only add new records, so any slot works - or replaces an inactive line in place.</summary>
+    /// <summary>Adds the plugin line before generated outputs that must load last (DynDOLOD.esp, Occlusion, Synthesis, bashed
+    /// patches) - Concord's plugins only add new records, so any slot works - or replaces an inactive line in place. Only
+    /// the non-master outputs count: DynDOLOD 3's DynDOLOD.esm sits with the masters, and a plugin put before it would
+    /// load among the masters (review 22 Dec, C32).</summary>
     internal static void Activate(string file, string line, List<string> log)
     {
         if (!File.Exists(file)) return;
-        var lines = File.ReadAllLines(file).ToList();
+        var lines = Concord.Core.Util.LiveFile.ReadLines(file, out var encoding);
         var name = line.TrimStart('*');
         var at = lines.FindIndex(l => l.TrimStart('*').Equals(name, StringComparison.OrdinalIgnoreCase));
         if (at >= 0) { if (lines[at] == line) return; lines[at] = line; }
         else
         {
-            var last = lines.FindIndex(l => System.Text.RegularExpressions.Regex.IsMatch(l.TrimStart('*'),
-                @"^(DynDOLOD|Occlusion|Synthesis|Bashed Patch|Smashed Patch)", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+            var last = lines.FindIndex(GeneratedLast);
             if (last >= 0) lines.Insert(last, line); else lines.Add(line);
         }
-        Concord.Core.Util.AtomicFile.WriteAllLines(file, lines, new UTF8Encoding(false));
+        Concord.Core.Util.LiveFile.WriteLines(file, lines, encoding);
         log.Add($"{Path.GetFileName(file)}: {line}");
+    }
+
+    /// <summary>A plugins.txt / loadorder.txt line naming a generated output that loads last: DynDOLOD.esp, Occlusion.esp,
+    /// Synthesis.esp, a bashed or smashed patch - an .esp (or .esl), never a master such as DynDOLOD.esm.</summary>
+    internal static bool GeneratedLast(string line)
+    {
+        var plugin = line.Trim().TrimStart('*');
+        return !plugin.EndsWith(".esm", StringComparison.OrdinalIgnoreCase) &&
+               System.Text.RegularExpressions.Regex.IsMatch(plugin, @"^(DynDOLOD|Occlusion|Synthesis|Bashed Patch|Smashed Patch)",
+                   System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     }
 
     public static void CopyDir(string from, string to)

@@ -329,7 +329,9 @@ public static class FixLaneTests
         try
         {
             var r = Preflight.Run(new Instance(sb.Root), "Test");
-            Assert.True(r.Checks.Any(c => c.Name == "houseCARL" && c.Status == "missing"), "the missing row");
+            // recommended, not required (guione1221, the user 21 Dec): a row of what it adds, no block
+            Assert.True(r.Checks.Any(c => c.Id == "housecarl" && c.Status == "info" && c.Group != "required"), "the not-found row");
+            Assert.False(r.Checks.Any(c => c.Group == "required" && c.Id == "housecarl"), "houseCARL missing blocks nothing");
         }
         finally { Environment.SetEnvironmentVariable("CONCORD_HOUSECARL", before); }
     }

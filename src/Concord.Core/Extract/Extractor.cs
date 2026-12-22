@@ -30,6 +30,10 @@ public static class Extractor
 {
     public const string Version = "m1.16";
 
+    /// <summary>Tests only: called inside each mod's try block before its extraction (a stop thrown here must end the run,
+    /// not be counted as that mod failing).</summary>
+    internal static Action<string>? BeforeMod;
+
     public static ExtractSummary Run(Workspace ws, Profile profile, VirtualData v, DependencyGraph g, InventorySnapshot inv,
         RunLog log, bool force = false)
     {
@@ -51,7 +55,25 @@ public static class Extractor
             .GroupBy(kv => kv.Value[^1].Layer, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(x => x.Key, x => x.Select(kv => (Rel: kv.Key, Prov: kv.Value[^1])).ToList(), StringComparer.OrdinalIgnoreCase);
 
-        Parallel.ForEach(inv.ModsByName.Values, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount / 2) }, rec =>
+        // progress by work, not by mod count (21 Dec test: the bar was full and said "about 1 s left" for 4 minutes while
+        // the last 100 mods, the big ones, took 160 s): each mod weighs its size plus a fixed MB, a cached one counts at
+        // once; a heartbeat names the mods still being read when nothing else was said for a while
+        var weight = inv.ModsByName.Values.ToDictionary(r => r.Name, Weight, StringComparer.OrdinalIgnoreCase);
+        var reading = new ConcurrentDictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        // the count by time (RunLog.Meter); its lines name the mods being read longest
+        using (var meter = log.Part("reading mod data", weight.Values.Sum(), "MB").With(() =>
+               {
+                   var slow = reading.OrderBy(kv => kv.Value).Take(3).Select(kv => $"{kv.Key} ({(Environment.TickCount64 - kv.Value) / 1000} s)").ToList();
+                   return slow.Count > 0 ? "now: " + string.Join(", ", slow) : "";
+               }))
+            Parallel.ForEach(inv.ModsByName.Values, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount / 2) }, rec =>
+            {
+                try { ExtractOne(rec); }
+                finally { reading.TryRemove(rec.Name, out _); meter.Tick(weight.GetValueOrDefault(rec.Name)); }
+            });
+        log.Info($"all {inv.ModsByName.Count:N0} mods read; adding up the counts");
+
+        void ExtractOne(ModRecord rec)
         {
             var dir = Path.Combine(ws.CatalogDir, rec.Name);
             var file = Path.Combine(dir, rec.EffectiveFingerprint + ".json");
@@ -64,6 +86,8 @@ public static class Extractor
             }
             try
             {
+                reading[rec.Name] = Environment.TickCount64;
+                BeforeMod?.Invoke(rec.Name);
                 var cat = ExtractMod(rec.Name, Path.Combine(profile.Instance.ModsDir, rec.Name), rec.EffectiveFingerprint, ctx,
                     events.GetValueOrDefault(rec.Name), scriptsByLayer.GetValueOrDefault(rec.Name) ?? [], archives);
                 // keep one extraction per mod; dossiers are rebuilt from it. Feature maps (*.features.json) are judgment
@@ -77,14 +101,14 @@ public static class Extractor
                     }
                 Json.Write(file, cat);
                 results[rec.Name] = CatalogCounts.Of(cat);
-                var n = Interlocked.Increment(ref extracted);
-                if (n % 100 == 0) log.Info($"extracted {n} mods");
+                Interlocked.Increment(ref extracted);
             }
-            catch (Exception e)
+            // a stop (the cancel file, M15) is not this mod failing: it ends the run before the summary is written (Grok p329)
+            catch (Exception e) when (Cancel.Find(e) == null)
             {
                 failures.Add($"{rec.Name}: {e.GetType().Name}: {e.Message}");
             }
-        });
+        }
 
         var all = results.Values.ToList();
         var summary = new ExtractSummary(inv.ModsByName.Count, extracted, cached, failures.Count,
@@ -98,6 +122,9 @@ public static class Extractor
         log.Info($"extract: {extracted} extracted, {cached} cached, {failures.Count} failed");
         return summary;
     }
+
+    /// <summary>A mod's share of extract's work, in MB: its size plus 1 MB for the fixed cost of any mod.</summary>
+    internal static long Weight(ModRecord r) => 1 + Math.Max(0, r.Bytes) / (1024 * 1024);
 
     private static ModCatalog ExtractMod(string mod, string modDir, string fp, ExtractContext ctx,
         List<ScriptSummary>? modScripts, List<(string Rel, Provider Prov)> modWinningScripts, ConcurrentDictionary<string, Bsa> archives)

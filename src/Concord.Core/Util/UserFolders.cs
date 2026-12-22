@@ -13,6 +13,7 @@ public static class UserFolders
     public static string Documents() =>
         Environment.GetEnvironmentVariable("CONCORD_DOCUMENTS") is { Length: > 0 } d ? d : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
 
-    /// <summary>Documents\My Games\Skyrim Special Edition.</summary>
-    public static string MyGames() => Path.Combine(Documents(), "My Games", "Skyrim Special Edition");
+    /// <summary>The My Games folder of the global game INIs: Documents\My Games\Skyrim Special Edition, or the GOG / Epic /
+    /// MS Store / VR edition's folder that holds them (GameFolders.IniFolder).</summary>
+    public static string MyGames() => GameFolders.IniFolder();
 }

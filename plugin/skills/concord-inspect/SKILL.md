@@ -32,14 +32,14 @@ One concrete question about the list, answered by code. No pipeline run is neede
 
 | Question | MCP | CLI |
 |---|---|---|
-| Which layer gives the game a file (winner last) | `concord_which paths=["scripts/foo.pex"]` or `under="skse/plugins"` `[out=<file>]` | `concord which PATH...` / `concord which --under PREFIX [--out FILE]` |
-| What a compiled script does | `concord_pex scripts=["ScriptName"]` | `concord pex SCRIPT... [--calls REGEX]` |
-| Labels of a DLL's own menu | `concord_strings mod="<MO2 mod>" [filter=] [all=true] [limit=]` | `concord strings MOD [--filter T] [--all] [--limit N]` |
-| MCM options: pages, help, ranges | `concord_menus` (houseCARL), then read `state\menus.json` | `concord menus` |
-| Which config files are settings | `concord_report kind=configs` | `concord report configs` |
-| Game INIs as the engine resolves them | `concord_report kind=gameini` | `concord report gameini` |
-| Books, powers, items, dialogue that open menus | `concord_report kind=ingame` (after records) | `concord report ingame` |
-| Leave mods out / take them back | `concord_ignore action=add\|remove mods=[...]`, `concord_ignore` lists | `concord ignore [add\|remove MOD...]` |
+| Which layer gives the game a file (winner last) | `concord_look action=which paths=["scripts/foo.pex"]` or `under="skse/plugins"` `[out=<file>]` | `concord which PATH...` / `concord which --under PREFIX [--out FILE]` |
+| What a compiled script does | `concord_look action=pex scripts=["ScriptName"]` | `concord pex SCRIPT... [--calls REGEX]` |
+| Labels of a DLL's own menu | `concord_look action=strings mod="<MO2 mod>" [filter=] [all=true] [limit=]` | `concord strings MOD [--filter T] [--all] [--limit N]` |
+| MCM options: pages, help, ranges | `concord_scan action=menus` (houseCARL), then read `state\menus.json` | `concord menus` |
+| Which config files are settings | `concord_look action="report configs"` | `concord report configs` |
+| Game INIs as the engine resolves them | `concord_look action="report gameini"` | `concord report gameini` |
+| Books, powers, items, dialogue that open menus | `concord_look action="report ingame"` (after records) | `concord report ingame` |
+| Leave mods out / take them back | `concord_workspace action="ignore add\|remove" mods=[...]`, `action="ignore list"` lists | `concord ignore [add\|remove MOD...]` |
 
 Paths for `which` are Data-relative (`meshes/...`, `scripts/x.pex`). `under` names a folder (`skse/plugins`); end it
 with `*` for a name prefix (`skse/plugins/po3*`). `pex` reads the winning compiled copy: parent,
@@ -60,11 +60,11 @@ The user has the answer with its evidence.
 ## If it fails
 
 - `which` says `WINS: ABSENT`: the file is in no enabled mod, archive or the game's Data folder. Check the spelling
-  and the ignore list (`concord_ignore`).
-- `pex` answers `<Script>: not found`: give the script name without `.pex`. `concord_which under="scripts"` lists
+  and the ignore list (`concord_workspace action="ignore list"`).
+- `pex` answers `<Script>: not found`: give the script name without `.pex`. `concord_look action=which under="scripts"` lists
   what exists.
 - `strings` answers `no mod folder '<name>'`: use the exact MO2 mod folder name.
-- `report ingame` or `menus` say records has not run: run `concord_records` first (houseCARL; MO2 must have the
+- `report ingame` or `menus` say records has not run: run `concord_scan action=records` first (houseCARL; MO2 must have the
   workspace's profile selected).
 - `strings` lists nothing: the mod ships no SKSE plugin DLL.
-- After `concord_ignore` changes the list, re-run `concord_extract`, so every report leaves those mods out.
+- After `concord_workspace action="ignore add"` or `"ignore remove"` changes the list, re-run `concord_scan action=extract`, so every report leaves those mods out.

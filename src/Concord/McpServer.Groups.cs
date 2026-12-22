@@ -19,20 +19,20 @@ public static partial class McpServer
             ["init", "status", "setup", "ignore", "profile"]),
         new("concord_scan", "Read the profile into the workspace. extract, records and hccheck run as a background job unless " +
                             "background=false.",
-            ["extract", "records", "hccheck", "menus", "inventory", "deps", "loot", "dlls", "audio", "nexus"]),
+            ["extract", "records", "hccheck", "menus", "inventory", "deps", "loot", "dlls", "audio", "nexus", "patches", "lookup"]),
         new("concord_look", "Look things up in the workspace data.",
             ["which", "dossier", "refs", "pex", "keys", "strings", "controls", "facts", "sheet", "hotkeys", "deadkeys", "report",
              "papyrus_lint", "assets"]),
         new("concord_logs", "The last game sessions: logs, crashes, saves, hooks, the change ledger.",
-            ["session", "crashes", "papyrus", "saves", "cosave", "hooks", "bisect", "ledger", "verify"]),
+            ["session", "crashes", "papyrus", "saves", "cosave", "hooks", "bisect", "ledger", "installs", "verify", "logs_where"]),
         new("concord_skyrimnet", "The SkyrimNet layer (S8).", ["skyrimnet", "skyrimnet_budget"]),
         new("concord_decisions", "The user's answers, settings (find, stage, decide), rules and the running game's MCM menus.",
             ["ask", "settings", "decide", "rules", "live"]),
         new("concord_map", "Feature maps, the map and decision library, the job scan and rankings.",
-            ["map", "library", "jobs", "rank"]),
-        new("concord_ship", "Delivery, bridges, the Chronicle and in-game tests.",
-            ["deliver", "bridge", "chronicle", "test"]),
-        new("concord_update", "Update runs (S12), the Nexus update plan, hand edits to redo.", ["update", "updates", "redo"]),
+            ["map", "library", "jobs", "rank", "author"]),
+        new("concord_ship", "Delivery, bridges, the Chronicle, in-game tests and Performance mode.",
+            ["deliver", "bridge", "chronicle", "test", "perf"]),
+        new("concord_update", "Update runs (S12), the Nexus update plan, hand edits to redo.", ["update", "updates", "redo", "catalog"]),
         new("concord_release", "Before a release or a deploy: privacy / licence / build check, the upstream findings tracker, " +
                                "deploy lists, MO2-write guards (they only check) and the safe MO2 change window (begin / check / end / rollback).",
             ["release", "upstream", "deploy", "mo2"]),
@@ -56,6 +56,8 @@ public static partial class McpServer
         ["dlls"] = "SKSE plugin runtime check",
         ["audio"] = "sound files the game may not play",
         ["nexus"] = "Nexus page facts per mod (refresh=)",
+        ["patches"] = "your patches",
+        ["lookup"] = "Nexus: who has a file, who needs a mod",
         ["which"] = "which layer wins Data paths (paths= or under=)",
         ["dossier"] = "the page to read before mapping a mod (mods=, dialogue=, quest=)",
         ["pex"] = "read compiled scripts (scripts=)",
@@ -74,7 +76,9 @@ public static partial class McpServer
         ["hooks"] = "Address Library hook map and clashes (id=, dll=)",
         ["bisect"] = "ledger changes between a good and a bad session, ranked (good=, bad=)",
         ["ledger"] = "the change ledger",
+        ["installs"] = "install history Concord Capture recorded: archives per folder, gaps, FOMOD choices (args: show|gaps|choices)",
         ["verify"] = "Concord's packages against the profile and the last session's logs",
+        ["logs_where"] = "which folder each log reader uses and why, and what is missing (my_games=)",
         ["skyrimnet"] = "",
         ["ask"] = "the questionnaire",
         ["settings"] = "find a setting everywhere it lives, or stage a change (name=, value=)",
@@ -86,6 +90,7 @@ public static partial class McpServer
         ["updates"] = "Nexus update plan: tiers, redo steps, held list, download lists",
         ["release"] = "privacy, licences, zip layout, shipped DLL = tagged source",
         ["redo"] = "hand edits an update undoes",
+        ["catalog"] = "saved Nexus pages on this PC: list, search, a page's files and history (args: CLI words)",
         ["upstream"] = "findings in other authors' mods: permission, package, message, sent state",
         ["deploy"] = "a deploy list's sha256 against live; MO2-write guard",
         ["mo2"] = "around an MO2 write: lock + backup, what changed, ledger, rollback (action=begin|check|end|rollback)",
@@ -96,11 +101,13 @@ public static partial class McpServer
         ["library"] = "map + decision library across modlists",
         ["jobs"] = "job scan over every job's patterns",
         ["rank"] = "job rankings and owners (S4)",
+        ["author"] = "quote-checked author reading (args: CLI words)",
         ["deliver"] = "build / install / verify the delivery (S7)",
         ["bridge"] = "bridges (S9)",
         ["chronicle"] = "the Chronicle (S10)",
         ["test"] = "in-game test plans, DevBench scenario export, checks and results",
         ["update"] = "",
+        ["perf"] = "fast cores for the game; next game / on, then the user launches it",
     };
 
     /// <summary>Arguments every group has that no command has: how much of the answer, background, the user's yes, help.</summary>
@@ -108,7 +115,7 @@ public static partial class McpServer
     [
         ("detail", "summary|full", "summary: ~1,500 chars + file (default); full: 20,000", false),
         ("background", "boolean", "Run as a job (concord_workspace action=jobs)", false),
-        ("confirm", "string", "The one-time token a refused write outside the workspace printed, after the user said yes (only when the client cannot ask the user)", false),
+        ("confirm", "string", "The one-time token a refused write outside the workspace printed, after the user said yes (only when the client cannot ask the user and the user set CONCORD_APPROVE_IN_CHAT=1)", false),
         ("topic", "string", "help: an action", false),
     ];
 
@@ -137,9 +144,10 @@ public static partial class McpServer
         ["dialogue"] = "dossier: every dialogue line; hccheck: the dialogue family.",
         ["verdict"] = "crashes: harmless|understood|fixed|open; worldcheck: fits|bends|contradicts.",
         ["wait"] = "Seconds to wait.",
-        ["kind"] = "ledger record: deploy|update|setting|mo2|revert.",
+        ["kind"] = "ledger record: deploy|update|setting|mo2|revert|save-clean|tool.",
         ["save"] = "A save's name or path.",
         ["log"] = "papyrus: N or a log file.",
+        ["offline"] = "Ask Nexus nowhere: use the cached answers.",
     };
 
     /// <summary>One action of a group: the command's tool and the value its sub-argument (action / kind) gets, if any.</summary>
@@ -338,8 +346,11 @@ public static partial class McpServer
         ["jobs"] = "jobs [id=] [wait=N] [detail=]: this server's background jobs (started by background=true, or by extract / " +
                    "records / hccheck in concord_scan) - running ones with seconds, lines and the last line; with id= that job, and " +
                    "when it has ended its answer (short unless detail=full); wait=N waits up to N seconds (at most 600) for it. " +
-                   "Jobs live as long as the server; the newest 50 ended ones are kept. A job's end is also sent as a log message.",
-        ["cancel"] = "cancel id=: stops a running background job (its concord process and children; the workspace lock goes with them).",
+                   "Jobs live as long as the server: one still running when the server ends (the AI app closed) is stopped part-way, " +
+                   "its process and children killed, and must be run again. The newest 50 ended ones are kept. A job's end is also " +
+                   "sent as a log message.",
+        ["cancel"] = "cancel id=: stops a running background job (its concord process and children; the workspace lock goes with them). The Concord window's Stop " +
+                     "stops only the window's own runs, never these.",
         ["ask user"] = "ask user [id=]: the next open questionnaire question (or id=) put to the user through the client's own form " +
                        "(elicitation): one of the options or their own words, and a note; the answer is stored as the user's " +
                        "(concord ask answer). A client that cannot ask gets the question back to relay, then action=\"ask answer\".",

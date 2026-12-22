@@ -25,8 +25,55 @@ public sealed record KnownFix(string Id, string Name, string Author, bool Own, s
     /// <summary>Patterns over the Papyrus log's error groups ("Script: message").</summary>
     public IReadOnlyList<Regex> Papyrus { get; init; } = [];
 
+    /// <summary>Files that prove the fix is installed ("installed_by": a DLL under SKSE\Plugins or a plugin file in
+    /// Data), whatever the mod folder is called: an all-in-one bundle or a renamed folder counts too.</summary>
+    public IReadOnlyList<string> InstalledBy { get; init; } = [];
+
     /// <summary>"KNOWN FIX: name by author (page) - what it fixes (note)".</summary>
     public string Line => $"KNOWN FIX: {Name} by {Author}{(Url.Length > 0 ? $" ({Url})" : " (not on a public page yet)")} - {Fixes}{(Note.Length > 0 ? $" ({Note})" : "")}";
+}
+
+/// <summary>A known fix as the JSON reports carry it (crashes.json groups, skse-dlls.json; M4, M8): what a window shows
+/// without the match patterns. Line is the "KNOWN FIX: ..." sentence; Source where the match comes from.</summary>
+public sealed record KnownFixRef(string Id, string Name, string Url, bool Own, string Line, string Source)
+{
+    /// <summary>The enabled mod that has the fix (by its file, <see cref="KnownFix.InstalledBy"/>, or a mod folder named
+    /// like the fix); null = not installed in this profile, or not checked.</summary>
+    public string? InstalledIn { get; init; }
+    /// <summary>The file that shows it ("SKSE/Plugins/DoorPathNullCellFix.dll").</summary>
+    public string? InstalledFile { get; init; }
+    /// <summary>About when it came into the list: the newer of the file's creation and write time ("s" format).</summary>
+    public string? InstalledAt { get; init; }
+    /// <summary>For a crash: it crashed this way again after InstalledAt (the fix did not cover it, or another cause).
+    /// False: every crash of the group is older than the fix (fixed since, most likely).</summary>
+    public bool CrashedSince { get; init; }
+    /// <summary>Both times are known (the install time and the group's newest crash), so CrashedSince says something.
+    /// False: an archive, a match by folder name or a check without a crash; the answer then names the fix as installed
+    /// and says nothing about older or newer (Grok p351 (2)).</summary>
+    public bool OrderKnown { get; init; }
+
+    public static KnownFixRef Of(KnownFix f) => new(f.Id, f.Name, f.Url, f.Own, f.Line, f.Source);
+
+    /// <summary>With the installed check on the profile's files; lastCrash = the group's newest crash (null: not a crash).</summary>
+    public static KnownFixRef Of(KnownFix f, Vfs.VirtualData? data, DateTime? lastCrash = null)
+    {
+        var r = Of(f);
+        if (data == null || KnownFixes.Installed(f, data) is not { } i) return r;
+        return r with
+        {
+            InstalledIn = i.Mod, InstalledFile = i.File, InstalledAt = i.At?.ToString("s"),
+            CrashedSince = lastCrash != null && i.At != null && lastCrash > i.At,
+            OrderKnown = lastCrash != null && i.At != null,
+        };
+    }
+
+    /// <summary>The line an answer prints: the KNOWN FIX sentence, or what is installed and whether it crashed since.</summary>
+    public string Say => InstalledIn == null ? Line
+        : $"INSTALLED FIX: {Name} is in the list already (mod \"{InstalledIn}\"{(InstalledFile != null ? $", {InstalledFile}" : "")}" +
+          $"{(InstalledAt != null ? $", since about {InstalledAt[..10]}" : "")})" +
+          (!OrderKnown ? ""
+           : CrashedSince ? " - it crashed this way AFTER that: the fix did not cover this crash, or the fix is not loading (check its SKSE log)"
+           : " - this crash is older than the fix: mark it fixed when it does not come back");
 }
 
 /// <summary>Fix mods an answer recommends by name when its check finds their problem: the signatures in
@@ -81,9 +128,32 @@ public static class KnownFixes
                 n["fixes"]?.GetValue<string>() ?? "", n["source"]?.GetValue<string>() ?? "", crash, R("stack"), R("log"))
             {
                 Note = n["note"]?.GetValue<string>() ?? "", StackAll = R("stack_all"), Dll = R("dll"), Papyrus = R("papyrus"),
+                InstalledBy = (n["installed_by"] as JsonArray ?? []).Select(x => x?.GetValue<string>()).OfType<string>().ToList(),
             };
         }
         return byId.Values.ToList();
+    }
+
+    /// <summary>Is the fix installed in this profile: the winning copy of one of its files (a DLL name is looked up under
+    /// SKSE\Plugins, a plugin file in Data), else an enabled mod folder named exactly like the fix. Mod = the layer that
+    /// provides it; At = the newer of the file's creation and write time (an MO2 install makes the file; a later
+    /// update in place writes it), null for a file inside an archive or a match by folder name.</summary>
+    public static (string Mod, string? File, DateTime? At)? Installed(KnownFix f, Vfs.VirtualData data)
+    {
+        foreach (var name in f.InstalledBy)
+        {
+            var rel = name.Contains('/') || name.Contains('\\') ? name
+                : Paths.Ext(name) is ".dll" ? "SKSE/Plugins/" + name : name;
+            if (data.Winner(rel) is not { } w) continue;
+            DateTime? at = null;
+            if (w.Archive == null && File.Exists(w.FullPath))
+            {
+                var (c, m) = (File.GetCreationTime(w.FullPath), File.GetLastWriteTime(w.FullPath));
+                at = c > m ? c : m;
+            }
+            return (w.Layer, rel.Replace('\\', '/'), at);
+        }
+        return data.LayerDirs.ContainsKey(f.Name) ? (f.Name, null, null) : null;
     }
 
     /// <summary>The game build a crash log was written on ("Skyrim SSE v1.7.104" by Crash Logger, "SkyrimSE v1.6.1170" by

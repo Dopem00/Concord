@@ -144,9 +144,40 @@ public static class McpContractTests
                     Assert.Equal(1, Concord.Cli.Program.Dispatch([c, "bogus", "--workspace", ws]), $"{c} bogus fails");
                 Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), $"without waiting for the lock ({sw.Elapsed.TotalSeconds:0.0} s)");
                 Concord.Cli.Program.LockWait = TimeSpan.FromSeconds(1);
-                Assert.Equal(1, Concord.Cli.Program.Dispatch(["ignore", "--workspace", ws]), "the lock wait ends in an error");
+                Assert.Equal(3, Concord.Cli.Program.Dispatch(["ignore", "--workspace", ws]), "the lock wait ends as busy (exit code 3, M16)");
             }
             finally { Concord.Cli.Program.LockWait = wait; }
+        }
+        finally { Directory.Delete(ws, true); }
+    }
+
+    // grok-020-prepub's C2 test, kept on mcpsafe020's one rule (rc020b): out= the AI names through either tool shape
+    // (grouped concord_release, or the per-command tool) reaches PathRefusal; outside the workspace and the checked folders
+    // it is refused, %TEMP% included; inside the workspace, or no out= at all, it runs
+    [Test]
+    public static void Release_check_out_path_is_confined_to_the_workspace_on_both_tool_shapes()
+    {
+        var ws = Path.Combine(Path.GetTempPath(), "concord-c2-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(ws);
+        try
+        {
+            var outside = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "concord-victim.txt");
+            var traversal = Path.Combine(ws, "..", "concord-victim.txt");
+            var temp = Path.Combine(Path.GetTempPath(), "concord-release-check-test.md");
+            var inside = Path.Combine(ws, "state", "release-check.md");
+            string? Refusal(JsonObject args)
+            {
+                var (call, problem) = McpServer.Prepare("concord_release", args);
+                Assert.Null(problem, "the call is prepared");
+                return McpServer.PathRefusal(call!.Cmd!, ws);
+            }
+            foreach (var bad in new[] { outside, traversal, temp })
+            {
+                Assert.Contains("outside the workspace", Refusal(new() { ["action"] = "release", ["out"] = bad }) ?? "", $"grouped out= {bad} is refused");
+                Assert.Contains("outside the workspace", Refusal(new() { ["out"] = bad }) ?? "", $"per-command out= {bad} is refused");
+            }
+            Assert.Null(Refusal(new() { ["action"] = "release", ["out"] = inside }), "grouped out= inside the workspace runs");
+            Assert.Null(Refusal(new() { ["action"] = "release" }), "grouped release without out= runs");
         }
         finally { Directory.Delete(ws, true); }
     }

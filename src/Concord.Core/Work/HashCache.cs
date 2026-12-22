@@ -51,20 +51,22 @@ public sealed class HashCache
     /// <summary>Save only when this run hashed a file. For commands that look hashes up (plugins for a load-order key):
     /// on a 4,000-mod list the file has ~400k entries, and rewriting it unchanged cost ~2 s per command. Pruning waits
     /// for the next Save (inventory always saves).</summary>
-    public void SaveIfChanged()
+    public void SaveIfChanged(RunLog? log = null)
     {
-        if (Misses > 0) Save();
+        if (Misses > 0) Save(log);
     }
 
     /// <summary>Drop the entries of files that no longer exist (a file asked for in this run exists; another command's
     /// files are kept while they are on disk), then write the file. The other entries are checked one folder listing
     /// at a time, not one file at a time: ~95k entries sit in ~4k folders, and a check per file cost `library match`
     /// ~4 s on every save.</summary>
-    public void Save()
+    public void Save(RunLog? log = null)
     {
-        var byDir = _map.Where(kv => !kv.Value.Used).GroupBy(kv => Path.GetDirectoryName(kv.Key) ?? "", StringComparer.OrdinalIgnoreCase);
+        var byDir = _map.Where(kv => !kv.Value.Used).GroupBy(kv => Path.GetDirectoryName(kv.Key) ?? "", StringComparer.OrdinalIgnoreCase).ToList();
+        using var meter = RunLog.Counting(log, "saving the file hashes (folders checked)", byDir.Count, "folders");
         Parallel.ForEach(byDir, group =>
         {
+            using var counted = meter.One();
             HashSet<string>? present = null;
             try
             {

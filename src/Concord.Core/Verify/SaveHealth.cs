@@ -516,7 +516,7 @@ public static class SaveHealth
     /// "x.*", the rest "others").</summary>
     public static (long Size, List<NameCount> Blocks, StorageUsage? Storage) ReadCoSave(string path, IReadOnlyList<string> families, int top)
     {
-        var b = File.ReadAllBytes(path);
+        var b = Util.LiveFile.ReadAllBytes(path); // the game may write the next co-save now: read with sharing
         if (b.Length < 20 || Encoding.ASCII.GetString(b, 0, 4) != "SKSE") throw new ParseException($"{System.IO.Path.GetFileName(path)} is no SKSE co-save");
         var n = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(16));
         var off = 20;
@@ -614,7 +614,7 @@ public static class SaveHealth
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var fi = new FileInfo(ess);
         var o = new SaveHealthReport { Save = fi.Name, Path = fi.FullName, FileBytes = fi.Length, Written = fi.LastWriteTime.ToString("s") };
-        var (body, po, pl, version, ct, changeForms) = ReadEss(File.ReadAllBytes(ess));
+        var (body, po, pl, version, ct, changeForms) = ReadEss(Util.LiveFile.ReadAllBytes(ess));
         (o.FormVersion, o.Compression, o.BodyBytes, o.PapyrusBytes, o.ChangeForms) = (version, ct, body.Length, pl, changeForms);
         var pap = new Papyrus(body, po, pl);
         pap.ReadStrings();

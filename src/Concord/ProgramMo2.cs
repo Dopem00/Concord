@@ -112,7 +112,7 @@ public static partial class Program
         var sub = a.Count > 0 ? a[0] : "status";
         var running = Mo2WriteGuard.Running();
         var now = DateTime.Now;
-        var source = o.GetValueOrDefault("source") ?? "lead";
+        var source = o.GetValueOrDefault("source") ?? "user";
         var open = Mo2Change.Open(ws.StateDir);
         switch (sub)
         {
@@ -120,7 +120,7 @@ public static partial class Program
             {
                 var reason = o.GetValueOrDefault("reason") ?? (a.Count > 1 ? string.Join(" ", a.Skip(1)) : null);
                 if (string.IsNullOrWhiteSpace(reason)) return Fail("usage: concord mo2 begin --reason TEXT [--holder WHO] [--lock FILE] [--floor N] [--profile-dir DIR]");
-                var holder = o.GetValueOrDefault("holder") ?? PrivatePack.Setting("mo2_holder") ?? Environment.UserName;
+                var holder = o.GetValueOrDefault("holder") ?? PrivatePack.Setting("mo2_holder") ?? "user";
                 var floor = int.TryParse(o.GetValueOrDefault("floor") ?? Environment.GetEnvironmentVariable("CONCORD_MO2_FLOOR"), out var f) ? f : PrivatePack.IntSetting("mo2_floor") ?? 0;
                 var lockFile = Mo2LockFile(ws, o);
                 var s = Mo2Change.Begin(ws.StateDir, Path.Combine(ws.BackupsDir, "mo2"), Mo2ProfileDir(ws, o), lockFile, holder, reason, floor, running, now);

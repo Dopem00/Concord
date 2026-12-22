@@ -16,7 +16,7 @@ public sealed class LedgerFile
     public string? New { get; set; }
 }
 
-/// <summary>One change to the game setup. Kind deploy | update | setting | mo2 | revert; When local time
+/// <summary>One change to the game setup. Kind deploy | update | setting | mo2 | revert | save-clean; When local time
 /// (yyyy-MM-ddTHH:mm:ss), Approx when the source gave only a rough time ("02:0x", a heading's time); Source whose word it
 /// was (user | reviewer | lead, or the importer's guess); Ref where an imported entry came from (file:line); Id a hash of the
 /// entry's content, so an import run twice adds nothing.</summary>
@@ -43,12 +43,13 @@ public sealed class LedgerEntry
 }
 
 /// <summary>The change ledger (concord ledger): an append-only JSONL file in the workspace (ledger\changes.jsonl), one
-/// entry per deploy, mod update, setting change, MO2 write or revert - what, when, why, whose word, the files with their
+/// entry per deploy, mod update, setting change, MO2 write, revert or tool install / remove - what, when, why, whose word, the files with their
 /// old / new sha256 and the backup. Entries are added (record, import), never rewritten; bisect and the session report read
 /// them to say what changed between two sessions.</summary>
 public static partial class Ledger
 {
-    public static readonly string[] Kinds = ["deploy", "update", "setting", "mo2", "revert"];
+    /// <summary>save-clean: a cleaned copy of a save that 'concord saves clean' made (M19).</summary>
+    public static readonly string[] Kinds = ["deploy", "update", "setting", "mo2", "revert", "save-clean", "tool"];
     /// <summary>Whose word: user | reviewer | lead, plus the reviewer names a private pack sets (setting reviewer_names,
     /// ';'-separated: an entry made on a named reviewer's word keeps that name, lowercase). No person's name is in code.</summary>
     public static string[] Sources => ["user", "reviewer", "lead", .. Names("reviewer_names", null).Select(n => n.ToLowerInvariant())];
@@ -243,7 +244,7 @@ public static partial class Ledger
             var e = new LedgerEntry
             {
                 When = when.ToString("yyyy-MM-ddTHH:mm:ss"), Approx = approx, Kind = kind, What = Clean(text, 200), Why = why,
-                Source = SourceOf(text) ?? headSource ?? "lead", Ref = $"{name}:{n}", Recorded = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss"),
+                Source = SourceOf(text) ?? headSource ?? "user", Ref = $"{name}:{n}", Recorded = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss"),
             };
             var files = FilePath().Matches(Quoted().Replace(text, " ")).Select(m => m.Value).Where(f => !f.StartsWith("Backups", StringComparison.OrdinalIgnoreCase))
                 .Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList();

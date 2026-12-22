@@ -36,6 +36,61 @@ public static class AtomicFile
         src.CopyTo(s);
     }, File.GetLastWriteTimeUtc(from));
 
+    /// <summary>Deletes the temporary files (TempFor) a hard kill left in a workspace's state, cache and decisions folders:
+    /// those whose writer process is gone, or whose pid now belongs to a process started after the file was made. A
+    /// write in progress (its process alive) is never touched. Returns how many were deleted.</summary>
+    public static int CleanStale(string workspaceRoot)
+    {
+        var deleted = 0;
+        foreach (var dir in new[] { "state", "cache", "decisions" }.Select(d => Path.Combine(workspaceRoot, d)).Where(Directory.Exists))
+        {
+            IEnumerable<string> files;
+            try { files = Directory.EnumerateFiles(dir, ".*.tmp", SearchOption.AllDirectories).ToList(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
+            foreach (var f in files)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(Path.GetFileName(f), @"^\..+\.(\d+)\.[0-9a-f]{32}\.tmp$");
+                if (!m.Success || !int.TryParse(m.Groups[1].Value, out var pid) || pid == Environment.ProcessId || Alive(pid, f)) continue;
+                try { File.Delete(f); deleted++; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        return deleted;
+    }
+
+    /// <summary>Deletes the temporary files earlier writes of this same path left when their process was killed (review
+    /// 22 Dec, C45): CleanStale sees only a workspace's own folders, so a hard kill during a write into MO2's profile or
+    /// mods folder left a .modlist.txt.&lt;pid&gt;.&lt;guid&gt;.tmp there for good. Only a gone writer's files go, as in
+    /// CleanStale; this process's own (another write of the same file now) stay. Never fails the write it follows.</summary>
+    private static void CleanLeftovers(string full)
+    {
+        try
+        {
+            var name = Path.GetFileName(full);
+            var own = new System.Text.RegularExpressions.Regex(@"^\." + System.Text.RegularExpressions.Regex.Escape(name) + @"\.(\d+)\.[0-9a-f]{32}\.tmp$");
+            foreach (var f in Directory.EnumerateFiles(Path.GetDirectoryName(full)!, "." + name + ".*.tmp"))
+            {
+                var m = own.Match(Path.GetFileName(f));
+                if (!m.Success || !int.TryParse(m.Groups[1].Value, out var pid) || pid == Environment.ProcessId || Alive(pid, f)) continue;
+                try { File.Delete(f); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+    }
+
+    /// <summary>The process that wrote the file is still running (its pid is alive and was started before the file).</summary>
+    private static bool Alive(int pid, string file)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            return p.StartTime.ToUniversalTime() <= File.GetCreationTimeUtc(file).AddSeconds(2);
+        }
+        catch (ArgumentException) { return false; } // no such process
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return true; }
+    }
+
     /// <summary>The temporary file a write of this path uses (tests: none is left behind).</summary>
     internal static string TempFor(string path) =>
         Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, $".{Path.GetFileName(path)}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp");
@@ -60,6 +115,7 @@ public static class AtomicFile
                 try
                 {
                     File.Move(tmp, full, overwrite: true);
+                    CleanLeftovers(full);
                     return;
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 20 && File.Exists(tmp))

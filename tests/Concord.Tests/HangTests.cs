@@ -8,7 +8,8 @@ namespace Concord.Tests;
 /// <summary>A houseCARL stand-in: this test program started with CONCORD_FAKE_HOUSECARL=mode (the tests point
 /// CONCORD_HOUSECARL at it). It answers initialize, then tools/call by mode: ok (writes to_file), hang (never answers,
 /// no CPU), busy (never answers, spins), close (exits), hang-first (hangs while the file CONCORD_FAKE_HOUSECARL_MARK is
-/// missing, which it then writes, so a second process answers).</summary>
+/// missing, which it then writes, so a second process answers), env (writes its HouseCarl__Mo2InstanceDir into that file,
+/// then answers as ok).</summary>
 public static class FakeHouseCarl
 {
     public const string ModeVar = "CONCORD_FAKE_HOUSECARL";
@@ -17,6 +18,12 @@ public static class FakeHouseCarl
     public static int Run(string mode)
     {
         Console.Error.WriteLine($"fake houseCARL ({mode}) started");
+        // "env": the MO2 instance variable this process got, into the mark file (then answers as "ok")
+        if (mode == "env")
+        {
+            File.WriteAllText(Environment.GetEnvironmentVariable(MarkVar)!, Environment.GetEnvironmentVariable("HouseCarl__Mo2InstanceDir") ?? "<unset>");
+            mode = "ok";
+        }
         string? line;
         while ((line = Console.In.ReadLine()) != null)
         {

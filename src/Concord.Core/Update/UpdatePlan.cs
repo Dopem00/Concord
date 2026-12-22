@@ -32,9 +32,11 @@ public static class NexusLive
     public const string Endpoint = "https://api.nexusmods.com/v2/graphql";
     public const int Batch = 15;
 
-    /// <summary>POST one query; null after four failed tries.</summary>
+    /// <summary>POST one query; null after four failed tries. Offline (CONCORD_OFFLINE=1 / --offline, M17): null at once,
+    /// no request.</summary>
     public static string? Http(string query)
     {
+        if (Offline.On) return null;
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(90) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Concord-updates/1.0");
         for (var attempt = 0; attempt < 4; attempt++)
@@ -59,30 +61,49 @@ public static class NexusLive
         $"f{id}:modFiles(modId:{id}, gameId:1704){{fileId name version category date size{(changelog ? " changelogText" : "")}}}";
 
     /// <summary>Pages for the ids (each id once). changelog: the files' changelogText too (asked for candidates only - it is
-    /// the long part of an answer).</summary>
+    /// the long part of an answer). A page Nexus gives no answer for (no network, an error page) is left out, never marked
+    /// missing, and once Nexus is silent the rest is not asked (review S5: with the network down every mod read "Page gone"
+    /// for a day, after hours of tries). counted: the pages answered so far, after each batch and each page asked on its own (a
+    /// RunLog.Meter's Set).</summary>
     public static Dictionary<string, LivePage> Fetch(IEnumerable<string> ids, Func<string, string?> graph, bool changelog, Action<string>? progress = null,
-        int pauseMs = 700)
+        int pauseMs = 700, Action<long>? counted = null)
     {
         var all = ids.Distinct().ToList();
         var pages = new Dictionary<string, LivePage>();
+        // offline: nothing asked, and no page marked missing for want of an answer
+        if (Offline.On && graph.Method == ((Func<string, string?>)Http).Method)
+        {
+            if (all.Count > 0) progress?.Invoke($"Nexus not asked (offline): {all.Count} page(s) left out");
+            return pages;
+        }
+        var silent = 0;   // pages in a row with no answer
         for (var i = 0; i < all.Count; i += Batch)
         {
             var chunk = all.Skip(i).Take(Batch).ToList();
             var root = Parse(graph("query{ " + string.Join(" ", chunk.Select(id => ModField(id) + " " + FilesField(id, changelog))) + " }"));
-            var data = root?["data"] as JsonObject;
-            if (root == null || data == null || root["errors"] is JsonArray { Count: > 0 })
+            // no answer after Http's four tries: the next batch would wait as long for nothing
+            if (root == null) return pages;
+            var data = root["data"] as JsonObject;
+            if (data == null || root["errors"] is JsonArray { Count: > 0 })
             {
                 // one missing page nulls the whole reply: each page (and its files) on its own
                 foreach (var id in chunk)
                 {
                     var page = new LivePage { ModId = id };
                     var m = Parse(graph("query{ " + ModField(id) + " }"));
-                    var f = Parse(graph("query{ " + FilesField(id, changelog) + " }"));
+                    var f = m == null ? null : Parse(graph("query{ " + FilesField(id, changelog) + " }"));
+                    if (m == null || f == null)
+                    {
+                        if (++silent >= 2) return pages;
+                        continue;
+                    }
+                    silent = 0;
                     foreach (var r in new[] { m, f })
                         foreach (var e in r?["errors"] as JsonArray ?? [])
                             if (e?["message"]?.GetValue<string>() is { } msg) page.Errors.Add(msg);
                     Fill(page, m?["data"]?[$"m{id}"] as JsonObject, f?["data"]?[$"f{id}"] as JsonArray);
                     pages[id] = page;
+                    counted?.Invoke(i + chunk.IndexOf(id) + 1);
                 }
             }
             else
@@ -93,6 +114,7 @@ public static class NexusLive
                     pages[id] = page;
                 }
             progress?.Invoke($"Nexus: {Math.Min(i + Batch, all.Count)} / {all.Count} pages");
+            counted?.Invoke(Math.Min(i + Batch, all.Count));
             if (pauseMs > 0 && i + Batch < all.Count) Thread.Sleep(pauseMs);
         }
         return pages;
@@ -101,7 +123,8 @@ public static class NexusLive
     private static JsonObject? Parse(string? text)
     {
         if (text == null) return null;
-        try { return JsonNode.Parse(text) as JsonObject; }
+        // a reply with neither data nor errors is no GraphQL answer (a proxy's or an outage's own JSON)
+        try { return JsonNode.Parse(text) is JsonObject o && (o.ContainsKey("data") || o.ContainsKey("errors")) ? o : null; }
         catch (System.Text.Json.JsonException) { return null; }
     }
 
@@ -146,11 +169,18 @@ public sealed class PlanRow
     public string ModId { get; set; } = "";
     public string? Page { get; set; }
     public string? Installed { get; set; }
+    /// <summary>The installed version as Nexus spells it: the installed file's own version when meta.ini holds that
+    /// version in MO2's spelling (MO2 writes 5.0.0-beta as 5.0.0.0b-, 1.03 as f1.03), else meta.ini's.</summary>
+    public string? Have { get; set; }
+    /// <summary>The page's version on Nexus (the newest the author lists; M10); null when the page was not fetched.</summary>
+    public string? Latest { get; set; }
     public List<string> InstalledFiles { get; set; } = [];
     /// <summary>CURRENT | OUTDATED (an installed file was retired) | FILE-REMOVED | FILE-GONE (the page no longer lists it) |
     /// NEWER-SAME-NAME | NEWER-OTHER-FILE (only other newer files) | NO-FILEID | PAGE-GONE | PAGE-&lt;status&gt;.</summary>
     public string Verdict { get; set; } = "";
-    /// <summary>META-SAYS-UPDATED: meta.ini's version already is the successor's (the file id is stale).</summary>
+    /// <summary>Why a same-name newer file is no update (the verdict is then CURRENT): META-SAYS-UPDATED (meta.ini's version
+    /// already is the successor's: the file id is stale) or SAME-VERSION (a re-upload of the installed version); why it
+    /// needs a look by hand: OLDER-VERSION, NOT-COMPARABLE.</summary>
     public string? Verdict2 { get; set; }
     public LiveFile? Successor { get; set; }
     public string? SuccessorDate { get; set; }
@@ -163,6 +193,9 @@ public sealed class PlanRow
     public List<RedoHit> Redo { get; set; } = [];
     public string? HeldReason { get; set; }
     public List<LiveFile> NewerSideFiles { get; set; } = [];
+    /// <summary>NEWER-OTHER-FILE: the other files that made it ("name version [category]"): a newer UPDATE file, or a main
+    /// file above the installed version on a page whose version is above it too.</summary>
+    public List<string> OtherFiles { get; set; } = [];
 }
 
 public sealed class UpdatePlanReport
@@ -175,6 +208,14 @@ public sealed class UpdatePlanReport
     public List<PlanRow> Rows { get; set; } = [];
     public List<string> Sources { get; set; } = [];
     public List<string> Notes { get; set; } = [];
+    /// <summary>When the Nexus answers the plan used were taken (the cache's date; empty when none were cached).</summary>
+    public string? NexusTaken { get; set; }
+    /// <summary>Nexus was not asked (--offline or CONCORD_OFFLINE=1): the cached pages however old (NexusTaken is their date).</summary>
+    public bool Offline { get; set; }
+    /// <summary>Pages not in the cache that were not looked up, because of Offline or NoAnswer (their rows say NOT-FETCHED).</summary>
+    public int NotAsked { get; set; }
+    /// <summary>Nexus was asked and did not answer (no network, an outage): NotAsked pages have no answer.</summary>
+    public bool NoAnswer { get; set; }
 }
 
 /// <summary>`concord updates plan`: the update sweep as code (method of the 18 Dec updsweep / updheld lanes). Every enabled
@@ -346,6 +387,20 @@ public static class UpdatePlan
         return Regex.Replace(s, "[^a-z]+", " ").Trim();
     }
 
+    private static readonly HashSet<string> NameNoise = new(StringComparer.Ordinal)
+    {
+        "beta", "alpha", "preview", "test", "testing", "version", "ver", "update", "updated", "hotfix", "fix", "fixed", "fixes",
+        "main", "file", "files", "full", "new", "the", "a", "of", "for", "and", "by", "edition", "release", "final", "latest", "v",
+    };
+
+    /// <summary>Two file names name the same file once versions, edition words (SE, AE) and words like "beta", "update",
+    /// "hotfix" are left out: the same words in any order. "Sherwood Huntress 3BA" and "Sherwood Huntress BHUNP V4", or
+    /// "THTE - USSEP Patch" and "THTE - CRF Patch", are other files of one page, however alike they look.</summary>
+    public static bool SameName(string? a, string? b) => NameWords(a).SetEquals(NameWords(b));
+
+    private static HashSet<string> NameWords(string? n) =>
+        Stem(n).Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => !NameNoise.Contains(w)).ToHashSet(StringComparer.Ordinal);
+
     /// <summary>Similarity 0..1 of two stems (Ratcliff/Obershelp, the measure of Python's difflib the method used).</summary>
     public static double Similar(string a, string b)
     {
@@ -369,26 +424,34 @@ public static class UpdatePlan
         return best + Matches(a[..bi], b[..bj]) + Matches(a[(bi + best)..], b[(bj + best)..]);
     }
 
-    /// <summary>The same version once MO2's padding is undone ("1.0.0.0" = "1.0.0", "f1.00" = "1.0"); numbers only - a
-    /// suffix ("2.1fix", "1.1b") makes a version of its own.</summary>
+    /// <summary>The same version once MO2's padding is undone ("1.0.0.0" = "1.0.0", "f1.00" = "1.0") or once both are
+    /// spelled as MO2 spells them ("5.0.0.0b-" = "5.0.0-beta"); otherwise a suffix ("2.1fix", "1.1b") makes a version of its
+    /// own.</summary>
     public static bool SameVersion(string? a, string? b) =>
-        Numbers(a) is { } x && Numbers(b) is { } y && x.Nums.SequenceEqual(y.Nums) && x.Suffix == y.Suffix;
+        Numbers(a) is { } x && Numbers(b) is { } y && x.Nums.SequenceEqual(y.Nums) && x.Suffix == y.Suffix
+        || Mo2Canonical(a) is { Length: > 0 } ca && ca == Mo2Canonical(b);
 
-    /// <summary>a against b by their leading numbers (then a suffix ranks above none: "2.1fix" > "2.1"); null when either
-    /// has no leading number ("gdpr-1.0.0").</summary>
+    /// <summary>a against b by their leading numbers, then the suffix: a pre-release word (alpha, beta, rc, preview; MO2's
+    /// a / b / rc after its four numbers) ranks below none, any other suffix above none ("2.1fix" > "2.1"); null when either
+    /// has no leading number ("gdpr-1.0.0"). Versions that are the same (SameVersion) compare 0.</summary>
     public static int? Compare(string? a, string? b)
     {
         if (Numbers(a) is not { } x || Numbers(b) is not { } y) return null;
+        if (SameVersion(a, b)) return 0;
         for (var i = 0; i < Math.Max(x.Nums.Count, y.Nums.Count); i++)
         {
             var p = i < x.Nums.Count ? x.Nums[i] : 0;
             var q = i < y.Nums.Count ? y.Nums[i] : 0;
             if (p != q) return p.CompareTo(q);
         }
+        if (x.Pre != y.Pre) return x.Pre ? -1 : 1;
         return string.CompareOrdinal(x.Suffix, y.Suffix) switch { 0 => 0, _ when x.Suffix.Length == 0 => -1, _ when y.Suffix.Length == 0 => 1, var c => Math.Sign(c) };
     }
 
-    private static (List<long> Nums, string Suffix)? Numbers(string? v)
+    private static readonly Regex PreWord = new(@"^(?:pre|alpha|beta|rc|preview|dev|test|nightly)");
+    private static readonly Regex Mo2Release = new(@"^\d+\.\d+\.\d+\.\d+(?:a|b|rc)(?![a-z])");
+
+    private static (List<long> Nums, string Suffix, bool Pre)? Numbers(string? v)
     {
         var s = (v ?? "").Trim().ToLowerInvariant();
         if (s.Length > 1 && s[0] is 'v' or 'f' or 'd' && char.IsDigit(s[1])) s = s[1..];
@@ -397,43 +460,132 @@ public static class UpdatePlan
         var nums = m.Groups[1].Value.Split('.').Select(long.Parse).ToList();
         while (nums.Count > 1 && nums[^1] == 0) nums.RemoveAt(nums.Count - 1);
         // MO2 writes a missing suffix as "-" or keeps a trailing letter: letters and digits only
-        return (nums, new string(m.Groups[2].Value.Where(char.IsLetterOrDigit).ToArray()));
+        var suffix = new string(m.Groups[2].Value.Where(char.IsLetterOrDigit).ToArray());
+        return (nums, suffix, suffix.Length > 0 && (PreWord.IsMatch(suffix) || Mo2Release.IsMatch(s)));
     }
+
+    private static readonly Regex Mo2Numbers = new(@"^(\d+)(\.(\d+))?(\.(\d+))?(\.(\d+))?");
+
+    /// <summary>The version as MO2 writes it into meta.ini: uibase VersionInfo::parse, then canonicalString
+    /// (modorganizer-uibase src/versioninfo.cpp). Four numbers ("1.2" -> "1.2.0.0"); a release word found anywhere after
+    /// them becomes a / b / rc and leaves the rest ("5.0.0-beta" -> "5.0.0.0b-"), as does an a or b right after the numbers
+    /// ("1.5b" -> "1.5.0.0b"); one number after a leading-zero dot is a decimal ("1.03" -> "f1.03"); "d" dates from 1900 on
+    /// keep their d; text with no leading number is kept as it is. Null for an empty version.</summary>
+    public static string? Mo2Canonical(string? version)
+    {
+        var s = (version ?? "").Trim();
+        if (s.Length == 0) return null;
+        if (s.Equals("final", StringComparison.OrdinalIgnoreCase)) return "1.0.0.0";
+        var scheme = 'r';
+        if (s[0] is 'f' or 'n' or 'd') { scheme = s[0]; s = s[1..]; }
+        if (s.StartsWith('v') || s.StartsWith('V')) s = s[1..];
+        var m = Mo2Numbers.Match(s);
+        if (!m.Success) return s.Trim();
+        static int N(Group g) => int.TryParse(g.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var i) ? i : 0;
+        int major = N(m.Groups[1]), minor = N(m.Groups[3]), sub = 0, subSub = 0, decimals = 0;
+        if (m.Groups[5].Success && scheme == 'f') scheme = 'r';
+        if (scheme != 'f') { sub = N(m.Groups[5]); subSub = N(m.Groups[7]); }
+        if (!m.Groups[5].Success && m.Groups[3].Value.Length > 1 && m.Groups[3].Value.StartsWith('0')) { scheme = 'f'; decimals = m.Groups[3].Value.Length; }
+        s = s[m.Length..];
+        var release = "";
+        if (scheme == 'r')
+        {
+            // MO2's std::map order: alpha, beta, prealpha, rc; the first found anywhere wins, else an a / b right after
+            foreach (var (word, code) in new[] { ("alpha", "a"), ("beta", "b"), ("prealpha", " pre-alpha"), ("rc", "rc") })
+            {
+                var at = s.IndexOf(word, StringComparison.OrdinalIgnoreCase);
+                if (at < 0) continue;
+                release = code;
+                s = s.Remove(at, word.Length);
+                break;
+            }
+            if (release.Length == 0 && s.Length > 0 && s[0] is 'a' or 'b') { release = s[0].ToString(); s = s[1..]; }
+        }
+        if (scheme == 'd' && major < 1900) scheme = 'r';
+        var head = scheme switch
+        {
+            'f' => $"f{major}.{minor.ToString(CultureInfo.InvariantCulture).PadLeft(decimals, '0')}",
+            'n' or 'd' => $"{scheme}{major}.{minor}.{sub}.{subSub}",
+            _ => $"{major}.{minor}.{sub}.{subSub}",
+        };
+        return head + release + s.Trim();
+    }
+
+    /// <summary>Whether a newer file can follow an installed one: MAIN and UPDATE files are the mod itself, OPTIONAL files
+    /// options and patches, MISCELLANEOUS files extras, each its own line. A retired installed file (OLD_VERSION, ARCHIVED,
+    /// REMOVED) lost its category, so any live file may follow it.</summary>
+    private static bool SameLine(string installed, string newer) =>
+        Dead.Contains(installed) || Line(installed) == Line(newer);
+
+    private static string Line(string category) => category.ToUpperInvariant() switch
+    {
+        "MAIN" or "UPDATE" => "MAIN",
+        var c => c,
+    };
 
     public static PlanRow Analyze(InstalledMod mod, LivePage? page)
     {
-        var row = new PlanRow { Folder = mod.Folder, ModId = mod.ModId, Installed = mod.Version };
+        var row = new PlanRow { Folder = mod.Folder, ModId = mod.ModId, Installed = mod.Version, Have = mod.Version };
         if (page == null) { row.Verdict = "NOT-FETCHED"; return row; }
         if (page.Missing) { row.Verdict = "PAGE-GONE"; row.Tier = "!"; row.Why.Add("page gone on Nexus (hidden, removed or deleted): keep the local copy"); return row; }
         row.Page = page.Name;
+        row.Latest = page.Version;
         var byId = page.Files.GroupBy(f => f.FileId.ToString(CultureInfo.InvariantCulture)).ToDictionary(g => g.Key, g => g.First());
         var inst = mod.FileIds.Where(byId.ContainsKey).Select(f => byId[f]).ToList();
         row.InstalledFiles = inst.Select(f => $"{f.Name} {f.Version} [{f.Category}] #{f.FileId}").ToList();
+        // what the installed copy is: the newest installed file's own version, else meta.ini's
+        var have = inst.OrderByDescending(i => i.Date).FirstOrDefault()?.Version is { Length: > 0 } fv ? fv : mod.Version;
+        if (have != null && SameVersion(have, mod.Version)) row.Have = have;
         var missing = mod.FileIds.Where(f => !byId.ContainsKey(f)).ToList();
         var refDate = inst.Count > 0 ? inst.Max(f => f.Date) : mod.MetaTime;
+        // each newer live file against the installed files of its own line: a main file is no successor of an installed
+        // option or patch, nor an option of the main file (22 Dec sample of a real list: 25 of 25 "same-name" rows were)
         var newer = page.Files.Where(f => f.Date > refDate + 600 && Live.Contains(f.Category))
-            .Select(f => (File: f, Match: inst.Count == 0 ? 0 : inst.Max(i => Similar(Stem(f.Name), Stem(i.Name)))))
+            .Select(f =>
+            {
+                var of = inst.Where(i => SameLine(i.Category, f.Category)).Select(i => (I: i, S: Similar(Stem(f.Name), Stem(i.Name))))
+                    .OrderByDescending(x => SameName(f.Name, x.I.Name)).ThenByDescending(x => x.S).FirstOrDefault();
+                return (File: f, Match: of.I == null ? 0 : of.S, Of: of.I);
+            })
             .OrderByDescending(x => x.File.Date).ToList();
+        // a retired installed file is followed by a like-named live file; a still-listed one only by a file of the same name
+        // with a higher version: the rest are variants or patches uploaded later (3BA / BHUNP, a copy "for HIMBO", another
+        // mod's patch), not its update
+        bool Follows((LiveFile File, double Match, LiveFile? Of) x) =>
+            x.Of != null && (Dead.Contains(x.Of.Category) ? x.Match >= 0.6 : SameName(x.File.Name, x.Of.Name) && Compare(x.File.Version, x.Of.Version) is not <= 0);
+        // another newer file the author marks as an update (UPDATE), or a main file above the installed main file's version
+        // while the page's own version is above it too (a page at the installed version says it is current)
+        // (against the higher of the file's and meta.ini's version: a meta.ini above its file id was updated by hand)
+        var top = Compare(mod.Version, have) > 0 ? mod.Version : have;
+        bool UpdateLike(LiveFile f) =>
+            f.Category.Equals("UPDATE", StringComparison.OrdinalIgnoreCase) ? Compare(f.Version, top) is not <= 0
+            : f.Category.Equals("MAIN", StringComparison.OrdinalIgnoreCase) && inst.Any(i => Line(i.Category) == "MAIN") && Compare(f.Version, top) > 0
+              && Compare(page.Version, top) is not <= 0;
         var status = (page.Status ?? "").ToLowerInvariant();
         if (status.Length > 0 && status != "published") row.Verdict = "PAGE-" + status.ToUpperInvariant();
         else if (inst.Any(i => Dead.Contains(i.Category)))
             row.Verdict = inst.Any(i => i.Category is "OLD_VERSION" or "ARCHIVED") ? "OUTDATED" : "FILE-REMOVED";
         else if (missing.Count > 0 && inst.Count == 0) row.Verdict = "FILE-GONE";
-        else if (newer.Any(x => x.Match >= 0.6)) row.Verdict = "NEWER-SAME-NAME";
-        else if (newer.Count > 0) row.Verdict = "NEWER-OTHER-FILE";
-        else if (mod.FileIds.Count == 0) row.Verdict = "NO-FILEID";
+        // no file id: which file is installed is not known, so no newer file is its update (meta.ini's date said so before)
+        else if (mod.FileIds.Count == 0)
+        {
+            row.Verdict = "NO-FILEID";
+            if (Compare(page.Version, mod.Version) > 0) row.Why.Add($"meta.ini says {mod.Version}, the page says {page.Version}; with no file id Concord can't tell which file you have");
+        }
+        else if (newer.Any(Follows)) row.Verdict = "NEWER-SAME-NAME";
+        else if (newer.Any(x => UpdateLike(x.File))) row.Verdict = "NEWER-OTHER-FILE";
         else row.Verdict = "CURRENT";
+        if (row.Verdict == "NEWER-OTHER-FILE")
+            row.OtherFiles = newer.Select(x => x.File).Where(UpdateLike).Select(f => $"{f.Name} {f.Version} [{f.Category}]").Take(3).ToList();
 
         if (row.Verdict is "OUTDATED" or "NEWER-SAME-NAME" or "FILE-REMOVED")
         {
-            var cands = newer.Where(x => x.Match >= 0.6 && !x.File.Category.Equals("MISCELLANEOUS", StringComparison.OrdinalIgnoreCase) || x.Match >= 0.95).ToList();
+            var cands = newer.Where(x => Follows(x) && (!x.File.Category.Equals("MISCELLANEOUS", StringComparison.OrdinalIgnoreCase) || x.Match >= 0.95)).ToList();
             if (cands.Count > 0)
             {
                 var best = cands.OrderByDescending(x => x.Match >= 0.9).ThenByDescending(x => x.File.Date).First().File;
                 row.Successor = best;
                 row.SuccessorDate = DateTimeOffset.FromUnixTimeSeconds(best.Date).ToString("yyyy-MM-dd");
-                // what the installed copy is: the newest installed file's own version, else meta.ini's
-                var have = inst.OrderByDescending(i => i.Date).FirstOrDefault()?.Version is { Length: > 0 } fv ? fv : mod.Version;
                 if (inst.Any(i => SameVersion(i.Version, best.Version)))
                     row.Verdict2 = "SAME-VERSION";
                 else if (SameVersion(best.Version, mod.Version))
@@ -443,11 +595,24 @@ public static class UpdatePlan
                 else if (Compare(best.Version, have) == null && have != null)
                     row.Verdict2 = "NOT-COMPARABLE";
             }
+            // only a same-name extra (MISCELLANEOUS below 0.95): no successor
+            else if (row.Verdict == "NEWER-SAME-NAME")
+            {
+                row.Verdict = newer.Any(x => UpdateLike(x.File)) ? "NEWER-OTHER-FILE" : "CURRENT";
+                if (row.Verdict == "NEWER-OTHER-FILE")
+                    row.OtherFiles = newer.Select(x => x.File).Where(UpdateLike).Select(f => $"{f.Name} {f.Version} [{f.Category}]").Take(3).ToList();
+            }
+            // a re-upload of the installed version, or an update already installed: nothing newer
+            if (row.Verdict2 is "SAME-VERSION" or "META-SAYS-UPDATED") row.Verdict = "CURRENT";
         }
         row.NewerSideFiles = newer.Where(x => x.File != row.Successor).Select(x => x.File).Take(10).ToList();
-        // the changelog of every live file between the installed date and the successor, oldest first
-        var upto = row.Successor?.Date ?? long.MaxValue;
-        var lines = page.Files.Where(f => f.Date > refDate + 600 && f.Date <= upto && f.Changelog is { Count: > 0 })
+        // the changelog of the successor and the earlier versions of its file since the installed date, oldest first; of an
+        // other-file row, its update-like files' (a patch uploaded later is not this mod's changelog)
+        var stem = row.Successor != null ? Stem(row.Successor.Name) : "";
+        var logged = row.Successor != null
+            ? page.Files.Where(f => f.Date > refDate + 600 && f.Date <= row.Successor.Date && (f == row.Successor || Similar(Stem(f.Name), stem) >= 0.6))
+            : row.Verdict == "NEWER-OTHER-FILE" ? newer.Select(x => x.File).Where(UpdateLike) : [];
+        var lines = logged.Where(f => f.Changelog is { Count: > 0 })
             .OrderBy(f => f.Date).Select(f => $"{f.Version}: {Flat(string.Join(" / ", f.Changelog!), 240)}").Distinct().ToList();
         row.Changelog = lines.Count > 0 ? string.Join(" | ", lines) : row.Successor != null ? $"{row.Successor.Version} (no changelog text)" : "";
         return row;
@@ -489,7 +654,9 @@ public static class UpdatePlan
             else if (row.Verdict2 is "SAME-VERSION") { row.Tier = "-"; row.Why.Add($"{row.Successor?.Version} is the installed version (a re-upload or a variant): nothing to update"); }
             else if (row.Verdict2 is "OLDER-VERSION") { row.Tier = "Q"; row.Why.Add($"the newest same-name file says {row.Successor?.Version}, older than the installed {row.Installed}: another file line, check by hand"); }
             else if (row.Verdict2 is "NOT-COMPARABLE") { row.Tier = "Q"; row.Why.Add($"versions not comparable ({row.Installed} vs {row.Successor?.Version}): check by hand"); }
-            else if (row.Tier == "Q") row.Why.Add(row.Verdict == "NEWER-OTHER-FILE" ? "only differently named newer files: check by hand" : "installed file retired or gone and no successor by name: check by hand");
+            else if (row.Tier == "Q") row.Why.Add(row.Verdict == "NEWER-OTHER-FILE"
+                ? $"a differently named newer file{(row.OtherFiles.Count > 0 ? ": " + string.Join("; ", row.OtherFiles) : "")}; maybe an update, maybe another option: check by hand"
+                : "installed file retired or gone and no successor by name: check by hand");
             if (h != null && row.Tier != "-") { row.Tier = "H"; row.HeldReason = h.Reason; row.Why.Insert(0, $"held ({h.Verdict}): {h.Reason}"); }
             return;
         }
@@ -570,7 +737,8 @@ public static class UpdatePlan
         int T(string t) => r.Rows.Count(x => x.Tier == t);
         return $"updates plan ({r.Taken}): {r.Linked} Nexus-linked mods, {r.Pages} pages - tier 1: {T("1")}, tier 2: {T("2")}, tier 3: {T("3")}, " +
                $"held: {T("H")}, by hand: {T("Q")}, page gone: {T("!")}; {r.Rows.Count(x => x.Verdict2 == "META-SAYS-UPDATED")} already updated (stale file id), " +
-               $"{r.Rows.Count(x => x.Verdict2 == "SAME-VERSION")} re-uploads of the installed version";
+               $"{r.Rows.Count(x => x.Verdict2 == "SAME-VERSION")} re-uploads of the installed version" +
+               (r.NoAnswer ? $"; Nexus did not answer: {r.NotAsked} page(s) not looked up" : "");
     }
 
     public static string Render(UpdatePlanReport r)

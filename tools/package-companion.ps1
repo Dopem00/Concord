@@ -19,6 +19,9 @@ if (-not $NoBuild) {
     $driver = Join-Path $BuildRoot "build_plugin.ps1"
     if (-not (Test-Path $driver)) { throw "no $driver - pass -BuildRoot (or set CONCORD_BUILD_ROOT) to the folder that holds your build_plugin.ps1" }
     if (Test-Path (Join-Path $out "build")) { Remove-Item -Recurse -Force (Join-Path $out "build") }
+    # CMakeLists.txt finds CommonLibVR in the build root through CONCORD_BUILD_ROOT: a -BuildRoot passed here must reach it
+    # too (guifinal1221: publish.ps1 -BuildRoot alone looked beside the repository copy and stopped)
+    $env:CONCORD_BUILD_ROOT = $BuildRoot
     $global:LASTEXITCODE = 0
     & $driver -Name ConcordCompanion -Source (Join-Path $root "companion") -Triplet x64-windows-static | Out-Null
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $dll)) { throw "the companion build failed - see $out\configure.log and $out\build.log" }

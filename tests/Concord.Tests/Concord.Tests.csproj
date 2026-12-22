@@ -20,6 +20,10 @@
   <ItemGroup>
     <None Include="Fixtures\*.pex" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\diagnose\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- tools install: tiny 7z / rar archives (7-Zip, WinRAR) of a fake resaverpp-cli.exe, one with a password -->
+    <None Include="Fixtures\tools\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- the Nexus lookups (0.2.0, lane wham021): keyless GraphQL replies recorded by the live proof, replayed in order -->
+    <None Include="Fixtures\nexus-lookup\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

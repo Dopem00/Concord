@@ -32,33 +32,46 @@ public static partial class ReSaver
 {
     public const string CliName = "resaverpp-cli.exe";
     public const string GuiName = "ReSaverPP.exe";
-    public const string Where = "ReSaver++ on Nexus Mods (Skyrim Special Edition mod 196293): unpack it anywhere (a tools folder), then point Concord at " +
-                                "resaverpp-cli.exe with --resaver, CONCORD_RESAVER, or add ReSaverPP.exe as an MO2 executable";
+    public static string Where => $"ReSaver++ on Nexus Mods (Skyrim Special Edition mod 196293): unzip it into its own folder inside Concord's tools folder " +
+                                  $"({Setup.ToolFinder.OwnFolder("resaver")}), or point Concord at resaverpp-cli.exe with concord tools set resaver <path> " +
+                                  "(also: --resaver, CONCORD_RESAVER, or ReSaverPP.exe as an MO2 executable)";
 
-    /// <summary>The resaverpp-cli.exe to use: given, CONCORD_RESAVER, a private pack's "resaver", an MO2 executable of the
-    /// instance whose binary is ReSaverPP.exe / resaverpp-cli.exe (its folder), PATH. Null when none.</summary>
-    public static string? Find(string? given, string? mo2Instance)
+    /// <summary>The resaverpp-cli.exe to use: given, the path set with `concord tools set resaver`, Concord's tools folder,
+    /// a ReSaver++ / ReSaverPP folder next to Concord's folder, CONCORD_RESAVER, a private pack's "resaver", an MO2
+    /// executable of the instance whose binary is ReSaverPP.exe / resaverpp-cli.exe (its folder), PATH. Null when none.</summary>
+    public static string? Find(string? given, string? mo2Instance) => Cli(given) ?? Locate(mo2Instance).Path;
+
+    /// <summary>The same search, with where it was found in words (the setup row's "found in": "the path you set" is
+    /// what the window shows as Set by you).</summary>
+    public static Setup.ToolFinder.Found Locate(string? mo2Instance) => Setup.ToolFinder.Find("resaver",
+        ("CONCORD_RESAVER", () => Cli(Environment.GetEnvironmentVariable("CONCORD_RESAVER"))),
+        ("a private pack", () => Cli(PrivatePack.Setting("resaver"))),
+        ("MO2's list of programs", () => InMo2(mo2Instance)),
+        ("PATH", () => (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(d => Cli(Path.Combine(d, CliName))).FirstOrDefault(p => p != null)));
+
+    /// <summary>MO2's own list of programs ([customExecutables] in the instance's ModOrganizer.ini, read only): an entry
+    /// whose binary is ReSaverPP.exe or resaverpp-cli.exe, as the CLI in that folder.</summary>
+    public static string? InMo2(string? mo2Instance)
     {
-        foreach (var c in new[] { given, Environment.GetEnvironmentVariable("CONCORD_RESAVER"), PrivatePack.Setting("resaver") })
-            if (Cli(c) is { } p) return p;
-        if (mo2Instance != null && File.Exists(Path.Combine(mo2Instance, "ModOrganizer.ini")))
-            foreach (var line in File.ReadLines(Path.Combine(mo2Instance, "ModOrganizer.ini")))
-                if (BinaryLine().Match(line) is { Success: true } m && Cli(m.Groups[1].Value.Replace("/", "\\")) is { } p) return p;
-        foreach (var d in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            if (Cli(Path.Combine(d, CliName)) is { } p) return p;
+        if (mo2Instance == null || !File.Exists(Path.Combine(mo2Instance, "ModOrganizer.ini"))) return null;
+        foreach (var line in File.ReadLines(Path.Combine(mo2Instance, "ModOrganizer.ini")))
+            if (BinaryLine().Match(line) is { Success: true } m && Cli(m.Groups[1].Value.Replace("/", "\\")) is { } p) return p;
         return null;
     }
 
     [GeneratedRegex(@"^\d+\\binary=(.+(?:ReSaverPP|resaverpp-cli)\.exe)\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex BinaryLine();
 
-    /// <summary>A path (the CLI, the GUI beside it, or their folder) to the CLI, when it exists.</summary>
-    private static string? Cli(string? path)
+    /// <summary>A path (the CLI, the GUI beside it, or their folder) to the CLI, when it exists. Only a file named
+    /// resaverpp-cli.exe is ever returned (review B2): Concord starts what this names, so no other program can stand in.</summary>
+    internal static string? Cli(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
         path = path.Trim().Trim('"');
         if (Directory.Exists(path)) path = Path.Combine(path, CliName);
         else if (Path.GetFileName(path).Equals(GuiName, StringComparison.OrdinalIgnoreCase)) path = Path.Combine(Path.GetDirectoryName(path)!, CliName);
+        if (!Path.GetFileName(path).Equals(CliName, StringComparison.OrdinalIgnoreCase)) return null;
         return File.Exists(path) ? Path.GetFullPath(path) : null;
     }
 
@@ -181,10 +194,11 @@ public static partial class ReSaver
     /// <summary>Runs the CLI (no window), stdout + stderr, killed at the timeout.</summary>
     public static (int Code, string Text) Run(string exe, IReadOnlyList<string> args, TimeSpan timeout)
     {
-        var psi = new ProcessStartInfo(exe) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
+        var psi = new ProcessStartInfo(exe) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8, WorkingDirectory = Path.GetDirectoryName(exe)! };
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi) ?? throw new InvalidOperationException($"{exe} did not start");
+        Concord.Core.Util.ChildInput.Close(p);
         var sb = new StringBuilder();
         var err = new StringBuilder();
         p.OutputDataReceived += (_, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };

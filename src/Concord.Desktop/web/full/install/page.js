@@ -1,0 +1,239 @@
+// Installing a dropped zip (DESIGN 11.4, 11.5; screenshots 24_, 03j_-03l_). Only standalone tools (houseCARL, ReSaver++,
+// ffmpeg, Papyrus Pitfalls), only unpacked (never run, except the one test start in "done"), into Concord's tools folder,
+// one folder each. The work is `concord tools install` (lane C, concord-tools-install/1); the page draws its states:
+//   check   -> `tools install ARCHIVE --name NAME --dry-run --json` (lists and checks the archive, writes nothing): nonet |
+//              check | update / needs-update (tools\<Label> exists) | wrong | other | unsafe | busy | unreadable
+//   Install -> the confirm dialog's token, then `tools install ARCHIVE --name NAME [--update] --json` as a job: done |
+//              rollback | busy | failed (the last stdout line is the answer)
+//   Remove  -> `tools remove NAME --json` (Recycle Bin), only for a tool in its own folder in tools\; loose -> the tip
+// The fingerprint row follows the Internet switch: Allow compares with Nexus (--fingerprint), Ask offers "Compare with
+// Nexus" (only the MD5, through houseCARL), Never says so and offers nothing. The content checks are the gate either way.
+// Busy (Grok p324/p332): the CLI checks that the folder can move before anything moves, and a cut-off update is put right
+// by the next `tools` listing or install; the dialog says close the program and Try again.
+window.Concord = window.Concord || {};
+(function (C) {
+  const F = (C.full = C.full || { pages: [], homeCards: [], dialogs: {} });
+  const { esc, badge, cmd, ext, $$ } = C.util;
+  const ok = (t) => `<li>${badge("green", "OK")} ${t}</li>`, no = (t) => `<li>${badge("red", "Stop")} ${t}</li>`, skip = (t) => `<li>${badge("grey", "Skipped")} ${t}</li>`;
+  const PAGES = { houseCARL: "https://www.nexusmods.com/skyrimspecialedition/mods/181738", "ReSaver++": "https://www.nexusmods.com/skyrimspecialedition/mods/196293", ffmpeg: "https://ffmpeg.org/download.html" };
+  const leaf = (p) => String(p || "").split(/[\\/]/).pop();
+  // the page shows the label; the command takes the name
+  const NAME = { houseCARL: "housecarl", "ReSaver++": "resaver", ffmpeg: "ffmpeg", "Papyrus Pitfalls": "pitfalls" };
+  const LABEL = Object.fromEntries(Object.entries(NAME).map(([k, v]) => [v, k]));
+  const nameOf = (tool) => NAME[tool] || String(tool || "").toLowerCase();
+  const labelOf = (name) => LABEL[name] || name;
+
+  // a standalone tool's drop zone (for web B's rows after the merge): drop the zip (install) or the folder / exe (remember)
+  const dropZone = (tool, exe) => `<div class="dropzone slim tooldrop" data-tool="${esc(tool)}" data-drop="tool:${esc(nameOf(tool))}" tabindex="-1"><b>&#x2B07; Drop the ${esc(tool)} zip (or 7z / rar) here.</b> It holds <span class="mono">${esc(exe)}</span>.
+      Or unzip it yourself into <span class="mono">tools\\${esc(tool)}</span> in Concord's folder.
+      <div class="row" data-fs="mt-6px"><button class="btn ghost" data-open-tools="${esc(tool)}">&#x1F4C2; Open tools folder</button><button class="btn ghost" data-act="check" data-title="Check again" data-args='["setup"]'>&#x21BB; Check again</button></div></div>`;
+
+  // one state -> [title, body, buttons]; v = the --check verdict (NEEDS_FROM_CLI I1), internet = the switch
+  function state(v, internet) {
+    const fp = v.fingerprint || {};
+    const fpRow = fp.state === "match" ? ok(`Its fingerprint matches ${esc(fp.nexus)} on Nexus.`)
+      : fp.state === "nomatch" ? `<li>${badge("amber", "No match")} Nexus does not know this file. It may be a repack; the other checks passed.</li>`
+      : fp.state === "failed" ? `<li>${badge("grey", "Not compared")} Concord could not ask Nexus this time. The other checks passed.</li>`
+      : internet === "never" ? skip(`Not compared with Nexus: your Internet setting is "Never".`)
+      : internet === "allow" ? skip(`Not compared with Nexus.`)
+      : skip(`Not compared with Nexus: your Internet setting is "Ask me each time". <button class="btn ghost" data-fingerprint>Compare with Nexus</button>`);
+    const S = {
+      check: () => [`Install ${esc(v.tool)} from this zip?`, `<div class="pathbox">${esc(leaf(v.file))} &middot; ${esc(v.size)}</div>
+        <ul class="checks">${ok(`It is a ${esc(v.format || "zip")} with ${esc(v.files)} files (${esc(v.unpacked)} unpacked). Concord only unpacks it; it runs nothing.`)}
+          ${ok(`<span class="mono">${esc(leaf(v.exe))}</span> is inside${/[\\/]/.test(v.exe) ? ` (in <span class="mono">${esc(v.exe.split(/[\\/]/)[0])}\\</span>)` : ""}, so this is ${esc(v.tool)}.`)}
+          ${ok(`Every file stays inside <span class="mono">tools\\${esc(v.tool)}</span>. No name in the zip leads anywhere else.`)}${fpRow}</ul>
+        <p>It goes into <span class="mono">${esc(v.dest)}</span>.${v.zone === false ? "" : ` The files keep Windows' "downloaded from the internet" mark, as if you had unzipped it yourself.`}</p>
+        ${fp.state !== "match" ? `<p class="small muted">The other checks are enough to install. The Nexus comparison only adds "this is the file the author uploaded".</p>` : ""}`,
+        `<button class="btn ghost" id="no" data-close>Cancel</button><button class="btn primary" data-close="install">Install</button>`],
+      update: () => [`Update ${esc(v.tool)} ${esc(v.old.version)} to ${esc(v.version)}?`, `<ul class="checks">${ok(`The zip is ${esc(v.tool)} ${esc(v.version)} (the same checks as a new install).`)}${fpRow}</ul>
+        <ol class="small" data-fs="m-6px-0-8px-18px"><li>Concord stops the ${esc(v.tool)} it started (if one runs).</li><li>Your ${esc(v.old.version)} is moved aside to <span class="mono">${esc(v.old.kept_as)}</span>, not deleted.</li><li>${esc(v.version)} moves in, and Concord starts it once to check it answers.</li><li>It works: the old copy goes to the Recycle Bin. It does not: ${esc(v.version)} is taken out, ${esc(v.old.version)} is put back, and you are told why.</li></ol>`,
+        `<button class="btn ghost" id="no" data-close>Cancel</button><button class="btn primary" data-close="install">Update</button>`],
+      wrong: () => [`This doesn't look like ${esc(v.tool)}`, `<div class="pathbox">${esc(leaf(v.file))}</div>
+        <ul class="checks">${no(`There is no <span class="mono">${esc(leaf(v.expect))}</span> in it.`)}</ul>
+        <p>It holds ${(v.inside || []).map((x) => `<span class="mono">${esc(x)}</span>`).join(", ")}${v.is_mod ? ": that is a mod for the game. Mods go through Mod Organizer, not into Concord's tools folder" : ""}. Nothing was unpacked.</p>`,
+        `${PAGES[v.tool] ? `<a class="btn ghost" href="${esc(PAGES[v.tool])}" data-ext="1">${esc(v.tool)}'s page &#x2197;</a>` : ""}<button class="btn primary" id="no" data-close>OK</button>`],
+      other: () => [`This is ${esc(v.other.tool)}, not ${esc(v.tool)}`, `<div class="pathbox">${esc(leaf(v.file))}</div>
+        <ul class="checks">${ok(`<span class="mono">${esc(v.other.exe)}</span> is inside, so this is ${esc(v.other.tool)}.`)}</ul>
+        <p>You dropped it on the ${esc(v.tool)} row. Install it as ${esc(v.other.tool)} instead, into <span class="mono">tools\\${esc(v.other.tool)}</span>?</p>`,
+        `<button class="btn ghost" id="no" data-close>Cancel</button><button class="btn primary" data-close="install-other">Install as ${esc(v.other.tool)}</button>`],
+      unsafe: () => [`Concord will not unpack this zip`, `<div class="pathbox">${esc(leaf(v.file))}</div>
+        <ul class="checks">${no({ "zip-slip": `One name in it, <span class="mono">${esc(v.offending)}</span>, would land outside <span class="mono">tools\\${esc(v.tool)}</span>.`,
+          password: `It is locked with a password.`, bomb: `It would unpack to ${esc(v.unpacked)}, far more than its size of ${esc(v.size)} suggests.`, link: `One entry, <span class="mono">${esc(v.offending)}</span>, is a link that points somewhere else.` }[v.reason] || esc(v.reason))}</ul>
+        <p>Real tool downloads never do this, so Concord stops before unpacking anything. Get the zip again from the tool's own page.</p>`,
+        `<button class="btn primary" id="no" data-close>OK</button>`],
+      busy: () => [`${esc(v.tool)} is in use`, `<p>A program is using this ${esc(v.tool)} right now${v.by ? ` (${esc(v.by)})` : ", often an AI app's session that started it"}, so its folder cannot be moved. Nothing was changed. Close that program (or wait until it is done), then press Try again.</p>`,
+        `<button class="btn ghost" id="no" data-close>Cancel</button><button class="btn primary" data-close="retry">Try again</button>`],
+      unpack: () => [`Installing ${esc(v.tool)}`, `<div class="bar" data-fs="m-8px-0" role="progressbar" aria-valuenow="${v.pct || 0}" aria-valuemin="0" aria-valuemax="100" aria-label="Unpacking"><i data-pct="${v.pct || 0}"></i></div>
+        <p class="small">Unpacking${v.done ? `: ${esc(v.done)} of ${esc(v.files)} files` : ""}. Into a temporary folder first; <span class="mono">tools\\${esc(v.tool)}</span> gets it in one step when everything is unpacked and checked, so a stop half-way leaves nothing behind.</p>`,
+        `<button class="btn ghost" id="no" data-close="stop">Stop</button>`],
+      done: () => [`${esc(v.tool)}${v.version ? " " + esc(v.version) : ""} is installed`, `<ul class="checks">${ok(`In <span class="mono">tools\\${esc(v.tool)}</span>.`)}${ok(`Concord started it once: it answered${v.profile ? ` (${esc(v.profile)})` : ""}.`)}</ul>
+        <p>The ${esc(v.tool)} row now says Found.${v.tool === "houseCARL" ? " The plugin check and your MCM menus' hotkeys are on." : ""}</p>`,
+        `<button class="btn ghost" data-open-tools="${esc(v.tool)}">&#x1F4C2; Open folder</button><button class="btn primary" id="no" data-close>Done</button>`],
+      rollback: () => [`The new ${esc(v.tool)} did not start, so the old one is back`, `<p>The new ${esc(v.tool)}${v.version ? " " + esc(v.version) : ""} stopped with an error when Concord tried it. ${v.old && v.old.version !== "the installed copy" ? `Your ${esc(v.old.version)}` : "Your copy from before"} is back in <span class="mono">tools\\${esc(v.tool)}</span> and works as before${v.cli_state ? "; the new files were taken out again" : `. The ${esc(v.version)} files went to the Recycle Bin`}.</p>
+        <details><summary class="small muted" data-fs="cursor-pointer">Technical detail</summary><div class="logtail" data-fs="mt-6px-ws-normal">${esc(v.error)}</div></details>`,
+        `<button class="btn ghost" data-act="copy" data-text="${esc(v.error)}">Copy details</button><button class="btn primary" id="no" data-close>OK</button>`],
+      unreadable: () => [`Concord cannot read this file`, `<div class="pathbox">${esc(leaf(v.file))}</div><p>${esc(v.message || "It is not a zip, 7z or rar that opens, or it is damaged.")} Nothing was unpacked. Download it again from the tool's own page.</p>`,
+        `${v.page ? `<a class="btn ghost" href="${esc(v.page)}" data-ext="1">${esc(v.tool)}'s page &#x2197;</a>` : ""}<button class="btn primary" id="no" data-close>OK</button>`],
+      failed: () => [`${esc(v.tool)} was not installed`, `<p>${v.first ? "Concord unpacked it and started it once to check it, and it did not answer. The new files were taken out again, so nothing is installed." : esc(v.message || "A step stopped half way.")} ${v.first ? "" : `Concord put the tools folder back as it was${v.old && v.old.version !== "the installed copy" ? `, with your ${esc(v.old.version)}` : ""}.`}</p>
+        ${v.first && v.message ? `<p class="small muted">${esc(v.message)}</p>` : ""}
+        ${v.notes && v.notes.length ? `<details><summary class="small muted" data-fs="cursor-pointer">Technical detail</summary><div class="logtail" data-fs="mt-6px-ws-normal">${v.notes.map(esc).join("<br>")}</div></details>` : ""}`,
+        `<button class="btn ghost" data-act="copy" data-text="${esc(v.error || v.message || "")}">Copy details</button><button class="btn primary" id="no" data-close>OK</button>`],
+      stopped: () => [`Installing ${esc(v.tool)} was stopped`, `<p>You stopped it before it finished. Whatever it left half-done (an unfinished unpack, or an update's old copy moved aside) is put right the next time Concord lists its tools, which this page does now. The ${esc(v.tool)} row shows what is installed.</p>`,
+        `<button class="btn primary" id="no" data-close>OK</button>`],
+      removed: () => [`${esc(v.tool)} is in the Recycle Bin`, `<p>${esc(v.message || "")}</p>`, `<button class="btn primary" id="no" data-close>OK</button>`],
+      remove: () => [`Remove ${esc(v.tool)}?`, `<p>The folder <span class="mono">tools\\${esc(v.tool)}</span> goes to the Recycle Bin, so you can still get it back. Concord forgets it; the cards that need it are greyed out and say what still works.</p>
+        <p class="small muted">Remove is only offered for tools inside Concord's tools folder. A file you picked somewhere else is only forgotten (Clear), never deleted.</p>`,
+        `<button class="btn ghost" id="no" data-close>Cancel</button><button class="btn primary" data-close="remove">Move to Recycle Bin</button>`],
+      loose: () => [`${esc(v.tool)} is loose in the tools folder`, `<p>Concord found <span class="mono">tools\\${esc(leaf(v.exe))}</span> and uses it. That works. Tip: move it, with the files that came with it, into its own folder <span class="mono">tools\\${esc(v.tool)}</span>, so another tool's files can never overwrite its files.</p>`,
+        `<button class="btn ghost" data-open-tools="${esc(v.tool)}">&#x1F4C2; Open tools folder</button><button class="btn primary" id="no" data-close>OK</button>`]
+    };
+    return (S[v.state] || S.check)();
+  }
+  const dialogHtml = (v, internet) => { const [t, body, btns] = state(v, internet); return `<h2 id="modal-title">${t}</h2>${body}<div class="row" data-fs="jc-flex-end-mt-12px">${btns}</div>${cmd(`tools install <archive> --name ${nameOf(v.tool)} --dry-run --json`)}`; };
+
+  // ---------- the flow ----------
+  // the dry run; --fingerprint when the switch says Allow, or when the user pressed Compare with Nexus (that one time)
+  async function checkArchive(ctx, tool, archive, extra) {
+    const s = await ctx.adapter.settings();
+    const fp = s.internet === "allow" || (extra || []).includes("--fingerprint");
+    const args = ["tools", "install", archive, "--name", nameOf(tool), "--dry-run", "--json"].concat(fp ? ["--fingerprint"] : []);
+    const r = await ctx.adapter.call(args, { online: fp && s.internet !== "never" });
+    const j = F.lastJson(r.stdout);
+    if (j) return { v: F.read.install(j, tool), internet: s.internet };
+    return { v: { state: "failed", tool, file: archive, message: F.firstLine(r) || "Concord gave no answer.", notes: [] }, internet: s.internet };
+  }
+
+  async function open(ctx, tool, archive) {
+    let { v, internet } = await checkArchive(ctx, tool, archive);
+    for (;;) {
+      const r = await ctx.openModal(dialogHtml(v, internet), (m) => {
+        const fpb = m.querySelector("[data-fingerprint]");
+        if (fpb) fpb.addEventListener("click", async () => { const c = await checkArchive(ctx, tool, archive, ["--fingerprint"]); v = c.v; ctx.closeModal("again"); });
+        bindOpenTools(m, ctx);
+      });
+      if (r === "again") continue;
+      if (r === "retry") { ({ v, internet } = await checkArchive(ctx, tool, archive)); continue; }
+      if (r === "install") return install(ctx, tool, archive, v, internet);
+      if (r === "install-other") { const other = labelOf((v.other && v.other.name) || nameOf(v.other.tool)); ({ v, internet } = await checkArchive(ctx, other, archive)); tool = other; continue; }
+      return null;
+    }
+  }
+
+  // Stop in the Installing dialog stops the run (review C22), not only the dialog: the host ends the install's process.
+  // A cut-off unpack or update is put right by the next `tools` listing (ToolInstall.Recover), which the page's redraw runs.
+  async function install(ctx, tool, archive, v, internet) {
+    const args = ["tools", "install", archive, "--name", nameOf(tool), "--json"].concat(v.state === "update" ? ["--update"] : []);
+    let id = null, stopAsked = false;
+    const closed = ctx.openModal(dialogHtml({ state: "unpack", tool, files: v.files, pct: 5 }, internet));
+    Promise.resolve(closed).then((r) => { if (r === "stop") { stopAsked = true; if (id) ctx.adapter.stop(id); } });
+    const started = await F.write(ctx, "Install " + tool, args, { id: "install", wait: false });
+    if (!started) { ctx.closeModal(); return null; }
+    id = started.id;
+    if (stopAsked) ctx.adapter.stop(id);
+    const j = await F.ended(ctx, id);
+    const res = F.lastJson(j.stdout);
+    const out = res ? F.read.install(res, tool) : j.state === "stopped" ? { state: "stopped", tool }
+      : { state: "failed", tool, message: (j.error && j.error.first_line) || "The install did not finish.", notes: (j.error && j.error.tail) || [] };
+    if (out.state === "rollback" && v.old) out.old = v.old;
+    ctx.closeModal();
+    return ctx.openModal(dialogHtml(Object.assign({ tool }, out), internet), (m) => bindOpenTools(m, ctx)).then(() => { if (F.ctx && F.ctx.rerender) F.ctx.rerender(); });
+  }
+
+  async function remove(ctx, tool) {
+    const r = await ctx.openModal(dialogHtml({ state: "remove", tool }, "ask"));
+    if (r !== "remove") return;
+    const j = await F.write(ctx, "Remove " + tool, ["tools", "remove", nameOf(tool), "--json"], { id: "remove" });
+    const res = j && F.lastJson(j.stdout);
+    if (res && res.state === "removed") F.toast(`&#x2714; ${esc(tool)} is in the Recycle Bin.`);
+    else if (res && res.state === "busy") F.toast(`&#x2716; ${esc(tool)} is in use: close the program that uses it, then try again.`);
+    else if (res) F.toast(esc(res.message || ""));
+    if (F.ctx && F.ctx.rerender) F.ctx.rerender();
+  }
+
+  // Open tools folder: the host opens Concord's tools folder (or the tool's own folder in it) and nowhere else
+  async function openTools(ctx, tool) {
+    const a = ctx.adapter;
+    try {
+      if (typeof a.openToolsFolder === "function") { await a.openToolsFolder(nameOf(tool) === "pitfalls" ? null : nameOf(tool)); return; }
+      const r = await a.call(["tools", "open", nameOf(tool), "--json"]);
+      await a.openFolder(JSON.parse(r.stdout).path);
+    } catch { F.toast("Concord could not open the tools folder."); }
+  }
+  const bindOpenTools = (root, ctx) => $$("[data-open-tools]", root).forEach((b) => b.addEventListener("click", () => openTools(ctx, b.dataset.openTools)));
+
+  // ---------- drops ----------
+  // In the window the host takes the drop (route B): the zone under the pointer is a [data-drop="tool:<name>"] element,
+  // the host hands the real path back, and the adapter's "drop" event brings it here. From disk (preview) the browser's
+  // own drop gives only the file name, which the fake adapter knows from its samples.
+  function bindDrops(root, ctx) {
+    if (ctx.adapter.kind === "fake") $$(".tooldrop", root).forEach((z) => {
+      z.addEventListener("dragover", (e) => { e.preventDefault(); z.classList.add("over"); });
+      z.addEventListener("dragleave", () => z.classList.remove("over"));
+      z.addEventListener("drop", (e) => { e.preventDefault(); z.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) open(ctx, z.dataset.tool, f.name); });
+    });
+    bindOpenTools(root, ctx);
+  }
+  // the adapter's drop event (bridge-adapter.js): only drops aimed at a tool row are ours. A folder or an exe is not a
+  // zip: the CLI says so (unreadable), and Settings > Tools' Pick remembers a folder.
+  function onDrop(d) {
+    if (!F.ctx || !d || !/^tool:/.test(d.target || "") || !d.path) return;
+    open(F.ctx, labelOf(d.target.slice(5)), d.path);
+  }
+  if (!F._installDropHook) {
+    F._installDropHook = true;
+    document.addEventListener("concord-drop", (e) => onDrop(e.detail || {}));
+  }
+
+  // ---------- #install: every state on one page (24_); #install/<state> opens that dialog (03j_ check, 03k_ wrong, 03l_ update) ----------
+  const ORDER = ["check", "nonet", "wrong", "other", "unsafe", "unpack", "done", "update", "rollback", "busy", "remove", "loose"];
+  // tools --json (concord-tools/1) -> one row per standalone tool, with its drop zone and what Concord found
+  async function toolRows(ctx) {
+    const r = await ctx.adapter.call(["tools", "--json"]);
+    const j = F.lastJson(r.stdout);
+    return j && Array.isArray(j.tools) ? j : null;
+  }
+  const EXE = { houseCARL: "housecarl-mcp.exe", "ReSaver++": "resaverpp-cli.exe", ffmpeg: "ffmpeg.exe", "Papyrus Pitfalls": "papyrus-pitfalls.exe" };
+
+  async function view(ctx) {
+    const sample = (C.fullSample && C.fullSample.installStates) || null;
+    const head = `<div class="crumbs"><a href="#home">Home</a> &rsaquo; Installing a tool from a zip</div><h1>Installing a tool from a zip</h1>
+      <p class="muted">Drop a tool's zip (or 7z / rar) on its row. Concord checks it, unpacks it into that tool's own folder and tries it once. Only for programs that are not mods; mods go through Mod Organizer.</p>`;
+    const list = ctx.adapter.kind === "fake" ? null : await toolRows(ctx).catch(() => null);
+    if (list) {
+      const row = (t) => {
+        const label = t.label || labelOf(t.name);
+        const where = t.found ? (t.in_tools === "own-folder" ? badge("green", "Installed here") : t.in_tools === "loose" ? badge("amber", "Loose in the tools folder") : badge("green", "Found")) : badge("grey", "Not found");
+        const path = t.found && t.path ? `<div class="small mono muted">${esc(t.path)}</div>` : "";
+        const btns = (t.in_tools === "own-folder" ? `<button class="btn ghost" data-remove="${esc(label)}">Remove&hellip;</button>` : "") + (t.in_tools === "loose" ? `<button class="btn ghost" data-loose="${esc(label)}" data-exe="${esc(t.program)}">Why move it?</button>` : "");
+        return `<tr><td><b>${esc(label)}</b><div>${where}</div>${path}${t.page ? `<div class="small">${ext(t.page, label + "'s page")}</div>` : `<div class="small muted">No public download yet: Concord uses it when you already have a copy. Without it, the script check still runs Concord's own checks.</div>`}<div class="row" data-fs="mt-6px">${btns}</div></td><td>${t.installable === false ? `<span class="small muted">Not installed from a zip.</span>` : dropZone(label, t.program || EXE[label] || "")}</td></tr>`;
+      };
+      return `${head}<div class="panel"><table><tbody>${list.tools.map(row).join("")}</tbody></table>
+        <p class="small muted">Concord's tools folder: <span class="mono">${esc(list.tools_dir)}</span></p></div>${cmd("tools --json")}`;
+    }
+    // the window: no tools list is an error to say, never the preview's sample panel (review C21 f)
+    if (ctx.adapter.kind !== "fake")
+      return `${head}<div class="panel" data-part="tools-list-failed"><p>Could not read the tools list. Press Check again.</p>
+        <div class="row" data-fs="mt-6px"><button class="btn" data-recheck>&#x21BB; Check again</button></div></div>${cmd("tools --json")}`;
+    return `${head}
+      <div class="panel"><h3>Try it</h3><p class="small muted">The tools that live in Concord's tools folder. Drop a zip on a row, or use the buttons (sample files).</p>
+        <table><tbody>${[["houseCARL", "housecarl-mcp.exe"], ["ReSaver++", "resaverpp-cli.exe"], ["ffmpeg", "ffmpeg.exe"]].map(([t, exe]) => `<tr><td><b>${esc(t)}</b></td><td>${dropZone(t, exe)}</td></tr>`).join("")}</tbody></table>
+        <div class="row" data-fs="mt-8px">${Object.keys((C.fullSample && C.fullSample.archives) || {}).map((k) => `<button class="btn ghost" data-sample-drop="${esc(k)}">Drop &ldquo;${esc(leaf(C.fullSample.archives[k].file))}&rdquo; on ${esc(C.fullSample.archives[k].on)}</button>`).join("")}
+          <button class="btn ghost" data-remove="houseCARL">Remove houseCARL&hellip;</button></div></div>
+      ${sample ? `<h2>Every state the window can show</h2>
+      <div class="grid2">${ORDER.filter((k) => sample[k]).map((k) => { const v = sample[k]; const [t, body, btns] = state(v.v, v.internet || "ask"); return `<div class="panel"><div class="small muted mono">${k}</div><h3>${t}</h3>${body}<div class="row" data-fs="jc-flex-end">${btns.replace(/ id="no"/g, "").replace(/ data-close(="[^"]*")?/g, "")}</div></div>`; }).join("")}</div>` : ""}`;
+  }
+
+  F.pages.push({
+    route: /^install(\/|$)/, render: view,
+    bind(root, ctx, parts) {
+      bindDrops(root, ctx);
+      $$("[data-recheck]", root).forEach((b) => b.addEventListener("click", () => { if (F.ctx && F.ctx.rerender) F.ctx.rerender(); }));
+      $$("[data-sample-drop]", root).forEach((b) => b.addEventListener("click", () => { const s = C.fullSample.archives[b.dataset.sampleDrop]; open(ctx, s.on, s.file); }));
+      $$("[data-remove]", root).forEach((b) => b.addEventListener("click", () => remove(ctx, b.dataset.remove)));
+      $$("[data-loose]", root).forEach((b) => b.addEventListener("click", () => ctx.openModal(dialogHtml({ state: "loose", tool: b.dataset.loose, exe: b.dataset.exe }, "ask"), (m) => bindOpenTools(m, ctx))));
+      const st = parts[1] && C.fullSample && C.fullSample.installStates && C.fullSample.installStates[parts[1]];
+      if (st) ctx.openModal(dialogHtml(st.v, st.internet || "ask"), (m) => bindOpenTools(m, ctx));
+    }
+  });
+  F.install = { dropZone, state, open, install, remove, openTools, bindDrops, onDrop, checkArchive, nameOf, labelOf };
+})(window.Concord);

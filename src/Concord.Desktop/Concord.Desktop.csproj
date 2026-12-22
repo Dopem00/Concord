@@ -1,0 +1,63 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Concord Desktop: the optional Windows window for Concord (WinForms + WebView2). It runs the concord.exe beside it
+       through its command line and reads the workspace files; it has no analysis of its own (DESIGN principle 1).
+       GPL-3.0. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>ConcordDesktop</AssemblyName>
+    <!-- the exe's FileDescription, which the taskbar and Task Manager show: "Concord", not the file name -->
+    <AssemblyTitle>Concord</AssemblyTitle>
+    <Product>Concord Desktop</Product>
+    <RootNamespace>Concord.Desktop</RootNamespace>
+    <Version>0.2.0</Version>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RollForward>LatestMajor</RollForward>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <!-- Concord's mark, 16 to 256 px (tools/desktop_icon.py): the exe's icon (Explorer, taskbar); the window takes the
+         same file from its resources for the title bar and Alt+Tab -->
+    <ApplicationIcon>Concord.ico</ApplicationIcon>
+    <!-- one exe beside concord.exe: the web UI is embedded, WebView2Loader.dll folded in -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <!-- the WebView2 package's API docs (.xml) are not part of the program -->
+    <AllowedReferenceRelatedFileExtensions>.pdb</AllowedReferenceRelatedFileExtensions>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Microsoft Edge WebView2 SDK. BSD-3-Clause (THIRD-PARTY-NOTICES). AllowExternalDrop needs 1.0.1185.39+. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- no reference to Concord.Core: ModOrganizer.ini is read by the Concord.Core.dll beside concord.exe, loaded at run
+         time (Mo2Ini), so the window and the CLI read it with the same code and cannot drift (DESIGN 8) -->
+    <InternalsVisibleTo Include="Concord.Desktop.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- the web UI, served from https://app.concord.local/ out of the exe itself; the fake adapter, its sample answers and
+         the host lane's hand-test page are for page tests from disk only (js/core/dev-only.js loads them there) -->
+    <WebDevOnly Include="web\js\data\sample.js;web\js\core\fake-adapter.js;web\js\pages\wizard\sample-b.js;web\host-check.html;web\js\app.js;web\css\app.css" />
+    <!-- the full version's preview, page tests, local stand-ins and sample answers: from disk only -->
+    <WebDevOnly Include="web\full\preview.html;web\full\README.md;web\full\_local\**\*;web\full\tests\**\*;web\full\**\sample.js" />
+    <EmbeddedResource Include="web\**\*" Exclude="@(WebDevOnly)" LogicalName="web/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Concord.ico" LogicalName="Concord.ico" />
+  </ItemGroup>
+
+  <!-- the package also references its WPF control, which a WinForms app does not use and whose WindowsBase clashes with
+       the WinForms one (MSB3277): left out -->
+  <Target Name="DropWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+
+</Project>

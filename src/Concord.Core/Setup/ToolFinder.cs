@@ -1,0 +1,207 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Concord.Core.Setup;
+
+/// <summary>The standalone tools Concord runs itself (houseCARL, ReSaver++, ffmpeg, Papyrus Pitfalls), found with no
+/// Windows setting: first a path the user picked (`concord tools set`, kept in %LOCALAPPDATA%\Concord\tools.json beside
+/// last-workspace.txt), then Concord's own tools folder (Concord\tools\: the program file up to three folders down, so a
+/// zip unpacked into its own folder is found - houseCARL's zip alone is housecarl\server\housecarl-mcp.exe), then each
+/// tool's older places (the caller passes them, in its order). Tools installed through MO2 (DevBench, SkyLink, Concord
+/// Companion, the MCM tools) are found through the profile, never here.</summary>
+public static class ToolFinder
+{
+    /// <param name="Name">the name `concord tools set` takes</param>
+    /// <param name="Program">the program file looked for</param>
+    /// <param name="Page">where to download it ("" = no single page)</param>
+    public sealed record Tool(string Name, string Program, string Label, string Page)
+    {
+        /// <summary>Other names its own folder often has (the name its download unpacks to): found next to Concord's folder
+        /// as the label is. Small and explicit (tooldrop020: ReSaver++ unpacks to ReSaverPP).</summary>
+        public string[] Folders { get; init; } = [];
+
+        /// <summary>Other program files of the same tool that sit beside Program (ReSaver++'s window, ReSaverPP.exe): a
+        /// drop or a set path naming one of them means Program in the same folder, never the file itself.</summary>
+        public string[] Also { get; init; } = [];
+
+        /// <summary>The label first, then the other spellings.</summary>
+        public IEnumerable<string> FolderNames => new[] { Label }.Concat(Folders).Distinct(StringComparer.OrdinalIgnoreCase);
+    }
+
+    public static readonly Tool[] Known =
+    [
+        new("housecarl", "housecarl-mcp.exe", "houseCARL", "https://www.nexusmods.com/skyrimspecialedition/mods/181738"),
+        new("resaver", "resaverpp-cli.exe", "ReSaver++", "https://www.nexusmods.com/skyrimspecialedition/mods/196293") { Folders = ["ReSaverPP"], Also = ["ReSaverPP.exe"] },
+        new("ffmpeg", "ffmpeg.exe", "ffmpeg", "https://ffmpeg.org/download.html"),
+        new("pitfalls", "papyrus-pitfalls.exe", "Papyrus Pitfalls", ""),
+        new("7z", "7z.exe", "7-Zip", "https://www.7-zip.org/download.html"),
+        new("wham", "nexus-api-tool.exe", "WHAM nexus-api-tool", "https://github.com/cecell/wham-nexus-api-tool/releases"),
+    ];
+
+    public static Tool Get(string name) =>
+        Known.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+        ?? throw new ArgumentException($"no tool '{name}' (known: {string.Join(", ", Known.Select(t => t.Name))})");
+
+    /// <summary>Where a tool was found (Path null: nowhere) and what was passed over on the way (a remembered path that is
+    /// gone).</summary>
+    public sealed record Found(string? Path, string Where, IReadOnlyList<string> Notes);
+
+    /// <summary>The remembered paths: %LOCALAPPDATA%\Concord\tools.json (the environment's LOCALAPPDATA first, as
+    /// last-workspace.txt).</summary>
+    public static string SettingsFile => System.IO.Path.Combine(Util.UserFolders.LocalAppData(), "Concord", "tools.json");
+
+    /// <summary>Tests point Concord's own folder elsewhere (null = the folder concord.exe runs from).</summary>
+    public static string? ConcordDirOverride { get; set; }
+
+    public static string ConcordDir => (ConcordDirOverride ?? AppContext.BaseDirectory).TrimEnd('\\', '/');
+
+    /// <summary>Concord\tools\: unzip standalone tools here.</summary>
+    public static string ToolsDir => System.IO.Path.Combine(ConcordDir, "tools");
+
+    /// <summary>The folder a tool's hint names: its own folder inside the tools folder (tools\houseCARL, tools\ReSaver++),
+    /// so two tools' files never mix.</summary>
+    public static string OwnFolder(string name) => System.IO.Path.Combine(ToolsDir, Get(name).Label);
+
+    /// <summary>How many folders below a searched folder the program file may be.</summary>
+    public const int Depth = 3;
+
+    /// <summary>Every remembered path, by tool name.</summary>
+    public static Dictionary<string, string> All()
+    {
+        var all = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (File.Exists(SettingsFile) && JsonNode.Parse(File.ReadAllText(SettingsFile)) is JsonObject o)
+                foreach (var (k, v) in o)
+                    if (v is JsonValue jv && jv.TryGetValue<string>(out var s) && s.Length > 0) all[k] = s;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
+        return all;
+    }
+
+    public static string? Remembered(string name) => All().GetValueOrDefault(name);
+
+    /// <summary>Remembers a tool's program file. path = the program file or a folder holding it (up to Depth folders
+    /// down). Returns the full path stored; throws when neither is there.</summary>
+    public static string Remember(string name, string path)
+    {
+        var tool = Get(name);
+        var exe = Resolve(path, tool.Program) ?? throw new FileNotFoundException(
+            $"no {tool.Program} at {path} (give the program file, or a folder that holds it up to {Depth} folders down)");
+        Write(all => all[tool.Name] = exe);
+        return exe;
+    }
+
+    /// <summary>Forgets a remembered path; false when there was none.</summary>
+    public static bool Forget(string name)
+    {
+        var tool = Get(name);
+        var had = false;
+        Write(all => had = all.Remove(tool.Name));
+        return had;
+    }
+
+    /// <summary>Remembers a value that is no tool's program file (the game logs folder, Util.GameFolders) in the same file,
+    /// so every reader and the window find it in one place.</summary>
+    public static void RememberValue(string key, string value) => Write(all => all[key] = value);
+
+    /// <summary>Forgets such a value; false when there was none.</summary>
+    public static bool ForgetValue(string key)
+    {
+        var had = false;
+        Write(all => had = all.Remove(key));
+        return had;
+    }
+
+    private static void Write(Action<Dictionary<string, string>> change)
+    {
+        var all = All();
+        change(all);
+        var o = new JsonObject();
+        foreach (var (k, v) in all.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)) o[k] = v;
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(SettingsFile)!);
+        Util.AtomicFile.WriteAllText(SettingsFile, o.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    /// <summary>The program file itself, or the first one in a folder (InFolder); null when neither.</summary>
+    public static string? Resolve(string? path, string program)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        path = path.Trim().Trim('"');
+        if (File.Exists(path))
+        {
+            var file = System.IO.Path.GetFileName(path);
+            if (file.Equals(program, StringComparison.OrdinalIgnoreCase)) return System.IO.Path.GetFullPath(path);
+            // another program file of the same tool (ReSaverPP.exe): the program beside it, when it is there
+            var beside = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path))!, program);
+            return Known.Any(t => t.Program.Equals(program, StringComparison.OrdinalIgnoreCase) && t.Also.Contains(file, StringComparer.OrdinalIgnoreCase))
+                   && File.Exists(beside) ? beside : null;
+        }
+        return Directory.Exists(path) ? InFolder(path, program) : null;
+    }
+
+    /// <summary>The program file in dir or up to depth folders below it, the shallowest first (by name within a level);
+    /// null when none.</summary>
+    public static string? InFolder(string dir, string program, int depth = Depth)
+    {
+        if (!Directory.Exists(dir)) return null;
+        var level = new List<string> { dir };
+        for (var d = 0; d <= depth && level.Count > 0; d++)
+        {
+            foreach (var folder in level)
+                if (File.Exists(System.IO.Path.Combine(folder, program))) return System.IO.Path.GetFullPath(System.IO.Path.Combine(folder, program));
+            var next = new List<string>();
+            foreach (var folder in level)
+                try { next.AddRange(Directory.GetDirectories(folder).Order(StringComparer.OrdinalIgnoreCase)); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            level = next;
+        }
+        return null;
+    }
+
+    /// <summary>One tool: the remembered path, then Concord\tools\, then a folder of its name next to Concord's folder (the
+    /// label or another spelling, Tool.Folders), then later (each: where, in words, and how to look; a look that throws
+    /// FileNotFoundException ends the search with its message as a note).</summary>
+    public static Found Find(string name, params (string Where, Func<string?> Look)[] later)
+    {
+        var tool = Get(name);
+        var notes = new List<string>();
+        if (Remembered(tool.Name) is { } set)
+        {
+            if (Resolve(set, tool.Program) is { } p) return new Found(p, "the path you set (concord tools set)", notes);
+            notes.Add($"the path set for {tool.Label} is gone ({set}), so Concord looked in its other places (concord tools set {tool.Name} <path> to fix it)");
+        }
+        if (InFolder(ToolsDir, tool.Program) is { } inTools) return new Found(inTools, "Concord's tools folder", notes);
+        if (NextToConcord(tool) is { } beside) return new Found(beside.Path, $"a {beside.Folder} folder next to Concord's", notes);
+        foreach (var (where, look) in later)
+        {
+            string? p;
+            try { p = look(); }
+            catch (FileNotFoundException e) { notes.Add(e.Message); return new Found(null, where, notes); }
+            if (p != null) return new Found(p, where, notes);
+        }
+        return new Found(null, "", notes);
+    }
+
+    /// <summary>The tool's program in a folder of its name (the label or another spelling) next to Concord's folder; null
+    /// when none.</summary>
+    public static (string Path, string Folder)? NextToConcord(Tool tool)
+    {
+        if (System.IO.Path.GetDirectoryName(ConcordDir) is not { Length: > 0 } parent) return null;
+        foreach (var folder in tool.FolderNames)
+            if (InFolder(System.IO.Path.Combine(parent, folder), tool.Program) is { } p) return (p, folder);
+        return null;
+    }
+
+    /// <summary>The words for "not found": where to get it and the two ways to give it to Concord.</summary>
+    public static string Missing(string name)
+    {
+        var tool = Get(name);
+        // a tool with no public download (Papyrus Pitfalls): never "download it from" nowhere (no-AI re-test 21 Dec, A20)
+        if (tool.Page.Length == 0)
+            return $"{tool.Label} has no public download yet: if you have a copy, put it into its own folder inside Concord's tools folder " +
+                   $"({OwnFolder(tool.Name)}), or point Concord at it with concord tools set {tool.Name} <path>";
+        return $"download {tool.Label}{(tool.Page.Length > 0 ? $" from {tool.Page}" : "")} and unzip it into its own folder inside Concord's tools folder ({OwnFolder(tool.Name)}), " +
+               $"or point Concord at it with concord tools set {tool.Name} <path>";
+    }
+}

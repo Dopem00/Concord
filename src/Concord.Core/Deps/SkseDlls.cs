@@ -30,7 +30,25 @@ public sealed record SkseNativeRow(string Script, string Mod, List<string> Provi
     string Level = "absent", string? Pairing = null);
 
 public sealed record SkseDllReport(string Taken, string? Runtime, string? Skse, string? LogFile, string? LogTime,
-    List<SkseDllRow> Dlls, List<string> Notes, List<SkseNativeRow>? Natives = null, string? OtherProfile = null);
+    List<SkseDllRow> Dlls, List<string> Notes, List<SkseNativeRow>? Natives = null, string? OtherProfile = null)
+{
+    /// <summary>The published fixes for what the check found (rules\knownfixes.json "dll" patterns: a missing Address
+    /// Library database and the like; M8), the same ones skse-dlls.md names under "Known fixes first".</summary>
+    public List<Verify.KnownFixRef> KnownFixes { get; init; } = [];
+
+    /// <summary>Where the check looked for SKSE's log (LogFile is null when it was not there): a window says where it
+    /// looked and offers the game logs folder setting (Util.GameFolders).</summary>
+    public string? LogLooked { get; init; }
+
+    /// <summary>Every value of a row's Verdict with its meaning (M8: the documented list a window maps to its words).</summary>
+    public Dictionary<string, string> Verdicts { get; init; } = new()
+    {
+        ["ok"] = "SKSE loads it on this game version",
+        ["refused"] = "SKSE will not load it on this game version or SKSE (by SKSE's own loading rules; the row's Why says which)",
+        ["helper"] = "not an SKSE plugin: a library another plugin uses",
+        ["unknown"] = "not judged: not a readable PE file, or version data SKSE does not know",
+    };
+}
 
 /// <summary>The S1 runtime check of SKSE plugins: each DLL's declared version data (SkseDll, read at extract) judged by
 /// SKSE's own loading rules for this game version, then compared with SKSE's log of the last start:
@@ -169,7 +187,7 @@ public static partial class SkseDlls
                   "the Papyrus log, no DLL naming the script, or names absent from its DLLs (a name built at run time shows there " +
                   "too); a re-typed native (the same name, other parameters) shows only in the Papyrus log");
         return new SkseDllReport(DateTime.Now.ToString("s"), runtime, skse, log.Count > 0 ? logFile : null,
-            File.Exists(logFile) ? File.GetLastWriteTime(logFile).ToString("s") : null, rows, notes, natives, other);
+            File.Exists(logFile) ? File.GetLastWriteTime(logFile).ToString("s") : null, rows, notes, natives, other) { LogLooked = logFile };
     }
 
     /// <summary>Every script of the list that declares natives, against the DLLs that register them: the loaded SKSE plugins
@@ -194,8 +212,10 @@ public static partial class SkseDlls
             .Concat((Directory.Exists(inst.GamePath) ? Directory.GetFiles(inst.GamePath, "skse64_*.dll") : []).Select(f => ($"{Path.GetFileName(f)} (SKSE)", f)))
             .ToList();
         var scanned = new (string Who, string File, HashSet<string> Has)?[sources.Count];
+        using (var meter = Util.RunLog.Counting(null, "SKSE natives: reading the DLLs", sources.Count, "DLLs"))
         Parallel.For(0, sources.Count, i =>
         {
+            using var counted = meter.One();
             try { scanned[i] = (sources[i].Item1, Path.GetFileName(sources[i].Item2), Named(File.ReadAllBytes(sources[i].Item2), wanted)); }
             catch (IOException) { }
         });
@@ -273,7 +293,7 @@ public static partial class SkseDlls
                           $"{file} too ({lost.Name} {lost.Version}, linked {lost.Linked}) - '{win.Mod}' replaces it");
             if (s.Compiled != null && !win.FutureLink && DateTime.TryParse(s.Compiled, out var c) && DateTime.TryParse(win.Linked, out var l) &&
                 (l - c).TotalDays >= 730)
-                parts.Add($"the script is {(l - c).TotalDays / 365:0} years older than the DLL: compiled against an older plugin API");
+                parts.Add($"the script is {(int)((l - c).TotalDays / 365)} years older than the DLL: compiled against an older plugin API");
         }
         return parts.Count > 1 ? string.Join("; ", parts) : null;
     }

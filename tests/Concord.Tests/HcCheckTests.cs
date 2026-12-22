@@ -20,7 +20,7 @@ public static class HcCheckTests
     private static readonly string[] Lines =
     [
         Manifest,
-        Row("errors", "dangling", "A.esp", "000801:A.esp", target: "000028:Skyrim.esm", type: "Static"),
+        Row("errors", "dangling", "A.esp", "000801:A.esp", target: "0A1B2C:Skyrim.esm", type: "Static"),
         Row("errors", "scan_error", "B.esp", "000800:B.esp", detail: "ArgumentOutOfRangeException", type: null),
         Row("scripts", "scan_error", "B.esp", "000800:B.esp", type: null),
         Row("scripts", "unbound_object", "A.esp", "000802:A.esp", "WeaponRackActivateSCRIPT", "DA13Spellbreaker", "declared in WeaponRackActivateSCRIPT (Weapon)"),
@@ -73,7 +73,7 @@ public static class HcCheckTests
         var r = HcCheck.Read([.. Lines, Row("scripts", "unbound_object", "C.esp", "000811:C.esp", "zadEquipScript", "AllowedTool", "declared in zadEquipScript (Form)")],
             Mods, null, null, true);
         Assert.Contains("unbound_object zadEquipScript.AllowedTool: 2 record(s)", r.Rows.First(x => x.Plugin == "C.esp").Groups[0], "one line for both records");
-        Assert.Contains("dangling -> 000028:Skyrim.esm (Static): 1 record(s)", r.Rows.First(x => x.Plugin == "A.esp").Groups[0], "errors first");
+        Assert.Contains("dangling -> 0A1B2C:Skyrim.esm (Static): 1 record(s)", r.Rows.First(x => x.Plugin == "A.esp").Groups[0], "errors first");
         var md = HcCheck.Render(r with { Taken = "2026-10-21T22:00:00" });
         Assert.Contains("## Records houseCARL cannot read (1)", md, "the unreadable records get their own section");
     }

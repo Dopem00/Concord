@@ -11,7 +11,7 @@ namespace Concord.Core.Map;
 ///                dirty edits of this exact version (ITM, deleted references, deleted navmeshes)
 ///   hccheck      houseCARL's check on its plugins: dangling references, missing masters, unreadable records (errors);
 ///                script properties nothing binds or fills (unbound - flags to verify)
-///   nexus        the Nexus page's last update, the verdict on the installed file (current / outdated / removed / gone),
+///   nexus        the Nexus page's last update, the verdict on the installed file (current / outdated / removed / gone; not-asked: offline, not looked up yet),
 ///                its Nexus requirements nothing here satisfies</summary>
 public sealed record ModFacts(
     string Mod, string? Version, string? MedianFileDate,
@@ -112,7 +112,7 @@ public static class Facts
         (f.LootErrors + f.LootWarnings > 0
             ? $"; LOOT: {f.LootErrors} error(s), {f.LootWarnings} warning(s){(f.DirtyRecords + f.DeletedNavmeshes > 0 ? $", {f.DirtyRecords} dirty records, {f.DeletedNavmeshes} deleted navmeshes" : "")}"
             : "") +
-        (f.NexusVerdict != null
+        (f.NexusVerdict == "not-asked" ? "; Nexus: page not looked up yet (offline)" : f.NexusVerdict != null
             ? $"; Nexus: page updated {f.NexusUpdated ?? "?"}, installed file {f.NexusVerdict}{(f.NexusMissing > 0 ? $", {f.NexusMissing} requirement(s) not installed" : "")}"
             : "") +
         (f.DllsFailing > 0 ? $"; SKSE: {f.DllsFailing} plugin(s) will not load or did not ({string.Join("; ", f.Dlls ?? [])})" : "") +

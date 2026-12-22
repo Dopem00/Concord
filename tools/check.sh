@@ -2,7 +2,7 @@
 # Build, tests and (optionally) the smoke runs, printing only what needs attention.
 # Usage: tools/check.sh [--smoke WORKSPACE] [--mcp WORKSPACE]
 #   build  - errors only, then "build ok (N warnings)"
-#   tests  - FAIL lines and the count
+#   tests  - FAIL lines and the count (Concord.Tests, then Concord.Desktop.Tests)
 #   smoke  - every read-only command once; only crashes and changes against the last run (tools/smoke.sh)
 #   mcp    - the MCP server over stdio; only problems (tools/mcp_smoke.py: per-command tools, tools/mcp_groups.py: the groups)
 set -u
@@ -26,6 +26,8 @@ fi
 echo "build ok ($warnings warnings)"
 
 dotnet tests/Concord.Tests/bin/Release/net10.0/Concord.Tests.dll || exit 1
+# the window host and bridge (Concord Desktop): its own runner, the test exe is also the fake concord.exe
+tests/Concord.Desktop.Tests/bin/Release/net10.0-windows/win-x64/Concord.Desktop.Tests.exe || exit 1
 
 [ -n "$SMOKE" ] && { tools/smoke.sh "$SMOKE" || exit 1; }
 [ -n "$MCP" ] && { python tools/mcp_smoke.py "$MCP" || exit 1; python -I tools/mcp_groups.py "$MCP" || exit 1; }

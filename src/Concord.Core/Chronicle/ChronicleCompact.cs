@@ -169,6 +169,7 @@ public static class ChronicleCompact
     public static List<string> Check(CompactionPlan plan)
     {
         var problems = new List<string>();
+        if (SaveName(plan) == null) problems.Add($"the plan's save '{plan.Save}' is no save name (it goes into a file name)");
         if (plan.Compactions.Count == 0) problems.Add("the plan has no compactions");
         foreach (var c in plan.Compactions)
         {
@@ -207,16 +208,23 @@ public static class ChronicleCompact
             new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
     }
 
+    /// <summary>The plan's save as a file name, or null when it is empty or holds a folder or a character a file name
+    /// cannot (a hand-edited plan must not write beside the Chronicle's folder; review 22 Dec, C8).</summary>
+    public static string? SaveName(CompactionPlan plan) =>
+        !string.IsNullOrWhiteSpace(plan.Save) && plan.Save is not ("." or "..") && Path.GetFileName(plan.Save) == plan.Save
+        && plan.Save.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 ? plan.Save : null;
+
     /// <summary>Archives the plan (with its originals) in the workspace and writes the import file into the installed
     /// Chronicle mod (its earlier import file backed up first). Returns the import file's path.</summary>
     public static string Put(CompactionPlan plan, string chronicleMod, string backupsDir)
     {
         var dir = Path.Combine(chronicleMod, "SKSE", "Plugins", "Concord", "Chronicle");
         Directory.CreateDirectory(dir);
-        var target = Path.Combine(dir, ImportPrefix + plan.Save + ".json");
+        var save = SaveName(plan) ?? throw new InvalidDataException($"the plan's save '{plan.Save}' is no save name - nothing written");
+        var target = Path.Combine(dir, ImportPrefix + save + ".json");
         var archive = Path.Combine(backupsDir, $"{DateTime.Now:yyyyMMdd-HHmmss}-chronicle-compact");
         Directory.CreateDirectory(archive);
-        Json.Write(Path.Combine(archive, plan.Save + ".plan.json"), plan);
+        Json.Write(Path.Combine(archive, save + ".plan.json"), plan);
         if (File.Exists(target)) Concord.Core.Util.AtomicFile.Copy(target, Path.Combine(archive, Path.GetFileName(target)));
         Concord.Core.Util.AtomicFile.WriteAllText(target, ImportJson(plan), new UTF8Encoding(false));
         return target;

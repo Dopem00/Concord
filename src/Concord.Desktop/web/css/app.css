@@ -1,0 +1,18 @@
+/* Placeholder styles: the brand colours of DESIGN 3, nothing more. Lane gui-web brings the mockup's CSS. */
+:root { --bg: #091021; --panel: #15223d; --text: #f4f6fa; --muted: #a9b6cf; --gold: #f2b950; --teal: #38cdbe; --red: #ff8a80; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px "Segoe UI", sans-serif; }
+header, main { padding: 12px 20px; }
+h1 { font: 900 22px "Segoe UI Black", "Segoe UI", sans-serif; margin: 0; }
+h2 { font: 600 15px "Segoe UI Semibold", "Segoe UI", sans-serif; margin: 0 0 8px; }
+.muted { color: var(--muted); font-weight: 400; font-size: 13px; }
+section { background: var(--panel); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
+button { background: var(--gold); color: #1b1300; border: 0; border-radius: 6px; padding: 6px 10px; font: 600 13px "Segoe UI", sans-serif; cursor: pointer; }
+button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+input, select { background: #0d1830; color: var(--text); border: 1px solid #2c3d63; border-radius: 6px; padding: 5px 8px; font: 13px "Cascadia Mono", Consolas, monospace; }
+a { color: #8fd8ff; }
+.dropzone { border: 2px dashed #3b5288; border-radius: 8px; padding: 14px; color: var(--muted); text-align: center; }
+pre#log { background: #0d1830; padding: 10px; max-height: 360px; overflow: auto; white-space: pre-wrap; font: 12px "Cascadia Mono", Consolas, monospace; margin: 0; }
+#veil { position: fixed; inset: 0; background: rgba(9, 16, 33, .88); display: flex; align-items: center; justify-content: center; font-size: 18px; border: 3px dashed var(--teal); }
+#veil[hidden] { display: none; }

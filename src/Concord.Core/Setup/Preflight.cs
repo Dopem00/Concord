@@ -42,16 +42,29 @@ public static class Preflight
             ? "MO2 (this instance)" : "an MO2 (maybe another instance)";
     }
 
-    public static SetupReport Run(Instance inst, string profileName, Workspace? ws = null)
+    public static SetupReport Run(Instance inst, string profileName, Workspace? ws = null, Action<string>? progress = null)
     {
+        var clock = Stopwatch.StartNew();
+        var lap = 0.0;
+        void Say(string what)
+        {
+            var now = clock.Elapsed.TotalSeconds;
+            progress?.Invoke($"setup check: {what} ({now - lap:0.0} s, {now:0.0} s so far)");
+            lap = now;
+        }
         var r = new SetupReport { Taken = DateTime.Now.ToString("s"), Profile = profileName };
         var profile = inst.Profile(profileName);
-        var enabled = profile.ModList().Where(m => m.Enabled && !m.Separator).Select(m => m.Name).ToList();
+        // the mod list read once (it was read again for every optional tool's disabled copies)
+        var mods = profile.ModList();
+        var enabled = mods.Where(m => m.Enabled && !m.Separator).Select(m => m.Name).ToList();
+        var disabled = mods.Where(m => !m.Enabled && !m.Separator).Select(m => m.Name).ToList();
+        Say($"read the mod list: {enabled.Count} mods enabled, {disabled.Count} disabled");
+        // each mod folder's listing read once for every file asked about (21 Dec: ~45,000 single lookups over 4,225 mods
+        // took 11 of init's 13 s)
+        var files = new ModFiles(inst.ModsDir);
         // enabled mods that ship a file (highest priority first: the one that wins)
-        List<string> With(string rel) => enabled.AsEnumerable().Reverse()
-            .Where(m => File.Exists(Path.Combine(inst.ModsDir, m, rel))).ToList();
-        List<string> Disabled(string rel) => profile.ModList().Where(m => !m.Enabled && !m.Separator)
-            .Where(m => File.Exists(Path.Combine(inst.ModsDir, m.Name, rel))).Select(m => m.Name).ToList();
+        List<string> With(string rel) => enabled.AsEnumerable().Reverse().AsParallel().AsOrdered().Where(m => files.Has(m, rel)).ToList();
+        List<string> Disabled(string rel) => disabled.AsParallel().AsOrdered().Where(m => files.Has(m, rel)).ToList();
         // the fix only shows when there is something to fix
         void Add(string id, string group, string name, string status, string detail, string enables, string? fix = null) =>
             r.Checks.Add(new SetupCheck(id, group, name, status, detail, enables, status == "ok" ? null : fix));
@@ -71,6 +84,7 @@ public static class Preflight
                 $"MO2 has '{inst.SelectedProfile}' selected; this workspace is for '{profileName}'",
                 "houseCARL reads only the profile MO2 has selected: record reads refuse until they match",
                 $"select '{profileName}' in MO2, or make a workspace for '{inst.SelectedProfile}' (concord init --profile)");
+        Say("1 of 6: MO2 instance and profile");
         var mo2 = Mo2Running(inst);
         var gameRunning = Process.GetProcessesByName("SkyrimSE").Length > 0;
         if (mo2 != null || gameRunning)
@@ -84,13 +98,20 @@ public static class Preflight
 
         var parts = runtime?.Split('.') ?? [];
         var skseDll = parts.Length >= 3 ? $"skse64_{parts[0]}_{parts[1]}_{parts[2]}.dll" : null;
+        string? Loader(string dir) => File.Exists(Path.Combine(dir, "skse64_loader.exe"))
+            ? FileVersionInfo.GetVersionInfo(Path.Combine(dir, "skse64_loader.exe")).FileVersion?.Replace(", ", ".") : null;
         var skseOk = skseDll != null && File.Exists(Path.Combine(inst.GamePath, skseDll)) && File.Exists(Path.Combine(inst.GamePath, "skse64_loader.exe"));
-        var loaderVersion = File.Exists(Path.Combine(inst.GamePath, "skse64_loader.exe"))
-            ? FileVersionInfo.GetVersionInfo(Path.Combine(inst.GamePath, "skse64_loader.exe")).FileVersion?.Replace(", ", ".") : null;
-        Add("skse", "required", "SKSE64", skseOk ? "ok" : "missing",
+        var loaderVersion = Loader(inst.GamePath);
+        // Root Builder (C14): an enabled mod's Root\ folder is copied or linked into the game folder when the game starts
+        var skseRoot = skseOk || skseDll == null ? null
+            : With($"Root/{skseDll}").FirstOrDefault(m => files.Has(m, "Root/skse64_loader.exe"));
+        if (skseRoot != null) loaderVersion = Loader(Path.Combine(inst.ModsDir, skseRoot, "Root"));
+        Add("skse", "required", "SKSE64", skseOk || skseRoot != null ? "ok" : "missing",
             skseOk ? $"{skseDll}, loader {loaderVersion}"
+                : skseRoot != null ? $"{skseDll}, loader {loaderVersion}, in the Root folder of the mod {skseRoot} (Root Builder)"
                 : runtime == null ? "the game version is unknown (no SkyrimSE.exe in the game folder), so the SKSE build cannot be checked"
-                : $"no {skseDll ?? "skse64 dll"} for runtime {runtime} in the game folder",
+                : $"no {skseDll ?? "skse64 dll"} for runtime {runtime}: not in the game folder, nor in an enabled mod's Root folder " +
+                  "(fine if a root-folder mod installs it some other way)",
             "every SKSE plugin, Concord Companion", "install the SKSE build for this runtime (skse.silverlock.org)");
 
         if (runtime != null)
@@ -103,22 +124,31 @@ public static class Preflight
                 "SKSE plugins built on Address Library (most of them, and Concord Companion)", "Nexus 32444, the file for this runtime");
         }
 
-        // not found is a setup row, not a crash: the code-only analyses run without it
-        string? hc = null, notFound = null;
-        try { hc = HouseCarl.HouseCarlClient.FindServer(); }
-        catch (FileNotFoundException e) { notFound = e.Message; }
-        if (hc == null || !File.Exists(hc))
-            Add("housecarl", "required", "houseCARL", "missing", notFound ?? $"no housecarl-mcp.exe at {hc}",
-                "records, script decompiling, BSA reading, record writes",
-                "install houseCARL in Claude Code, or set CONCORD_HOUSECARL to housecarl-mcp.exe - until then the code-only " +
-                "analyses still run (README: 'Before records has run')");
+        Say("2 of 6: MO2 / game running, game version, SKSE, Address Library");
+        // recommended, not required (the user 21 Dec): not found is a row of what it adds, never a block; crashes, SKSE
+        // plugins, saves, logs and the Nexus facts run without it
+        var found = HouseCarl.HouseCarlClient.Locate();
+        var passed = string.Concat(found.Notes.Select(n => $"; {n}"));
+        if (found.Path is not { } hc)
+            Add("housecarl", "stages", "houseCARL (recommended, not required)", "info", $"not found{passed}",
+                "the plugin check (records, every plugin checked), script decompiling, BSA reading, record writes",
+                $"{ToolFinder.Missing("housecarl")} (AI app users: or add it to your AI app) - until then everything else runs: " +
+                "crashes, SKSE plugins, saves, logs, which mod wins, updates and the Nexus facts (README: 'Before records has run')");
         else
         {
             var hv = FileVersionInfo.GetVersionInfo(hc).ProductVersion?.Split('+')[0] ?? "?";
             var same = hv.Split('.').Take(2).SequenceEqual(TestedHouseCarl.Split('.').Take(2));
-            Add("housecarl", "required", "houseCARL", same ? "ok" : "warn", $"{hv} (tested with {TestedHouseCarl})",
+            // houseCARL reads the instance from its own houseCARL.user.json, else from the variable Concord gives it
+            var own = HouseCarlOwnInstance(hc);
+            var otherInstance = own != null && !SamePath(own, inst.Path);
+            Add("housecarl", "stages", "houseCARL (recommended, not required)", same && !otherInstance && found.Notes.Count == 0 ? "ok" : "warn",
+                $"{hv} (tested with {TestedHouseCarl}), found in {found.Where}: {hc}; MO2 instance: " +
+                (own != null ? $"houseCARL's own setting, {own}" : $"this workspace's, given by Concord when it starts houseCARL") + passed,
                 "records, script decompiling, BSA reading, record writes; Nexus lookups without a browser",
-                same ? null : "a different houseCARL release: run `concord records` and check its output before relying on it");
+                otherInstance ? $"houseCARL is set to another MO2 instance than this workspace's ({inst.Path}): records refuse until " +
+                                "they match - change it in houseCARL (its houseCARL.user.json, Mo2InstanceDir) or use a workspace of that instance"
+                : !same ? "a different houseCARL release: run `concord records` and check its output before relying on it"
+                : found.Notes.Count > 0 ? "concord tools set housecarl <path> for the new place, or concord tools forget housecarl" : null);
         }
 
         foreach (var (label, dir) in new[] { ("MO2 instance", inst.Path), ("game", inst.GamePath) }.Concat(ws != null ? [("workspace", ws.Root)] : []))
@@ -145,15 +175,17 @@ public static class Preflight
         if (!r.Checks.Any(c => c.Id.StartsWith("disk_")))
             Add("disk", "required", "Free space", "ok", "10 GB or more on every drive Concord uses", "extraction cache, staging, backups");
 
+        Say("3 of 6: houseCARL, free space");
         // ---------- what the stages use ----------
         var snDetail = Enabled("SKSE/Plugins/SkyrimNet.dll", "SkyrimNet", out var snStatus);
         Add("skyrimnet", "stages", "SkyrimNet", snStatus, snDetail, "S8 SkyrimNet layer, S9 bridges, S10 Chronicle (S1-S7 work without it)");
 
         // the same places PapyrusCompiler.FindStock searches, without building the virtual Data folder
         var compiler = Path.Combine(inst.GamePath, "Papyrus Compiler", "PapyrusCompiler.exe");
-        var sourceDirs = new[] { inst.DataDir }.Concat(enabled.Select(m => Path.Combine(inst.ModsDir, m)))
-            .SelectMany(root => new[] { Path.Combine(root, "Scripts", "Source"), Path.Combine(root, "Source", "Scripts") })
-            .Where(Directory.Exists).ToList();
+        var sourceDirs = new[] { Path.Combine(inst.DataDir, "Scripts", "Source"), Path.Combine(inst.DataDir, "Source", "Scripts") }.Where(Directory.Exists)
+            .Concat(enabled.AsParallel().AsOrdered().SelectMany(m => new[] { "Scripts/Source", "Source/Scripts" }.Where(rel => files.Has(m, rel, dir: true))
+                .Select(rel => Path.Combine(inst.ModsDir, m, rel))))
+            .ToList();
         var skseSources = sourceDirs.Any(d => File.Exists(Path.Combine(d, "Form.psc")) &&
             File.ReadAllText(Path.Combine(d, "Form.psc")).Contains("SendModEvent", StringComparison.OrdinalIgnoreCase));
         var vanillaSources = sourceDirs.Any(d => File.Exists(Path.Combine(d, "Actor.psc")) && File.Exists(Path.Combine(d, "Quest.psc")));
@@ -187,13 +219,19 @@ public static class Preflight
         var companionVersion = companionDll?.Version;
         var companionNote = Live.CompanionPackage.VersionNote(companionVersion, Live.CompanionPackage.ConcordVersion(), companionDll?.Source,
             companionDll != null ? Live.CompanionPackage.RepoSourceHash() : null);
-        var liveStatus = bridgeStatus == "ok" && companion.Count > 0 && unlocked.Count == 0 && companionNote == null ? "ok" : "info";
+        // enabled but older than Concord: "warn" (the window says Check), not "info" (it said Not found for an enabled companion)
+        var liveStatus = bridgeStatus == "ok" && companion.Count > 0 && unlocked.Count == 0 && companionNote == null ? "ok"
+            : companion.Count > 0 && companionNote != null && unlocked.Count == 0 ? "warn" : "info";
         Add("live_menus", "stages", "MCM Bridge + Concord Companion", liveStatus,
             $"{bridgeDetail}; companion {(companion.Count > 0 ? $"{companionVersion ?? "(no version)"} enabled" : "not enabled")}" +
-            $"{(companionNote != null ? $" - {companionNote}" : "")}{(unlocked.Count > 0 ? $"; MCM Unlocked hosts the menus ({unlocked[0]}) - it excludes MCM Bridge" : "")}",
+            // a "warn" row carries the note as its fix: said once, not in the detail too (no-AI re-test 21 Dec, B9)
+            $"{(companionNote != null && liveStatus != "warn" ? $" - {companionNote}" : "")}{(unlocked.Count > 0 ? $"; MCM Unlocked hosts the menus ({unlocked[0]}) - it excludes MCM Bridge" : "")}",
             "`concord live`: every MCM option's live value, range and items read in game; apply settings through their own handlers",
-            liveStatus == "ok" ? null : "a test / delivery profile with MCM Bridge as the MCM host and the companion enabled (never on an existing Bridge-less save)");
+            liveStatus == "ok" ? null : liveStatus == "warn" ? companionNote
+                : bridgeStatus == "missing" ? "only for people who already have MCM Bridge: its Nexus page is hidden at the moment and https://github.com/Wuerfelhusten/MCM-Bridge has no download"
+                : "a test / delivery profile with MCM Bridge as the MCM host and the companion enabled (never on an existing Bridge-less save)");
 
+        Say("4 of 6: SkyrimNet, Papyrus compiler and sources, Creation Kit, MCM Memory / Recorder / Bridge, Concord Companion");
         // ---------- testing and diagnosis (S11) ----------
         var dbDetail = Enabled("SKSE/Plugins/devbench.dll", "DevBench", out var dbStatus);
         var dbConfig = With("SKSE/Plugins/devbench/config.json").Select(m => Path.Combine(inst.ModsDir, m, "SKSE", "Plugins", "devbench", "config.json")).FirstOrDefault();
@@ -205,14 +243,17 @@ public static class Preflight
 
         var resaver = Verify.ReSaver.Find(null, inst.Path);
         Add("resaver", "testing", "ReSaver++ (offline save tool)", resaver != null ? "ok" : "info",
-            resaver != null ? $"{resaver}{(Verify.ReSaver.Version(resaver) is { } rv ? $" (version {rv})" : "")}" : "not found (CONCORD_RESAVER, an MO2 executable, or PATH)",
+            resaver != null ? $"{resaver}{(Verify.ReSaver.Version(resaver) is { } rv ? $" (version {rv})" : "")}" : "not found (looked in the file you set, Concord's tools folder, a ReSaver++ or ReSaverPP folder next to Concord's, CONCORD_RESAVER, MO2's list of programs and PATH)",
             "`concord saves`: its Papyrus report of a COPY of a save (threads, suspended stacks, unattached / undefined instances, floods) beside " +
             "Concord's own checks; `concord saves clean`: a cleaned COPY after your yes",
             resaver == null ? Verify.ReSaver.Where : null);
 
-        var ffmpeg = OnPath("ffmpeg.exe");
-        Add("ffmpeg", "testing", "ffmpeg", ffmpeg != null ? "ok" : "info", ffmpeg ?? "not on PATH", "frames from DevBench recordings (S11 video checks)",
-            ffmpeg == null ? "winget install Gyan.FFmpeg" : null);
+        var ffmpeg = FindFfmpeg();
+        Add("ffmpeg", "testing", "ffmpeg", ffmpeg.Path != null ? "ok" : "info",
+            (ffmpeg.Path != null ? $"{ffmpeg.Path} (found in {ffmpeg.Where})" : "not found (Concord's tools folder, concord tools set, PATH)") +
+            string.Concat(ffmpeg.Notes.Select(n => $"; {n}")),
+            "frames from DevBench recordings (S11 video checks)",
+            ffmpeg.Path == null ? $"{ToolFinder.Missing("ffmpeg")}, or winget install Gyan.FFmpeg" : null);
 
         var crashDetail = Enabled("SKSE/Plugins/CrashLogger.dll", "Crash Logger", out var crashStatus);
         // Crash Logger writes crash-<date>.log into the SKSE log folder unless its INI names another directory; Trainwreck
@@ -225,16 +266,16 @@ public static class Preflight
             "S11 crash triage (which DLL / script / record each crash points at)");
 
         var loot = Path.Combine(Util.UserFolders.LocalAppData(), "LOOT", "games", "Skyrim Special Edition", "masterlist.yaml");
-        var lootAge = File.Exists(loot) ? (DateTime.Now - File.GetLastWriteTime(loot)).TotalDays : 0;
-        Add("loot", "stages", "LOOT masterlist", !File.Exists(loot) ? "info" : lootAge > 30 ? "warn" : "ok",
-            File.Exists(loot) ? $"{loot} ({File.GetLastWriteTime(loot):yyyy-MM-dd}, {lootAge:0} days old)" : "no LOOT data for Skyrim Special Edition",
+        var lootDate = File.GetLastWriteTime(loot);
+        Add("loot", "stages", "LOOT masterlist", !File.Exists(loot) ? "info" : Util.Ages.WholeDays(lootDate) > 30 ? "warn" : "ok",
+            File.Exists(loot) ? $"{loot} ({lootDate:yyyy-MM-dd}, {Util.Ages.Old(lootDate)})" : "no LOOT data for Skyrim Special Edition",
             "S1 health / S4 facts: LOOT's known problems per plugin (dirty edits, incompatibilities, requirements) - `concord loot`",
             File.Exists(loot) ? "run LOOT once to refresh it (Concord only reads LOOT's copy)" : "run LOOT once so it downloads its masterlist");
 
         // Nexus facts: houseCARL's keyless Nexus tools (no API key); only how old the last read is, setup asks no website
         var nexus = ws == null ? null : Util.Json.Read<Deps.NexusReport>(Path.Combine(ws.StateDir, "nexus.json"));
         Add("nexus", "stages", "Nexus facts", nexus == null ? "info" : "ok",
-            nexus == null ? "not read yet" : $"{nexus.Taken[..10]}: {nexus.Linked} linked mods - {Deps.NexusFacts.Summary(nexus).Split(" - ", 2)[1]}",
+            nexus == null ? "not read yet" : $"{Deps.NexusFacts.Day(nexus)}: {nexus.Linked} linked mods - {Deps.NexusFacts.Summary(nexus).Split(" - ", 2)[1]}",
             "S1 health / S4 maintenance / S12 updates: each installed file's verdict on Nexus, page updates, Nexus requirements - `concord nexus` (extract runs it, cached a day)",
             nexus == null ? "concord nexus (needs an internet connection; any MO2 profile may be selected)" : null);
 
@@ -242,6 +283,10 @@ public static class Preflight
         Add("java", "testing", "Java (only for FallrimTools' old Java ReSaver)", java != null ? "ok" : "info", java ?? "not on PATH",
             "not needed for ReSaver++ (resaverpp-cli.exe, its own line above): only the older Java ReSaver of FallrimTools runs on it");
 
+        // the Your tools page's other tools (toolscheck020): git, 7-Zip, WHAM, the MO2 plugins, SkyLink AI
+        r.Checks.AddRange(ToolChecks.Run(inst, (rel, label) => { var d = Enabled(rel, label, out var st); return (st, d); }));
+
+        Say("5 of 6: DevBench, ReSaver++, ffmpeg, Crash Logger, LOOT, Nexus, Java, git, 7-Zip, WHAM, MO2 plugins, SkyLink AI");
         // ---------- setup questions ----------
         if (ws != null)
         {
@@ -250,8 +295,52 @@ public static class Preflight
                 if (!answers.ContainsKey(q.Id) && Decide.Questions.Applies(q, [], [], enabled, answers))
                     r.OpenQuestions.Add($"{q.Id}: {q.Text}");
         }
+        Say("6 of 6: setup questions");
         return r;
     }
+
+    /// <summary>Which files and folders mod folders hold: each folder on the way (the mod's top folder, SKSE, SKSE\Plugins,
+    /// Scripts) listed once, so a file asked about in every mod costs no disk read in a mod without its folder; a name
+    /// found is confirmed once with File.Exists / Directory.Exists, so the answers are theirs.</summary>
+    internal sealed class ModFiles(string modsDir)
+    {
+        // the mods are asked side by side (listing 4,225 folders one by one took 3 s): a folder two threads list at once
+        // is listed twice, with the same answer
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, HashSet<string>?> _listed = new(StringComparer.OrdinalIgnoreCase);
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _asked = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>How many folders were listed and paths asked (tests).</summary>
+        public int Listed => _listed.Count;
+        public int Asked => _asked.Count;
+
+        public bool Has(string mod, string rel, bool dir = false)
+        {
+            var parts = rel.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+            var at = Path.Combine(modsDir, mod);
+            var full = Path.Combine([at, .. parts]);
+            for (var i = 0; i < parts.Length; i++)
+            {
+                // a folder that cannot be listed (Grok p361): ask the disk for the path itself, as before the listing
+                if (List(at) is not { } names) break;
+                if (!names.Contains(parts[i])) return false;
+                at = Path.Combine(at, parts[i]);
+            }
+            return _asked.GetOrAdd((dir ? "dir|" : "file|") + full, _ => dir ? Directory.Exists(full) : File.Exists(full));
+        }
+
+        private HashSet<string>? List(string dir)
+        {
+            if (_listed.TryGetValue(dir, out var names)) return names;
+            try { names = new HashSet<string>(Directory.EnumerateFileSystemEntries(dir).Select(Path.GetFileName)!, StringComparer.OrdinalIgnoreCase); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { names = null; }
+            return _listed[dir] = names;
+        }
+    }
+
+    /// <summary>The setup questions are the AI side's (mapping budget, sub-agents, prompt packs): said plainly so a user
+    /// without an AI app knows they can leave them (rel012 dogfood, 21 Dec).</summary>
+    public const string QuestionsAreForAi = "these are for setting Concord up with an AI app (your AI app asks them); " +
+                                            "without an AI app you can ignore them";
 
     public static string Render(SetupReport r)
     {
@@ -260,7 +349,7 @@ public static class Preflight
         sb.AppendLine(r.Blocked ? "**Something Concord needs is missing - see the required checks.**" : "Everything Concord needs is there.").AppendLine();
         foreach (var g in r.Checks.GroupBy(c => c.Group))
         {
-            sb.AppendLine($"## {g.Key switch { "required" => "Required", "stages" => "Used by the stages", _ => "Testing and diagnosis" }}").AppendLine();
+            sb.AppendLine($"## {g.Key switch { "required" => "Required", "stages" => "Used by the stages", "tools" => "Other tools", _ => "Testing and diagnosis" }}").AppendLine();
             sb.AppendLine("| Check | Status | Found | Enables | To do |").AppendLine("|---|---|---|---|---|");
             foreach (var c in g)
                 sb.AppendLine($"| {c.Name} | {c.Status} | {c.Detail.Replace("|", "/")} | {c.Enables} | {c.Fix ?? ""} |");
@@ -269,10 +358,32 @@ public static class Preflight
         if (r.OpenQuestions.Count > 0)
         {
             sb.AppendLine("## Setup questions not answered yet (`concord ask status`)").AppendLine();
+            sb.AppendLine(QuestionsAreForAi).AppendLine();
             foreach (var q in r.OpenQuestions) sb.AppendLine($"- {q}");
         }
         return sb.ToString();
     }
+
+    /// <summary>The MO2 instance houseCARL's own settings name (Mo2InstanceDir in houseCARL.user.json beside its exe or in
+    /// HOUSECARL_DATA_DIR), or null: then it takes the one Concord passes it.</summary>
+    public static string? HouseCarlOwnInstance(string exe)
+    {
+        foreach (var dir in new[] { Environment.GetEnvironmentVariable("HOUSECARL_DATA_DIR"), Path.GetDirectoryName(exe) })
+            try
+            {
+                if (dir is { Length: > 0 } && File.Exists(Path.Combine(dir, "houseCARL.user.json")) &&
+                    JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "houseCARL.user.json")))?["Mo2InstanceDir"] is JsonValue v &&
+                    v.TryGetValue<string>(out var s) && s.Length > 0) return s;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
+        return null;
+    }
+
+    /// <summary>ffmpeg.exe: the path set with `concord tools set ffmpeg`, Concord's tools folder, PATH.</summary>
+    public static ToolFinder.Found FindFfmpeg() => ToolFinder.Find("ffmpeg", ("PATH", () => OnPath("ffmpeg.exe")));
+
+    private static bool SamePath(string a, string b) =>
+        string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
 
     private static string? OnPath(string exe) =>
         (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)

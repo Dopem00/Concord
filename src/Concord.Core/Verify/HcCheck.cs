@@ -42,7 +42,21 @@ public sealed record HcPluginRow(string Plugin, string? Mod, Dictionary<string, 
 /// full (the records step only counts them). Faces = whether the facegen family ran; Seeds = the quests the dialogue
 /// family validated (0 = it did not run).</summary>
 public sealed record HcCheckReport(string Taken, string HouseCarl, bool Scripts, int Plugins, int Total, int Listed,
-    List<HcPluginRow> Rows, List<HcFinding> Unreadable, List<string> Notes, bool Faces = false, int Seeds = 0);
+    List<HcPluginRow> Rows, List<HcFinding> Unreadable, List<string> Notes, bool Faces = false, int Seeds = 0)
+{
+    /// <summary>The open findings, the number a headline gives: Total also counts what code settled and the advisory
+    /// classes (192,659 against 43,535 open on a real list).</summary>
+    public int OpenTotal => Rows.Sum(r => r.Open.Values.Sum());
+
+    /// <summary>The plugins with at least one open finding (Rows also holds plugins with only settled or advisory ones).</summary>
+    public int OpenPlugins => Rows.Count(r => r.Open.Count > 0);
+
+    /// <summary>Each open count key of this report in plain words, [one, many] ("facegen:split_bake" -> "face whose head
+    /// mesh and skin tint come from different mods"): the four face kinds have four causes and four fixes, so none is
+    /// just "dark face". A key without words here keeps its own name.</summary>
+    public Dictionary<string, string[]> Words => Rows.SelectMany(r => r.Open.Keys).Distinct()
+        .Where(HcCheck.KindWords.ContainsKey).Order(StringComparer.Ordinal).ToDictionary(k => k, k => HcCheck.KindWords[k]);
+}
 
 /// <summary>houseCARL's check (housecarl_check) over the mod plugins: the errors family (dangling references, missing
 /// masters, records it cannot parse) and the scripts family (Auto properties never bound in the record's VMAD). Code then
@@ -51,6 +65,26 @@ public sealed record HcCheckReport(string Taken, string HouseCarl, bool Scripts,
 public static class HcCheck
 {
     public static string FileFor(Work.Workspace ws) => Path.Combine(ws.StateDir, "hccheck.json");
+
+    /// <summary>Plain words per open count key (HcCheckReport.Words), [one, many]. The facegen kinds follow houseCARL's
+    /// classes: the head mesh and the skin tint of one NPC from different mods (split_bake), no bake at all for an NPC
+    /// that needs one (bake_absent), a bake whose head mesh or tint file is missing (mesh_absent, tint_absent), a bake
+    /// made for another version of the NPC record than the one that wins (stale_bake), face files keyed to a plugin this
+    /// list does not have (foreign_index).</summary>
+    public static readonly Dictionary<string, string[]> KindWords = new(StringComparer.Ordinal)
+    {
+        ["dangling"] = ["broken reference", "broken references"],
+        ["missing_masters"] = ["missing master", "missing masters"],
+        ["unreadable"] = ["unreadable record", "unreadable records"],
+        ["unbound_object"] = ["unfilled script property", "unfilled script properties"],
+        ["unbound_scalar"] = ["unfilled script setting", "unfilled script settings"],
+        ["facegen:split_bake"] = ["face whose head mesh and skin tint come from different mods", "faces whose head mesh and skin tint come from different mods"],
+        ["facegen:bake_absent"] = ["NPC with no baked face", "NPCs with no baked face"],
+        ["facegen:mesh_absent"] = ["face missing its head mesh", "faces missing their head mesh"],
+        ["facegen:tint_absent"] = ["face missing its skin tint", "faces missing their skin tint"],
+        ["facegen:stale_bake"] = ["face baked for an older version of the NPC", "faces baked for an older version of the NPC"],
+        ["facegen:foreign_index"] = ["face file for a plugin not in this list", "face files for a plugin not in this list"],
+    };
 
     /// <summary>Open findings kept per plugin in the report (the counts and groups are whole; every finding is in the cached
     /// JSONL, cache\housecarl\hc_check.jsonl).</summary>
@@ -302,7 +336,8 @@ public static class HcCheck
                 tasks.Add(Task.Run(() =>
                 {
                     if (parts) SweepInParts(r, scope, fams, to, dir, weight, loadIndex, log);
-                    else using (Slot()) HouseCarlClient.RecordsToFile(r, to, null, PartTimeout(1), "housecarl_check", $"{name} over the whole list ({plugins.Count} plugins)");
+                    else using (log.Heartbeat(() => $"houseCARL check: still checking {name} over the whole list ({plugins.Count} plugins)"))
+                    using (Slot()) HouseCarlClient.RecordsToFile(r, to, null, PartTimeout(1), "housecarl_check", $"{name} over the whole list ({plugins.Count} plugins)");
                 }));
             }
             if (face is { Formids: { } ids })
@@ -433,8 +468,10 @@ public static class HcCheck
         var result = new Dictionary<string, FaceSource>(StringComparer.OrdinalIgnoreCase);
         var todo = inputs.Active.Where(a => a.Hash != null && a.Path != null).ToList();
         var read = new FaceSource?[todo.Count];
+        using var meter = RunLog.Counting(null, "the NPCs each plugin changes (for the face check)", todo.Count, "plugins");
         Parallel.For(0, todo.Count, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
         {
+            using var counted = meter.One();
             var (plugin, hash, path) = todo[i];
             read[i] = known.GetValueOrDefault(plugin.ToLowerInvariant()) is { } k && k.Hash == hash ? k
                 : Concord.Core.Formats.EspNpcs.Read(path!) is { } n ? new FaceSource(hash!, n.Npcs, n.Race) : null;
@@ -505,8 +542,10 @@ public static class HcCheck
         var entries = v.Files.Where(kv => pre.Any(p => kv.Key.StartsWith(p, StringComparison.Ordinal)) && kv.Value.Count > 0)
             .OrderBy(kv => kv.Key, StringComparer.Ordinal).ToList();
         var lines = new string[entries.Count];
+        using var meter = RunLog.Counting(null, $"what the check reads beside the plugins ({string.Join(", ", pre)})", entries.Count, "files");
         Parallel.For(0, entries.Count, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
         {
+            using var counted = meter.One();
             var (rel, providers) = (entries[i].Key, entries[i].Value);
             var w = providers[^1];
             lines[i] = w.Loose
@@ -582,6 +621,7 @@ public static class HcCheck
         if (chunks.Count <= 1 && whole.Count == 0 || chunks.Count == 0 && whole.Count > 0 && seedChunks.Count <= 1 || Processes == 1)
         {
             // one call, as before
+            using var oneBeat = log.Heartbeat(() => $"houseCARL check: still checking {string.Join(" / ", families)} over {plugins.Count} plugins in one call");
             using var slot = Slot();
             HouseCarlClient.RecordsToFile(request, file, null, Timeout(request, 1), "housecarl_check", $"the whole list ({plugins.Count} plugins)");
             return;
@@ -601,7 +641,7 @@ public static class HcCheck
             r.Remove("seeds");
             var share = (double)chunks[i].Sum(p => Math.Max(1, weight?.Invoke(p) ?? 1)) / total;
             jobs.Add(new Part(Path.Combine(partsDir, $"part_{i:D3}.jsonl"), r, PartTimeout(share),
-                $"part {i + 1} of {chunks.Count} ({Names(chunks[i])}; the list: {listFile})"));
+                $"part {i + 1} of {chunks.Count} ({Names(chunks[i])}; the list: {listFile})", chunks[i].Count, share));
         }
         string? wholeFile = null;
         var seedParts = new List<string>();
@@ -627,7 +667,9 @@ public static class HcCheck
         if (seeds != null) log.Info($"houseCARL check: dialogue over {seeds.Count} seeds in {Math.Max(1, seedChunks.Count)} part(s) - about {SecondsPerSeed * seeds.Count / 60 / Math.Min(Processes, Math.Max(1, seedChunks.Count)):0} min");
         // a new user sees this line minutes before the next one (a first sweep of ~3,700 plugins: ~7 min, 20 Dec)
         if (chunks.Count > 0) log.Info($"houseCARL check: sweeping {plugins.Count} plugins in {jobs.Count} part(s) on {Math.Min(Processes, jobs.Count)} houseCARL process(es) - minutes on a large list");
-        Ask(jobs);
+        // the count of the whole check (shared with the sweeps that run beside this one), a line about once a second
+        using var count = SweepCount.Join(log, jobs);
+        Ask(jobs, count.Did, count.Began);
         // one state of the load order: parts answered from an older epoch than the newest are asked again
         for (var round = 1; ; round++)
         {
@@ -638,7 +680,8 @@ public static class HcCheck
             if (round > EpochRounds)
                 throw new InvalidOperationException("houseCARL check: the load order kept changing during the sweep (plugins written while it ran) - run it again");
             log.Warn($"houseCARL check: the load order changed during the sweep - {stale.Count} of {jobs.Count} part(s) asked again");
-            Ask(stale);
+            count.Add(stale);
+            Ask(stale, count.Did, count.Began);
         }
         if (seedParts.Count > 0) JoinSeeds(seedParts, chunks.Count == 0 ? file : wholeFile!);
         if (chunks.Count > 0)
@@ -648,14 +691,149 @@ public static class HcCheck
         Directory.Delete(partsDir, true);
     }
 
+    /// <summary>The plugin check's count: plugins checked of the plugins asked, over every sweep in parts that runs at once
+    /// (facegen, dialogue and the changed plugins run side by side; one count, not three that take turns). houseCARL says
+    /// nothing inside a call (housecarl_check 2.2.3 sends no notifications/progress for a progressToken and writes its
+    /// to_file at the end, tested 22 Dec), so the count moves when a part ends; between part ends each line gives a
+    /// time estimate from the rate of the parts done so far, marked "about". A sweep of whole-list or dialogue seed parts
+    /// only counts parts.</summary>
+    private sealed class SweepCount : IDisposable
+    {
+        private static readonly object Gate = new();
+        private static SweepCount? _now;
+        private readonly RunLog.Meter _meter;
+        private long _plugins, _pluginsDone, _parts, _partsDone;
+        private int _users;
+        // the time estimate: each plugin part's share of the list (by size, how the chunks are cut), when it began and
+        // how long the answered ones took
+        private readonly Dictionary<Part, long> _began = [];
+        private readonly HashSet<Part> _open = [];
+        private double _doneWeight, _doneSeconds;
+
+        private SweepCount(RunLog log)
+        {
+            _meter = log.Part("houseCARL check", 0, "plugins checked").With(Words).Eta(Left);
+        }
+
+        public static SweepCount Join(RunLog log, List<Part> parts)
+        {
+            lock (Gate)
+            {
+                _now ??= new SweepCount(log);
+                _now._users++;
+                _now.Add(parts);
+                return _now;
+            }
+        }
+
+        /// <summary>More parts to answer (a sweep that joins, or parts asked again).</summary>
+        public void Add(List<Part> parts)
+        {
+            lock (Gate)
+            {
+                _plugins += parts.Sum(p => p.Plugins);
+                _parts += parts.Count;
+                foreach (var p in parts.Where(p => p.Weight > 0)) _open.Add(p);
+                Show();
+            }
+        }
+
+        public void Began(Part p)
+        {
+            lock (Gate) _began[p] = Environment.TickCount64;
+        }
+
+        public void Did(Part p)
+        {
+            lock (Gate)
+            {
+                _pluginsDone += p.Plugins;
+                _partsDone++;
+                if (p.Weight > 0 && _began.TryGetValue(p, out var t0))
+                {
+                    (_doneWeight, _doneSeconds) = (_doneWeight + p.Weight, _doneSeconds + (Environment.TickCount64 - t0) / 1000.0);
+                    _open.Remove(p);
+                }
+                Show();
+            }
+        }
+
+        private void Show()
+        {
+            _meter.Unit = _plugins > 0 ? "plugins checked" : "parts done";
+            _meter.SetTotal(_plugins > 0 ? _plugins : _parts);
+            _meter.Set(_plugins > 0 ? _pluginsDone : _partsDone);
+        }
+
+        /// <summary>Seconds left, about: the open parts' work at the seconds per share the answered parts took, less what
+        /// the running ones have done, spread over the processes; below 0 once they run past that. Null until a part is
+        /// answered.</summary>
+        private double? Left()
+        {
+            lock (Gate)
+            {
+                var now = Environment.TickCount64;
+                return EstimateLeft(_open.Select(p => (p.Weight, _began.TryGetValue(p, out var t0) ? (now - t0) / 1000.0 : (double?)null)),
+                    _doneWeight, _doneSeconds, Processes);
+            }
+        }
+
+        private string Words()
+        {
+            long parts, partsDone, longest;
+            int open;
+            lock (Gate)
+            {
+                (parts, partsDone, open) = (_parts, _partsDone, _open.Count);
+                longest = _open.Max(p => _began.TryGetValue(p, out var t0) ? Environment.TickCount64 - t0 : (long?)null) ?? 0;
+            }
+            return HcCheck.Words(parts, partsDone, open, Left(), longest);
+        }
+
+        public void Dispose()
+        {
+            lock (Gate)
+            {
+                if (--_users > 0) return;
+                _meter.Dispose();
+                _now = null;
+            }
+        }
+    }
+
+    /// <summary>The sentence after the plugin check's count: what is left, from the parts answered so far; the parts that
+    /// run past that (Left at 0 or below), with how long the longest has worked.</summary>
+    internal static string Words(long parts, long partsDone, int open, double? left, long longestMs) => left switch
+    {
+        null when partsDone == 0 => $"houseCARL answers in {parts} part{(parts == 1 ? "" : "s")}, a minute or more each",
+        null => $"{partsDone} of {parts} parts answered",
+        <= 0 when open == 1 => $"the last part is a big one: working {RunLog.Took(longestMs)}",
+        <= 0 => $"the last {open} parts are big ones: working {RunLog.Took(longestMs)}",
+        < 90 => $"about {Math.Max(10, Math.Round(left.Value / 10) * 10):0} s left",
+        _ => $"about {Math.Round(left.Value / 60):0} min left",
+    };
+
+    /// <summary>The plugin check's time left, about (SweepCount): the open parts' shares at the seconds per share the
+    /// answered parts took, less what the running ones (RunningFor seconds so far) have done, spread over the processes;
+    /// below 0 once the running parts are past that. Null until a part is answered.</summary>
+    public static double? EstimateLeft(IEnumerable<(double Weight, double? RunningFor)> open, double doneWeight, double doneSeconds, int processes)
+    {
+        var parts = open.ToList();
+        if (doneWeight <= 0 || parts.Count == 0) return null;
+        var perShare = doneSeconds / doneWeight;
+        return parts.Sum(p => p.Weight * perShare - (p.RunningFor ?? 0)) / Math.Max(1, Math.Min(processes, parts.Count));
+    }
+
     /// <summary>One call of a sweep in parts: its answer file, request, time allowed (PartTimeout) and the words that name
-    /// it when it fails (its plugins and the list file, which a failed sweep leaves in hc_check_parts).</summary>
-    private sealed record Part(string File, JsonObject Request, TimeSpan Timeout, string What);
+    /// it when it fails (its plugins and the list file, which a failed sweep leaves in hc_check_parts); Plugins: how many
+    /// plugins it sweeps (0 for a whole-list or seed part), for the progress line; Weight: its share of the list by plugin
+    /// size (how the chunks are cut), for the time estimate.</summary>
+    private sealed record Part(string File, JsonObject Request, TimeSpan Timeout, string What, int Plugins = 0, double Weight = 0);
 
     /// <summary>The parts on up to Processes houseCARL processes, each holding a Slot shared with the run's other sweeps. A process that dies or stops working is replaced and its part
     /// asked once more (HouseCarlClient.CallFresh); a part that fails twice stops the other workers at once (their
     /// processes are closed) and the sweep fails with the part named. Nothing is joined from a failed sweep.</summary>
-    private static void Ask(List<Part> todo)
+    private static void Ask(List<Part> todo, Action<Part>? done = null, Action<Part>? began = null)
     {
         var queue = new System.Collections.Concurrent.ConcurrentQueue<Part>(todo);
         using var stop = new CancellationTokenSource();
@@ -672,7 +850,11 @@ public static class HcCheck
                 while (!stop.IsCancellationRequested && queue.TryDequeue(out var job))
                 {
                     job.Request["to_file"] = job.File;
+                    began?.Invoke(job);
                     HouseCarlClient.CallFresh(ref hc, "housecarl_check", job.Request, job.Timeout, job.What, stop.Token);
+                    // the count moves per part (SweepCount); a stop asked for ends the sweep here (M15)
+                    Util.Cancel.Check();
+                    done?.Invoke(job);
                 }
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
@@ -832,6 +1014,17 @@ public static class HcCheck
         return (manifest, findings);
     }
 
+    /// <summary>A link to a form the game's exe makes itself: Skyrim.esm ids below 0x800 that Skyrim.esm has no record
+    /// for. houseCARL reads plugins only, so it calls such a link dangling. Checked on a real list (21 Dec 2026): all 411
+    /// "broken references" pointed at 000028:Skyrim.esm, the engine's own texture set (xEdit lists TXST 00000028 among
+    /// the exe's hardcoded forms), named by alternate textures (Model.AlternateTextures[].NewTexture) - PGPatcher's
+    /// PG_1.esp and others; Skyrim.esm defines no 000028 and nothing overrides it.</summary>
+    public static bool EngineForm(string? target) =>
+        target is { } t && t.Split(':') is [var id, var plugin] && plugin.Equals("Skyrim.esm", StringComparison.OrdinalIgnoreCase) &&
+        int.TryParse(id, System.Globalization.NumberStyles.HexNumber, null, out var n) && n < 0x800;
+
+    public const string EngineFormWhy = "the game's exe makes this form itself (a Skyrim.esm id below 0x800, e.g. its texture set 000028): the link is not broken";
+
     /// <summary>A script property as the base game's own unbound set keys it.</summary>
     private static string VanillaKey(HcFinding f) => $"{f.Script}.{f.Property}";
 
@@ -867,6 +1060,7 @@ public static class HcCheck
                 ? $"unbound on all {n} records of the plugin that carry the script (the author's design)" : null;
         }
         var settle = new Settler(scripts, usersOf);
+        findings = findings.Select(f => f.Class == "dangling" && EngineForm(f.Target) ? f with { Settled = EngineFormWhy } : f).ToList();
         findings = findings.Select(f => f.Family != "scripts" || !f.Class.StartsWith("unbound") ? f
             : vanilla != null && vanilla.Contains(VanillaKey(f)) ? f with { Settled = "the base game leaves it unbound too" }
             : settle.Why(f) is { } why ? f with { Settled = why }

@@ -1,0 +1,112 @@
+/* Concord Desktop: the real window's additions to concord.css (the design mockup's CSS, carried over unchanged).
+   The window's CSP is style-src 'self': no style="" attributes anywhere, so every one-off layout of the mockup is a
+   class here, and bar widths are set from data-pct by script (CSSOM is allowed). */
+/* dark scrollbars and form controls (Chromium's light ones showed as white strips in the dark window) */
+:root { color-scheme: dark; }
+#root { height: 100%; }
+/* scrolling (21 Dec, user: the window did not scroll, so wizard step 2 could not be passed): the pages with the sidebar
+   scroll inside .main (sidebar and top bar stay); every other page (the wizard, the start and error pages) scrolls the
+   window itself: body takes the scrolling back from concord.css's overflow: hidden, #root grows with its page. */
+body:not(:has(.app)) { overflow-y: auto; }
+#root:not(:has(.app)) { height: auto; min-height: 100%; }
+/* tables on the smallest window: a long fix name or path wraps inside its cell instead of pushing the page sideways.
+   break-word keeps every column at least as wide as its longest word: with anywhere a cell's smallest width was one
+   letter, and the table gave a long column (a changelog) all the room ("YO U H AV E", 6. 2. 0 down the Updates table;
+   updates020). Names with no spaces in them (a file, a path, a save, a form id) still break anywhere in their own cells:
+   .mono, td.path. A table still wider than its panel scrolls inside the panel, never the page. */
+.content td, .content th { overflow-wrap: break-word; }
+.content td.mono, .content td .mono, .content td.path, .content td .path { overflow-wrap: anywhere; }
+.content .panel:has(> table) { overflow-x: auto; }
+/* grid columns may shrink below their longest word (a save name, a path), and on a narrow window the page's two
+   panels stack */
+.grid2 > *, .split > *, .wwd > *, .summary > *, .cards > * { min-width: 0; }
+.kv dd { overflow-wrap: anywhere; }
+@media (max-width: 1000px) { .content .grid2 { grid-template-columns: 1fr; } }
+/* the wizard: the step bar stays on top and the step's own Back/Next row (.wiz-nav, drawn by wizard.js frame(); Grok p346) at the
+   bottom while the step scrolls between them; their band reaches the window's sides (shadow + clip-path) */
+/* the wizard is a column: the step bar, the step, a spacer that grows, then the step's Back/Next row (order: also
+   after a "what this runs" line), so on a short step Back/Next sits at the window's bottom, not in its middle */
+.wizard { padding-top: 0; padding-bottom: 0; min-height: 100vh; display: flex; flex-direction: column; }
+.wizard::after { content: ""; order: 1; flex: 1 0 18px; }
+.wizard > .wiz-nav { order: 2; margin-top: 0; }
+.wizard > .steps, .wizard > .wiz-nav { position: sticky; z-index: 6; background: #0c1427; box-shadow: 0 0 0 100vmax #0c1427; clip-path: inset(0 -100vmax); }
+.wizard > .steps { top: 0; margin: 0 0 22px; padding-top: 18px; padding-bottom: 6px; border-bottom: 1px solid #1b2744; }
+.wizard > .wiz-nav { bottom: 0; padding: 12px 0 14px; border-top: 1px solid #1b2744; }
+/* the start splash (index.html; the window's native one looks the same until the page has drawn) */
+.splash { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 20px; text-align: center; }
+.splash img { width: 96px; height: 96px; border-radius: 18px; }
+.splash b { font: 600 20px "Segoe UI Semibold", "Segoe UI", sans-serif; }
+.splash .bar { width: 220px; height: 6px; position: relative; }
+.splash .bar > i { position: absolute; width: 35%; animation: splash-move 1.6s linear infinite; }
+.splash p { max-width: 560px; min-height: 3em; margin: 0; }
+@keyframes splash-move { from { left: -35%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .splash .bar > i { animation: none; left: 0; width: 100%; opacity: .5; } }
+.content:focus { outline: none; }
+.empty { border: 1px dashed var(--line); border-radius: var(--radius); background: #111a2e; padding: 18px 20px; margin-bottom: 14px; }
+.loading { color: var(--muted); padding: 30px 0; }
+.toast.run { bottom: 110px; }
+.toast .row b { flex: 1; }
+.state-done { color: var(--teal); }
+.state-failed { color: var(--red); }
+.state-stopped { color: var(--gold); }
+.state-wait, .state-skipped { color: var(--muted); }
+.copied { color: var(--teal); font-size: 13px; }
+.livelog { max-height: 260px; overflow-y: auto; white-space: pre-wrap; }
+.adapter-note { position: fixed; left: 12px; bottom: 6px; font-size: 11px; color: #8796b3; pointer-events: none; }
+.larger-text { font-size: 17px; }
+.reduce-motion * { transition: none !important; animation: none !important; }
+
+/* the mockup's one-off inline styles, as classes */
+.spread { justify-content: space-between; }
+.end { justify-content: flex-end; }
+.nowrap-row { flex-wrap: nowrap; }
+.grow1 { flex: 1; }
+.mt6 { margin-top: 6px; }
+.mt8 { margin-top: 8px; }
+.mt10 { margin-top: 10px; }
+.mt12 { margin-top: 12px; }
+.mt16 { margin-top: 16px; }
+.mt18 { margin-top: 18px; }
+.mt20 { margin-top: 20px; }
+.mb16 { margin-bottom: 16px; }
+.bar.overall { margin: 10px 0 14px; }
+.bar.inline { margin: 8px 0; }
+.n.red { color: var(--red); }
+.n.gold { color: var(--gold); }
+.n.teal { color: var(--teal); }
+.pointer { cursor: pointer; }
+.toast.cmdtoast { bottom: 110px; }
+/* fix lane guifixweb1221 (test_noai 7, 8, 9, 13; test_ai 8) */
+/* a page that takes a while says so at once, with a moving mark and the seconds (9) */
+.loading-panel { display: flex; gap: 14px; align-items: flex-start; margin-top: 18px; }
+.spin { flex: none; width: 18px; height: 18px; margin-top: 2px; border-radius: 50%; border: 2px solid #2a3b5f; border-top-color: var(--blue); animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; border-top-color: #2a3b5f; } }
+/* a long unbroken save or file name wraps inside its card and never pushes Home sideways (7) */
+.card { min-width: 0; }
+.card .big, .card .small, .card .fix, .card .foot > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.content .panel h2, .content .panel h3 { overflow-wrap: anywhere; }
+/* the wizard is no .content page: its tables wrap long paths too, so one long path cannot squeeze the Adds column (8) */
+.wizard td, .wizard th, .wizard .mono, .wizard .pathbox { overflow-wrap: anywhere; }
+table.ck td:nth-child(3) { min-width: 180px; }
+/* a tool's name column keeps its word whole at 1280 px ("ReSaver++" broke into Re / Sa / ver; test_ai 8) */
+.content td.tname, .wizard td.tname { overflow-wrap: normal; white-space: nowrap; }
+/* the plugin check: one row per plugin, closed; kinds and a pager on top (17) */
+.pc-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.pc-kinds .btn.on { border-color: var(--blue); }
+.pc-pager { display: flex; gap: 8px; align-items: center; margin: 10px 0; }
+.item > summary .badge { flex: none; }
+.item > summary .t { min-width: 0; overflow-wrap: anywhere; }
+/* the stop that is under way (13) */
+[data-part="stopping"] .btn[disabled] { opacity: .8; cursor: progress; }
+[hidden] { display: none !important; }
+.prog .lastline { display: block; overflow-wrap: anywhere; margin-top: 2px; }
+.card .go { white-space: nowrap; }
+/* the Updates table: the short columns take their words' width, Why takes the rest; a stat box opens its rows */
+table.updates th { white-space: nowrap; }
+table.updates td.u-ver { min-width: 7ch; }
+table.updates td.u-mod { width: 24%; min-width: 14ch; }
+table.updates td.u-care { width: 1%; white-space: nowrap; }
+table.updates td.u-why { min-width: 28ch; }
+a.stat { display: block; color: inherit; text-decoration: none; }
+a.stat:hover, a.stat:focus-visible { border-color: var(--blue); }

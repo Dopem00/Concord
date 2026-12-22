@@ -64,8 +64,10 @@ public static class MenuDecompiler
         }
         try
         {
+            using var meter = log.Part("SkyUI menus: decompiling and reading", jobs.Count, "menu scripts");
             foreach (var (mod, script) in jobs)
             {
+                using var counted = meter.One();
                 var (psc, dir, hash, error) = Source(script);
                 if (psc == null)
                 {

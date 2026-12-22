@@ -13,6 +13,19 @@ public sealed class HouseCarlClient : IDisposable
     private readonly Process _proc;
     private int _nextId = 1;
     public string ServerInfo { get; private set; } = "";
+
+    /// <summary>"houseCARL 2.2.3 started": ServerInfo in words (the raw JSON stood in a line the player reads, 22 Dec).</summary>
+    public string Started => StartedWords(ServerInfo);
+
+    internal static string StartedWords(string serverInfo)
+    {
+        try
+        {
+            if (JsonNode.Parse(serverInfo)?["version"]?.GetValue<string>() is { Length: > 0 } v) return $"houseCARL {v} started";
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException) { }
+        return "houseCARL started";
+    }
     /// <summary>houseCARL's last stderr lines (its log), for the message when a call fails.</summary>
     private readonly Queue<string> _stderr = new();
     private const int StderrLines = 12;
@@ -28,20 +41,67 @@ public sealed class HouseCarlClient : IDisposable
     public static TimeSpan StallAfter => TimeSpan.FromSeconds(
         int.TryParse(Environment.GetEnvironmentVariable("CONCORD_HC_STALL_S"), out var s) && s > 0 ? s : 300);
     private static readonly TimeSpan StallCpu = TimeSpan.FromSeconds(2);
-    /// <summary>How often a waiting call looks at the process.</summary>
-    private static readonly TimeSpan Watch = TimeSpan.FromSeconds(2);
+    /// <summary>How often a waiting call looks at the process and the cancel file (2 s before 21 Dec: with three houseCARL
+    /// processes closing 3 s each, Stop took 11 s to answer in the window's test).</summary>
+    private static readonly TimeSpan Watch = TimeSpan.FromMilliseconds(500);
 
-    /// <summary>Path of housecarl-mcp.exe: the CONCORD_HOUSECARL environment variable when set (to compare two houseCARL
-    /// releases on the same load order), else Claude Code's config (.claude.json under CLAUDE_CONFIG_DIR or the home
-    /// folder: user-scope mcpServers.housecarl.command, then project-scope entries; a .mcp.json in the current folder),
-    /// else the default skill install, else a Claude Code plugin install.</summary>
-    public static string FindServer() => FindServer(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"), Environment.CurrentDirectory);
+    /// <summary>Path of housecarl-mcp.exe (Locate); FileNotFoundException with what to do when there is none.</summary>
+    public static string FindServer() => Found(Locate());
 
-    public static string FindServer(string home, string? configDir, string currentDir)
+    public static string FindServer(string home, string? configDir, string currentDir) => Found(Locate(home, configDir, currentDir));
+
+    private static string Found(Setup.ToolFinder.Found f) =>
+        f.Path ?? throw new FileNotFoundException(string.Concat(f.Notes.Select(n => n + "; ")) + NotFound);
+
+    /// <summary>"houseCARL not found" and what to do: one text for the error and the setup row.</summary>
+    public static string NotFound => "houseCARL not found: " + Setup.ToolFinder.Missing("housecarl") + " (AI app users: or add it to your AI app)";
+
+    /// <summary>The home folder: USERPROFILE first (a shell or a test can hide the real one), else the shell folder.</summary>
+    public static string Home() =>
+        Environment.GetEnvironmentVariable("USERPROFILE") is { Length: > 0 } h ? h : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+    public static Setup.ToolFinder.Found Locate() =>
+        Locate(Home(), Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"), Environment.CurrentDirectory);
+
+    /// <summary>Where housecarl-mcp.exe is, in this order: the CONCORD_HOUSECARL environment variable when set (an explicit
+    /// pin: to compare two houseCARL releases on the same load order, and the tests' fake server; a pin that names no file
+    /// is an error, never passed over); the path set with `concord tools set housecarl`; Concord's tools folder; a houseCARL
+    /// folder next to Concord's folder; Claude Code's config (.claude.json under CLAUDE_CONFIG_DIR or the home folder:
+    /// user-scope mcpServers.housecarl.command, then project-scope entries; a .mcp.json in the current folder), its default
+    /// skill install, a Claude Code plugin install; Codex's config.toml (CODEX_HOME, else the home folder's .codex:
+    /// [mcp_servers.housecarl] command) and houseCARL's own Codex install (%LOCALAPPDATA%\houseCARL\server).</summary>
+    public static Setup.ToolFinder.Found Locate(string home, string? configDir, string currentDir)
     {
         if (Environment.GetEnvironmentVariable("CONCORD_HOUSECARL") is { Length: > 0 } pinned)
-            return File.Exists(pinned) ? pinned : throw new FileNotFoundException($"CONCORD_HOUSECARL names no file: {pinned}");
+            return File.Exists(pinned) ? new(pinned, "CONCORD_HOUSECARL", [])
+                : new(null, "CONCORD_HOUSECARL", [$"CONCORD_HOUSECARL names no file: {pinned}"]);
+        // a houseCARL folder next to Concord's folder: ToolFinder.Find's own step, after the tools folder
+        return Setup.ToolFinder.Find("housecarl",
+            ("Claude Code's houseCARL", () => InClaudeCode(home, configDir, currentDir)),
+            ("Codex's houseCARL", () => InCodex(home, Util.UserFolders.LocalAppData())));
+    }
+
+    /// <summary>Codex: [mcp_servers.housecarl] command in CODEX_HOME's (else home\.codex) config.toml, read only; else
+    /// houseCARL's Codex install folder.</summary>
+    public static string? InCodex(string home, string localAppData)
+    {
+        var dir = Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } ch ? ch : Path.Combine(home, ".codex");
+        var file = Path.Combine(dir, "config.toml");
+        try
+        {
+            if (File.Exists(file) && Tomlyn.Toml.ToModel(File.ReadAllText(file)) is { } model &&
+                model.TryGetValue("mcp_servers", out var s) && s is Tomlyn.Model.TomlTable servers &&
+                servers.TryGetValue("housecarl", out var h) && h is Tomlyn.Model.TomlTable hc &&
+                hc.TryGetValue("command", out var c) && c is string cmd && File.Exists(cmd))
+                return Path.GetFullPath(cmd);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Tomlyn.TomlException) { }
+        var own = Path.Combine(localAppData, "houseCARL", "server", "housecarl-mcp.exe");
+        return File.Exists(own) ? own : null;
+    }
+
+    private static string? InClaudeCode(string home, string? configDir, string currentDir)
+    {
         static string? Command(JsonNode? servers) =>
             servers?["housecarl"]?["command"]?.GetValue<string>() is { Length: > 0 } c && File.Exists(c) ? c : null;
         static JsonNode? Read(string file)
@@ -68,8 +128,7 @@ public sealed class HouseCarlClient : IDisposable
             if (Directory.Exists(plugins) && Directory.EnumerateFiles(plugins, "housecarl-mcp.exe", SearchOption.AllDirectories).FirstOrDefault() is { } plugged)
                 return plugged;
         }
-        throw new FileNotFoundException("houseCARL server not found: install houseCARL in Claude Code, or set CONCORD_HOUSECARL " +
-                                        "to the full path of housecarl-mcp.exe");
+        return null;
     }
 
     /// <summary>The MO2 instance and profile the running command works on. houseCARL always reads the profile MO2 has
@@ -117,6 +176,7 @@ public sealed class HouseCarlClient : IDisposable
             UseShellExecute = false, CreateNoWindow = true,
             StandardOutputEncoding = new UTF8Encoding(false), StandardInputEncoding = new UTF8Encoding(false),
         };
+        foreach (var (k, v) in ChildEnvironment(Expected)) psi.Environment[k] = v;
         var p = Process.Start(psi) ?? throw new InvalidOperationException("could not start houseCARL");
         var c = new HouseCarlClient(p);
         // drain stderr so it never blocks; its last lines go into a failed call's message
@@ -135,7 +195,7 @@ public sealed class HouseCarlClient : IDisposable
         {
             ["protocolVersion"] = "2025-06-18",
             ["capabilities"] = new JsonObject(),
-            ["clientInfo"] = new JsonObject { ["name"] = "concord", ["version"] = "0.1.1" },
+            ["clientInfo"] = new JsonObject { ["name"] = "concord", ["version"] = Live.CompanionPackage.ConcordVersion() },
         }, TimeSpan.FromMinutes(2));
         c.ServerInfo = init?["serverInfo"]?.ToJsonString() ?? "";
         c.Send(new JsonObject { ["jsonrpc"] = "2.0", ["method"] = "notifications/initialized" });
@@ -182,6 +242,13 @@ public sealed class HouseCarlClient : IDisposable
     /// <summary>The environment variables houseCARL reads its MO2 instance and data folder from (its plugin's .mcp.json).</summary>
     public static readonly string[] BindingEnv = ["HouseCarl__Mo2InstanceDir", "HOUSECARL_DATA_DIR"];
 
+    /// <summary>What houseCARL's process gets on top of Concord's environment (that process only): the workspace's MO2
+    /// instance as HouseCarl__Mo2InstanceDir, so a houseCARL never set up by an AI app reads the workspace's instance with
+    /// no Windows setting. houseCARL's own houseCARL.user.json wins over the variable (checked with houseCARL 2.2.3), so
+    /// an instance chosen there stays; the binding check in Start remains the guard either way.</summary>
+    public static Dictionary<string, string> ChildEnvironment((string Instance, string Profile)? want) =>
+        want is { } w ? new() { ["HouseCarl__Mo2InstanceDir"] = Path.GetFullPath(w.Instance) } : [];
+
     /// <summary>What a binding check depends on, as one key: the wanted instance and profile, houseCARL's exe and every
     /// *.json and *.dll beside it (houseCARL.user.json holds its MO2 instance) by size and time, the BindingEnv values and
     /// the *.json in HOUSECARL_DATA_DIR, and the instance's ModOrganizer.ini (its selected profile). Null when a part
@@ -200,10 +267,12 @@ public sealed class HouseCarlClient : IDisposable
                 parts.AddRange(Directory.EnumerateFiles(dir, "*.dll").Order(StringComparer.OrdinalIgnoreCase).Select(Stamp));
             }
             // houseCARL started as a plugin takes its instance and its data folder (houseCARL.user.json) from the environment,
-            // which houseCARL inherits from this process: their values, and the settings in that folder, are part of the key
+            // which houseCARL inherits from this process (or gets from ChildEnvironment): their values, and the settings in
+            // that folder, are part of the key
+            var child = ChildEnvironment(want);
             foreach (var v in BindingEnv)
             {
-                var value = Environment.GetEnvironmentVariable(v);
+                var value = child.GetValueOrDefault(v) ?? Environment.GetEnvironmentVariable(v);
                 parts.Add($"{v}={value ?? ""}");
                 if (v == "HOUSECARL_DATA_DIR" && value is { Length: > 0 } data && Directory.Exists(data))
                     parts.AddRange(Directory.EnumerateFiles(data, "*.json").Order(StringComparer.OrdinalIgnoreCase).Select(Stamp));
@@ -394,6 +463,8 @@ public sealed class HouseCarlClient : IDisposable
             if (!_read.Wait(Watch))
             {
                 cancel.ThrowIfCancellationRequested();
+                // a stop asked for (the cancel file): the caller's using / finally disposes this process
+                Util.Cancel.Check();
                 var now = Environment.TickCount64;
                 if (_proc.HasExited && !_read.Wait(Watch))
                     throw Failed($"houseCARL exited (code {_proc.ExitCode}) during {method}");
@@ -470,7 +541,9 @@ public sealed class HouseCarlClient : IDisposable
         try
         {
             _proc.StandardInput.Close();
-            if (!_proc.WaitForExit(3000)) _proc.Kill(true);
+            // after a stop the user waits on this: houseCARL only reads during a check, so it gets a short moment, then ends;
+            // after a kill, wait for the exit too: a tools install rolls back right after and must not meet held files (Grok p332)
+            if (!_proc.WaitForExit(Util.Cancel.Requested ? 300 : 3000)) { _proc.Kill(true); _proc.WaitForExit(5000); }
         }
         catch (Exception) { }
         _proc.Dispose();

@@ -52,9 +52,112 @@ public static class OpsToolsTests
         // meta.ini already says the successor's version: updated by hand, the file id is stale
         var byHand = UpdatePlan.Analyze(mod with { Version = "1.1" }, Page("42", "1.1", installed, newer));
         Assert.Equal("META-SAYS-UPDATED", byHand.Verdict2, "a stale file id");
+        Assert.Equal("CURRENT", byHand.Verdict, "an update already installed is not newer");
         var other = UpdatePlan.Analyze(new InstalledMod("O", "9", "1.0", ["1"], null, 0),
+            Page("9", "1.1", new LiveFile(1, "Alpha Core 1.0", "1.0", "MAIN", Day("2026-11-01")), new LiveFile(2, "Totally Different Thing", "1.1", "MAIN", Day("2026-12-01"))));
+        Assert.Equal("NEWER-OTHER-FILE", other.Verdict, "a differently named main file above the installed version, the page above it too");
+        Assert.Contains("Totally Different Thing 1.1 [MAIN]", other.OtherFiles.FirstOrDefault() ?? "", "the file is named");
+        var sameLevel = UpdatePlan.Analyze(new InstalledMod("O", "9", "1.0", ["1"], null, 0),
             Page("9", "1.0", new LiveFile(1, "Alpha Core 1.0", "1.0", "MAIN", Day("2026-11-01")), new LiveFile(2, "Totally Different Thing", "1.0", "MAIN", Day("2026-12-01"))));
-        Assert.Equal("NEWER-OTHER-FILE", other.Verdict, "only a differently named newer file");
+        Assert.Equal("CURRENT", sameLevel.Verdict, "another main file at the installed version is another option of the page");
+    }
+
+    // the 22 Dec owner's list (3,048 rows, 861 "newer"): a sample of 50 against the live pages found 49 rows that were
+    // other files of the page, not updates of the installed one. Each case below is one of them, by its real names.
+    [Test]
+    public static void Update_other_files_of_a_page_are_no_update()
+    {
+        PlanRow Row(InstalledMod m, LivePage p) { var r = UpdatePlan.Analyze(m, p); UpdatePlan.Tier(r, [], false); return r; }
+
+        // Pandora: MO2's 5.0.0.0b- is the MAIN file's 5.0.0-beta; the later OPTIONAL preview is another file line
+        var pandora = Row(new InstalledMod("Pandora Behaviour Engine Plus", "133232", "5.0.0.0b-", ["813165"], null, 0),
+            Page("133232", "5.0.0-beta", new LiveFile(813165, "Pandora Behaviour Engine v5.0.0-beta", "5.0.0-beta", "MAIN", Day("2026-10-01")),
+                new LiveFile(847591, "Pandora Behaviour Engine Preview", "5.0.0-preview-dd1fc50", "OPTIONAL", Day("2026-11-30"))));
+        Assert.Equal("CURRENT", pandora.Verdict, "the newest main file is installed");
+        Assert.Null(pandora.Successor, "an optional preview is no successor of the main file");
+        Assert.Equal("5.0.0-beta", pandora.Have, "shown as Nexus spells it");
+        Assert.Equal("-", pandora.Tier, "nothing to do");
+
+        // a body variant of the installed file, with a higher version
+        var variant = Row(new InstalledMod("ELLE - Sherwood Huntress", "91750", "1", ["1"], null, 0),
+            Page("91750", "1", new LiveFile(1, "Sherwood Huntress 3BA", "1", "MAIN", Day("2023-05-20")), new LiveFile(3, "Sherwood Huntress BHUNP V4", "1.2", "MAIN", Day("2023-05-22"))));
+        Assert.Equal("CURRENT", variant.Verdict, "3BA and BHUNP are two files, not two versions");
+
+        // another mod's patch on a patch page
+        var patch = Row(new InstalledMod("THTE - USSEP Patch", "1", "1.6", ["1"], null, 0),
+            Page("1", "2.1.0", new LiveFile(1, "THTE - USSEP Patch", "1.6", "OPTIONAL", Day("2025-01-01")), new LiveFile(2, "THTE - CRF Patch", "2.1.0", "OPTIONAL", Day("2025-06-01"))));
+        Assert.Equal("CURRENT", patch.Verdict, "a patch for another mod is no update of this one");
+
+        // an optional patch installed on its own, then the page's main file updated
+        var option = Row(new InstalledMod("Nature of the Wild Lands - CRF Patch", "63604", "3.10", ["10"], null, 0),
+            Page("63604", "3.14", new LiveFile(10, "Nature of the Wild Lands - Patch Collection", "3.10", "OPTIONAL", Day("2025-04-03")),
+                new LiveFile(14, "Nature of the Wild Lands", "3.14", "MAIN", Day("2025-09-02"))));
+        Assert.Equal("CURRENT", option.Verdict, "the main file is no successor of an installed option");
+
+        // a later variant at the same version (a re-upload for another body)
+        var reupload = Row(new InstalledMod("Kalilies Brows", "40595", "1.1", ["1"], null, 0),
+            Page("40595", "1.1", new LiveFile(1, "Kalilies Brows", "1.1", "MAIN", Day("2020-09-21")), new LiveFile(2, "Kalilies Brows - COR", "1.1", "MAIN", Day("2020-09-23"))));
+        Assert.Equal("CURRENT", reupload.Verdict, "same version, other file");
+
+        // a real update while the old file is still listed
+        var jc = Row(new InstalledMod("JContainers SE", "16495", "4.3.2", ["1"], null, 0),
+            Page("16495", "4.3.4", new LiveFile(1, "JContainers SE", "4.3.2", "MAIN", Day("2026-01-01")), new LiveFile(2, "JContainers SE", "4.3.4", "MAIN", Day("2026-06-01"))));
+        Assert.Equal("NEWER-SAME-NAME", jc.Verdict, "the same name with a higher version is the update");
+        Assert.Equal(2L, jc.Successor!.FileId, "its successor");
+        Assert.Equal("1", jc.Tier, "safe");
+
+        // the author's UPDATE file on top of the installed one: a look by hand
+        var fix = Row(new InstalledMod("Vanilla Makeup HD", "24482", "1.0.0.0", ["1"], null, 0),
+            Page("24482", "1.0", new LiveFile(1, "VMHD - Humans - 2K", "1.0", "OPTIONAL", Day("2019-03-26")),
+                new LiveFile(2, "VMHD - FemaleLowerEyeSocketFix - 2K", "1.0.1", "UPDATE", Day("2019-03-27"))));
+        Assert.Equal("NEWER-OTHER-FILE", fix.Verdict, "a newer UPDATE file");
+        Assert.Equal("Q", fix.Tier, "check by hand");
+        Assert.True(fix.Why.Any(w => w.Contains("FemaleLowerEyeSocketFix")), "the reason names the file");
+
+        // meta.ini above its stale file id: updated by hand, the page agrees
+        var stale = Row(new InstalledMod("Bathtubs Basins and Beyond", "36400", "1.1.1", ["1"], null, 0),
+            Page("36400", "1.1.1", new LiveFile(1, "1. Bathing in Skyrim version", "1", "MAIN", Day("2020-05-24")),
+                new LiveFile(2, "3. Keep it Clean version", "1.1", "MAIN", Day("2020-05-25"))));
+        Assert.Equal("CURRENT", stale.Verdict, "meta.ini's 1.1.1 is the page's version");
+
+        // no file id: Concord can't tell which file is installed, whatever the dates say
+        var noId = Row(new InstalledMod("Vanilla Hair Flow Maps", "149011", "1.0", [], null, 0),
+            Page("149011", "1.1.4", new LiveFile(1, "Vanilla Hair Flow Maps", "1.0", "OPTIONAL", Day("2025-08-06")), new LiveFile(2, "Hair Specular", "1.1.4", "MAIN", Day("2026-12-19"))));
+        Assert.Equal("NO-FILEID", noId.Verdict, "no file id");
+        Assert.Equal("-", noId.Tier, "not an update to queue");
+        Assert.True(noId.Why.Any(w => w.Contains("1.1.4") && w.Contains("can't tell")), "says what meta.ini and the page say");
+    }
+
+    [Test]
+    public static void Update_mo2_version_spelling()
+    {
+        // MO2 (modorganizer-uibase versioninfo.cpp) writes the Nexus version into meta.ini this way
+        Assert.Equal("5.0.0.0b-", UpdatePlan.Mo2Canonical("5.0.0-beta"), "a release word becomes b, the rest stays");
+        Assert.Equal("1.2.0.0", UpdatePlan.Mo2Canonical("1.2"), "four numbers");
+        Assert.Equal("f1.03", UpdatePlan.Mo2Canonical("1.03"), "a leading-zero decimal");
+        Assert.Equal("f1.03", UpdatePlan.Mo2Canonical("f1.03"), "its own spelling stays");
+        Assert.Equal("1.5.0.0b", UpdatePlan.Mo2Canonical("1.5b"), "a b right after the numbers");
+        Assert.Equal("3.0.0.0a4", UpdatePlan.Mo2Canonical("v3.0.0a4"), "v prefix, alpha");
+        Assert.Equal("1.0.0.0rc1", UpdatePlan.Mo2Canonical("1.0.0rc1"), "release candidate");
+        Assert.Equal("d2026.10.5.0", UpdatePlan.Mo2Canonical("d2026.10.5"), "a date keeps its d");
+        Assert.Equal("1.0.0.0", UpdatePlan.Mo2Canonical("d1.0"), "a d before a small number is no date");
+        Assert.Equal("gdpr-1.0.0", UpdatePlan.Mo2Canonical("gdpr-1.0.0"), "no leading number: as it is");
+        Assert.Equal("5.0.0.0b-", UpdatePlan.Mo2Canonical("5.0.0.0b-"), "MO2's spelling read again is itself");
+
+        Assert.True(UpdatePlan.SameVersion("5.0.0.0b-", "5.0.0-beta"), "MO2's beta is Nexus's beta");
+        Assert.True(UpdatePlan.SameVersion("2.6.8.0b", "2.6.8b"), "a trailing letter");
+        Assert.True(UpdatePlan.SameVersion("f3.0331", "v3.0331"), "decimal with v");
+        Assert.False(UpdatePlan.SameVersion("5.0.0.0b-", "5.0.0"), "a beta is not the release");
+        Assert.Equal(0, UpdatePlan.Compare("5.0.0.0b-", "5.0.0-beta"), "the same");
+        Assert.Equal(-1, UpdatePlan.Compare("5.0.0-beta", "5.0.0"), "a beta is below its release");
+        Assert.Equal(1, UpdatePlan.Compare("5.0.0", "5.0.0.0b-"), "the release is above MO2's beta");
+        Assert.Equal(1, UpdatePlan.Compare("2.1fix", "2.1"), "any other suffix still ranks above none");
+
+        Assert.True(UpdatePlan.SameName("JContainers SE", "JContainers SE"), "same name");
+        Assert.True(UpdatePlan.SameName("Main File 1.0", "Main_File-v1.1"), "versions and separators");
+        Assert.True(UpdatePlan.SameName("FSMP", "FSMP Beta"), "a beta of the same file");
+        Assert.False(UpdatePlan.SameName("Sherwood Huntress 3BA", "Sherwood Huntress BHUNP V4"), "a body variant");
+        Assert.False(UpdatePlan.SameName("Capital Whiterun Skychild Patch", "Capital Windhelm Skychild Patch"), "another patch");
     }
 
     private static PlanRow Candidate(string changelog = "fixes")
@@ -300,7 +403,9 @@ public static class OpsToolsTests
         Assert.Equal("SAME-CODE", same.Verdict, "only the link time differs: " + PeCompare.Render(same));
         var text = img.Sections.First(s => s.Name == ".text");
         var changed = (byte[])a.Clone();
-        changed[text.RawPtr + text.RawSize / 2] ^= 0xFF;
+        // a byte early in .text, among the IL method bodies: the middle of .text can land in the debug directory's data,
+        // which is (rightly) not code, depending on the build (rc020b: it failed for one commit's build, passed for the next)
+        changed[text.RawPtr + Math.Min(0x200, text.RawSize / 2)] ^= 0xFF;
         var diff = PeCompare.Compare(a, changed);
         Assert.Equal("DIFFERENT-CODE", diff.Verdict, "a .text byte");
         Assert.False(diff.TextSame, ".text differs");

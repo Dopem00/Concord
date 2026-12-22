@@ -8,7 +8,7 @@ namespace Concord.Core.Verify;
 /// <summary>One hang, stall or crash report by an outside recorder. Tool: "SkyrimDiag" (its *_SkyrimDiagSummary.json +
 /// *_SkyrimDiagReport.txt), "TheWatcher" (its capture folders independent_emergency_* / independent_manual_* with
 /// verdict.txt, stall_* with stacks.txt; events_*.log, SessionHistory.txt / LastSession.txt, status.json), "BlackBox"
-/// (Hang_*.txt, also a copy kept with a dump, e.g. live1214\hang_1218_*; Session_*.log, LastSession.txt) or
+/// (Hang_*.txt, also a copy kept with a dump, e.g. a folder hang_*; Session_*.log, LastSession.txt) or
 /// "LeanCrashHelperNG" (crash-*.html beside a Crash Logger log, LeanCrashHelperNG-hooks.txt). Kind: hang / crash / stall /
 /// freeze / unclean end / loading screen / vram / ram / warning / manual ... as the tool names it. Verdict: its one-line
 /// answer; Suspects: the DLLs / mods it names, most likely first; Bucket: SkyrimDiag's crash bucket key (the same freeze

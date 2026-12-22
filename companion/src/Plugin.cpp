@@ -19,12 +19,17 @@ namespace
 		if (!path)
 			return;
 		*path /= "ConcordCompanion.log";
-		auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path->string(), true);
-		auto log = std::make_shared<spdlog::logger>("global", std::move(sink));
-		log->set_level(spdlog::level::info);
-		log->flush_on(spdlog::level::info);
-		spdlog::set_default_logger(std::move(log));
-		spdlog::set_pattern("[%H:%M:%S.%e] [%l] %v");
+		// The log file may be locked or the folder unwritable: spdlog throws, and an exception out of the load ends the
+		// game (C20). The companion then runs without its log.
+		try {
+			auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path->string(), true);
+			auto log = std::make_shared<spdlog::logger>("global", std::move(sink));
+			log->set_level(spdlog::level::info);
+			log->flush_on(spdlog::level::info);
+			spdlog::set_default_logger(std::move(log));
+			spdlog::set_pattern("[%H:%M:%S.%e] [%l] %v");
+		} catch (...) {
+		}
 	}
 
 	// Through a temporary file, so Concord never reads half a document. A temp file that could not be written whole
@@ -53,6 +58,7 @@ namespace
 	void Status(const std::string& a_state)
 	{
 		Write(Folder() / "status.json", { { "companion", kVersion }, { "source", std::string(kSource) }, { "bridge_loaded", Host::Get().Loaded() },
+											{ "bridge_version", Host::Get().BridgeVersion() },
 											{ "state", a_state }, { "updated", Jobs::Now() } });
 	}
 
@@ -127,13 +133,13 @@ namespace
 		}
 	}
 
-	void OnMessage(SKSE::MessagingInterface::Message* a_message)
+	void HandleMessage(SKSE::MessagingInterface::Message* a_message)
 	{
 		switch (a_message->type) {
 		case SKSE::MessagingInterface::kPostLoad:
 			// Every plugin is loaded by now, MCM Bridge included when it is installed.
 			if (Host::Get().Load())
-				spdlog::info("MCM Bridge host API found");
+				spdlog::info("MCM Bridge {} host API found", Host::Get().BridgeVersion());
 			else
 				spdlog::warn("MCM Bridge host API not found: every request will answer with an error");
 			break;
@@ -145,12 +151,32 @@ namespace
 			break;
 		}
 	}
+
+	void OnMessage(SKSE::MessagingInterface::Message* a_message)
+	{
+		// Nothing may escape into SKSE's dispatch (C20): a failure is logged and the companion stays idle.
+		try {
+			HandleMessage(a_message);
+		} catch (const std::exception& e) {
+			spdlog::error("startup failed: {}", e.what());
+		} catch (...) {
+			spdlog::error("startup failed");
+		}
+	}
 }
 
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	InitLogging();
-	SKSE::Init(a_skse);
-	spdlog::info("Concord Companion {} loading", kVersion);
-	return SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
+	// An exception out of the load ends the game (C20): log it and do not load.
+	try {
+		SKSE::Init(a_skse);
+		spdlog::info("Concord Companion {} loading", kVersion);
+		return SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
+	} catch (const std::exception& e) {
+		spdlog::error("Concord Companion did not load: {}", e.what());
+	} catch (...) {
+		spdlog::error("Concord Companion did not load");
+	}
+	return false;
 }

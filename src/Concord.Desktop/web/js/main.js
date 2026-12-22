@@ -1,0 +1,626 @@
+// Concord Desktop: the shell (sidebar, top bar), the hash router, the one click handler, the Internet question and the
+// live updates. Pages: web A's routes (home, jobs, the five cards) and page objects other lanes register in C.pages
+// ({ bare, title, render(ctx), mount(root, ctx) -> cleanup }), so a lane adds a page without touching this file. The full
+// version's pages come through C.full.match (web/full/plug.js) with their nav entries (C.navExtra, C.navTools).
+window.Concord = window.Concord || {};
+(function (C) {
+  const { esc, badge, when, $, $$ } = C.util;
+  const ui = C.ui, K = C.cards;
+  C.pages = C.pages || {};
+  C.routes = C.routes || {};
+
+  const app = C.app = {
+    a: null, info: null, settings: {}, status: null, setup: null,
+    nexusLineHidden: false, logOpen: false, ctx: null, cleanup: null, seq: 0, cleanJob: null, stopping: {}, navOpen: {},
+    // the fake shows the sample's day whatever the clock says (screenshots, tests)
+    now: () => app.a && app.a.kind === "fake" ? new Date(C.SAMPLE.NOW) : new Date()
+  };
+
+  // ---------- shell ----------
+  // a side-menu group opened or closed by hand stays so while the window is open (toggle does not bubble: capture)
+  document.addEventListener("toggle", (e) => { const d = e.target; if (d && d.dataset && d.dataset.navgroup) app.navOpen[d.dataset.navgroup] = d.open; }, true);
+  const NAV = [
+    ["home", "&#x2302;", "Home"],
+    ["card/crashes", "&#x26A1;", "Crashes"],
+    ["card/saves", "&#x1F4BE;", "Saves"],
+    ["card/dlls", "&#x2699;", "SKSE plugins"],
+    ["card/plugins", "&#x2611;", "Plugin check"],
+    ["card/updates", "&#x21BB;", "Updates"],
+    ["jobs", "&#x23F3;", "Running"]
+  ];
+
+  function running() { return (app.jobs || []).filter((j) => j.state === "running"); }
+
+  function topBar() {
+    const st = app.status, ws = app.info && app.info.workspace;
+    const profile = (st && st.profile) || (ws && ws.profile) || "No list picked";
+    const counts = st && st.mods ? ` &middot; ${C.util.n(st.mods)} mods${st.plugins ? ` &middot; ${C.util.n(st.plugins)} plugins` : ""}` : "";
+    const last = st && st.steps && st.steps.length ? st.steps.map((s) => s.at).filter(Boolean).sort().pop() : null;
+    const facts = [last ? `Checked ${when(last, app.now())}` : "Not checked yet", st && st.runtime ? `Skyrim ${esc(st.runtime)}` : "", st && st.skse ? `SKSE ${esc(st.skse)}` : ""].filter(Boolean).join(" &middot; ");
+    const r = running().length;
+    return `<div class="top">
+      <a class="chip" href="#settings" title="Change profile"><span class="dot"></span>${esc(profile)}${counts}</a>
+      <span class="muted small" data-part="checked">${facts}</span>
+      <span class="sp"></span>
+      ${r ? `<a class="btn ghost" href="#jobs" data-part="running-count">&#x23F3; ${r} running</a>` : ""}
+      <button class="btn primary" data-action="check-all">&#x21BB; Check again</button>
+    </div>`;
+  }
+
+  function shell(route, html) {
+    const link = ([r, ic, t]) => `<a class="nav${route === r || route.startsWith(r + "/") ? " on" : ""}" href="#${r}"${route === r ? ' aria-current="page"' : ""}><span class="ic" aria-hidden="true">${ic}</span>${t}</a>`;
+    const extra = (name, ic, t) => C.pages[name] ? link([name, ic, t]) : "";
+    const full = C.navExtra ? C.navExtra() : [], fullTools = C.navTools ? C.navTools() : [];
+    // the full version adds 13 screens and 3 tools: folded into two groups (open while one of theirs is shown, or when
+    // opened by hand, kept for this window), so Settings stays in view at the first size (no-AI re-test 21 Dec, B13)
+    const inside = (list) => list.some(([r]) => route === r || route.startsWith(r + "/"));
+    const group = (id, label, list, head, here) => `<details class="navgroup" data-navgroup="${id}"${here || inside(list) || app.navOpen[id] ? " open" : ""}>
+        <summary class="navlabel">${label}</summary>${head || ""}${list.map(link).join("")}</details>`;
+    const tools = !(C.pages.tools || fullTools.length) ? "" : fullTools.length ? group("tools", "Tools", fullTools, extra("tools", "&#x1F9F0;", "Your tools"), route === "tools")
+      : `<div class="navlabel">Tools</div>${extra("tools", "&#x1F9F0;", "Your tools")}`;
+    return `<div class="app">
+      <nav class="side" aria-label="Main">
+        <a class="brand" href="#home"><img src="img/concord-mark.png" alt=""><b>Concord</b></a>
+        ${NAV.map(link).join("")}
+        ${full.length ? group("more", `More checks (${full.length})`, full) : ""}
+        ${tools}
+        ${extra("settings", "&#x2630;", "Settings")}
+        <div class="grow"></div>
+        <div class="offline" data-part="internet-note">${internetNote()}</div>
+      </nav>
+      <main class="main" id="main">${topBar()}<div class="content" id="content" tabindex="-1">${html}</div></main></div>`;
+  }
+
+  // the sidebar's line follows Settings > Internet (review C44: it said "Offline." with Internet = Allow)
+  function internetNote() {
+    const net = (app.settings && app.settings.internet) || "ask";
+    const local = "Concord reads your list on this PC and changes nothing without asking.";
+    if (net === "never") return `<b>&#x25CF; Offline.</b> ${local} Internet is off (Settings &gt; Internet): the Nexus lookups use the answers already saved.`;
+    if (net === "allow") return `<b>&#x25CF; On this PC.</b> ${local} The Nexus lookups use the internet without asking (Settings &gt; Internet lists them).`;
+    return `<b>&#x25CF; On this PC.</b> ${local} Only the Nexus lookups (Settings &gt; Internet lists them) ask the internet, and in this window only when you allow it.`;
+  }
+
+  function applyDisplay() {
+    const s = app.settings || {};
+    document.body.classList.toggle("cmds-off", !s.show_commands);
+    document.body.classList.toggle("larger-text", !!s.larger_text);
+    document.body.classList.toggle("reduce-motion", !!s.reduce_motion);
+  }
+
+  // CSP style-src 'self': widths come from data-pct through the CSSOM
+  function applyBars(root) { $$("[data-pct]", root).forEach((el) => { el.style.width = Math.max(0, Math.min(100, Number(el.dataset.pct) || 0)) + "%"; }); }
+
+  // ---------- context ----------
+  // status --json as Concord writes it (M2, ProgramGuiRun.StatusJson) in the words the pages read: the step and card
+  // times as steps[].at, the game and SKSE of the last DLL check, the Nexus link count, and next[] = the cards' steps
+  // whose file is not made yet or is out of date (status decides: cards[].stale, an input changed after the file was
+  // written; Grok p338 check 2). null when every card is made and up to date: Check again then runs the whole slim
+  // check, and the check on start does not run
+  const CARD_STEP = { crashes: "crashes", skse_dlls: "dlls", saves: "saves", health: "deps", hccheck: "hccheck" };
+  function normStatus(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    if (Array.isArray(raw.next) || raw.root) return raw;   // already the pages' shape (the fake's sample)
+    const cards = raw.cards || {};
+    const steps = (raw.steps || []).map((s) => ({ step: s.step, at: s.last || null, stale: false }))
+      .concat(Object.keys(CARD_STEP).filter((c) => cards[c]).map((c) => ({ step: CARD_STEP[c], at: cards[c].last || null, stale: !!cards[c].stale, why: cards[c].stale_why || null })));
+    const due = Object.keys(CARD_STEP).filter((c) => cards[c] && (!cards[c].last || cards[c].stale)).map((c) => CARD_STEP[c]);
+    return Object.assign({}, raw, {
+      root: raw.workspace, concord_version: raw.concord, mods: raw.inventory && raw.inventory.mods, steps,
+      runtime: raw.game && raw.game.runtime, skse: raw.game && raw.game.skse, linked: raw.nexus && raw.nexus.linked,
+      next: due.length ? due : null, next_step: raw.next || null,
+    });
+  }
+  async function loadStatus() {
+    try {
+      const r = await app.a.call(["status", "--json"]);
+      app.status = r.exit_code === 0 ? normStatus(JSON.parse(r.stdout)) : null;
+    } catch { app.status = null; }
+  }
+  // after the wizard made the list (init) or Settings changed the profile: read the window's state again (web B item 9)
+  async function reloadInfo() {
+    app.info = await app.a.info();
+    app.settings = app.info.settings || await app.a.settings();
+    if (app.info.workspace) await Promise.all([loadStatus(), loadSetup()]);
+    else { app.status = null; app.setup = null; }
+    return app.info;
+  }
+  async function loadSetup() {
+    try { app.setup = await app.a.read("state\\setup.json"); } catch { app.setup = null; }
+  }
+
+  function makeCtx(parts) {
+    const ctx = { a: app.a, adapter: app.a, settings: app.settings, setup: app.setup, status: app.status, info: app.info, parts, now: app.now(), state: {} };
+    ctx.rerender = () => render({ keepCtx: ctx });
+    return ctx;
+  }
+
+  // ---------- router ----------
+  function parse() {
+    const h = location.hash.replace(/^#/, "");
+    const segs = h ? h.split("/").map((s) => { try { return decodeURIComponent(s); } catch { return s; } }) : [];
+    return { name: segs[0] || "", parts: segs.slice(1) };
+  }
+
+  async function render(opts) {
+    const o = opts || {};
+    const seq = ++app.seq;
+    let { name, parts } = parse();
+    const ws = app.info && app.info.workspace;
+    if (!name) { location.replace("#" + (ws || !C.pages.setup ? "home" : "setup")); return; }
+    if (!ws && name !== "setup" && C.pages.setup) { location.replace("#setup"); return; }
+    if (app.cleanup) { try { app.cleanup(); } catch (e) { console.error(e); } app.cleanup = null; }
+    const ctx = o.keepCtx || makeCtx(parts);
+    if (o.keepCtx) Object.assign(ctx, { settings: app.settings, setup: app.setup, status: app.status, info: app.info, parts, now: app.now() });
+    app.ctx = ctx;
+    const page = C.pages[name];
+    const root = $("#root");
+    let html, route = name, bare = false, full = null;
+    // a page that takes longer than a moment (Settings and Your tools ask concord.exe, which waits while another Concord
+    // writes this list) says so at once instead of leaving the last page on screen (test_noai finding 9)
+    const slow = o.keepScroll ? null : setTimeout(() => { if (seq === app.seq) showLoading(name, page, seq, name === "card" ? "card/" + parts[0] : name); }, 250);
+    try {
+      if (page) { html = await page.render(ctx); bare = !!page.bare; route = name; }
+      else if (name === "card" && K.byId[parts[0]]) {
+        const card = K.byId[parts[0]];
+        ctx.card = card;
+        ctx.model = await card.load(ctx);
+        html = card.page(ctx.model, ctx, parts[1]);
+        route = "card/" + card.id;
+      } else if (C.full && C.full.match && (full = C.full.match(name, parts))) {
+        html = await full.render(ctx);
+        route = full.route;
+      } else if (C.routes[name]) html = await C.routes[name](ctx);
+      else { location.replace("#home"); return; }
+    } catch (e) {
+      console.error(e);
+      html = ui.errorPanel(C.errors.explain({ first_line: (e && e.message) || String(e), exit_code: null }), {});
+    }
+    clearTimeout(slow);
+    stopLoading();
+    if (seq !== app.seq) return;   // a newer route was asked while this one loaded
+    const keep = $("#main") ? $("#main").scrollTop : 0;
+    root.innerHTML = bare ? `<div class="bare-page">${html}</div>` : shell(route, html);
+    applyBars(root);
+    applyDisplay();
+    drawToast();
+    if (o.keepScroll && $("#main")) $("#main").scrollTop = keep;
+    if (page && page.mount) { try { app.cleanup = page.mount(bare ? root.firstElementChild : $("#content"), ctx) || null; } catch (e) { console.error(e); } }
+    if (full && full.mount) { try { app.cleanup = full.mount($("#content"), ctx) || null; } catch (e) { console.error(e); } }
+    $$("details", root).forEach((d) => { if (d.querySelector(".livelog")) d.addEventListener("toggle", () => { app.logOpen = d.open; }); });
+    const lg = $(".livelog", root); if (lg) lg.scrollTop = lg.scrollHeight;
+    if (!o.keepScroll && !o.keepCtx) { const c = $("#content"); if (c) c.focus({ preventScroll: true }); }
+  }
+
+  // ---------- the page that is still loading ----------
+  // what each slow page waits for, in the person's words; the seconds count up so the window never looks stuck, and
+  // after 10 s it says the likely reason (another Concord holding this list: setup --json waits for its lock)
+  const LOADING = { settings: "Checking your tools and AI apps", tools: "Checking which tools are on this PC", setup: "Asking Concord",
+    home: "Reading Concord's notes on your list", card: "Reading Concord's notes for this card", jobs: "Reading the running checks" };
+  let loadTick = null;
+  function loadingHtml(what, s) {
+    return `<div class="panel loading-panel" role="status" aria-live="polite" data-part="loading"><span class="spin" aria-hidden="true"></span>
+      <div><b>${esc(what)}&hellip;</b> <span class="muted small" data-part="loading-secs">${s ? `${s} s` : ""}</span>
+      <div class="small muted" data-part="loading-why">${s >= 10 ? "Still working. If another Concord check is running on this list (in this window, the command line or your AI app), this page waits until it has finished writing." : ""}</div></div></div>`;
+  }
+  function showLoading(name, page, seq, route) {
+    const root = $("#root");
+    const what = LOADING[name] || (page && page.loading) || "Loading";
+    const bare = !!(page && page.bare);
+    // the sidebar and top bar stay (or come, after the wizard); only the page part shows the wait. A bare page, the
+    // wizard, gets it alone
+    if (bare) root.innerHTML = `<div class="bare-page"><div class="wizard">${loadingHtml(what, 0)}</div></div>`;
+    else if ($("#content")) $("#content").innerHTML = loadingHtml(what, 0);
+    else root.innerHTML = shell(route, loadingHtml(what, 0));
+    const t0 = Date.now();
+    stopLoading();
+    let asked = 0;
+    const tick = async () => {
+      if (seq !== app.seq) return stopLoading();
+      const s = Math.round((Date.now() - t0) / 1000);
+      const sec = $('[data-part="loading-secs"]'), why = $('[data-part="loading-why"]');
+      if (!sec) return stopLoading();
+      sec.textContent = `${s} s`;
+      // who holds the list, in the host's words (runs.current busy), asked every few seconds while the page waits
+      // asked at once when the panel shows (a short wait behind another Concord names it), then every 3 s; a holder that
+      // has finished takes its line with it (Grok p357 (1))
+      if (why && app.a.busy && Date.now() - asked > 3000) {
+        asked = Date.now();
+        const line = await app.a.busy().catch(() => null);
+        if (seq !== app.seq || !$('[data-part="loading-why"]')) return;
+        // the page's own reads (setup, the cards' files) do not wait for that writer (setup runs beside it since 21 Dec):
+        // it is named as what slows the PC down, not as a lock this page waits for (AI re-test 21 Dec, B7)
+        if (line) { why.textContent = `Another Concord is working on this list at the same time (${line.replace(/^busy:\s*/, "")}), so this can take longer.`; why.dataset.busy = "1"; return; }
+        if (why.dataset.busy) { why.textContent = ""; delete why.dataset.busy; }
+      }
+      if (why && s >= 10 && !why.textContent) why.textContent = "Still working. Concord is reading your list for this page; on a big list that takes a while.";
+    };
+    loadTick = setInterval(tick, 1000);
+    tick();
+  }
+  function stopLoading() { if (loadTick) { clearInterval(loadTick); loadTick = null; } }
+
+  // ---------- the open card's own check, while it runs ----------
+  // its Check buttons are off and a line says how far it is. Before, a card never checked went on saying "Not checked yet
+  // ... Check now" while its check ran (real window, 22 Dec)
+  const keptHtml = new WeakMap();
+  function drawChecking() {
+    const p = parse(), card = p.name === "card" ? K.byId[p.parts[0]] : null, content = $("#content");
+    if (!card || !card.plan || !content) return;
+    const ids = card.plan(app.ctx || makeCtx([])).steps.map((s) => s.id);
+    const job = running().find((j) => j.steps.some((s) => ids.includes(s.id) && (s.state === "running" || s.state === "wait")));
+    $$('[data-action="check"]', content).filter((b) => b.dataset.card === card.id).forEach((b) => { b.disabled = !!job; b.setAttribute("aria-disabled", String(!!job)); });
+    const line = $('.panel[data-part="checking-now"]', content), empty = $('[data-part="empty"]', content);
+    if (!job) {
+      if (line) line.remove();
+      if (empty && keptHtml.has(empty)) { empty.innerHTML = keptHtml.get(empty); keptHtml.delete(empty); }
+      return;
+    }
+    const words = `Checking now${job.adopted ? "" : `, ${ui.jobPct(job)}%`}`;
+    const more = `${job.steps.length > 1 ? `Part of the running check: ${esc(job.title)}. ` : ""}This page shows the answers when it is done. <a href="#jobs">See Running</a>`;
+    if (empty) {
+      if (!keptHtml.has(empty)) keptHtml.set(empty, empty.innerHTML);
+      empty.innerHTML = `<h3 data-part="checking-now">${words}</h3><p class="muted">${more}</p>`;
+      return;
+    }
+    const html = `<b>${words}.</b> ${more}`;
+    if (line) { line.innerHTML = html; return; }
+    const head = $(".row.spread", content);
+    if (head) head.insertAdjacentHTML("afterend", `<div class="panel small" role="status" data-part="checking-now">${html}</div>`);
+  }
+
+  // ---------- the running toast (every page but Running) ----------
+  function drawToast() {
+    drawChecking();
+    let t = $("#runtoast");
+    const r = running()[0];
+    const p = parse();
+    // the Running page and the wizard's Checking page show the same bars themselves (test_noai finding 22)
+    const onJobs = p.name === "jobs" || (p.name === "setup" && p.parts[0] === "checking");
+    if (!r || onJobs || ui.modalOpen()) { if (t) t.remove(); return; }
+    if (!t) { t = document.createElement("div"); t.id = "runtoast"; t.className = "toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
+    const pct = ui.jobPct(r);
+    const step = r.steps.find((s) => s.state === "running");
+    t.innerHTML = `<div class="row"><b>&#x23F3; ${esc(r.title)}</b><span class="muted">${ui.jobPctText(r)}</span></div><div class="bar inline"><i data-pct="${pct}"></i></div>
+      <div class="row"><span class="muted">${app.stopping[r.id] ? "Stopping&hellip; the current item finishes first" : step ? esc(step.waiting || step.label) + (step.waiting ? "" : `, ${esc(ui.runningWords(step))}`) : "starting"}</span><a href="#jobs">Details</a></div>`;
+    applyBars(t);
+  }
+
+  // ---------- the Internet question (DESIGN 4.1, 8) ----------
+  const hasStep = (plan, pred) => plan.steps.some((s) => pred(s.args));
+  const isUpdates = (a) => a[0] === "updates" && a[1] === "plan";
+  // the two Nexus lookups (0.2.0, WHAM's method built into Concord): nexus find-file NAME | nexus dependents MODID
+  const isLookup = (a) => a[0] === "nexus" && ["find-file", "dependents"].includes(a[1]);
+  const isFacts = (a) => a[0] === "extract" || a[0] === "nexus" && !isLookup(a);
+  // the Nexus page catalogue's refresh / add (the Saved Nexus pages card): they ask Nexus for the pages it holds
+  const isCatalog = (a) => a[0] === "catalog" && ["refresh", "add", "page"].includes(a[1]);
+
+  async function factsStale() {
+    try {
+      const nx = await app.a.read("state\\nexus.json");
+      if (!nx || !nx.taken) return { stale: true, nx };
+      return { stale: (app.now() - C.util.toDate(nx.taken)) > 24 * 3600 * 1000, nx };
+    } catch { return { stale: true, nx: null }; }
+  }
+
+  // resolves { online } or null (closed without an answer: nothing runs)
+  async function gate(plan, opts) {
+    const o = opts || {};
+    const internet = app.settings.internet || "ask";
+    const updates = hasStep(plan, isUpdates), facts = hasStep(plan, isFacts), catalog = hasStep(plan, isCatalog), lookup = hasStep(plan, isLookup);
+    if (!updates && !facts && !catalog && !lookup) return { online: false };
+    if (o.online != null) return { online: o.online };
+    if (internet === "never") return { online: false };
+    if (internet === "allow") return { online: true };
+    if (o.fromStart) return { online: false };
+    if (catalog) return askNexus("catalog");
+    if (lookup) return askNexus("lookup");
+    if (!updates) { const f = await factsStale(); if (!f.stale) return { online: false }; return askNexus("facts", f.nx); }
+    return askNexus("updates");
+  }
+
+  function askNexus(kind, nx) {
+    const linked = (app.status && app.status.linked) || (nx && nx.linked);
+    const body = kind === "lookup"
+      ? `<h2 id="modal-title">Ask Nexus?</h2>
+        <p>This lookup asks Nexus which archives hold a file of this exact name, or which mods need this mod. Concord does it itself (the method of WHAM nexus-api-tool by Cecell).</p>
+        <ul><li>What is sent: only the file name or the mod number you typed. No account, no key, nothing about your PC or your list.</li>
+          <li>How: straight to api.nexusmods.com, a few requests 3 seconds apart.</li>
+          <li>If you say Not now, nothing is asked: Concord shows the answer it saved before, with its date, when it has one.</li></ul>`
+      : kind === "catalog"
+      ? `<h2 id="modal-title">Ask Nexus for the saved pages?</h2>
+        <p>Refreshing the saved Nexus pages asks Nexus again for the pages Concord already holds, so their files and dates are current.</p>
+        <ul><li>What is sent: the Nexus numbers of the saved pages and of their files. No account, no key, nothing about your PC or your list.</li>
+          <li>How: straight to api.nexusmods.com, a few pages at a time, at a slow pace.</li>
+          <li>If you say Not now, nothing is asked: the card keeps the pages it has, with their date.</li></ul>`
+      : kind === "updates"
+      ? `<h2 id="modal-title">Ask Nexus for newer versions?</h2>
+        <p>The update check asks Nexus directly which of your mods have a newer version, and reads the changelogs.</p>
+        <ul><li>What is sent: the Nexus mod ids from your mods' meta.ini${linked ? ` (${C.util.n(linked)} mods)` : ""}. No account, no key, nothing about your PC or your list.</li>
+          <li>How: straight to api.nexusmods.com, at a slow pace.</li>
+          <li>If you say Not now, the card shows the answers Concord already has, with their date.</li></ul>`
+      : `<h2 id="modal-title">Look up your mods on Nexus?</h2>
+        <p>Reading your list also checks your mods' Nexus pages: is the page still online, was your file removed, is a requirement missing. Concord has no answers from the last day, so this check would ask Nexus.</p>
+        <ul><li>What is sent: the Nexus mod ids from your mods' meta.ini${linked ? ` (${C.util.n(linked)} mods)` : ""} and, for a mod with a very long file list, the numbers of the files you installed. No account, no key, nothing about your PC or your list.</li>
+          <li>How: Concord asks Nexus's public lookup itself (through houseCARL when it is installed), at a slow pace. The answers are kept for a day.</li>
+          <li>If you say Not now, the check runs offline and uses the answers it has. The Nexus lines on the cards say so.</li></ul>`;
+    return new Promise((resolve) => {
+      app.onModalClosed = () => { app.onModalClosed = null; resolve(null); };
+      ui.openModal(`${body}
+        <div class="row end"><button class="btn ghost" data-safe data-answer="offline">${kind === "lookup" ? "Not now: show the saved answer" : "Not now: check offline"}</button><button class="btn primary" data-answer="allow">Allow this time</button></div>
+        <label class="small muted"><input type="checkbox" id="remember-allow"> Remember: always allow (Settings &gt; Internet)</label>`, (m) => {
+        $$("[data-answer]", m).forEach((b) => b.addEventListener("click", async () => {
+          const allow = b.dataset.answer === "allow";
+          if (allow && $("#remember-allow", m).checked) { await app.a.setSetting("internet", "allow"); app.settings = await app.a.settings(); }
+          app.onModalClosed = null;
+          ui.closeModal();
+          resolve({ online: allow });
+        }));
+      });
+    });
+  }
+
+  async function startPlan(plan, opts) {
+    // an empty plan never starts in silence (review C4): the check on start stays quiet, a click hears why
+    if (!plan || !plan.steps.length) { if (!(opts && opts.fromStart)) showNothingToRun(plan); return null; }
+    const g = await gate(plan, opts);
+    if (!g) return null;
+    try {
+      const r = await app.a.run(plan, { online: g.online, tokens: (opts && opts.tokens) || null });
+      app.jobs = await app.a.jobs();
+      drawToast();
+      refreshTop();
+      return r.job_id;
+    } catch (e) {
+      showProblem(C.errors.explain({ first_line: e.message, code: e.code }));
+      return null;
+    }
+  }
+
+  function showNothingToRun(plan) {
+    const why = plan && plan.why ? ` ${plan.why}` : "";
+    ui.openModal(`<h2 id="modal-title">Everything is up to date</h2><p data-part="nothing-to-run">There is nothing for this check to run.${esc(why)}</p>
+      <div class="row end"><button class="btn" data-safe data-action="close-modal">Close</button></div>`);
+  }
+
+  // the host could not read gui\settings.json and started with the defaults (review C11): said once, at start
+  function showSettingsNote() {
+    const note = app.a && app.a.hello && app.a.hello.settingsNote;
+    if (!note || app.settingsNoteShown || ui.modalOpen()) return false;
+    app.settingsNoteShown = true;
+    ui.openModal(`<h2 id="modal-title">Default settings for now</h2><p data-part="settings-note">${esc(note)}</p>
+      <div class="row end"><button class="btn" data-safe data-action="close-modal">Close</button></div>`);
+    return true;
+  }
+
+  function showProblem(x) {
+    ui.openModal(`${ui.errorPanel(x, {})}<div class="row end"><button class="btn" data-safe data-action="close-modal">Close</button></div>`);
+  }
+
+  // the steps status says are out of date (M2 status --json next[]); without status: the five cards' own steps
+  const STEP_LABEL = { inventory: "Your mods and files", deps: "Missing masters and LOOT's notes", extract: "Reading the list (mods, files, archives)",
+    records: "Plugin records through houseCARL", hccheck: "Every plugin checked (houseCARL)", crashes: "Crashes and known fixes", dlls: "SKSE plugins for your game version",
+    saves: "Newest save", cosave: "Its co-save against your profile", loot: "LOOT's notes", menus: "MCM menus", nexus: "Nexus facts on your mods" };
+  // the step status names as never run (next_step, MapContext.MissingStep) goes first (rctest1221: on a list set up but
+  // never read, the cards' steps failed with "'concord inventory' has not run"): extract for a list never read (it runs
+  // inventory and deps too), records before the houseCARL check
+  const unread = () => app.status && ["inventory", "deps", "extract"].includes(app.status.next_step);
+  // status next[] less the houseCARL check when houseCARL is missing (review C4: its card has never run, so it was
+  // always "due", yet no plan runs it; Check again and the check on start then had nothing to do). null when nothing
+  // else is due: Check again runs the whole slim check, the check on start does not run
+  function dueNext() {
+    const next = app.status && Array.isArray(app.status.next) ? app.status.next : null;
+    if (!next) return null;
+    const noHc = K.houseCarlMissing({ setup: app.setup });
+    const due = next.filter((s) => !(noHc && s === "hccheck"));
+    return due.length ? due : null;
+  }
+  function fullPlan() {
+    const next = dueNext();
+    const noHc = K.houseCarlMissing({ setup: app.setup });
+    let names = (next && next.length ? next : next ? [] : ["crashes", "dlls", "saves", "deps"].concat(noHc ? [] : ["hccheck"])).filter((s) => !(noHc && s === "hccheck"));
+    const missing = app.status && app.status.next_step;
+    if (names.includes("hccheck") && (unread() || missing === "records") && !names.includes("records")) names = names.flatMap((s) => s === "hccheck" ? ["records", s] : [s]);
+    if (unread() && !names.includes("extract")) names = ["extract"].concat(names);
+    return { title: next && next.length ? "Check again: what is out of date" : "Full check", steps: names.map((s) => ({ id: s, label: STEP_LABEL[s] || s, args: [s] })) };
+  }
+
+  // ---------- writes: the confirm dialog gets the host's one-time token for exactly these arguments ----------
+  async function tokensFor(plan) {
+    const tokens = {};
+    for (const s of plan.steps) tokens[s.id] = (await app.a.token(s.args)).token;
+    return tokens;
+  }
+
+  const VERDICT_TEXT = { fixed: ["Mark crash {n} as fixed?", "If it comes back, Concord reopens it and tells you."], harmless: ["Ignore crash {n}?", "It stays in the list as ignored and no longer counts on Home."],
+    open: ["Mark crash {n} as still open?", "It counts on Home again."] };
+  function confirmVerdict(num, v) {
+    const [title, what] = VERDICT_TEXT[v] || VERDICT_TEXT.open;
+    ui.openModal(`<h2 id="modal-title">${esc(title.replace("{n}", num))}</h2><p>${esc(what)} This is kept in Concord's notes for this list. Your game, Mod Organizer and your mods are not touched. You can change it again at any time.</p>
+      <div class="row end"><button class="btn ghost" data-safe data-action="close-modal">Cancel</button><button class="btn primary" data-action="verdict-go" data-n="${esc(num)}" data-v="${esc(v)}">Yes</button></div>
+      ${C.util.cmd(`crashes verdict ${num} ${v}`)}`);
+  }
+
+  function markStopping(root) {
+    $$('[data-action="stop"]', root).forEach((x) => { if (app.stopping[x.dataset.job]) { x.disabled = true; x.setAttribute("aria-disabled", "true"); x.innerHTML = "&#x23F3; Stopping&hellip;"; } });
+  }
+
+  // ---------- clicks ----------
+  async function copyNear(btn, text) {
+    await app.a.copyText(text);
+    const note = btn.closest(".row") && btn.closest(".row").querySelector(".copied");
+    if (note) { note.textContent = "Copied."; setTimeout(() => { note.textContent = ""; }, 2500); }
+  }
+
+  const ACTIONS = {
+    "check": (b) => { const c = K.byId[b.dataset.card]; return startPlan(c ? c.plan(app.ctx || makeCtx([])) : fullPlan()); },
+    "check-all": () => startPlan(fullPlan()),
+    "copy-card": (b) => { const c = K.byId[b.dataset.card]; return c && app.ctx && app.ctx.model ? copyNear(b, c.text(app.ctx.model, app.ctx)) : null; },
+    "copy-downloads": (b) => copyNear(b, K.byId.updates.downloads(app.ctx.model)),
+    "copy-detail": (b) => { const box = b.closest(".err, tr, .modal"); const d = box && box.querySelector(".detail"); return app.a.copyText(d ? d.textContent : ""); },
+    "report": (b) => app.a.openFile(b.dataset.path).catch((e) => showProblem(C.errors.explain({ first_line: e.message }))),
+    "open-folder": (b) => app.a.openFolder(b.dataset.path).catch((e) => showProblem(C.errors.explain({ first_line: e.message }))),
+    // Stop answers at once (test_noai finding 13: the CLI ends after its current item, ~11 s): the button turns into
+    // "Stopping..." and stays so through the re-renders until the job ends
+    "stop": (b) => {
+      const id = b.dataset.job;
+      app.stopping[id] = Date.now();
+      markStopping(b.closest('[data-part="progress"]') || document);
+      drawToast();
+      return Promise.resolve(app.a.stop(id)).catch((e) => { delete app.stopping[id]; showProblem(C.errors.explain({ first_line: e.message, code: e.code })); render({ keepScroll: true, keepCtx: app.ctx }); });
+    },
+    "run-rest": async (b) => {
+      const j = (await app.a.jobs()).find((x) => x.id === b.dataset.job);
+      if (j) return startPlan({ title: j.title + " (the rest)", steps: j.steps.filter((s) => s.state !== "done").map(({ id, label, args }) => ({ id, label, args })) });
+    },
+    "rerun": async (b) => {
+      const j = (await app.a.jobs()).find((x) => x.id === b.dataset.job);
+      if (j) return startPlan({ title: j.title, steps: j.steps.map(({ id, label, args }) => ({ id, label, args })) });
+    },
+    "check-save": (b) => startPlan({ title: "Save " + K.byId.saves.shortName(b.dataset.save), steps: [{ id: "saves", label: "That save", args: ["saves", b.dataset.save] }] }),
+    "verdict": (b) => confirmVerdict(b.dataset.n, b.dataset.v),
+    "verdict-go": async (b) => {
+      const plan = { title: `Crash ${b.dataset.n}: your verdict`, steps: [{ id: "verdict", label: "Writing your verdict into Concord's notes", args: ["crashes", "verdict", b.dataset.n, b.dataset.v] }] };
+      try { const tokens = await tokensFor(plan); ui.closeModal(); await startPlan(plan, { tokens }); }
+      catch (e) { showProblem(C.errors.explain({ first_line: e.message, code: e.code })); }
+    },
+    "clean": (b) => K.byId.saves.confirmClean(b.dataset.save, app.ctx),
+    "clean-go": async (b) => {
+      const plan = K.byId.saves.cleanPlan(b.dataset.save);
+      try {
+        const tokens = await tokensFor(plan);
+        app.cleanJob = null;
+        const id = await startPlan(plan, { tokens });
+        if (!id) return;
+        app.cleanJob = id;
+        const j = (await app.a.jobs()).find((x) => x.id === id);
+        ui.openModal(K.byId.saves.cleanResult(j, app.ctx));
+        applyBars($("#modal"));
+      } catch (e) { showProblem(C.errors.explain({ first_line: e.message, code: e.code })); }
+    },
+    "close-modal": () => ui.closeModal(),
+    "refresh-nexus": () => startPlan({ title: "Nexus facts", steps: [{ id: "nexus", label: STEP_LABEL.nexus, args: ["nexus"] }] }, { online: true }),
+    "hide-nexus-line": () => { app.nexusLineHidden = true; return render({ keepScroll: true }); },
+    "noop": () => null
+  };
+
+  document.addEventListener("click", (e) => {
+    const link = e.target.closest("a[data-ext]");
+    if (link) { e.preventDefault(); app.a.openExternal(link.getAttribute("href")).catch((err) => showProblem(C.errors.explain({ first_line: err.message }))); return; }
+    const b = e.target.closest("[data-action]");
+    if (!b || b.disabled) return;
+    const f = ACTIONS[b.dataset.action];
+    if (!f) return;
+    e.preventDefault();
+    Promise.resolve(f(b)).catch((err) => console.error(err));
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && ui.modalOpen()) ui.closeModal(); });
+  window.addEventListener("hashchange", () => render());
+
+  // ---------- live updates ----------
+  let changedTimer = null, jobTimer = null;
+  function refreshTop() { const top = $(".top"); if (top) { top.outerHTML = topBar(); } }
+  function onChanged() {
+    clearTimeout(changedTimer);
+    changedTimer = setTimeout(async () => {
+      await Promise.all([loadStatus(), loadSetup()]);
+      const name = parse().name;
+      if (!ui.modalOpen() && (name === "home" || name === "card" || name === "jobs")) render({ keepScroll: true });
+      else refreshTop();
+    }, 400);
+  }
+  async function onJob(d) {
+    // a check or a change that ended may change what setup --json says: the kept answers of Settings, Your tools, Tool
+    // tips and Concord in Codex are read again on their next open
+    if (d && d.job && d.job.state !== "running") { if (C.B && C.B.forgetSetup) C.B.forgetSetup(); if (C.full && C.full.forgetCall) C.full.forgetCall(); }
+    app.jobs = await app.a.jobs();
+    for (const id of Object.keys(app.stopping)) if (!app.jobs.some((j) => j.id === id && j.state === "running")) delete app.stopping[id];
+    if (app.cleanJob && d.job.id === app.cleanJob && ui.modalOpen()) {
+      $("#modal").innerHTML = K.byId.saves.cleanResult(d.job, app.ctx);
+      applyBars($("#modal"));
+      if (d.job.state !== "running") app.cleanJob = null;
+    }
+    if (jobTimer) return;
+    jobTimer = setTimeout(() => {
+      jobTimer = null;
+      if (parse().name === "jobs" && !ui.modalOpen()) render({ keepScroll: true, keepCtx: app.ctx });
+      else { drawToast(); refreshTop(); }
+    }, 250);
+  }
+
+  // ---------- start ----------
+  // the start splash (index.html) says what it waits for once start-up takes longer than 10 s, instead of looking stuck
+  function splashWait(what) {
+    app.waiting = what;
+    if (app.splashTick) return;
+    const t0 = Date.now();
+    app.splashTick = setInterval(() => {
+      const p = $("#splash-wait");
+      if (!p) { clearInterval(app.splashTick); return; }
+      if (Date.now() - t0 >= 10000) p.textContent = `Still starting: waiting for ${app.waiting}.`;
+    }, 500);
+  }
+
+  async function boot() {
+    const root = $("#root");
+    try {
+      app.a = C.adapter.pick();
+      splashWait("the concord.exe in this folder to answer (the window asks what it can do)");
+      app.info = await app.a.info();
+      app.settings = app.info.settings || await app.a.settings();
+    } catch (e) {
+      root.innerHTML = `<div class="content">${ui.errorPanel(C.errors.explain({ first_line: (e && e.message) || String(e) }), {})}</div>`;
+      return;
+    }
+    // the concord.exe beside the window must have what the window reads (capabilities --json; the window and the main
+    // files update separately, DESIGN 8 Packaging): an older one gets one plain page instead of half-working cards
+    const NEEDS = ["init-no-default", "status-json", "progress-jsonl", "offline", "instances-check", "setup-json"];
+    const lacks = app.a.kind === "bridge" ? NEEDS.filter((c) => !(app.info.capabilities || []).includes(c)) : [];
+    if (app.a.kind === "bridge" && (!app.info.concord || !app.info.concord.found || lacks.length)) {
+      const v = app.info.concord && app.info.concord.version;
+      root.innerHTML = `<div class="content">${ui.errorPanel({ id: "older-concord", title: "Concord's main files are too old for this window",
+        body: `This window runs the concord.exe in its own folder${v ? `, which is Concord ${v}` : ""}. It needs the main files of the same Concord release as the window. Download Concord from its Nexus page and unzip it over this folder (your lists and notes stay).`,
+        detail: `concord.exe: ${(app.info.concord && app.info.concord.exe) || "?"}; missing: ${lacks.join(", ") || "concord.exe"}`, actions: [] }, {})}
+        <div class="row"><a class="btn primary" href="https://www.nexusmods.com/skyrimspecialedition/mods/204041" data-ext="1">Concord on Nexus &#x2197;</a></div></div>`;
+      document.body.dataset.ready = "1";
+      return;
+    }
+    document.body.dataset.adapter = app.a.kind;
+    app.a.on("changed", onChanged);
+    app.a.on("job", onJob);
+    app.a.on("settings", async (d) => { app.settings = (d && d.settings) || await app.a.settings(); applyDisplay(); });
+    applyDisplay();
+    splashWait("Concord's notes on your list (concord status and setup)");
+    if (app.info.workspace) await Promise.all([loadStatus(), loadSetup()]);
+    splashWait("the list of running checks");
+    app.jobs = await app.a.jobs();
+    splashWait("the first page (it asks concord.exe what it found)");
+    await render();
+    showSettingsNote();
+    // check again on start: never asks, runs offline, leaves the Nexus offer on Home (DESIGN 4.6); a list never read waits
+    // for the person's first check (several minutes; rctest1221)
+    if (app.info.workspace && app.settings.check_on_start && !running().length && app.status && dueNext() && !unread()) startPlan(fullPlan(), { fromStart: true });
+    document.body.dataset.ready = "1";
+    // page tests and screenshots (from disk, fake adapter only): src/Concord.Desktop/webtests/, not part of the exe
+    const q = new URLSearchParams(location.search);
+    if (app.a.kind === "fake" && (q.has("do") || q.has("test"))) {
+      for (const f of ["harness.js"].concat(q.has("test") ? ["tests.js"] : [])) {
+        const s = document.createElement("script");
+        s.src = "../webtests/" + f;
+        document.body.appendChild(s);
+        await new Promise((r) => { s.onload = r; s.onerror = r; });
+      }
+    }
+  }
+
+  app.render = render;
+  app.reloadInfo = reloadInfo;
+  app.normStatus = normStatus;
+  // web B sets [data-pct] widths itself until this is there (its item 8)
+  app.applyBars = applyBars;
+  app.startPlan = startPlan;
+  app.gate = gate;
+  app.fullPlan = fullPlan;
+  app.dueNext = dueNext;
+  app.showSettingsNote = showSettingsNote;
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
+})(window.Concord);

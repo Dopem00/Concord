@@ -94,6 +94,7 @@ public static partial class McpServer
         new("concord_skyrimnet", "key", null, "verdict"), new("concord_skyrimnet", "verdict", null, "key"),
         new("concord_live", "action", ["apply"], "file"),
         new("concord_ignore", "action", ["add", "remove"], "mods"),
+        new("concord_lookup", "action", ["find-file", "dependents"], "target"),
         new("concord_dossier", "quest", null, "dialogue"), new("concord_dossier", "", null, "mods|all"),
         new("concord_controls", "", null, "mods|all"),
         new("concord_which", "", null, "paths|under|conflicts"),
@@ -130,6 +131,13 @@ public static partial class McpServer
 
     private static readonly (string, string, string, bool) WorkspaceProp =
         ("workspace", "string", "Workspace folder (default: the last init's).", false);
+
+    /// <summary>offline=true: the command asks Nexus nowhere (--offline, the CLI's CONCORD_OFFLINE rule, M17), for an AI
+    /// that keeps to the user's Internet = Never (AI test 21 Dec, finding 2: no tool had the switch).</summary>
+    private static readonly (string, string, string, bool) OfflineProp =
+        ("offline", "boolean", "Ask Nexus nowhere: use the cached answers however old (the user's Internet = Never; CONCORD_OFFLINE=1 does the same for every command).", false);
+
+    private static string[] Offline(JsonObject a, string[] args) => a["offline"]?.GetValue<bool>() == true ? [.. args, "--offline"] : args;
 
     private static string[] With(JsonObject a, params string[] head)
     {
@@ -170,8 +178,8 @@ public static partial class McpServer
             "are re-read unless force=true. Runs the inventory and the dependency graph first and writes their state too " +
             "(concord_inventory and concord_deps on their own are not needed). Writes catalog\\<mod>\\<fingerprint>.json and " +
             "state\\extract-summary.json.",
-            Schema(WorkspaceProp, ("force", "boolean", "Re-read every mod even if cached.", false)),
-            a => a["force"]?.GetValue<bool>() == true ? With(a, "extract", "--force") : With(a, "extract")),
+            Schema(WorkspaceProp, ("force", "boolean", "Re-read every mod even if cached.", false), OfflineProp),
+            a => Offline(a, a["force"]?.GetValue<bool>() == true ? With(a, "extract", "--force") : With(a, "extract"))),
         new("concord_records",
             "Through houseCARL: quests (stages, fragments and their calls), scripted dialogue lines and script attachments of " +
             "the mod plugins; judges unlinked scripts (broken / partial / guarded / called-only / inert), lists missing " +
@@ -294,7 +302,7 @@ public static partial class McpServer
                 ("file", "string", "worldcheck: a verdict file, one line per pair: KEY fits|bends|contradicts NOTE.", false),
                 ("ban", "string", "worldcheck: a term no bridge or Chronicle text may use (several: separated by ';').", false),
                 ("unban", "string", "worldcheck: remove banned terms (';'-separated).", false),
-                ("skse_logs", "string", "SKSE log folder, when not Documents\\My Games\\Skyrim Special Edition\\SKSE.", false)),
+                ("skse_logs", "string", SkseLogsText, false)),
             a =>
             {
                 var l = With(a, "skyrimnet", a["action"]?.GetValue<string>() is { Length: > 0 } x ? x : "audit").ToList();
@@ -380,7 +388,7 @@ public static partial class McpServer
                 ("mods", "string[]", "draft: only these mods (default: every feature left behind).", false),
                 ("op", "use|drop", "migrate only: use | drop the ids.", false),
                 ("to", "string", "install: the new profile (default: where the delivery went).", false),
-                ("skse_logs", "string", "SKSE log folder, when not Documents\\My Games\\Skyrim Special Edition\\SKSE.", false)),
+                ("skse_logs", "string", SkseLogsText, false)),
             a =>
             {
                 var head = new List<string> { "bridge", a["action"]!.GetValue<string>() };
@@ -417,7 +425,7 @@ public static partial class McpServer
             "active, files winning), and what the last game session's logs say - bridge actions done / blocked and why, Chronicle " +
             "events, Papyrus errors in Concord's scripts, SkyrimNet registering Concord's actions and decorators, SKSE plugins " +
             "that did not load - plus the recorded in-game tests -> state\\verify.md. Reads logs while the game runs.",
-            Schema(WorkspaceProp, ("my_games", "string", "The My Games\\Skyrim Special Edition folder, when not the default.", false)),
+            Schema(WorkspaceProp, ("my_games", "string", MyGamesText, false)),
             a =>
             {
                 var l = With(a, "verify").ToList();
@@ -456,7 +464,7 @@ public static partial class McpServer
             Schema(WorkspaceProp, ("action", "status|renames|accept", "status | renames | accept", true),
                 ("no_extract", "boolean", "status only: compare without refreshing inventory / extraction / sheets.", false),
                 ("apply", "boolean", "renames only: carry the work over (default: preview).", false),
-                ("skse_logs", "string", "SKSE log folder, when not Documents\\My Games\\Skyrim Special Edition\\SKSE.", false)),
+                ("skse_logs", "string", SkseLogsText, false)),
             a =>
             {
                 var l = With(a, "update", a["action"]!.GetValue<string>()).ToList();
@@ -482,18 +490,24 @@ public static partial class McpServer
                 ("file", "string", "compact check / put: the plan file", false),
                 ("save", "string", "compact plan: the save id (default: the newest mirror)", false),
                 ("keep", "integer>=0", "compact plan: newest entries per chronicle left as they are (default 8)", false),
-                ("skse_logs", "string", "SKSE log folder, when not Documents\\My Games\\Skyrim Special Edition\\SKSE.", false)),
+                ("skse_logs", "string", SkseLogsText, false)),
             a =>
             {
                 var l = With(a, ["chronicle", a["action"]!.GetValue<string>()]).ToList();
-                if (a["action"]!.GetValue<string>() == "compact")
+                var compact = a["action"]!.GetValue<string>() == "compact";
+                if (compact)
                 {
                     l.Insert(2, a["step"]?.GetValue<string>() ?? "plan");
                     if ((a["file"] ?? a["save"])?.GetValue<string>() is { Length: > 0 } target) l.Insert(3, target);
                     if (a["keep"] is { } keep) l.AddRange(["--keep", keep.ToString()]);
                 }
-                if (a["mod"]?.GetValue<string>() is { Length: > 0 } m) l.Insert(2, m);
-                l.InsertRange(2, (a["ids"] as JsonArray ?? []).Select(x => x!.GetValue<string>()));
+                // compact takes neither: put in front of the step, ids=["put", FILE] was read as the step the user is asked
+                // about, and nobody was asked (review S1)
+                else
+                {
+                    if (a["mod"]?.GetValue<string>() is { Length: > 0 } m) l.Insert(2, m);
+                    l.InsertRange(2, (a["ids"] as JsonArray ?? []).Select(x => x!.GetValue<string>()));
+                }
                 if (a["skse_logs"]?.GetValue<string>() is { Length: > 0 } d) l.AddRange(["--skse-logs", d]);
                 if (a["to"]?.GetValue<string>() is { Length: > 0 } to) l.AddRange(["--to", to]);
                 return l.ToArray();
@@ -608,7 +622,7 @@ public static partial class McpServer
                 ("held", "string", "A held list: JSON [{key, reason}] or 'key<TAB>reason' lines (key = Nexus id or folder).", false),
                 ("held_plan", "string", "A held plan (HELD_PLAN.md: '## N. Name (Nexus 123): **GO|WAIT|...**').", false),
                 ("mods", "string[]", "Only these MO2 folders.", false),
-                ("refresh", "boolean", "Ask Nexus again even when its answers are younger than a day.", false)),
+                ("refresh", "boolean", "Ask Nexus again even when its answers are younger than a day.", false), OfflineProp),
             a =>
             {
                 var l = With(a, "updates", "plan").ToList();
@@ -616,8 +630,42 @@ public static partial class McpServer
                     if (a[k]?.GetValue<string>() is { Length: > 0 } v) l.AddRange([o, v]);
                 if (a["mods"] is JsonArray m && m.Count > 0) l.AddRange(["--mod", string.Join(";", m.Select(x => x!.GetValue<string>()))]);
                 if (a["refresh"]?.GetValue<bool>() == true) l.Add("--refresh");
-                return l.ToArray();
+                return Offline(a, l.ToArray());
             }),
+        new("concord_catalog",
+            "The Nexus page catalogue (from SkySteward by Piranha91), all code, no workspace: pages held in one per-user folder " +
+            "with every observation kept (whole file lists, archive listings, page history). args = the words after " +
+            "'concord catalog': [] or [status]; [page, ID]; [add, IDS...]; [refresh, stale|all|force, --mods, IDS]; " +
+            "[search, 'Name|Alias, Other', --mods, IDS]; [history, ID]; [import, PATH...]; options --max-requests N, --offset N, " +
+            "--limit N, --refresh offline|if-stale|force, --format json. Only page, add and refresh ask Nexus (keyless, paced, " +
+            "max-requests per call) and never when Concord is offline: held pages are served, a page not held is refused by name.",
+            Schema(WorkspaceProp, ("args", "string[]", "The words after 'concord catalog'.", false)),
+            a => With(a, ["catalog", .. (a["args"] as JsonArray ?? []).Select(x => x!.GetValue<string>())])),
+        // the installation history Concord Capture records, read only (show / gaps / choices); join and import-ric write,
+        // so they stay on the command line (AI re-test 21 Dec, B10: the AI said Concord cannot know how a mod was installed)
+        new("concord_installs",
+            "Installation history (from SkySteward by Piranha91), read only: what Concord Capture recorded in MO2 per archive " +
+            "(hash, version, Nexus ids, install / merge / replace, FOMOD choices with Remember Installation Choices). args = " +
+            "the words after 'concord installs': [show] or [show, MOD]: each mod folder's archives in order; [gaps]: folders the " +
+            "history does not account for (installed before capture, while it was off, or copied past MO2's installer); " +
+            "[choices, MOD]: the installer options picked; options --records DIR (the capture folder; default the workspace's " +
+            "installs). No history yet: Concord Capture is not set up (an optional MO2 plugin).",
+            Schema(WorkspaceProp, ("args", "string[]", "The words after 'concord installs': show [MOD] | gaps | choices MOD.", false)),
+            a =>
+            {
+                var w = (a["args"] as JsonArray ?? []).Select(x => x!.GetValue<string>()).ToArray();
+                // the verb is the first word that is not an option or an option's value, as the CLI reads it (review C16)
+                if (Program.Positional(w).FirstOrDefault() is "join" or "import-ric")
+                    throw new ArgumentException($"installs {Program.Positional(w)[0]}: only show, gaps and choices here (join and import-ric write: the command line)");
+                return With(a, ["installs", .. w]);
+            }),
+        new("concord_author",
+            "Author reading (from SkySteward by Piranha91), no network: [prepare, --mod, ID, --out, DIR] turns whole held pages " +
+            "into numbered passages (+ --facts-from-workspace); you read them and write claims with exact quotes; [verify, --pages, " +
+            "F, --claims, F, --facts, F, --out, DIR] refuses any quote not exact at its span and keeps resolved order claims as " +
+            "advice. Label: AI reading of the author's page.",
+            Schema(WorkspaceProp, ("args", "string[]", "The words after 'concord author'.", false)),
+            a => With(a, ["author", .. (a["args"] as JsonArray ?? []).Select(x => x!.GetValue<string>())])),
         new("concord_release",
             "Release check before a mod goes public, read-only, no workspace needed: privacy (the account name, user folders, extra " +
             "terms, and every local drive path, ASCII and UTF-16, in every file, zip member - zips in zips - and member name, so " +
@@ -627,7 +675,8 @@ public static partial class McpServer
             "time, debug directory / PDB GUID and MSVC's anonymous-namespace tags differ), repo + tag checks the working tree " +
             "against the tag. The real name and e-mail of git's global identity (CLI --name / --email give others) are matched " +
             "as whole words like the account; any other e-mail address is a note. Exit 2 on an error. Writes the report to out " +
-            "(default %TEMP%\\concord-release-check.md). Page pictures and the plugin's archives: CLI 'concord release art | package'.",
+            "(inside the workspace or a checked folder; default state\\release-check.md in the workspace, printed only when there " +
+            "is none; a file there that is no earlier report is refused, never replaced). Page pictures and the plugin's archives: CLI 'concord release art | package'.",
             Schema(("paths", "string[]", "Release zips / folders / files to scan.", false),
                 ("account", "string", "The account name to look for (default: the Windows user name).", false),
                 ("terms", "string", "More terms to look for, ';'-separated (e.g. 'my-project;MyMod').", false),
@@ -635,7 +684,7 @@ public static partial class McpServer
                 ("rebuilt", "string", "The DLL built again from the tag.", false),
                 ("repo", "string", "The source repository (with tag).", false),
                 ("tag", "string", "The release tag.", false),
-                ("out", "string", "Where to write the report.", false)),
+                ("out", "string", "Where to write the report: inside the workspace or a folder this check reads.", false)),
             a =>
             {
                 var l = new List<string> { "release", "check" };
@@ -726,14 +775,12 @@ public static partial class McpServer
             "installed) - and speed patterns: repeating RegisterForUpdate, a Wait inside OnUpdate, polls under a second, a While " +
             "loop around a Wait, reference / item scans in loops inside OnUpdate. Writes state\\papyrus-lint.md.",
             Schema(WorkspaceProp, ("mods", "string[]", "Only scripts these MO2 mods win.", false),
-                ("pitfalls", "string", "The Papyrus Pitfalls folder (holding papyrus_pitfalls/).", false),
                 ("no_pitfalls", "boolean", "Leave the none-array check out.", false),
                 ("max_string", "integer", "The string byte limit (default 3800).", false)),
             a =>
             {
                 var l = With(a, "papyrus", "lint").ToList();
                 if (a["mods"] is JsonArray m && m.Count > 0) l.AddRange(["--mod", string.Join(";", m.Select(x => x!.GetValue<string>()))]);
-                if (a["pitfalls"]?.GetValue<string>() is { Length: > 0 } p) l.AddRange(["--pitfalls", p]);
                 if (a["no_pitfalls"]?.GetValue<bool>() == true) l.Add("--no-pitfalls");
                 if (a["max_string"] is JsonValue ms && ms.TryGetValue<int>(out var n)) l.AddRange(["--max-string", n.ToString()]);
                 return l.ToArray();
@@ -793,7 +840,7 @@ public static partial class McpServer
             Schema(WorkspaceProp, ("action", "begin|check|end|rollback|status", "begin | check | end | rollback | status", true),
                 ("reason", "string", "begin: what the write is for", false),
                 ("holder", "string", "begin: who holds the lock (default: a private pack's mo2_holder, else the Windows user)", false),
-                ("lock", "string", "the lock file (default: CONCORD_MO2_LOCK, a private pack's mo2_lock, else <instance>\\MO2_WRITE.lock)", false),
+                ("lock", "string", "the lock file, a *.lock (default: CONCORD_MO2_LOCK, a private pack's mo2_lock, else <instance>\\MO2_WRITE.lock)", false),
                 ("floor", "integer", "begin: the fewest ticked plugins plugins.txt may hold after the write", false),
                 ("profile_dir", "string", "the profile folder, when not the workspace's", false),
                 ("accept", "boolean", "end: end even though check found errors (the write meant it)", false),
@@ -813,11 +860,58 @@ public static partial class McpServer
             "MO2 recorded (current, retired with the newest same-name file, withdrawn, gone), MO2 file records that name another " +
             "version, and the page's requirements - installed (by id, by name, SKSE, VC++ / .NET runtimes, ENB, MO2 tools), " +
             "missing, off-site, optional or a patch hub's targets. Cached for a day. Writes state\\nexus.md.",
-            Schema(WorkspaceProp, ("refresh", "boolean", "Ask Nexus again even when the cached facts are younger than a day.", false)),
+            Schema(WorkspaceProp, ("refresh", "boolean", "Ask Nexus again even when the cached facts are younger than a day.", false), OfflineProp),
             a =>
             {
                 var l = With(a, "nexus").ToList();
                 if (a["refresh"]?.GetValue<bool>() == true) l.Add("--refresh");
+                return Offline(a, l.ToArray());
+            }),
+        // the two Nexus lookups built into Concord for 0.2.0 (WHAM's method by Cecell, ported: Steward/Wham/NexusLookup.cs),
+        // the same command as concord nexus find-file / dependents
+        new("concord_lookup",
+            "Two Nexus lookups built into Concord (the method of WHAM nexus-api-tool by Cecell; keyless, one request per 3 s). " +
+            "action=find-file target=NAME: which indexed Nexus archives hold a file of exactly this name, e.g. a patch in a " +
+            "collection; action=dependents target=MODID: which Nexus pages declare a requirement on this mod. Lists each page " +
+            "and file with its link and what was not covered; a hit is a candidate page, not a verified patch. Saved in " +
+            "decisions\\patch-search\\wham. offline=true (Internet = Never): the newest saved answer, with its date.",
+            Schema(WorkspaceProp, ("action", "find-file|dependents", "find-file | dependents", true),
+                ("target", "string", "The exact file name, or the Nexus mod id", false),
+                OfflineProp),
+            a =>
+            {
+                // one argument for both (find-file: the file name; dependents: the mod id), so the group listing stays under
+                // 33,000; target is checked before this runs (Needs); the contract test calls it with the action alone
+                var find = a["action"]!.GetValue<string>() == "find-file";
+                var l = With(a, "nexus", a["action"]!.GetValue<string>()).ToList();
+                var target = a["target"]?.ToString() ?? "";
+                if (find) l.AddRange(["--name", target]);
+                else l.Add(target);
+                return Offline(a, l.ToArray());
+            }),
+        new("concord_patches",
+            "Patches already on this PC, all code, no network, nothing installed (from SkySteward by Piranha91). action=local: " +
+            "every plugin of this instance and of this user's other MO2 instances indexed by the master pairs it declares; per " +
+            "pair (pairs=): active, installed but off, in another list, a download whose name fits, and which other lists ship " +
+            "both mods with or without a patch; no pair: what other lists ship that would apply here now or one master short " +
+            "(tool output left out). action=pool: never-installed archives in the download folder opened with 7-Zip, their " +
+            "plugins that would install now (long on a big folder: background=true). action=fomod: installer options the FOMOD " +
+            "itself recommends for your active plugins and you did not take, after a self-check per mod. Every hit is a " +
+            "candidate, not a fix, with the sha256 of its bytes; what was not searched is listed. Other roots, another download " +
+            "folder, 7-Zip's path, jobs: the CLI (concord help patches). Writes state\\patches\\<probe>.json.",
+            Schema(WorkspaceProp, ("action", "local|pool|fomod", "local | pool | fomod", true),
+                ("pairs", "string[]", "local only: A.esp|B.esp (pool and fomod leave it out)", false)),
+            a =>
+            {
+                var action = a["action"]!.GetValue<string>();
+                var l = With(a, "patches", action).ToList();
+                // pairs are local's; pool and fomod take none, so a pair passed along with them is left out instead of
+                // failing the call (AI re-test 21 Dec, B8)
+                foreach (var p in action == "local" ? a["pairs"]?.AsArray() ?? [] : [])
+                {
+                    var two = p!.GetValue<string>().Split('|', 2, StringSplitOptions.TrimEntries);
+                    l.AddRange(["--pair", two[0], two.Length > 1 ? two[1] : ""]);
+                }
                 return l.ToArray();
             }),
         new("concord_crashes",
@@ -930,6 +1024,18 @@ public static partial class McpServer
                     if (a[k]?.GetValue<string>() is { Length: > 0 } v) l.AddRange(["--" + k, v]);
                 return l.ToArray();
             }),
+        new("concord_logs_where",
+            "Where the log readers look, read-only: the game's My Games folder every log reader uses (crashes, dlls, hooks, " +
+            "papyrus, session, skyrimnet, live), why (the folder the user set with concord tools set logs, the edition whose " +
+            "skse64.log or Papyrus.0.log is newest, or the default), each reader's file found or missing, the editions' folders " +
+            "seen and, with a workspace, the profile's saves folder. Use it first when a log reader finds nothing.",
+            Schema(WorkspaceProp, ("my_games", "string", "a folder to check instead (as a run's --my-games)", false)),
+            a =>
+            {
+                var l = With(a, "logs", "where", "--json").ToList();
+                if (a["my_games"]?.GetValue<string>() is { Length: > 0 } v) l.AddRange(["--my-games", v]);
+                return l.ToArray();
+            }),
         new("concord_session",
             "Session report, all code, read-only on the logs: one play session from BlackBox (launch, saves, load screens, hangs " +
             "with the mods on the main chain, stalls, first-chance exceptions), the Papyrus log (errors grouped by message + top " +
@@ -960,7 +1066,7 @@ public static partial class McpServer
             "with what holds it (script member, array, stack-frame local), script instances, active / suspended stacks, queued " +
             "calls, deep stacks; the co-save's StorageUtil by key prefix and its plugin blocks - PLUS ReSaver++'s report of a COPY " +
             "(threads, suspended stacks by script, unattached / undefined instances, script-call floods) when resaverpp-cli is " +
-            "found (resaver=, CONCORD_RESAVER, an MO2 executable). Verdict OK / RISKY / WILL CRASH; text is never shown. Default: " +
+            "found (the user sets its place with concord tools set resaver). Verdict OK / RISKY / WILL CRASH; text is never shown. Default: " +
             "the newest save; compare=true with two saves shows what grew. action=clean (one save, after the user's yes): " +
             "ReSaver++ writes a CLEANED COPY into staging\\saves-clean (actions=, default remove-undefined, remove-unattached, " +
             "terminate-undefined, remove-stranded-threads, clear-floods), read back with a new report; the original save is " +
@@ -970,18 +1076,19 @@ public static partial class McpServer
                 ("compare", "boolean", "with two saves: what changed between them (state\\saves\\compare.md)", false),
                 ("near", "integer", "strings this long count as near the limit (default 3800)", false),
                 ("families", "string", "StorageUtil key prefixes to split out one level deeper, ';'-separated (default: a private rules pack's, else none)", false),
-                ("resaver", "string", "resaverpp-cli.exe (or its folder) when Concord does not find it", false),
                 ("no_resaver", "boolean", "leave ReSaver++'s report out (faster)", false),
                 ("actions", "string[]", "clean: remove-undefined | remove-unattached | terminate-undefined | remove-stranded-threads | clear-floods", false)),
             a =>
             {
                 var clean = a["action"]?.GetValue<string>() == "clean";
                 var l = clean ? With(a, "saves", "clean").ToList() : With(a, "saves").ToList();
-                if (a["saves"] is JsonArray arr) l.AddRange(arr.Select(x => x!.GetValue<string>()));
+                // a save named like one of the command's own words goes with its extension: saves=["clean", ...] must never
+                // become 'saves clean', which the user is asked about (review S1)
+                if (a["saves"] is JsonArray arr)
+                    l.AddRange(arr.Select(x => x!.GetValue<string>()).Select(s => s.Trim().ToLowerInvariant() is "clean" or "list" ? s.Trim() + ".ess" : s));
                 if (a["compare"]?.GetValue<bool>() == true) l.Add("--compare");
                 if (a["near"] is { } n) l.AddRange(["--near", n.ToString()]);
                 if (a["families"]?.GetValue<string>() is { Length: > 0 } f) l.AddRange(["--families", f]);
-                if (a["resaver"]?.GetValue<string>() is { Length: > 0 } rs) l.AddRange(["--resaver", rs]);
                 if (a["no_resaver"]?.GetValue<bool>() == true) l.Add("--no-resaver");
                 if (a["actions"] is JsonArray acts && acts.Count > 0) l.AddRange(["--actions", string.Join(";", acts.Select(x => x!.GetValue<string>()))]);
                 // the server asked the user before this runs (OutsideWrite: saves clean)
@@ -998,7 +1105,7 @@ public static partial class McpServer
             a => With(a, "setup")),
         new("concord_live",
             "MCM menus of the RUNNING game through Concord Companion + MCM Bridge (both enabled, a save loaded; stops at once " +
-            "when the game is not running). action: status | dump (every option's live value, range, default and items, read " +
+            "when the game is not running). Skyrim SE / AE (SkyrimSE.exe, any store); not Skyrim VR. action: status | dump (every option's live value, range, default and items, read " +
             "by driving each menu - sets nothing; mods= limits, dialogs=false skips dialogs) | apply file= (changes: mcm_id, " +
             "page, option {setting_id | state | label, type, index, nth}, value, through each option's own handler; a DRY RUN " +
             "unless write=true - only with the user's yes). Results: state\\live\\<id>.json.",
@@ -1008,7 +1115,7 @@ public static partial class McpServer
                 ("file", "string", "apply: JSON array of changes (or an object with \"changes\").", false),
                 ("write", "boolean", "apply: really set the values (default false = dry run).", false),
                 ("wait", "integer>=1", "Seconds to wait for the result (default 3600).", false),
-                ("skse_logs", "string", "SKSE log folder, when not Documents\\My Games\\Skyrim Special Edition\\SKSE.", false)),
+                ("skse_logs", "string", SkseLogsText, false)),
             a =>
             {
                 var action = a["action"]!.GetValue<string>();
@@ -1068,7 +1175,7 @@ public static partial class McpServer
             Schema(WorkspaceProp, ("action", "status|export|match|decisions-status|decisions-export|decisions-match", "status | export | match | decisions-status | decisions-export | decisions-match", true),
                 ("mods", "string[]", "Only these mods.", false),
                 ("apply", "boolean", "For match: store exact matches, stage partial / variant ones. For decisions-match: write the reused decisions.", false),
-                ("to", "string", "For export: the library folder to write.", false),
+                ("to", "string", "For export: the library folder to write (inside the workspace or the MO2 instance folder).", false),
                 ("from", "string", "For match: read only this library folder.", false)),
             a =>
             {
@@ -1122,7 +1229,7 @@ public static partial class McpServer
                 ("mod", "string", "set: the mod that owns the setting, when several do.", false),
                 ("into", "string", "set: the staged folder's name (default 'Concord Settings Patch'; later changes add to it).", false),
                 ("all_json", "boolean", "Every StorageUtil JSON, not only *settings* / *config* files.", false),
-                ("my_games", "string", "Documents\\My Games\\Skyrim Special Edition elsewhere (game INIs).", false)),
+                ("my_games", "string", MyGamesText + " Its game INIs are read there.", false)),
             a =>
             {
                 var l = With(a, "settings", a["action"]?.GetValue<string>() ?? "find", a["name"]!.GetValue<string>()).ToList();
@@ -1164,6 +1271,36 @@ public static partial class McpServer
                 if (a["all_json"]?.GetValue<bool>() == true) l.Add("--all-json");
                 return l.ToArray();
             }),
+        new("concord_perf",
+            "Performance mode (concord perf) for a CPU with fast and slow cores (Intel 12th gen and later, some others): while " +
+            "the game runs it gets the fast cores and High priority, and the helper programs in rules\\perf-helpers.json go to " +
+            "the slow cores; everything is put back when the game exits, on off, and after a forced stop. No workspace, no " +
+            "admin. Concord never launches the game: to play in Performance mode, action=\"next game\" (a hidden watcher for " +
+            "the next game only, it ends when the game exits) or on (stays on until off), then the user launches the game " +
+            "the usual way (MO2, their launcher, or your own MO2 tool) - the watcher applies when SkyrimSE.exe starts. A CPU " +
+            "with one kind of core: status says so and on does nothing. action: status (the split, the plan, the helper list, " +
+            "watcher on / off, the running game's cores and priority) | explain (the plain text: what it does, what not, no " +
+            "guaranteed gain, how to undo) | on | next game | off | ab (one A/B record - arm, game cores, priority, helpers, " +
+            "power plan - appended to %LOCALAPPDATA%\\Concord\\perf\\ab.jsonl; launches nothing). on, next game and off " +
+            "change running programs: only after the user's yes. In concord_ship: action=\"perf next game\" and so on.",
+            Schema(("action", "status|explain|on|next game|off|ab", "status | explain | on | next game | off | ab", true),
+                ("game", "string", "perf: the game's program name when not SkyrimSE (e.g. SkyrimVR).", false),
+                ("arm", "A|B", "ab: A = Performance mode on, B = off (default: what the machine shows).", false),
+                ("note", "string", "ab: a note for this run (route, cell, frame numbers).", false)),
+            a =>
+            {
+                var action = a["action"]!.GetValue<string>();
+                var l = new List<string> { "perf", action == "next game" ? "on" : action };
+                if (action == "next game") l.Add("--until-exit");
+                if (a["game"]?.GetValue<string>() is { Length: > 0 } g) l.AddRange(["--game", g]);
+                if (action == "ab")
+                {
+                    l.AddRange(["--log", Path.Combine(Concord.Core.Perf.PerfStore.Default().Dir, "ab.jsonl")]);
+                    if (a["arm"]?.GetValue<string>() is { Length: > 0 } arm) l.AddRange(["--arm", arm]);
+                    if (a["note"]?.GetValue<string>() is { Length: > 0 } note) l.AddRange(["--note", note]);
+                }
+                return l.ToArray();
+            }),
     ];
 
     public static int Run()
@@ -1173,13 +1310,15 @@ public static partial class McpServer
         var input = new StreamReader(Console.OpenStandardInput(), utf8);
         var diagnostics = Console.Error;
         Console.SetOut(TextWriter.Null); // nothing may write to stdout but the protocol
-        var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.1";
+        var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "?";
         var build = Build.Take();
         var pending = new List<Task>();
         var slots = new SemaphoreSlim(Math.Clamp(Environment.ProcessorCount / 2, 2, 8));
         // calls still running, by request id: a notifications/cancelled kills that call's child
         var running = new System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource>();
         SendToClient = m => Send(protocol, m);
+        // ended another way than by the client closing stdin (Ctrl+C, a console close): the jobs' processes go too
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => StopJobs(TimeSpan.FromSeconds(5));
 
         while (input.ReadLine() is { } line)
         {
@@ -1238,7 +1377,15 @@ public static partial class McpServer
                                                "say records has not run. Answers are short (~1,500 characters) and name the file with all of " +
                                                "it; detail=full shows up to 20,000. Resources: concord://mod/{name}, plugin/{name}, crash/{id}, " +
                                                "ledger/{date}, session/{id}. Record edits: houseCARL; the running game: DevBench; live stacks and " +
-                                               "save cleaning: SkyLink.",
+                                               "save cleaning: SkyLink. Which mod wins a file: concord_look action=which. Saved Nexus pages (what is " +
+                                               "kept on this PC, a page's files and history, search them): concord_update action=catalog. " +
+                                               "Install history (which archive went into which folder, its version, FOMOD choices; recorded by " +
+                                               "Concord Capture in MO2): concord_logs action=installs. Which Nexus archives hold a file of an " +
+                                               "exact name, which Nexus mods require a mod: concord_scan action=\"lookup find-file\" / " +
+                                               "\"lookup dependents\" (Concord asks Nexus itself, keyless). Internet off " +
+                                               "(the user's Internet = Never): offline=true on extract, nexus, updates and lookup asks Nexus nowhere and " +
+                                               "uses the cached answers" + (Concord.Core.Util.Offline.On
+                                                   ? "; Concord is offline now (CONCORD_OFFLINE=1, or the window's Internet = Never), so every command is offline already." : "."),
                         }));
                         break;
                     case "ping":
@@ -1299,7 +1446,11 @@ public static partial class McpServer
                                 string text;
                                 var failed = false;
                                 string? approved = null, refused = null;
-                                if (call.Own == null && call.Outside != null)
+                                // a report / lock / export path the AI named outside where it belongs (review C2): refused
+                                // before any question
+                                var pathRefusal = call.Own == null ? PathRefusal(cmd!, WorkspaceOf(cmd!)) : null;
+                                if (pathRefusal != null) { refused = pathRefusal; failed = true; }
+                                else if (call.Own == null && call.Outside != null)
                                     (refused, approved) = await Approval(call.Outside, call.Confirm, cmd!, WorkspaceOf(cmd!), cancel.Token);
                                 // a write that waits on a job writing the same workspace, or a read of its half-done state
                                 var (busyRefusal, busyNote) = call.Own == null ? JobConflict(call, cmd!) : (null, null);
@@ -1433,6 +1584,9 @@ public static partial class McpServer
             }
         }
         Task.WaitAll(pending.ToArray()); // answer every call still running before the server ends
+        // the client is gone: a background job's concord process (and its children) must not outlive the server and keep
+        // the workspace lock (review C17)
+        StopJobs(TimeSpan.FromSeconds(30));
         return 0;
     }
 
@@ -1446,6 +1600,14 @@ public static partial class McpServer
         if (tool == "concord_live") return TimeSpan.FromMinutes(65);
         return TimeSpan.FromMinutes(int.TryParse(Environment.GetEnvironmentVariable("CONCORD_MCP_TIMEOUT_MIN"), out var m) && m > 0 ? m : 20);
     }
+
+    /// <summary>The log folder arguments: the folder every log reader finds itself (GameFolders: the setting, else the My Games
+    /// folder of the edition - SE, its GOG / Epic / MS copies, VR - whose log is newest), not one fixed path (review C45).</summary>
+    private const string MyGamesText = "The game's My Games folder (e.g. Documents\\My Games\\Skyrim Special Edition), when not the " +
+                                       "one Concord finds (the edition with the newest log, or 'concord tools set logs DIR').";
+
+    private const string SkseLogsText = "The game's SKSE log folder (My Games\\<edition>\\SKSE), when not the one Concord finds " +
+                                        "(the edition with the newest log, or 'concord tools set logs DIR').";
 
     /// <summary>The most text one answer carries into Claude's context.</summary>
     internal const int MaxText = 20_000;
@@ -1524,7 +1686,8 @@ public static partial class McpServer
     /// <summary>The workspace a command runs on: its --workspace, else the last init's (as the CLI picks it).</summary>
     private static string? WorkspaceOf(string[] cmd)
     {
-        var w = Array.IndexOf(cmd, "--workspace");
+        // the last one, as the program reads it (review S2)
+        var w = Array.LastIndexOf(cmd, "--workspace");
         if (w >= 0 && w + 1 < cmd.Length) return cmd[w + 1];
         if (Environment.GetEnvironmentVariable("CONCORD_WORKSPACE") is { Length: > 0 } env) return env;
         var last = LastWorkspaceFile();
@@ -1543,13 +1706,13 @@ public static partial class McpServer
     /// its own children are killed (its workspace lock goes with it). exe: another program (tests); line: told every line
     /// as it arrives (progress, background jobs).</summary>
     internal static async Task<(int Code, string Text)> RunChild(string[] args, TimeSpan timeout, CancellationToken cancel, string? exe = null,
-        Action<string>? line = null)
+        Action<string>? line = null, Action<System.Diagnostics.Process>? started = null)
     {
         exe ??= Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "concord.exe" : "concord");
         if (!File.Exists(exe)) exe = Environment.ProcessPath!;
         var psi = new System.Diagnostics.ProcessStartInfo(exe)
         {
-            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
             StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = new UTF8Encoding(false),
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
@@ -1559,6 +1722,8 @@ public static partial class McpServer
         p.OutputDataReceived += (_, e) => { if (e.Data != null) { lock (sb) sb.AppendLine(e.Data); line?.Invoke(e.Data); } };
         p.ErrorDataReceived += (_, e) => { if (e.Data != null) { lock (sb) sb.AppendLine(e.Data); line?.Invoke(e.Data); } };
         p.Start();
+        Concord.Core.Util.ChildInput.Close(p); // never the AI app's pipe
+        started?.Invoke(p);
         p.BeginOutputReadLine();
         p.BeginErrorReadLine();
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -1575,7 +1740,7 @@ public static partial class McpServer
         var code = stopped != null ? -1 : p.ExitCode;
         string text;
         lock (sb) text = sb.ToString();
-        if (stopped != null) text += $"\n(concord {string.Join(" ", args.Take(2))}: {stopped}; whatever it had not finished did not happen)";
+        if (stopped != null) text += $"\n(concord {string.Join(" ", args.Take(2))}: {stopped} part-way: what it had written so far stays and may be incomplete - run it again to its end)";
         if (code == 2) text += "\n(finished with warnings - see above)";
         return (code, text.Length > 0 ? text : $"exit code {code}");
     }

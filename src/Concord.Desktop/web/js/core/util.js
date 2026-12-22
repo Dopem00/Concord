@@ -1,0 +1,92 @@
+// Concord Desktop web UI: small helpers every page uses. Plain scripts, no build step, no network: the window's CSP is
+// default-src 'self', and the same files open from disk with the fake adapter for development and screenshots.
+window.Concord = window.Concord || {};
+(function (C) {
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const n = (x) => Number(x || 0).toLocaleString("en-US");
+  // Concord writes local times without a zone ("2026-12-20T08:39:02") and sometimes "2026-12-20 09:12"
+  const toDate = (iso) => iso ? new Date(String(iso).replace(" ", "T")) : null;
+  const day = (iso) => {
+    const d = toDate(iso);
+    if (!d || isNaN(d)) return "";
+    const now = C.app && C.app.now ? C.app.now() : new Date();
+    return d.toLocaleDateString("en-GB", d.getFullYear() === now.getFullYear() ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" }) + " " + d.toTimeString().slice(0, 5);
+  };
+  const when = (iso, now) => {
+    const d = toDate(iso);
+    if (!d || isNaN(d)) return "";
+    const t = now || new Date();
+    const same = d.toDateString() === t.toDateString();
+    return same ? "today " + d.toTimeString().slice(0, 5) : day(iso);
+  };
+  const plural = (k, one, many) => `${n(k)} ${k === 1 ? one : (many || one + "s")}`;
+  const BADGE_ICON = { red: "&#x2716;", amber: "&#x26A0;", green: "&#x2714;", grey: "&#x2022;", gold: "&#x2605;" };
+  // status is never colour alone: every badge has a symbol and a word (DESIGN 2.8)
+  const badge = (kind, text) => `<span class="badge b-${kind}">${BADGE_ICON[kind] || ""} ${esc(text)}</span>`;
+  // the grey command line: hidden unless Settings > Display > Show commands is on (body.cmds-off hides it)
+  const cmd = (c) => `<div class="cmd" title="What this runs underneath">concord ${esc(c)}</div>`;
+  // links leave through the host's allow-list (DESIGN 8: openExternal); data-ext marks them for the click handler
+  const ext = (url, text) => url ? `<a href="${esc(url)}" data-ext="1" rel="noopener">${esc(text)} &#x2197;</a>` : "";
+  const $ = (s, root) => (root || document).querySelector(s);
+  const $$ = (s, root) => Array.from((root || document).querySelectorAll(s));
+  // Windows paths are shown, never built from user text into a command line (the host takes an argument list)
+  const joinPath = (...parts) => parts.filter(Boolean).join("\\").replace(/\\{2,}/g, "\\");
+  const stamp = (d) => {
+    const p = (x) => String(x).padStart(2, "0");
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  };
+  const secs = (s) => { if (s == null) return ""; const r = Math.round(s); return r < 60 ? `${r} s` : `${Math.floor(r / 60)} min ${String(r % 60).padStart(2, "0")} s`; };
+  const about = (s) => s == null ? "" : s < 60 ? `about ${Math.max(1, Math.round(s))} s` : `about ${Math.round(s / 60)} min`;
+  // setup's houseCARL row says houseCARL is not there: "missing" (before 0.2.0) or "info" with "not found" (Preflight since
+  // 0.2.0: recommended, not required). The one test for it; Home, the Plugin check, Hotkeys, Patch tracking, Check again,
+  // Settings and Get ready all ask this (Grok p369). No row = setup has not run: not known, so not missing.
+  const houseCarlGone = (row) => !!row && (row.status === "missing" || row.status === "info");
+
+  // ---------- a running step's count and its time estimate ----------
+  // The owner's 0.2.0 test (22 Dec): a bar near full said "about 1 s left" for minutes while the step went on with its
+  // next part. A count belongs to a part of the step ("fingerprinting mods", "Nexus page facts"): a new part (or a count
+  // that goes back) starts the count and the estimate again. The estimate is the part's own rate only, the slower of its
+  // rate since the part began and its rate over the last RECENT_S seconds (a part's last items are often its biggest),
+  // measured to the count's last move; once the count has stood still longer than that estimate said (+ STALL_SLACK_S),
+  // there is no estimate but "taking longer than expected".
+  const RECENT_S = 30, STALL_SLACK_S = 3;
+  function noteProgress(s, d, now) {
+    const part = d.part || "";
+    if (s.part !== part || s.part_t0 == null || d.done < (s.done || 0)) {
+      // the parts behind it with the step's own seconds in each (the first: before any count), for the total (C.ui.jobPct)
+      const el = s.elapsed_s || 0;
+      if (s.part !== part || s.part_e0 == null) {
+        s.parts = (s.parts || []).concat([[s.part || "", Math.round(10 * (el - (s.part_e0 || 0))) / 10]]).slice(-60);
+        s.part_e0 = el;
+      }
+      Object.assign(s, { part, part_t0: now, part_done0: d.done, moved_t: now, marks: [[now, d.done]], eta_s: null });
+    } else if (d.done !== s.done) {
+      // the marks of the last RECENT_S seconds and the newest one before them (the recent rate's start)
+      const marks = (s.marks || []).concat([[now, d.done]]);
+      let from = 0;
+      while (from + 1 < marks.length && now - marks[from + 1][0] >= RECENT_S * 1000) from++;
+      Object.assign(s, { moved_t: now, marks: marks.slice(from) });
+    }
+    s.done = d.done;
+    s.total = d.total;
+    // a part that gives its own estimate with its lines (the plugin check: parts side by side, its count moves in jumps)
+    Object.assign(s, { eta_s: d.etaS != null ? d.etaS : null, eta_t: now });
+  }
+  // { left: seconds } | { stalled: true } | null (no count, too early in the part, or the part's count at its total)
+  function partTime(s, now) {
+    if (!s || s.state !== "running" || !s.total || s.part_t0 == null || s.done >= s.total) return null;
+    if (s.eta_s != null) {
+      const left = s.eta_s - Math.max(0, (now - s.eta_t) / 1000);
+      return left < -STALL_SLACK_S ? { stalled: true } : { left: Math.max(1, left) };
+    }
+    const moved = s.done - s.part_done0, took = (s.moved_t - s.part_t0) / 1000;
+    if (moved <= 0 || took < 2) return null;
+    let rate = moved / took;
+    const m = s.marks || [], a = m[0], b = m[m.length - 1];
+    if (a && b && (b[0] - a[0]) / 1000 >= 5 && b[1] > a[1]) rate = Math.min(rate, (b[1] - a[1]) / ((b[0] - a[0]) / 1000));
+    const est = (s.total - s.done) / rate, since = Math.max(0, (now - s.moved_t) / 1000);
+    if (since > est + STALL_SLACK_S) return { stalled: true };
+    return { left: Math.max(1, est - since) };
+  }
+  C.util = { esc, n, day, when, toDate, plural, badge, cmd, ext, $, $$, joinPath, stamp, secs, about, houseCarlGone, noteProgress, partTime };
+})(window.Concord);

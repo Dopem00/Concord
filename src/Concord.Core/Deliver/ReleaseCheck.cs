@@ -318,13 +318,14 @@ public static class ReleaseCheck
 
     private static (int Code, string Out, string Err) Git(string repo, params string[] args)
     {
-        var psi = new ProcessStartInfo("git") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        var psi = new ProcessStartInfo("git") { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         psi.ArgumentList.Add("-C");
         psi.ArgumentList.Add(repo);
         foreach (var a in args) psi.ArgumentList.Add(a);
         try
         {
             using var p = Process.Start(psi)!;
+            Concord.Core.Util.ChildInput.Close(p);
             var o = p.StandardOutput.ReadToEndAsync();
             var e = p.StandardError.ReadToEnd();
             p.WaitForExit();
@@ -352,9 +353,12 @@ public static class ReleaseCheck
                (r.Pe != null ? $"; DLL vs rebuild: {r.Pe.Verdict}" : "") + (r.Tag != null ? $"; {r.Tag}" : "");
     }
 
+    /// <summary>A report's first line: how an earlier report is told from someone else's file.</summary>
+    public const string Title = "# Release check";
+
     public static string Render(ReleaseReport r)
     {
-        var sb = new StringBuilder("# Release check\n\n").AppendLine(Summary(r)).AppendLine();
+        var sb = new StringBuilder(Title + "\n\n").AppendLine(Summary(r)).AppendLine();
         // the checked paths and each finding's place are masked too: a path under the user folder or a zip member
         // named after the account would show it
         foreach (var s in r.Scanned) sb.AppendLine("- scanned: " + r.Shown(s));

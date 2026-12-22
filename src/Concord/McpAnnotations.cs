@@ -44,6 +44,11 @@ internal static class McpAnnotations
         ["concord_papyrus"] = R("Papyrus log triage"),
         ["concord_cosave"] = R("Read a save's SKSE co-save"),
         ["concord_nexus"] = R("Nexus facts per mod", openWorld: true),
+        ["concord_patches"] = R("Patches already on this PC"),
+        // asks Nexus (keyless) and saves a new answer file of its own (decisions\patch-search\wham); offline it only reads.
+        // Read-only like concord_nexus, which also asks Nexus and keeps its answers: it changes nothing of the user's, and as a
+        // write it would take concord_scan out of the groups Codex runs without asking (setup020's Codex note; rc020b)
+        ["concord_lookup"] = R("Nexus lookups: an exact file name, a mod's dependents", openWorld: true),
         ["concord_setup"] = R("Preflight"),
         ["concord_jobs"] = R("Job scan"),
         ["concord_facts"] = R("Ranking facts"),
@@ -67,6 +72,7 @@ internal static class McpAnnotations
         ["concord_bisect"] = R("Changes between a good and a bad session"),
         ["concord_hooks"] = R("Hook map of SKSE DLLs"),
         ["concord_session"] = R("One play session's report"),
+        ["concord_logs_where"] = R("Where the log readers look"),
         // saves clean writes a cleaned copy into staging (the save itself is only read): not read-only (Grok p181 4)
         ["concord_saves"] = W("Save health; clean writes a cleaned copy"),
         ["concord_updates"] = R("Nexus update plan", openWorld: true),
@@ -78,11 +84,19 @@ internal static class McpAnnotations
         ["concord_deploy"] = R("Deploy list and MO2-write guard checks"),
         ["concord_mo2"] = W("Safe MO2 change window (lock, backup, ledger, rollback)", destructive: true),
         ["concord_upstream"] = W("Upstream findings tracker", openWorld: true),
+        // its own per-user folder (%LOCALAPPDATA%\Concord\nexus-catalog), like tools.json: Concord's cache, nothing of yours
+        ["concord_catalog"] = W("Nexus page catalogue", openWorld: true),
+        // writes only the new evidence folder named by --out; never the catalogue, the instance or the game
+        ["concord_author"] = W("Author reading"),
+        // show / gaps / choices read the capture folder (gaps and show write only state\installs*.md)
+        ["concord_installs"] = R("Installation history"),
         // these can write MO2's profile / mods folder or the running game
         ["concord_deliver"] = W("Build and install the delivery", destructive: true),
         ["concord_bridge"] = W("SkyrimNet bridges", destructive: true),
         ["concord_chronicle"] = W("Chronicle catalogue and save compaction", destructive: true),
         ["concord_live"] = W("MCM menus in the running game", destructive: true),
+        // perf on / off change the cores and priority of running programs (put back when the game exits); status reads
+        ["concord_perf"] = W("Performance mode: fast cores for the game", destructive: true, idempotent: true),
     };
 
     /// <summary>The annotations object for tools/list; a tool not in the table gets the cautious answer (may write).</summary>

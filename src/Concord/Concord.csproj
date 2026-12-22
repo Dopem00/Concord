@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <AssemblyName>concord</AssemblyName>
-    <Version>0.1.1</Version>
+    <Version>0.2.0</Version>
     <RootNamespace>Concord.Cli</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
     <ServerGarbageCollection>true</ServerGarbageCollection>
@@ -40,6 +40,9 @@
     <!-- the licence and the third-party notices travel with every published folder (release check: a folder with DLLs
          and no LICENSE is an error) -->
     <None Include="..\..\LICENSE;..\..\THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Concord\tools\: the folder standalone tools are unzipped into (ToolFinder), with its README -->
+    <None Include="..\..\shipped-tools\README.txt" Link="tools\README.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- the bridge library: specs for mods any list may have (S9) -->
     <None Include="..\..\bridges\**\*" Link="bridges\%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

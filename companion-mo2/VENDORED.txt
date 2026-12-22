@@ -1,0 +1,51 @@
+Concord Capture: vendored, pinned copy of SkySteward's MO2 capture companion and its engine.
+
+Source: https://github.com/Piranha91/SkySteward, branch main, commit c27cf8c4bf12b2d0ce27e1d943afcfa43969a141
+(2026-12-20, "Ignore infographic working files"). Author: A Piranha (Piranha91). GPL-3.0-only. Ported with the
+author's permission (20 Dec 2026); Piranha91 is co-author of these files. Every file names its original path at its top.
+
+To update: take the same files at a newer commit, re-apply the changes below, run the Python suites (py -3.12, MO2's
+Python) and Concord's tests, and change the commit here and in each header. Fixes to SkySteward's logic go back there first.
+
+sha256 of each original at c27cf8c4                                   original                                       here
+0e02c7ddbee73a5f212e62147ce264c4a33ac459d60fd4d8a54ef3752ba6a1d6  mo2plugin/skysteward_capture/__init__.py    concord_capture/__init__.py
+6ae1ed67038f64c09f482d3202701731e110b85be173a4d01e88b212d76ea8c1  mo2plugin/skysteward_capture/bridge.py      concord_capture/bridge.py
+a72faa36cd04ff5280514b3a6fa758acb3dee963b5cc3082953a714df0b753b9  mo2plugin/skysteward_capture/controller.py  concord_capture/controller.py
+77bf9264be5112bcbc51aa11d9888e936e4aa9f8ac99e5e1f378b062e3c5b908  mo2plugin/skysteward_capture/dialogwatch.py concord_capture/dialogwatch.py
+a0d8b7b1c23ffa11ebedd4bcea181650298a4deaf054862de551ce759da2d85e  mo2plugin/skysteward_capture/window.py      concord_capture/window.py
+be83dd58bc2f3aa6c73197317df549a9f13f5257b25d0fc2d6d8d8ba7e4d5219  skysteward/__init__.py                      concord_capture/engine/skysteward/__init__.py
+b6473b0581fa3d031b4075f3b77f73e6d83443ad6613942c2af85b6d1294b11a  skysteward/capture.py                       concord_capture/engine/skysteward/capture.py
+16a71549d30c921479a88ec6ea31b67a9d10bef05112556bb1c5acd0bebc1773  skysteward/installations.py                 concord_capture/engine/skysteward/installations.py
+f185361dada7d6188dce55feb41db87a37ee23cd3d4faa778660c74e6987f9c7  skysteward/ricimport.py                     concord_capture/engine/skysteward/ricimport.py
+4fd93854f87c2c682d2cb928f32efdf0bde18f999c1655741117048ba241b907  skysteward/records.py                       concord_capture/engine/skysteward/records.py
+222c2202ec6fc64c0e21d5dfa47c0ef181bd7ae3984bfbd0f5d09961150a3350  skysteward/modnames.py                      concord_capture/engine/skysteward/modnames.py (trimmed)
+f62726dff2210e164a37b8378c4c13b348be189dd0a794414f7c9324c38b9886  tests/python/fixtures.py                    tests/fixtures.py
+d428c76bd25d4f0bebfef4f61db1dc90d0569ce92c5d22217ded5bec704eb79e  tests/python/test_capture.py                tests/test_capture.py
+5b9f175f63250277a7dfefe6c0d8e264e5d1a9157afa6210702a9d595e2b5919  tests/python/test_installations.py          tests/test_installations.py
+2fb2a5bd763da97e7d0e14761670eabcbbd0a01c5c9ed30f399ef9003c882c1d  tests/python/test_ricimport.py             tests/test_ricimport.py
+375b2cabd8b8a277a2cc1809b291bf8b3d3035ad6c7ed449915e565e2d7e8996  tests/python/test_records.py               tests/test_records.py
+55bf01a3024160f0ece6769afb73ec6de41fa19a526bbcc9b005a89d0788a002  scripts/check_mo2_plugin.py                 scripts/check_mo2_plugin.py
+
+Changes (besides the header on every file):
+1. Network. SkySteward's companion could ask Nexus for one page per installation: setting nexus_fetch
+   (on by default, mo2plugin/skysteward_capture/__init__.py:50) -> Session(catalogue_fetch) -> capture.version_lookup
+   (skysteward/capture.py:746-757) -> modnames.fetch_pages (skysteward/modnames.py:116-138), which ran
+   `nexuscatalog catalog add=<id> refresh=if-stale|force max_requests=1` as a subprocess (modnames.py:128); that program
+   asks Nexus through the houseCARL-derived NexusHttpSource (src/nexuscatalog/Program.cs:99), outside Concord's Internet
+   switch. These are the only network paths in the plugin and its engine (installations, ricimport, records, the
+   dialog watch and the window make none; the window's "Open capture folder" opens a local folder).
+   Here: the setting, the Session parameters and the fetch branch are removed, and modnames is trimmed to its offline
+   reads, so the vendored tree imports no subprocess, no toolpaths and no network module. The lookup reads the stored
+   page only (journal keys fetchAllowed=false, fetch=null keep SkySteward's shape); an unsettled version stays a question for
+   the user, and `concord installs show` names the version once Concord's catalogue (behind its switch) holds the page.
+2. Catalogue store: modnames.catalogue_dir is Concord's: CONCORD_CATALOG_DIR, else %LOCALAPPDATA%\Concord\nexus-catalog
+   (never %LOCALAPPDATA%\SkySteward); the plugin's nexus_catalog_folder setting overrides it. Read only.
+3. Engine location: the engine sits in concord_capture/engine/skysteward; bridge.py loads it from there, so there is no
+   SkySteward checkout and no skysteward_folder setting. It refuses to load beside SkySteward's own capture plugin.
+4. Names: plugin "Concord Capture" (settings are stored under that name in ModOrganizer.ini), window and status-bar
+   labels, own-widget prefix ConcordCapture (dialogwatch skips its own windows by it), wording in evidence sentences.
+   Kept unchanged on purpose: the record formats and their producer strings (skysteward.mo2capture,
+   skysteward.ricimport, skysteward.installations), so ledgers and records stay readable by SkySteward's records.py.
+5. Suggested capture folder: <instance>\Concord\<profile>\installs (Concord's default workspace of the active profile). Concord finds it from any workspace of the same instance by its capture.json.
+6. Tests: the engine path; SkySteward's four fetch tests rewritten as "never fetches" tests, two added (a page Concord's
+   catalogue stores later settles the next lookup; the catalogue folder is Concord's). 113 tests.

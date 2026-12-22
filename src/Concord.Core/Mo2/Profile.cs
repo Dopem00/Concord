@@ -47,7 +47,7 @@ public sealed class Profile
     {
         var p = System.IO.Path.Combine(Path, file);
         if (!File.Exists(p)) return [];
-        var bytes = File.ReadAllBytes(p);
+        var bytes = Util.LiveFile.ReadAllBytes(p); // MO2 may rewrite it now: read with sharing
         string text;
         try { text = new System.Text.UTF8Encoding(false, true).GetString(bytes); }
         catch (System.Text.DecoderFallbackException)

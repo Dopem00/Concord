@@ -106,9 +106,12 @@ public static class BuildSixTests
             File.WriteAllText(Path.Combine(dir, "housecarl-mcp.dll"), "v2");
             var k1 = HouseCarlClient.BindingCacheKey(exe, want);
             Assert.True(k1 != k0, "a DLL beside the exe is part of it (an update that keeps the apphost)");
+            // concordfix1220: houseCARL's process gets the workspace's instance (ChildEnvironment), so Concord's own value of
+            // the variable never reaches it and is no part of the key; the instance wanted is
             Environment.SetEnvironmentVariable("HouseCarl__Mo2InstanceDir", @"D:\Other MO2");
             var k2 = HouseCarlClient.BindingCacheKey(exe, want);
-            Assert.True(k2 != k1, "the plugin route's instance variable");
+            Assert.Equal(k1, k2, "Concord's own instance variable is replaced for houseCARL");
+            Assert.True(HouseCarlClient.BindingCacheKey(exe, (Path.Combine(dir, "mo2b"), "Default")) != k2, "the instance houseCARL is given");
             var data = Path.Combine(dir, "data");
             Directory.CreateDirectory(data);
             Environment.SetEnvironmentVariable("HOUSECARL_DATA_DIR", data);

@@ -1,0 +1,30 @@
+/* Web B's few one-off layouts (wizard, Settings, Your tools) as classes: the window's CSP is style-src 'self', so no
+   style="" attributes. Shared spacing classes (mt6, mt8, mt12, mt16, mt18, end, spread, pointer) are web A's desktop.css. */
+.b-mt4 { margin-top: 4px; }
+.b-mt14 { margin-top: 14px; }
+.b-mt22 { margin-top: 22px; }
+.b-mb10 { margin-bottom: 10px; }
+.b-mb12 { margin-bottom: 12px; }
+.b-lead { font-size: 17px; max-width: 680px; }
+.b-promises { margin: 18px 0 24px; }
+.b-icon26 { font-size: 26px; }
+.b-icon40 { font-size: 40px; }
+.b-mono12 { font-size: 12px; }
+.b-pre { white-space: pre; }
+.b-prewrap { white-space: pre-wrap; }
+.logtail.b-wrap { white-space: normal; }
+.b-indent { margin: 2px 0 6px 22px; }
+.b-indent-note { margin: 4px 0 0 22px; }
+.b-list { margin: 4px 0 10px 18px; }
+.b-overall { margin: 10px 0 14px; }
+.dropzone.b-place { cursor: default; }
+/* a tool's row takes a dropped folder or .exe (tooldrop020); every drop zone is outlined while something is dragged */
+.b-tooldrop { margin-top: 6px; border: 1px dashed #3b5288; border-radius: 6px; padding: 3px 8px; display: inline-block; }
+body.b-dragging [data-drop] { outline: 2px dashed var(--gold); outline-offset: 2px; }
+body.b-dragging [data-drop] [data-drop] { outline-color: #7fa7ff; }
+[data-part="tooldrop-msg"]:empty { display: none; }
+[data-part="tooldrop-msg"] { margin-top: 6px; }
+/* Your tools' "Goes in" cell (toolscheck020): a folder name never splits mid-word (it showed tools\ReSave / r++); the
+   path breaks only after a backslash (pathBreaks) */
+.content td.b-goes, .content td.b-goes .mono { overflow-wrap: normal; word-break: normal; }
+.b-here { min-width: 210px; }

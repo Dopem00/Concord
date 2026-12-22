@@ -93,11 +93,12 @@ public static class PapyrusCompiler
             Concord.Core.Util.AtomicFile.WriteAllText(script, Wrapper, new UTF8Encoding(true));
             var ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
             if (!File.Exists(ps)) return new CompileResult(false, null, ["Windows PowerShell 5.1 (powershell.exe) was not found"], "");
-            var psi = new ProcessStartInfo(ps) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            var psi = new ProcessStartInfo(ps) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
             foreach (var a in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script,
                          "-Exe", exe, "-Psc", psc, "-OutDir", outDir, "-Imports", string.Join(";", imports), "-Flags", flags, "-Log", log })
                 psi.ArgumentList.Add(a);
             using var p = Process.Start(psi) ?? throw new InvalidOperationException("could not start powershell.exe");
+            Concord.Core.Util.ChildInput.Close(p);
             var stdout = p.StandardOutput.ReadToEndAsync();
             var stderr = p.StandardError.ReadToEndAsync();
             if (!p.WaitForExit(TimeSpan.FromMinutes(6))) { try { p.Kill(true); } catch (Exception) { } }

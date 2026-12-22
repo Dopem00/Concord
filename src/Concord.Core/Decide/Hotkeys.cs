@@ -176,6 +176,44 @@ public static class Hotkeys
         return sb.ToString();
     }
 
+    /// <summary>The Hotkeys card's data (state\hotkeys-summary.json, beside hotkeys.json): each clash candidate with its
+    /// verdict, the same words Render prints - clash (settled, the same context) | no-clash (settled, contexts differ) |
+    /// probably-no-clash (contexts differ by their words) | judge (the same context by their words: a person decides) - and
+    /// the common keys nobody binds.</summary>
+    public static System.Text.Json.Nodes.JsonObject Summary(List<Binding> all)
+    {
+        var clashes = Clashes(all);
+        var rows = new System.Text.Json.Nodes.JsonArray();
+        foreach (var g in clashes)
+        {
+            var contexts = g.Select(Context).ToList();
+            var apart = Apart(contexts);
+            var settled = Settled(g);
+            rows.Add(new System.Text.Json.Nodes.JsonObject
+            {
+                ["code"] = g.Key, ["key_name"] = g.First().KeyName, ["settled"] = settled,
+                ["verdict"] = settled ? apart ? "no-clash" : "clash" : apart ? "probably-no-clash" : "judge",
+                ["contexts"] = new System.Text.Json.Nodes.JsonArray(contexts.Select(c => (System.Text.Json.Nodes.JsonNode)c!).ToArray()),
+                ["bindings"] = new System.Text.Json.Nodes.JsonArray(g.Select(b => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+                {
+                    ["mod"] = b.Mod, ["label"] = b.Label, ["where"] = b.Where, ["setting"] = b.Setting, ["user_set"] = b.UserSet,
+                    ["context"] = Context(b), ["proven"] = b.CodeContext != null, ["why"] = b.CodeWhy, ["help"] = FirstLine(b.Help),
+                    ["stored"] = b.OriginalCode is { } o ? $"{b.System} {o}" : null,
+                }).ToArray()),
+            });
+        }
+        var used = all.Select(b => b.Code).ToHashSet();
+        return new System.Text.Json.Nodes.JsonObject
+        {
+            ["format"] = "concord-hotkeys-summary/1",
+            ["bindings"] = all.Count, ["keys"] = used.Count, ["clash_candidates"] = clashes.Count,
+            ["settled"] = clashes.Count(g => Settled(g)),
+            ["clashes"] = rows,
+            ["free_keys"] = new System.Text.Json.Nodes.JsonArray(Common.Where(c => !used.Contains(c))
+                .Select(c => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject { ["code"] = c, ["name"] = Name(c) }).ToArray()),
+        };
+    }
+
     // where a key is live, read from its label, page and help: a scene-only key may share a key with a menu-only one
     private static readonly Regex SceneWords = new(@"\b(during (an? |the )?(scene|animation|sex|struggle)|in (an? |the )?(scene|animation)|struggl\w*|escape attempt|while (being )?(bound|tied|restrained)|resist(ing)?)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -202,7 +240,11 @@ public static class Hotkeys
         return l.Length > 140 ? l[..137] + "..." : l;
     }
 
-    public static string Name(int code) => Names.TryGetValue(code, out var n) ? n : $"key {code}";
+    /// <summary>The key's name; a code no DirectX key has that is a Windows virtual-key code says that key too ("key 104"
+    /// was Num 8 stored as a Windows code; an AI guessed F1 from the help text: AI test 21 Dec, finding 7).</summary>
+    public static string Name(int code) => Names.TryGetValue(code, out var n) ? n
+        : VkToSkse.TryGetValue(code, out var dx) && Names.TryGetValue(dx, out var vk) ? $"key {code} (no DirectX key; as a Windows key code: {vk})"
+        : $"key {code}";
 
     /// <summary>Keys worth suggesting for new bindings (numbers, letters, F-keys, numpad, navigation).</summary>
     private static readonly int[] Common =

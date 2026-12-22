@@ -238,6 +238,62 @@ int main()
 		shown.text = "Celtic";
 		Expect(std::string(MenuReadBack(&dialog, &shown, 1, item)) == "unknown", "a dialog without an index proves nothing");
 	}
+	{
+		// C19: an option id that matches no single control falls back to label + position, and says so.
+		auto page = General();
+		page.controls[1].label = "$Enable";
+		page.controls[1].state = "enable_state";
+		page.controls[2].label = "$Speed";
+		page.controls[2].settingID = "fSpeed:General";
+		std::string how;
+		std::string fallback;
+		OptionRef byState;
+		byState.state = "enable_state";
+		byState.label = "$Enable";
+		Expect(FindControl(page, byState, how, fallback) == &page.controls[1] && how == "state" && fallback.empty(),
+			"a state that matches one control: no fallback");
+		OptionRef byID;
+		byID.settingID = "fSpeed:General";
+		Expect(FindControl(page, byID, how, fallback) == &page.controls[2] && how == "setting_id" && fallback.empty(),
+			"a setting id that matches one control: no fallback");
+		OptionRef moved;
+		moved.state = "old_state";
+		moved.label = "$Enable";
+		const auto* found = FindControl(page, moved, how, fallback);
+		Expect(found == &page.controls[1] && how == "label", "a missed state still finds the label");
+		Expect(fallback.find("old_state") != std::string::npos && fallback.find("label") != std::string::npos,
+			"and says it fell back, naming the state and the match");
+		OptionRef movedID;
+		movedID.settingID = "fGone:General";
+		movedID.label = "$Speed";
+		FindControl(page, movedID, how, fallback);
+		Expect(fallback.find("setting_id \"fGone:General\"") != std::string::npos, "a missed setting id is named");
+		OptionRef labelOnly;
+		labelOnly.label = "$Enable";
+		Expect(FindControl(page, labelOnly, how, fallback) == &page.controls[1] && fallback.empty(),
+			"a change that names only a label is no fallback (delivery's plans)");
+		page.controls[3].state = "enable_state";  // two toggles with the same state: no single match
+		page.controls[3].type = MCM_HOST_TOGGLE;
+		OptionRef twice;
+		twice.state = "enable_state";
+		twice.label = "$Enable";
+		FindControl(page, twice, how, fallback);
+		Expect(!fallback.empty(), "a state on two controls is no single match: fallback");
+		OptionRef none;
+		none.state = "old_state";
+		none.label = "$Missing";
+		Expect(FindControl(page, none, how, fallback) == nullptr && fallback.empty(), "nothing found: no fallback text");
+	}
+	{
+		// C20: a timed-out setter may still land; other failures did not run.
+		Expect(MayStillLand(MCM_HOST_TIMED_OUT), "timed out: may still land");
+		Expect(!MayStillLand(MCM_HOST_UNAVAILABLE) && !MayStillLand(MCM_HOST_BUSY) && !MayStillLand(MCM_HOST_OK),
+			"unavailable / busy / ok: not a timeout");
+		// C19: MCM Bridge's file version as Concord compares it.
+		Expect(VersionText((1u << 16) | 2u, 0u) == "1.2.0", "1.2.0.0 -> 1.2.0");
+		Expect(VersionText((1u << 16) | 1u, 3u) == "1.1.0.3", "a fourth part is kept");
+		Expect(std::string(TypeText(MCM_HOST_SLIDER)) == "slider" && std::string(TypeText(99)) == "unknown", "type names");
+	}
 	if (failures == 0)
 		std::printf("OptionReader: all tests passed\n");
 	return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

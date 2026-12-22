@@ -75,6 +75,9 @@ public sealed class CrashGroup
     public string? FamilyLabel { get; set; }
     /// <summary>Lean Crash Helper NG's explanation of the group's crashes ("crash-X.html: ..."), newest first, up to three.</summary>
     public List<string> Explained { get; set; } = [];
+    /// <summary>The published fixes made for this signature (rules\knownfixes.json; M4): the same ones crashes.md names
+    /// under "Known fixes first".</summary>
+    public List<KnownFixRef> KnownFixes { get; set; } = [];
 }
 
 /// <summary>A verdict on a crash signature, written once by the user or Claude after looking at it. Matched by the
@@ -151,8 +154,11 @@ public static class CrashLogs
     public static List<CrashLog> Read(string folder, DateTime? since = null)
     {
         var logs = new List<CrashLog>();
-        foreach (var file in Files(folder))
+        var files = Files(folder);
+        using var meter = Util.RunLog.Counting(null, "reading the crash logs", files.Count, "logs");
+        foreach (var file in files)
         {
+            using var counted = meter.One();
             if (since != null && System.IO.File.GetLastWriteTime(file) < since) continue;
             var log = Parse(file);
             log.File = Path.GetRelativePath(folder, file).Replace('\\', '/');

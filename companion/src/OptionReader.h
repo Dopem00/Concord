@@ -119,4 +119,101 @@ namespace Companion
 		return "the host's current page is \"" + a_current.name + "\" (index " + std::to_string(a_current.index) +
 		       "), the change's \"" + a_page + "\": nothing changed";
 	}
+
+	// The MCM option type as apply and dump name it.
+	inline const char* TypeText(std::uint32_t a_type)
+	{
+		switch (a_type) {
+		case MCM_HOST_TEXT:
+			return "text";
+		case MCM_HOST_TOGGLE:
+			return "toggle";
+		case MCM_HOST_SLIDER:
+			return "slider";
+		case MCM_HOST_MENU:
+			return "menu";
+		case MCM_HOST_COLOR:
+			return "color";
+		case MCM_HOST_KEYMAP:
+			return "keymap";
+		case MCM_HOST_INPUT:
+			return "input";
+		default:
+			return "unknown";
+		}
+	}
+
+	// Which option a change names (Jobs.cpp ParseChange): by setting id, state, or label with the dump's index / nth.
+	struct OptionRef
+	{
+		std::string  settingID;
+		std::string  state;
+		std::string  label;
+		std::string  type;
+		std::int32_t nth{};
+		std::int32_t index{ -1 };
+	};
+
+	// The control a change means, by the most stable identity first: an explicit setting id (MCM Helper), a state
+	// option's state, then the label (with the dump's index, or the nth control of that label and type). a_how says
+	// which matched. a_fallback is set when the change named a setting id or state that matched no single control and
+	// the label and position found the control instead (C19): after a mod update that moved an option, that may be
+	// another option, so a write refuses it unless the request allows it.
+	inline const Control* FindControl(const Page& a_page, const OptionRef& a_ref, std::string& a_how, std::string& a_fallback)
+	{
+		a_fallback.clear();
+		const auto typeOK = [&](const Control& c) { return a_ref.type.empty() || a_ref.type == TypeText(c.type); };
+		const auto unique = [&](auto a_match, const char* a_name) -> const Control* {
+			const Control* found{};
+			int            count{};
+			for (const auto& c : a_page.controls)
+				if (typeOK(c) && a_match(c)) {
+					found = &c;
+					++count;
+				}
+			if (count != 1)
+				return nullptr;
+			a_how = a_name;
+			return found;
+		};
+		if (!a_ref.settingID.empty())
+			if (const auto* c = unique([&](const Control& c) { return c.settingID == a_ref.settingID; }, "setting_id"))
+				return c;
+		if (!a_ref.state.empty())
+			if (const auto* c = unique([&](const Control& c) { return c.state == a_ref.state; }, "state"))
+				return c;
+		if (a_ref.label.empty())
+			return nullptr;
+		std::vector<const Control*> same;
+		for (const auto& c : a_page.controls)
+			if (typeOK(c) && c.label == a_ref.label)
+				same.push_back(&c);
+		const Control* found{};
+		for (const auto* c : same)
+			if (c->index == a_ref.index) {
+				a_how = "label+index";
+				found = c;
+				break;
+			}
+		if (!found && a_ref.nth >= 0 && a_ref.nth < static_cast<std::int32_t>(same.size())) {
+			a_how = same.size() == 1 ? "label" : "label+nth";
+			found = same[static_cast<std::size_t>(a_ref.nth)];
+		}
+		if (found && (!a_ref.settingID.empty() || !a_ref.state.empty()))
+			a_fallback = (!a_ref.settingID.empty() ? "its setting_id \"" + a_ref.settingID + "\"" : "its state \"" + a_ref.state + "\"") +
+			             " matched no single control on the page; found by " + a_how + " instead";
+		return found;
+	}
+
+	// A setter that timed out on our side may still run in the host (C20): the option may be set or not.
+	inline bool MayStillLand(MCMHostResult a_result) { return a_result == MCM_HOST_TIMED_OUT; }
+
+	// A file version (VS_FIXEDFILEINFO's dwFileVersionMS / LS) as "a.b.c" when the last part is 0, else "a.b.c.d".
+	inline std::string VersionText(std::uint32_t a_ms, std::uint32_t a_ls)
+	{
+		auto text = std::to_string(a_ms >> 16) + "." + std::to_string(a_ms & 0xFFFF) + "." + std::to_string(a_ls >> 16);
+		if ((a_ls & 0xFFFF) != 0)
+			text += "." + std::to_string(a_ls & 0xFFFF);
+		return text;
+	}
 }

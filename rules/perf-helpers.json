@@ -1,0 +1,17 @@
+{
+  "_about": "Performance mode (concord perf): while the game runs it gets the fast cores and High priority, and the programs named in 'helpers' are moved to the slow cores (checked every 30 seconds, new ones too). Only programs named here are ever touched, every running copy of them, also one you use for other work; names are the process name without .exe, any case. General names (node, dotnet, python, pwsh, browsers) are left out on purpose: they would move unrelated work too; add them in your copy if you want that. 'system': true marks a helper that runs as a Windows service or another account: it is only moved with the --elevated option (one administrator prompt). Windows' own processes are never touched, even if named here. To change the list, copy this file to %LOCALAPPDATA%\\Concord\\perf-helpers.json and edit the copy: it is read instead of this one.",
+  "games": ["SkyrimSE", "SkyrimVR"],
+  "helpers": [
+    { "name": "ModOrganizer", "why": "Mod Organizer 2: it starts the game and keeps running beside it" },
+    { "name": "steam", "why": "Steam client" },
+    { "name": "steamwebhelper", "why": "Steam's built-in browser (store, overlay, friends)" },
+    { "name": "NVIDIA Overlay", "why": "NVIDIA app / GeForce Experience overlay" },
+    { "name": "nvcontainer", "why": "NVIDIA container (some copies run as a Windows service)", "system": true },
+    { "name": "Discord", "why": "Discord" },
+    { "name": "Spotify", "why": "Spotify" },
+    { "name": "EpicGamesLauncher", "why": "Epic Games launcher" },
+    { "name": "GalaxyClient", "why": "GOG Galaxy" },
+    { "name": "housecarl-mcp", "why": "houseCARL (modding tool)" },
+    { "name": "claude", "why": "Claude app / Claude Code" }
+  ]
+}

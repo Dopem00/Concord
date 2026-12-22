@@ -230,12 +230,30 @@ public static class CompanionPackage
 
     /// <summary>A note when the companion (status.json's "companion" / "source", or the DLL's) is not this Concord's version,
     /// or - when <paramref name="repoSource"/> is known - not built from the repository's companion source.</summary>
-    public static string? VersionNote(string? companion, string concord, string? companionSource = null, string? repoSource = null)
+    public static string? VersionNote(string? companion, string concord, string? companionSource = null, string? repoSource = null, bool? fromSource = null, string? appDir = null)
     {
         if (companion == null) return null;
+        // a user's Concord (no source checkout) is never told about the build script; the zip is named only where it is
+        if (companion != concord && !(fromSource ?? Repo() != null))
+            return ShippedZip(concord, appDir) is { } shipped
+                ? $"the companion is version {companion}, Concord is {concord} - install {shipped} in Concord's folder through Mod Organizer"
+                // 0.2.0: the companion is its own download on every site, never inside the Concord zip (22 Dec: the note
+                // said "keep it until a release brings one" while the release had it as the optional file)
+                : $"the companion is version {companion}, Concord is {concord} - it still reads your menus; to update it, download {FileName(concord)} (its own download beside Concord's: an asset of the GitHub release, the optional file \"Concord Companion\" on Nexus and Dwemer) and install it through Mod Organizer";
         if (companion != concord)
             return $"the companion is version {companion}, Concord is {concord} - install {FileName(concord)} (tools/package-companion.ps1) into the profile";
         return SourceProblem(companionSource, repoSource) is { } sp ? $"{sp} - rebuild and install {FileName(concord)} (tools/package-companion.ps1)" : null;
+    }
+
+    /// <summary>Where the download holds this version's companion zip, relative to Concord's folder: companion\ (publish.ps1
+    /// -Package puts it there) or beside concord.exe; null when it has none (rctest1221: the note said "this download has
+    /// no" while the zip sat in companion\).</summary>
+    internal static string? ShippedZip(string concord, string? appDir = null)
+    {
+        var dir = appDir ?? AppContext.BaseDirectory;
+        foreach (var rel in new[] { Path.Combine("companion", FileName(concord)), FileName(concord) })
+            if (File.Exists(Path.Combine(dir, rel))) return rel;
+        return null;
     }
 
     /// <summary>Why a companion with source hash <paramref name="dll"/> is not built from <paramref name="repo"/> (null: it is,

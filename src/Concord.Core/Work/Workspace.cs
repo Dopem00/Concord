@@ -57,7 +57,8 @@ public sealed class Workspace
         Vfs.VirtualData.IndexCacheDir = ws.CacheDir;
         foreach (var d in new[] { ws.CacheDir, ws.CatalogDir, ws.StateDir, ws.AnswersDir, ws.DecisionsDir, ws.StagingDir, ws.RunsDir, ws.BackupsDir })
             Directory.CreateDirectory(d);
-        Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(root, "README.txt"),
+        // a folder the user named may hold a README.txt of its own: only Concord's is written again (review S3)
+        if (OwnReadme(Path.Combine(root, "README.txt"))) Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(root, "README.txt"),
             "Concord workspace for MO2 profile '" + profile + "'.\n" +
             "cache\\      file hash and archive index caches (safe to delete; makes the next run slower)\n" +
             "catalog\\    per-mod analyses, keyed by fingerprint\n" +
@@ -68,6 +69,18 @@ public sealed class Workspace
             "runs\\       one folder per run: log and what changed\n" +
             "backups\\    every file Concord touched, saved before it was touched\n");
         return ws;
+    }
+
+    /// <summary>README.txt is missing, or its first line is the one Concord writes.</summary>
+    private static bool OwnReadme(string file)
+    {
+        if (!File.Exists(file)) return !Directory.Exists(file);
+        try
+        {
+            using var rd = new StreamReader(file);
+            return rd.ReadLine()?.StartsWith("Concord workspace for MO2 profile", StringComparison.Ordinal) == true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
     public static Workspace Open(string root)

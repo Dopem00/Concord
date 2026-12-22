@@ -103,6 +103,8 @@ public static class McpGroupsTests
         Directory.CreateDirectory(ws);
         var clock = DateTime.UtcNow;
         McpServer.CanElicit = false;
+        // the token flow is the user's opt-in (CONCORD_APPROVE_IN_CHAT=1, review C6); without it see McpSafeTests
+        McpServer.ChatApprovalForTests = true;
         McpServer.Now = () => clock;
         try
         {
@@ -130,7 +132,7 @@ public static class McpGroupsTests
             Assert.Equal(1, log.Length, "one approval logged");
             Assert.True(log[0].Contains("\"how\":\"token\"") && log[0].Contains("deliver install --to X"), "how and the command");
         }
-        finally { McpServer.Now = () => DateTime.UtcNow; Directory.Delete(ws, true); }
+        finally { McpServer.Now = () => DateTime.UtcNow; McpServer.ChatApprovalForTests = null; Directory.Delete(ws, true); }
     }
 
     [Test]

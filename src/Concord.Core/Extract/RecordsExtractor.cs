@@ -68,6 +68,9 @@ public static class RecordsExtractor
     {
         Directory.CreateDirectory(workDir);
         HouseCarlClient.Retried = log.Warn;
+        // a line at least every RunLog.HeartbeatEvery: what records is doing (the reads below run for minutes)
+        var stage = "reading the plugin files";
+        using var beat = log.Heartbeat(() => $"still {stage}");
         var questFile = Path.Combine(workDir, "hc_quests.jsonl");
         var infoFile = Path.Combine(workDir, "hc_info.jsonl");
         var infoModFile = Path.Combine(workDir, "hc_info_mods.jsonl");
@@ -91,11 +94,14 @@ public static class RecordsExtractor
         // the census is read from the plugin files themselves (EspCensus, the same counts houseCARL's aggregate gives,
         // seconds instead of ~10 minutes on a 4,000-mod list); houseCARL counts only a file the walk cannot read
         var native = new System.Collections.Concurrent.ConcurrentDictionary<string, CensusEntry>(StringComparer.OrdinalIgnoreCase);
-        Parallel.ForEach(censusTodo.Distinct(StringComparer.OrdinalIgnoreCase), plugin =>
-        {
-            if (v.Winner(plugin) is { Loose: true } w && Formats.EspCensus.Count(w.FullPath) is var (defined, touched))
-                native[plugin] = new CensusEntry(pluginHash[plugin] ?? "", defined, Overrides(defined, touched));
-        });
+        var walk = censusTodo.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        using (var meter = walk.Count > 0 ? log.Part("record census from the plugin files", walk.Count, "plugins") : null)
+            Parallel.ForEach(walk, plugin =>
+            {
+                if (v.Winner(plugin) is { Loose: true } w && Formats.EspCensus.Count(w.FullPath) is var (defined, touched))
+                    native[plugin] = new CensusEntry(pluginHash[plugin] ?? "", defined, Overrides(defined, touched));
+                meter!.Tick();
+            });
         foreach (var (plugin, entry) in native) censusCache[plugin] = entry;
         if (native.Count > 0)
             log.Info($"record census of {native.Count} plugin(s) read from the plugin files{(censusTodo.Count < modPlugins.Count ? $", {modPlugins.Count - censusTodo.Count} unchanged ones reused" : "")}");
@@ -111,7 +117,7 @@ public static class RecordsExtractor
             // read, not their sum, sets the time; ~2 GB of memory each on a 4,000-mod list)
             var reads = new List<(string Done, JsonObject Request, TimeSpan Timeout)>
             {
-                ("quests written", new JsonObject
+                ("quests read", new JsonObject
                 {
                     ["types"] = new JsonArray("QUST"),
                     ["project"] = new JsonObject
@@ -125,7 +131,7 @@ public static class RecordsExtractor
                     },
                     ["to_file"] = questFile,
                 }, TimeSpan.FromMinutes(20)),
-                ("dialogue lines with fragments written", new JsonObject
+                ("dialogue lines with fragments read", new JsonObject
                 {
                     ["types"] = new JsonArray("INFO"),
                     ["where"] = new JsonArray("VirtualMachineAdapter exists"),
@@ -141,7 +147,7 @@ public static class RecordsExtractor
                     ["to_file"] = infoFile,
                 }, TimeSpan.FromMinutes(40)),
                 // every line the mod plugins touch, scripted or not (player choices, NPC barks), with the live winner's values
-                ("all dialogue lines of the mod plugins written", new JsonObject
+                ("all dialogue lines of the mod plugins read", new JsonObject
                 {
                     ["types"] = new JsonArray("INFO"),
                     ["plugins"] = new JsonObject { ["names"] = new JsonArray("@" + pluginList) },
@@ -159,7 +165,7 @@ public static class RecordsExtractor
             var fields = new JsonArray("EditorID", "VirtualMachineAdapter.Scripts[*].Name", "VirtualMachineAdapter.FileName",
                 "VirtualMachineAdapter.ScriptFragments.FileName");
             foreach (var f in aliasFields) fields.Add(f);
-            reads.Add(("script attachments written", new JsonObject
+            reads.Add(("script attachments read", new JsonObject
             {
                 ["plugins"] = new JsonObject { ["names"] = new JsonArray("@" + pluginList) },
                 ["where"] = new JsonArray("VirtualMachineAdapter exists"),
@@ -167,11 +173,17 @@ public static class RecordsExtractor
                 ["to_file"] = attachFile,
             }, TimeSpan.FromMinutes(40)));
             var connected = 0;
+            stage = "reading quests, dialogue and scripts through houseCARL";
+            // the four reads counted as they are written; houseCARL says nothing inside a call (checked 22 Dec), so between
+            // them the meter's lines say how long the part has run
+            using var meter = log.Part("reading quests, dialogue and scripts through houseCARL", reads.Count, "parts done")
+                .With(() => Volatile.Read(ref connected) == 0 ? "houseCARL is starting" : "");
             WaitAllPlain(reads.Select(r => Task.Run(() =>
             {
                 using var one = HouseCarlClient.Start();
-                if (Interlocked.Exchange(ref connected, 1) == 0) log.Info($"houseCARL connected {one.ServerInfo}");
+                if (Interlocked.Exchange(ref connected, 1) == 0) log.Info(one.Started);
                 one.CallTool("housecarl_records", r.Request, r.Timeout);
+                meter.Tick();
                 log.Info("houseCARL: " + r.Done);
                 // aliases that reached the read cap: re-read those quests whole (rows form lists every script of every alias)
                 if (r.Request["to_file"]?.GetValue<string>() != attachFile) return;
@@ -186,20 +198,22 @@ public static class RecordsExtractor
                 log.Info($"houseCARL: {capped.Count} quest(s) with {AliasScriptsRead}+ scripts on an alias re-read in full");
             })).ToArray());
         }
-        // one parallel read's houseCARL refusal is an error line ("houseCARL ... failed: ..."), not "a bug in Concord"
+        // one parallel read's houseCARL refusal (or no houseCARL at all) is an error line, not "a bug in Concord"
         static void WaitAllPlain(Task[] tasks)
         {
             try { Task.WaitAll(tasks); }
-            catch (AggregateException e) when (e.Flatten().InnerExceptions.FirstOrDefault(x => x is InvalidOperationException or TimeoutException) is { } first)
+            catch (AggregateException e) when (e.Flatten().InnerExceptions.FirstOrDefault(x => x is InvalidOperationException or TimeoutException or FileNotFoundException) is { } first)
             {
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw();
             }
         }
         if (censusTodo.Count > 0)
         using (var hc = HouseCarlClient.Start())
+        using (var meter = log.Part("counting records through houseCARL", censusTodo.Count, "plugins"))
         {
             foreach (var plugin in censusTodo)
             {
+                stage = "counting records through houseCARL";
                 Dictionary<string, int> Count(bool definedIn)
                 {
                     var text = hc.CallTool("housecarl_records", new JsonObject
@@ -216,6 +230,7 @@ public static class RecordsExtractor
                 }
                 var defined = Count(true);
                 censusCache[plugin] = new CensusEntry(pluginHash[plugin] ?? "", defined, Overrides(defined, Count(false)));
+                meter.Tick();
             }
             if (censusTodo.Count > 0)
                 log.Info($"houseCARL: record census of {censusTodo.Count} plugin(s) the file walk could not read: {string.Join(", ", censusTodo.Take(10))}");
@@ -225,6 +240,7 @@ public static class RecordsExtractor
         var census = modPlugins.Distinct(StringComparer.OrdinalIgnoreCase).Where(censusCache.ContainsKey)
             .Select(p => new PluginCensus(p, censusCache[p].Defined, censusCache[p].Overrides)).ToList();
 
+        stage = "joining houseCARL's answers with the scripts";
         var notes = new List<string>();
         foreach (var file in new[] { questFile, infoFile, infoModFile, attachFile })
         {

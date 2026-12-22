@@ -18,7 +18,9 @@ public sealed class Companion
     public string RequestFile => Path.Combine(Folder, "request.json");
     public string ResultFile(string id) => Path.Combine(Folder, "results", id + ".json");
 
-    /// <summary>The companion lives in the game's process: no SkyrimSE.exe, nobody will take a request.
+    /// <summary>The companion lives in the game's process: no SkyrimSE.exe, nobody will take a request. SkyrimSE.exe is
+    /// Skyrim SE / AE from every store (Steam, GOG, Epic, MS); the companion is not built for Skyrim VR (SkyrimVR.exe), so
+    /// VR is not looked for (review C45).
     /// CONCORD_NO_GAME_CHECK=1 skips this (a stand-in companion for tests).</summary>
     public static bool GameRunning()
     {
@@ -186,13 +188,45 @@ public sealed class Companion
         foreach (var c in (result["changes"] as JsonArray ?? []).OfType<JsonObject>())
         {
             var status = c["status"]?.GetValue<string>() ?? "?";
-            if (status is "set" or "unchanged" or "would_set") continue;
+            // C19: an option whose setting id / state matched no single control, found by its label and position instead
+            var fallback = c["fallback"]?.ToString();
+            if (status is "set" or "unchanged" or "would_set" && fallback == null) continue;
             var change = c["change"] as JsonObject;
             var option = change?["option"] as JsonObject;
             var name = option?["label"]?.GetValue<string>() ?? option?["setting_id"]?.GetValue<string>() ?? option?["state"]?.GetValue<string>();
-            problems.Add($"{change?["mcm_id"]} / {change?["page"]} / {name}: {status}{(c["detail"] is { } d ? " - " + d : "")}");
+            problems.Add($"{change?["mcm_id"]} / {change?["page"]} / {name}: {status}{(c["detail"] is { } d ? " - " + d : "")}" +
+                         (fallback != null && status != "fallback_refused" ? $" - {fallback}{(status == "would_set" ? " (--write refuses it unless --force)" : "")}" : ""));
         }
         return (totals.Length > 0 ? totals : "no changes", problems);
+    }
+
+    /// <summary>The MCM Bridge builds the companion was tested on (its host API has no version field: the DLL's file
+    /// version, which the companion reports as bridge_version, is the only check).</summary>
+    public static readonly string[] KnownBridges = ["1.1.0", "1.2.0"];
+
+    /// <summary>Why 'live apply --write' must not send its changes, or null when it may (C19). A write is refused, unless
+    /// --force, when the companion's version (or source) is not Concord's (<paramref name="versionNote"/>, from
+    /// CompanionPackage.VersionNote), when there is no status to check, or when the companion drives an MCM Bridge it was
+    /// not tested on (or does not say which).</summary>
+    public static string? WriteRefusal(JsonObject? status, string? versionNote, bool force)
+    {
+        if (force) return null;
+        const string tail = " - nothing was sent; run the dry run (without --write) to see what it would set, or add --force to write anyway";
+        if (status == null) return "no companion status to check its version against Concord's" + tail;
+        if (versionNote != null) return versionNote + tail;
+        var bridge = BridgeVersion(status["bridge_version"]?.ToString());
+        if (bridge == null) return "the companion does not say which MCM Bridge it drives" + tail;
+        if (!KnownBridges.Contains(bridge))
+            return $"MCM Bridge {bridge} is not a version the companion was tested on ({string.Join(", ", KnownBridges)}): its host API may differ" + tail;
+        return null;
+    }
+
+    /// <summary>"1.2.0.0" -> "1.2.0"; null for no version or "unknown".</summary>
+    internal static string? BridgeVersion(string? v)
+    {
+        if (string.IsNullOrWhiteSpace(v) || v == "unknown") return null;
+        var parts = v.Trim().Split('.');
+        return parts.Length == 4 && parts[3] == "0" ? string.Join('.', parts.Take(3)) : v.Trim();
     }
 
     private static JsonObject? ReadObject(string path)

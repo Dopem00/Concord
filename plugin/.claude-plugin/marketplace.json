@@ -1,0 +1,6 @@
+{
+  "name": "concord",
+  "owner": { "name": "Dopem" },
+  "description": "Concord: offline checks of an MO2 Skyrim SE/AE modlist",
+  "plugins": [ { "name": "concord", "source": "./" } ]
+}

@@ -78,4 +78,48 @@ public static class ChronicleCompactTests
         Assert.Equal(3, list[1].GetProperty("original").GetArrayLength(), "its originals, for the runtime's own check");
         Assert.True(list[0].GetProperty("summary").GetString()!.StartsWith("[17 Last Seed"), "the entry is prefix + body + witnesses");
     }
+
+    private static CompactionPlan Written()
+    {
+        var plan = ChronicleCompact.Plan(Mirror(), keep: 1, minRun: 3);
+        plan.Compactions[0].Body = "Ulfric Stormcloak bought Ella for 500 gold, kept her in the cellar ('no visitors') and worked her 3 days at the mill.";
+        plan.Compactions[1].Body = "Ella was kept a week longer, tried to run and was caught; the debt grew by 200 gold.";
+        return plan;
+    }
+
+    [Test]
+    public static void A_save_name_with_a_folder_is_refused_and_nothing_is_written()
+    {
+        // review 22 Dec, C8: the plan's save went into a file name unchecked
+        var plan = Written();
+        Assert.Equal(0, ChronicleCompact.Check(plan).Count, "the written plan passes");
+        plan.Save = @"..\..\escape";
+        Assert.True(ChronicleCompact.Check(plan).Any(p => p.Contains("no save name")), "check names it");
+        var root = Directory.CreateTempSubdirectory("concord-compact-put-").FullName;
+        var mod = Path.Combine(root, "mod");
+        try { ChronicleCompact.Put(plan, mod, Path.Combine(root, "backups")); Assert.True(false, "put refuses it"); }
+        catch (InvalidDataException e) { Assert.Contains("no save name", e.Message, "the words"); }
+        Assert.False(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Any(), "nothing written");
+        plan.Save = "ABC123";
+        var written = ChronicleCompact.Put(plan, mod, Path.Combine(root, "backups"));
+        Assert.Equal(Path.Combine(mod, "SKSE", "Plugins", "Concord", "Chronicle"), Path.GetDirectoryName(written), "a plain save name lands in the Chronicle's folder");
+    }
+
+    [Test]
+    public static void Compact_put_refuses_while_MO2_or_the_game_runs()
+    {
+        using var s = new Sandbox();
+        var file = Path.Combine(s.Root, "plan.json");
+        Concord.Core.Util.Json.Write(file, Written());
+        var was = Concord.Cli.Program.InstallBlockers;
+        try
+        {
+            Concord.Cli.Program.InstallBlockers = () => ["SkyrimSE"];
+            var (code, text) = s.Run("chronicle", "compact", "put", file);
+            Assert.True(code != 0, "refused: " + text);
+            Assert.Contains("close SkyrimSE first", text, "the install's words");
+            Assert.Contains("nothing written", text, "and that nothing was written");
+        }
+        finally { Concord.Cli.Program.InstallBlockers = was; }
+    }
 }

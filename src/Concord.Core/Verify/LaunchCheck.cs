@@ -111,7 +111,7 @@ public static class LaunchCheck
         foreach (var c in checks)
         {
             var cmd = c.Command.Select(Environment.ExpandEnvironmentVariables).ToList();
-            var psi = new ProcessStartInfo(cmd[0]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+            var psi = new ProcessStartInfo(cmd[0]) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
             foreach (var a in cmd.Skip(1)) psi.ArgumentList.Add(a);
             if (c.Cwd is { Length: > 0 } cwd) psi.WorkingDirectory = Environment.ExpandEnvironmentVariables(cwd);
             int code;
@@ -119,6 +119,7 @@ public static class LaunchCheck
             try
             {
                 using var p = Process.Start(psi)!;
+                Concord.Core.Util.ChildInput.Close(p);
                 var o = p.StandardOutput.ReadToEndAsync();
                 var e = p.StandardError.ReadToEndAsync();
                 if (!p.WaitForExit(TimeSpan.FromSeconds(Math.Max(1, c.TimeoutS))))

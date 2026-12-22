@@ -380,12 +380,7 @@ namespace Companion::Jobs
 			json         raw;
 			std::string  mod;  // mcm id
 			std::string  page;
-			std::string  settingID;
-			std::string  state;
-			std::string  label;
-			std::string  type;
-			std::int32_t nth{};
-			std::int32_t index{ -1 };
+			OptionRef    option;  // OptionReader.h
 			json         value;
 		};
 
@@ -404,19 +399,19 @@ namespace Companion::Jobs
 				change.page = a_raw.value("page", std::string{});
 				change.value = a_raw["value"];
 				const auto option = a_raw.contains("option") ? a_raw["option"] : json::object();
-				change.settingID = option.value("setting_id", std::string{});
-				change.state = option.value("state", std::string{});
-				change.label = option.value("label", std::string{});
-				change.type = option.value("type", std::string{});
-				change.nth = option.value("nth", 0);
-				change.index = option.value("index", -1);
+				change.option.settingID = option.value("setting_id", std::string{});
+				change.option.state = option.value("state", std::string{});
+				change.option.label = option.value("label", std::string{});
+				change.option.type = option.value("type", std::string{});
+				change.option.nth = option.value("nth", 0);
+				change.option.index = option.value("index", -1);
 			} catch (const std::exception& e) {
 				a_error = std::format("a field has the wrong type: {}", e.what());
 				return std::nullopt;
 			}
 			// No index+type route: an index names a slot, not an option, and an option with no label after the script read
 			// cannot be told from another of its type there.
-			if (change.settingID.empty() && change.state.empty() && change.label.empty()) {
+			if (change.option.settingID.empty() && change.option.state.empty() && change.option.label.empty()) {
 				a_error = "a change's option needs setting_id, state or label: dump the menu again (labels now come from "
 				          "the script read) and make the change from the new dump";
 				return std::nullopt;
@@ -424,47 +419,9 @@ namespace Companion::Jobs
 			return change;
 		}
 
-		// The control a change means, by the most stable identity first: an explicit setting id (MCM Helper), a state
-		// option's state, then the label (with the dump's index, or the nth control of that label and type). ParseChange
-		// refuses a change without any of them.
-		const Control* Find(const Page& a_page, const Change& a_change, std::string& a_how)
+		const Control* Find(const Page& a_page, const Change& a_change, std::string& a_how, std::string& a_fallback)
 		{
-			const auto typeOK = [&](const Control& c) { return a_change.type.empty() || a_change.type == TypeName(c.type); };
-			const auto unique = [&](auto a_match, const char* a_name) -> const Control* {
-				const Control* found{};
-				int            count{};
-				for (const auto& c : a_page.controls)
-					if (typeOK(c) && a_match(c)) {
-						found = &c;
-						++count;
-					}
-				if (count != 1)
-					return nullptr;
-				a_how = a_name;
-				return found;
-			};
-			if (!a_change.settingID.empty())
-				if (const auto* c = unique([&](const Control& c) { return c.settingID == a_change.settingID; }, "setting_id"))
-					return c;
-			if (!a_change.state.empty())
-				if (const auto* c = unique([&](const Control& c) { return c.state == a_change.state; }, "state"))
-					return c;
-			if (a_change.label.empty())
-				return nullptr;
-			std::vector<const Control*> same;
-			for (const auto& c : a_page.controls)
-				if (typeOK(c) && c.label == a_change.label)
-					same.push_back(&c);
-			for (const auto* c : same)
-				if (c->index == a_change.index) {
-					a_how = "label+index";
-					return c;
-				}
-			if (a_change.nth >= 0 && a_change.nth < static_cast<std::int32_t>(same.size())) {
-				a_how = same.size() == 1 ? "label" : "label+nth";
-				return same[static_cast<std::size_t>(a_change.nth)];
-			}
-			return nullptr;
+			return FindControl(a_page, a_change.option, a_how, a_fallback);
 		}
 
 		// The control as the host shows it after a dialog request: only then does it carry range / choices.
@@ -514,7 +471,7 @@ namespace Companion::Jobs
 
 		// One change, on the page the host has open. Clicks only through the option's own handler; never presses a
 		// text option (a button or a cycler); every confirmation box is declined.
-		void ApplyOne(Session& a_session, const Change& a_change, bool a_dryRun, json& a_out, Outcome& a_outcome)
+		void ApplyOne(Session& a_session, const Change& a_change, bool a_dryRun, bool a_allowFallback, json& a_out, Outcome& a_outcome)
 		{
 			Snapshot snapshot;
 			if (const auto r = a_session.Read(snapshot); r != MCM_HOST_OK) {
@@ -532,7 +489,8 @@ namespace Companion::Jobs
 				}
 			}
 			std::string how;
-			const auto* found = page ? Find(*page, a_change, how) : nullptr;
+			std::string fallback;
+			const auto* found = page ? Find(*page, a_change, how, fallback) : nullptr;
 			if (!found) {
 				a_out["status"] = "not_found";
 				return;
@@ -543,6 +501,15 @@ namespace Companion::Jobs
 			a_out["index"] = control.index;
 			a_out["type"] = TypeName(control.type);
 			a_out["before"] = ValueOf(control);
+			// C19: the option's id matched nothing, its label and position did: maybe another option after a mod update
+			if (!fallback.empty()) {
+				a_out["fallback"] = fallback;
+				if (!a_allowFallback) {
+					a_out["status"] = "fallback_refused";
+					a_out["detail"] = "nothing set: dump the menu again and make the change from the new dump (--force sets it anyway)";
+					return;
+				}
+			}
 			if (control.disabled) {
 				a_out["status"] = "disabled";
 				return;
@@ -690,6 +657,13 @@ namespace Companion::Jobs
 				return;
 			}
 			const auto set = a_session.Call(a_change.mod, setter, std::move(args));
+			// C20: a setter that timed out may still run in the host: not "failed", the option may be set or not
+			if (MayStillLand(set.result)) {
+				Note(a_outcome, set.result);
+				a_out["status"] = "timed_out";
+				a_out["detail"] = std::format("{} timed out; check the option in game (the change may still land)", setter);
+				return;
+			}
 			if (set.result != MCM_HOST_OK) {
 				Note(a_outcome, set.result);
 				a_out["status"] = "failed";
@@ -715,7 +689,8 @@ namespace Companion::Jobs
 				return;
 			}
 			std::string again;
-			const auto* now = after.Current() ? Find(*after.Current(), a_change, again) : nullptr;
+			std::string againFallback;
+			const auto* now = after.Current() ? Find(*after.Current(), a_change, again, againFallback) : nullptr;
 			// A menu reads its index back as the dump does: its dialog requested again (the shown text is often no item's
 			// text, and MCM Bridge may give none: SkyUI's icon theme came back set_unverified though it landed, 20 Dec).
 			if (control.type == MCM_HOST_MENU) {
@@ -762,6 +737,9 @@ namespace Companion::Jobs
 			// A real apply must say so: dry_run defaults to true.
 			const bool dryRun = a_request.value("dry_run", true);
 			a_result["dry_run"] = dryRun;
+			// Concord sends false on a write without --force: a change found by label after its id missed is not set
+			const auto allowIt = a_request.find("allow_fallback");
+			const bool allowFallback = allowIt == a_request.end() || !allowIt->is_boolean() || allowIt->get<bool>();
 			const auto raw = a_request.contains("changes") ? a_request["changes"] : json::array();
 			std::vector<Change> changes;
 			json                results = json::array();
@@ -849,7 +827,7 @@ namespace Companion::Jobs
 									out["status"] = "failed";
 									out["detail"] = std::format("SetPage: {}", ResultName(set.result));
 								} else
-									ApplyOne(session, *c, dryRun, out, outcome);
+									ApplyOne(session, *c, dryRun, allowFallback, out, outcome);
 							}
 							record(*c, std::move(out));
 						}
@@ -907,6 +885,7 @@ namespace Companion::Jobs
 		result["id"] = a_id;
 		result["companion"] = kVersion;
 		result["source"] = std::string(kSource);
+		result["bridge_version"] = Host::Get().BridgeVersion();
 		result["started"] = Now();
 		try {
 			const auto action = a_request.is_object() ? a_request.value("action", std::string{}) : std::string{};
@@ -916,7 +895,9 @@ namespace Companion::Jobs
 				result["error"] = "the request is not a JSON object";
 			else if (!host.Loaded())
 				result["error"] = "MCM Bridge is not loaded: it must be the MCM host in this profile";
-			else if (!host.Ready())
+			else if (const auto ready = host.Ready(); !ready)
+				result["error"] = "timed out: the game did not answer within 60 s (a loading screen?) - nothing was done; try again";
+			else if (!*ready)
 				result["error"] = "MCM Bridge is not ready: load a save first";
 			else if (action == "status")
 				result = Status(std::move(result));

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; connect-src 'none'; style-src 'self'">
+<title>Concord: full-version pages (preview)</title>
+<link rel="icon" href="_local/concord-mark.png">
+<link rel="stylesheet" href="_local/concord.css">
+<link rel="stylesheet" href="full.css">
+</head>
+<body>
+<!-- Preview of the full version's pages with the fake adapter (sample data, made-up names), from disk only. In the
+     window the same page scripts hang off web A's shell (web/index.html + plug.js); see README.md in this folder. -->
+<div id="root"></div>
+<div class="scrim" id="scrim" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal" id="modal"></div></div>
+<!-- local stand-ins: replace with web A's on merge -->
+<script src="_local/util.js"></script>
+<script src="_local/fake-adapter.js"></script>
+<script src="../js/core/errors.js"></script>
+<script src="core.js"></script>
+<script src="_local/shell.js"></script>
+<!-- sample data (the fake adapter only) -->
+<script src="whichwins/sample.js"></script>
+<script src="hotkeys/sample.js"></script>
+<script src="history/sample.js"></script>
+<script src="tips/tips-data.js"></script>
+<script src="tips/sample.js"></script>
+<script src="install/sample.js"></script>
+<script src="codex/sample.js"></script>
+<script src="devbench/sample.js"></script>
+<script src="perf/sample.js"></script>
+<script src="steward/sample.js"></script>
+<!-- the full version's pages -->
+<script src="history/ledger.js"></script>
+<script src="whichwins/page.js"></script>
+<script src="hotkeys/page.js"></script>
+<script src="changes/page.js"></script>
+<script src="history/page.js"></script>
+<script src="tips/tips.js"></script>
+<script src="tips/page.js"></script>
+<script src="install/page.js"></script>
+<script src="codex/page.js"></script>
+<script src="devbench/page.js"></script>
+<script src="perf/page.js"></script>
+<script src="steward/common.js"></script>
+<script src="steward/patches.js"></script>
+<script src="steward/pages.js"></script>
+<script src="steward/search.js"></script>
+<script src="steward/age.js"></script>
+<script src="steward/installs.js"></script>
+<script src="steward/author.js"></script>
+<script src="steward/tracking.js"></script>
+<script src="steward/tools.js"></script>
+<script src="_local/start.js"></script>
+</body>
+</html>

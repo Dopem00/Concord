@@ -81,8 +81,10 @@ public static class Loot
         var literal = entries.Where(e => e.Pattern == null).GroupBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
         var patterns = entries.Where(e => e.Pattern != null).ToList();
+        using var meter = Util.RunLog.Counting(null, "LOOT's notes: plugins checked", plugins.Count, "plugins");
         foreach (var p in plugins)
         {
+            using var counted = meter.One();
             var matched = (literal.GetValueOrDefault(p.Name) ?? []).Concat(patterns.Where(e => e.Pattern!.IsMatch(p.Name))).ToList();
             report.PluginsChecked++;
             if (matched.Count == 0) continue;

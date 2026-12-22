@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Concord.Core.HouseCarl;
 using Concord.Core.Mo2;
+using Concord.Core.Update;
 using Concord.Core.Util;
 using Concord.Core.Work;
 
@@ -30,7 +31,8 @@ public sealed class NexusMod
     public List<NexusFile> Files { get; set; } = [];
     /// <summary>current | outdated (an installed file was retired) | pinned (retired, but another installed mod needs this
     /// version: PinnedBy) | removed (the author withdrew it) | gone (no longer listed) | unknown (no file id recorded) |
-    /// page-missing (hidden, deleted or not an SSE page).</summary>
+    /// page-missing (Nexus was asked and has no such page: hidden, deleted or not an SSE page) | not-asked (offline, and no
+    /// saved answer about this page: nothing is known yet).</summary>
     public string Verdict { get; set; } = "unknown";
     /// <summary>The newest live file with the installed file's name (version suffix ignored), when the verdict is outdated.</summary>
     public string? Newest { get; set; }
@@ -49,6 +51,11 @@ public sealed class NexusReport
     public int Linked { get; set; }
     public List<NexusMod> Mods { get; set; } = [];
     public List<string> Problems { get; set; } = [];
+    /// <summary>Nexus was not asked (CONCORD_OFFLINE=1 or --offline): the cached answers were used however old (Taken is
+    /// their date, empty when there are none).</summary>
+    public bool Offline { get; set; }
+    /// <summary>Linked pages with no cached answer that were not asked because of Offline (mods added since).</summary>
+    public int NotAsked { get; set; }
 }
 
 /// <summary>Nexus facts per installed mod (S1 health, S4 maintenance, S12 updates), all code, through houseCARL's keyless
@@ -64,25 +71,41 @@ public static class NexusFacts
     public static NexusReport Collect(Workspace ws, Instance inst, InventorySnapshot inv, bool refresh, RunLog log)
     {
         var cacheFile = Path.Combine(ws.CacheDir, "nexus.json");
-        var linked = inv.ModsByName.Keys.Select(m => (Mod: m, Meta: ModMeta.Read(Path.Combine(inst.ModsDir, m))))
-            .Where(x => x.Meta.ModId != null && int.TryParse(x.Meta.ModId, out var id) && id > 0 &&
-                        (x.Meta.GameName == null || x.Meta.GameName.Equals("SkyrimSE", StringComparison.OrdinalIgnoreCase)))
-            .ToList();
+        List<(string Mod, ModMeta Meta)> linked;
+        using (var meter = log.Part("reading the mods' Nexus ids (meta.ini)", inv.ModsByName.Count, "mods"))
+            linked = inv.ModsByName.Keys.Select(m => { var meta = ModMeta.Read(Path.Combine(inst.ModsDir, m)); meter.Tick(); return (Mod: m, Meta: meta); })
+                .Where(x => x.Meta.ModId != null && int.TryParse(x.Meta.ModId, out var id) && id > 0 &&
+                            (x.Meta.GameName == null || x.Meta.GameName.Equals("SkyrimSE", StringComparison.OrdinalIgnoreCase)))
+                .ToList();
         // Nexus's raw answers are cached a day; what they mean for this list (installed, missing, stale) is worked out
         // on every run, so an install or a change in MO2 shows at once. Only pages not asked yet go to Nexus.
-        var raw = (refresh ? null : Json.Read<NexusRaw>(cacheFile)) is { } c && DateTime.TryParse(c.Taken, out var t) && DateTime.Now - t < CacheFor
+        // offline (M17): the cache however old, its date kept, nothing asked and nothing written back
+        var offline = Offline.On;
+        var raw = offline ? Json.Read<NexusRaw>(cacheFile) ?? new NexusRaw { Taken = "" }
+            : (refresh ? null : Json.Read<NexusRaw>(cacheFile)) is { } c && DateTime.TryParse(c.Taken, out var t) && DateTime.Now - t < CacheFor
             ? c : new NexusRaw { Taken = DateTime.Now.ToString("s") };
 
         var ids = linked.Select(x => x.Meta.ModId!).Distinct().ToList();
         var askInfo = ids.Where(id => !raw.Info.ContainsKey(id) && !raw.NotFound.Contains(id)).ToList();
         var askFiles = ids.Where(id => !raw.Files.ContainsKey(id) && !raw.NotFound.Contains(id) && !raw.LongFileLists.Contains(id)).ToList();
-        if (raw.Info.Count == 0) raw.Taken = DateTime.Now.ToString("s");
-        if (askInfo.Count + askFiles.Count == 0) log.Info($"Nexus: answers from {raw.Taken} reused (younger than {CacheFor.TotalHours:0} h; --refresh asks again)");
+        var notAsked = 0;
+        if (offline)
+        {
+            notAsked = askInfo.Union(askFiles).Count();
+            log.Info($"Nexus not asked (offline): answers from {(raw.Taken.Length > 0 ? raw.Taken : "none yet")}" +
+                     (notAsked > 0 ? $"; {notAsked} page(s) not looked up" : ""));
+            (askInfo, askFiles) = ([], []);
+        }
+        else if (raw.Info.Count == 0) raw.Taken = DateTime.Now.ToString("s");
+        if (!offline && askInfo.Count + askFiles.Count == 0) log.Info($"Nexus: answers from {raw.Taken} reused (younger than {CacheFor.TotalHours:0} h; --refresh asks again)");
         var problems = new List<string>();
-        HouseCarlClient? hc = null;
+        var hc = new Asker();
         try
         {
-            if (askInfo.Count + askFiles.Count > 0) hc = HouseCarlClient.Start(profileIndependent: true);
+            // each part counts its pages as the batches answer (RunLog.Meter): one line after a whole part left the window's
+            // line unchanged for minutes (22 Dec)
+            using (var meter = askInfo.Count > 0 ? log.Part("Nexus page facts", askInfo.Count, "pages") : null)
+            {
             foreach (var batch in askInfo.Chunk(InfoBatch))
             {
                 var q = new StringBuilder("query{");
@@ -91,39 +114,56 @@ public static class NexusFacts
                              "modRequirements{ nexusRequirements{ nodes{ modId modName notes externalRequirement } } } }");
                 q.Append(" }");
                 var got = new HashSet<string>();
-                foreach (var (alias, node) in Query(hc!, q.ToString(), problems))
+                foreach (var (alias, node) in Query(hc, q.ToString(), problems))
                     if (node is JsonObject o) { raw.Info[alias[1..]] = o; got.Add(alias[1..]); }
                 foreach (var id in batch.Where(id => !got.Contains(id))) raw.NotFound.Add(id);
+                meter?.Tick(batch.Length);
             }
-            if (askInfo.Count > 0) log.Info($"Nexus: page facts for {askInfo.Count(raw.Info.ContainsKey)} of {askInfo.Count} pages asked");
-            foreach (var batch in askFiles.Where(id => !raw.NotFound.Contains(id)).Chunk(FileBatch))
+            if (askInfo.Count > 0) log.Info($"Nexus: page facts for {askInfo.Count(raw.Info.ContainsKey)}/{askInfo.Count} pages asked");
+            }
+            var fileAsk = askFiles.Where(id => !raw.NotFound.Contains(id)).ToList();
+            using (var meter = fileAsk.Count > 0 ? log.Part("Nexus file lists", fileAsk.Count, "pages") : null)
+            {
+            foreach (var batch in fileAsk.Chunk(FileBatch))
             {
                 var q = new StringBuilder("query{");
                 foreach (var id in batch) q.Append($" f{id}: modFiles(modId: {id}, gameId: 1704){{ fileId name version category }}");
                 q.Append(" }");
-                foreach (var (alias, node) in Query(hc!, q.ToString(), problems))
+                foreach (var (alias, node) in Query(hc, q.ToString(), problems))
                     if (node is JsonArray a) raw.Files[alias[1..]] = a;
+                meter?.Tick(batch.Length);
             }
-            if (askFiles.Count > 0) log.Info($"Nexus: file lists for {askFiles.Count(raw.Files.ContainsKey)} of {askFiles.Count} pages asked");
+            if (askFiles.Count > 0) log.Info($"Nexus: file lists for {askFiles.Count(raw.Files.ContainsKey)}/{askFiles.Count} pages asked");
+            }
             foreach (var id in askFiles.Where(id => !raw.Files.ContainsKey(id) && raw.Info.ContainsKey(id))) raw.LongFileLists.Add(id);
             // a file list too long for one answer (houseCARL caps it): houseCARL's file-level update check instead,
             // per exact set of installed files
             var capped = linked.Where(x => !raw.Files.ContainsKey(x.Meta.ModId!) && raw.Info.ContainsKey(x.Meta.ModId!) && (x.Meta.FileIds?.Count ?? 0) > 0)
-                .Select(x => $"{x.Meta.ModId}#{string.Join("#", x.Meta.FileIds!)}").Distinct().Where(k => !raw.Checked.ContainsKey(k)).ToList();
-            if (capped.Count > 0) hc ??= HouseCarlClient.Start(profileIndependent: true);
+                .Select(x => $"{x.Meta.ModId}#{string.Join("#", x.Meta.FileIds!)}").Distinct().Where(k => !offline && !raw.Checked.ContainsKey(k)).ToList();
+            // houseCARL's file-level check has no keyless Nexus query behind it: without houseCARL these wait for it
+            if (capped.Count > 0 && hc.Start() == null)
+            {
+                log.Info($"Nexus: {capped.Count} long file list(s) not checked file by file: houseCARL does that (recommended, not required)");
+                capped = [];
+            }
+            using (var meter = capped.Count > 0 ? log.Part("Nexus file-level checks (long file lists)", capped.Count, "mods") : null)
+            {
             foreach (var batch in capped.Chunk(20))
             {
-                var answer = ParseUpdateCheck(hc!.CallTool("housecarl_nexus_check_updates",
+                var answer = ParseUpdateCheck(hc.HouseCarl!.CallTool("housecarl_nexus_check_updates",
                     new JsonObject { ["mods"] = string.Join(", ", batch) }, TimeSpan.FromMinutes(2)));
                 foreach (var k in batch)
                     if (answer.TryGetValue(k.Split('#')[0], out var v)) raw.Checked[k] = v;
+                meter!.Tick(batch.Length);
             }
             if (capped.Count > 0) log.Info($"Nexus: {capped.Count} long file lists checked file by file");
+            }
         }
-        finally { hc?.Dispose(); }
+        finally { hc.Dispose(); }
+        if (hc.Asked && hc.HouseCarl == null) log.Info("Nexus: asked by Concord itself (houseCARL is not installed; it is recommended, not required)");
         raw.Problems = askInfo.Count + askFiles.Count > 0 ? problems : raw.Problems;
-        var report = new NexusReport { Taken = raw.Taken, Linked = linked.Count, Problems = raw.Problems };
-        Json.Write(cacheFile, raw);
+        var report = new NexusReport { Taken = raw.Taken, Linked = linked.Count, Problems = raw.Problems, Offline = offline, NotAsked = notAsked };
+        if (!offline) Json.Write(cacheFile, raw);
         var info = raw.Info;
         var files = raw.Files;
 
@@ -176,7 +216,8 @@ public static class NexusFacts
                     }
                 }
             }
-            else m.Verdict = "page-missing";
+            // offline and never asked about: that is no "not found" (review 22 Dec, S2)
+            else m.Verdict = offline && !raw.NotFound.Contains(m.ModId) ? "not-asked" : "page-missing";
             var known = files.TryGetValue(m.ModId, out var list) && (meta.FileIds?.Count ?? 0) > 0;
             if (known)
             {
@@ -246,11 +287,12 @@ public static class NexusFacts
 
         // a retired file another installed mod needs in this version (a DLL patch made for it) stays: the requirers' page
         // descriptions are read once (cached with the rest) and code finds "<name> v1.4.0" in them
-        var needDesc = Requirers(report).Select(x => x.By.ModId).Distinct().Where(id => !raw.Descriptions.ContainsKey(id)).ToList();
+        var needDesc = Requirers(report).Select(x => x.By.ModId).Distinct().Where(id => !offline && !raw.Descriptions.ContainsKey(id)).ToList();
         if (needDesc.Count > 0)
         {
-            using var hd = HouseCarlClient.Start(profileIndependent: true);
+            using var hd = new Asker();
             var dprob = new List<string>();
+            using var meter = log.Part("Nexus page descriptions (version pins)", needDesc.Count, "pages");
             foreach (var batch in needDesc.Chunk(4))
             {
                 var q = new StringBuilder("query{");
@@ -258,6 +300,7 @@ public static class NexusFacts
                 q.Append(" }");
                 foreach (var (alias, node) in Query(hd, q.ToString(), dprob))
                     if (node is JsonObject o) raw.Descriptions[alias[1..]] = PlainText(Str(o, "description") ?? "");
+                meter.Tick(batch.Length);
             }
             foreach (var id in needDesc) raw.Descriptions.TryAdd(id, "");
             report.Problems.AddRange(dprob);
@@ -327,10 +370,65 @@ public static class NexusFacts
         catch (InvalidOperationException e) when (e.Message.Contains("Mod not found")) { return e.Message; }
     }
 
-    /// <summary>One GraphQL call; a result houseCARL cut at its size cap is retried as smaller queries.</summary>
-    private static IEnumerable<(string Alias, JsonNode? Node)> Query(HouseCarlClient hc, string query, List<string> problems)
+    /// <summary>Concord's own keyless POST to Nexus's GraphQL (the update plan's): the asker when houseCARL is not
+    /// installed (houseCARL is recommended, not required; the user 21 Dec). Tests put a fake here.</summary>
+    public static Func<string, string?> Direct { get; set; } = NexusLive.Http;
+
+    /// <summary>The pause between two of Concord's own requests (the update plan's pace). Tests set it to zero.</summary>
+    public static TimeSpan DirectGap { get; set; } = TimeSpan.FromMilliseconds(700);
+
+    /// <summary>Who asks Nexus: houseCARL's keyless GraphQL tool when houseCARL is there (started at the first question),
+    /// else Concord's own request to the same endpoint. A houseCARL pinned with CONCORD_HOUSECARL that names no file is
+    /// still an error, as before.</summary>
+    private sealed class Asker : IDisposable
     {
-        var text = Answer(() => hc.CallTool("housecarl_nexus_graphql", new JsonObject { ["query"] = query }, TimeSpan.FromMinutes(2)));
+        private bool _started, _direct;
+        private DateTime _last;
+        public HouseCarlClient? HouseCarl { get; private set; }
+
+        /// <summary>houseCARL, started once; null when it is not installed (then Concord asks Nexus itself).</summary>
+        public HouseCarlClient? Start()
+        {
+            if (_started) return HouseCarl;
+            _started = true;
+            _direct = HouseCarlClient.Locate().Path == null && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CONCORD_HOUSECARL"));
+            if (!_direct) HouseCarl = HouseCarlClient.Start(profileIndependent: true);
+            return HouseCarl;
+        }
+
+        public bool Asked { get; private set; }
+
+        public string GraphQl(string query)
+        {
+            Asked = true;
+            if (!_direct && Start() is { } hc) return hc.CallTool("housecarl_nexus_graphql", new JsonObject { ["query"] = query }, TimeSpan.FromMinutes(2));
+            var wait = _last + DirectGap - DateTime.Now;
+            if (wait > TimeSpan.Zero) Thread.Sleep(wait);
+            var text = Direct(query);
+            _last = DateTime.Now;
+            if (text == null) throw new InvalidOperationException("Nexus did not answer (Concord's own request, four tries)");
+            return DirectAnswer(text);
+        }
+
+        public void Dispose() => HouseCarl?.Dispose();
+    }
+
+    /// <summary>Nexus's own answer in the shape Query reads houseCARL's: the data object; a query whose data is null
+    /// (one unknown page nulls the whole batch) becomes its error text, which Query splits like houseCARL's.</summary>
+    public static string DirectAnswer(string text)
+    {
+        JsonObject? root = null;
+        try { root = JsonNode.Parse(text) as JsonObject; }
+        catch (System.Text.Json.JsonException) { }
+        if (root?["data"] is JsonObject data) return data.ToJsonString();
+        var errors = (root?["errors"] as JsonArray)?.Select(e => e?["message"]?.GetValue<string>()).Where(m => m != null).ToList();
+        return errors is { Count: > 0 } ? string.Join("; ", errors) : text;
+    }
+
+    /// <summary>One GraphQL call; a result houseCARL cut at its size cap is retried as smaller queries.</summary>
+    private static IEnumerable<(string Alias, JsonNode? Node)> Query(Asker hc, string query, List<string> problems)
+    {
+        var text = Answer(() => hc.GraphQl(query));
         JsonObject? root = null;
         try { root = JsonNode.Parse(text) as JsonObject; }
         catch (System.Text.Json.JsonException) { }
@@ -569,14 +667,19 @@ public static class NexusFacts
             @"(?i)(\bVR\b|SKSEVR|Skyrim VR|\bOldrim\b|\bLE only\b|Legendary Edition only|no files needed|for (?:info|credit)|credit only)") &&
         !System.Text.RegularExpressions.Regex.IsMatch(name + " " + notes, @"(?i)\b(SE|AE|special edition)\b.*\b(VR)\b.*\bAddress Library\b");
 
+    /// <summary>The date of the Nexus answers for a line ("2026-12-21"), or "Nexus never asked yet" when an offline run
+    /// had no earlier answers (Taken is empty then; cutting it crashed setup after an offline first check).</summary>
+    public static string Day(NexusReport r) => r.Taken.Length >= 10 ? r.Taken[..10] : r.Taken.Length > 0 ? r.Taken : "Nexus never asked yet";
+
     public static string Summary(NexusReport r)
     {
         int V(string v) => r.Mods.Count(m => m.Verdict == v);
-        return $"Nexus ({r.Taken}): {r.Linked} linked mods - {V("current")} current, {V("outdated")} with a newer file, {V("pinned")} kept for another mod, {V("removed")} withdrawn, " +
+        return $"Nexus ({(r.Taken.Length > 0 ? r.Taken : "never asked yet")}): {r.Linked} linked mods - {V("current")} current, {V("outdated")} with a newer file, {V("pinned")} kept for another mod, {V("removed")} withdrawn, " +
                $"{V("gone")} no longer listed, {V("page-missing")} page not found, {V("unknown")} without a file id; " +
                $"{r.Mods.Count(m => m.FileIdMismatch != null && !m.UpdatedByHand)} MO2 file records naming another version ({r.Mods.Count(m => m.UpdatedByHand)} more updated by hand); {Missing(r, "required").Count()} requirements and " +
                $"{Missing(r, "offsite").Select(x => x.Req.Name).Distinct().Count()} off-site ones not found" +
-               (r.Problems.Count > 0 ? $"; {r.Problems.Count} problems" : "");
+               (r.Problems.Count > 0 ? $"; {r.Problems.Count} problems" : "") +
+               (r.Offline ? $"; offline: Nexus not asked{(r.NotAsked > 0 ? $", {r.NotAsked} page(s) not looked up" : "")}" : "");
     }
 
     /// <summary>Requirements of one kind that nothing here satisfies.</summary>
@@ -586,9 +689,12 @@ public static class NexusFacts
     public static string Render(NexusReport r)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"# Nexus facts ({r.Taken})").AppendLine();
-        sb.AppendLine($"{r.Linked} installed mods linked to a Skyrim SE Nexus page in MO2 (meta.ini). Read through houseCARL's keyless " +
-                      "Nexus GraphQL tool; cached for a day.").AppendLine();
+        sb.AppendLine($"# Nexus facts ({(r.Taken.Length > 0 ? r.Taken : "Nexus never asked yet")})").AppendLine();
+        sb.AppendLine($"{r.Linked} installed mods linked to a Skyrim SE Nexus page in MO2 (meta.ini). Read through Nexus's keyless " +
+                      "GraphQL (houseCARL's tool, or Concord's own request when houseCARL is not installed); cached for a day.").AppendLine();
+        if (r.Offline)
+            sb.AppendLine($"Offline (CONCORD_OFFLINE or --offline): Nexus was not asked; these are the answers from {(r.Taken.Length > 0 ? r.Taken : "no earlier run")}" +
+                          $"{(r.NotAsked > 0 ? $", and {r.NotAsked} page(s) added since are not looked up" : "")}.").AppendLine();
         void Section(string title, IEnumerable<string> lines)
         {
             var l = lines.ToList();

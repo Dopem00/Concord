@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concord</title>
+<link rel="icon" href="img/concord-mark.png">
+<link rel="stylesheet" href="css/concord.css">
+<link rel="stylesheet" href="css/desktop.css">
+<link rel="stylesheet" href="js/pages/wizard/web-b.css">
+<link rel="stylesheet" href="full/full.css">
+<!-- the host's bridge (host lane, kept as it is), handed to the classic scripts below -->
+<script type="module" src="js/core/bridge-load.js"></script>
+</head>
+<body>
+<!-- Concord Desktop. Inside the window the bridge adapter talks to the host; opened from disk, the fake adapter shows the
+     sample list (?scenario=normal|empty|error|greyed, ?speed=0 freezes the sample check). The host lane's hand-test page
+     is host-check.html. -->
+<div id="root"><div class="splash" id="splash" role="status" aria-live="polite"><img src="img/concord-mark.png" alt="Concord logo"><b>Starting Concord&hellip;</b><span class="bar" aria-hidden="true"><i></i></span><p class="small muted" id="splash-wait"></p></div></div>
+<div class="scrim" id="scrim" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal" id="modal"></div></div>
+<script src="js/core/util.js"></script>
+<script src="js/core/adapter.js"></script>
+<script src="js/core/bridge-adapter.js"></script>
+<!-- the fake adapter and its sample list: only from disk (page tests, screenshots); not inside the window's exe -->
+<script src="js/core/dev-only.js" data-load="js/data/sample.js js/core/fake-adapter.js"></script>
+<script src="js/core/errors.js"></script>
+<script src="js/core/components.js"></script>
+<script src="js/core/cards.js"></script>
+<script src="js/pages/crashes.js"></script>
+<script src="js/pages/dlls.js"></script>
+<script src="js/pages/saves.js"></script>
+<script src="js/pages/plugins.js"></script>
+<script src="js/pages/updates.js"></script>
+<script src="js/pages/home.js"></script>
+<script src="js/pages/jobs.js"></script>
+<!-- lane web B: the wizard, Settings, Your tools (kit.js first) -->
+<script src="js/pages/wizard/kit.js"></script>
+<script src="js/pages/wizard/wizard.js"></script>
+<script src="js/pages/settings/settings.js"></script>
+<script src="js/pages/tools/tools.data.js"></script>
+<script src="js/pages/tools/tools.js"></script>
+<script src="js/core/dev-only.js" data-load="js/pages/wizard/sample-b.js"></script>
+<script src="js/main.js"></script>
+<!-- the full version (web/full): the later screens, wired to the real concord.exe through the same adapter; their
+     sample data stays on disk (preview.html), never in the exe -->
+<script src="full/core.js"></script>
+<script src="full/history/ledger.js"></script>
+<script src="full/tips/tips-data.js"></script>
+<script src="full/tips/tips.js"></script>
+<script src="full/whichwins/page.js"></script>
+<script src="full/hotkeys/page.js"></script>
+<script src="full/changes/page.js"></script>
+<script src="full/history/page.js"></script>
+<script src="full/tips/page.js"></script>
+<script src="full/install/page.js"></script>
+<script src="full/codex/page.js"></script>
+<script src="full/devbench/page.js"></script>
+<script src="full/perf/page.js"></script>
+<script src="full/steward/common.js"></script>
+<script src="full/steward/patches.js"></script>
+<script src="full/steward/pages.js"></script>
+<script src="full/steward/search.js"></script>
+<script src="full/steward/age.js"></script>
+<script src="full/steward/installs.js"></script>
+<script src="full/steward/author.js"></script>
+<script src="full/steward/tracking.js"></script>
+<script src="full/steward/tools.js"></script>
+<script src="full/plug.js"></script>
+</body>
+</html>

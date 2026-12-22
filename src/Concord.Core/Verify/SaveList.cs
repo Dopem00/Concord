@@ -20,7 +20,7 @@ public static class SaveList
     {
         var fi = new FileInfo(ess);
         byte[] b;
-        if (plugins) b = System.IO.File.ReadAllBytes(ess);
+        if (plugins) b = Util.LiveFile.ReadAllBytes(ess);
         else
         {
             // the header is small: the first 4 KB hold it
@@ -91,5 +91,37 @@ public static class SaveList
             sb.AppendLine($"| {r.Number} | {r.Character} | {r.Level} | {r.Location} | {r.GameTime} | {r.Written:yyyy-MM-dd HH:mm} | {Size(r.Size)} | " +
                           $"{(r.LongStrings == null ? "-" : r.LongStrings.Value ? "YES" : "no")} | {r.File} |");
         return sb.ToString();
+    }
+}
+
+/// <summary>One save of saves\list.json (M7): the Load-menu facts, plus the verdict of Concord's last report on this
+/// save (state\saves\&lt;save&gt;.json) when that report was made from the same file (ReportCurrent: same file time; a
+/// quicksave or autosave written again since gets ReportCurrent false and keeps the old verdict for reference).</summary>
+public sealed record SaveListEntry(string File, int Number, string Character, int Level, string Location, string GameTime, string Written,
+    long Size, bool? LongStrings, string? Verdict, string? VerdictLine, string? Report, bool ReportCurrent);
+
+/// <summary>saves\list.json (M7): the saves newest first, as list.md shows them, with each one's last verdict.</summary>
+public sealed class SaveListFile
+{
+    public string Taken { get; set; } = "";
+    public string Folder { get; set; } = "";
+    public List<SaveListEntry> Saves { get; set; } = [];
+    public List<string> Problems { get; set; } = [];
+
+    /// <summary>The list for the rows read; reportDir: state\saves (the per-save reports); earlier: the last list.json,
+    /// whose long-string answers are kept for a save not checked this time (same file, same time).</summary>
+    public static SaveListFile Build(IReadOnlyList<SaveRow> rows, string folder, string reportDir, List<string> problems, SaveListFile? earlier = null)
+    {
+        var f = new SaveListFile { Taken = DateTime.Now.ToString("s"), Folder = folder, Problems = problems };
+        foreach (var r in rows)
+        {
+            var written = r.Written.ToString("s");
+            var stem = System.IO.Path.Combine(reportDir, System.IO.Path.GetFileNameWithoutExtension(r.File));
+            var report = System.IO.File.Exists(stem + ".json") ? Util.Json.Read<SaveHealthReport>(stem + ".json") : null;
+            var longStrings = r.LongStrings ?? earlier?.Saves.FirstOrDefault(e => e.File.Equals(r.File, StringComparison.OrdinalIgnoreCase) && e.Written == written)?.LongStrings;
+            f.Saves.Add(new SaveListEntry(r.File, r.Number, r.Character, r.Level, r.Location, r.GameTime, written, r.Size, longStrings,
+                report?.Verdict, report?.VerdictLine, report != null ? stem + ".md" : null, report != null && report.Written == written));
+        }
+        return f;
     }
 }

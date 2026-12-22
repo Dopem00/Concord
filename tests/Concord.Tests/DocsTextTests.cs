@@ -1,0 +1,94 @@
+using System.Text.RegularExpressions;
+using Concord.Cli;
+
+namespace Concord.Tests;
+
+/// <summary>The shipped texts the 22 Dec review checked (docs020): the public skills name only the tools tools/list shows
+/// (C5), no control characters (C24), no lane or reviewer names in the CHANGELOG (C35).</summary>
+public static class DocsTextTests
+{
+    // the private repository ships plugin\part1 as the public plugin; the public tree has it as plugin\ itself (rc020b:
+    // these tests run in the public 0.2.0 tree too)
+    private static string Repo()
+    {
+        var d = new DirectoryInfo(AppContext.BaseDirectory);
+        while (d != null && !(Directory.Exists(Path.Combine(d.FullName, "plugin", "skills")) && File.Exists(Path.Combine(d.FullName, "CHANGELOG.md"))))
+            d = d.Parent;
+        return Assert.NotNull(d, "the repository").FullName;
+    }
+
+    private static string PublicSkills(string repo) =>
+        Directory.Exists(Path.Combine(repo, "plugin", "part1")) ? Path.Combine(repo, "plugin", "part1", "skills") : Path.Combine(repo, "plugin", "skills");
+
+    /// <summary>C5: every concord_X a public skill names is one of the ten listed tools, and every action= written after one
+    /// is an action of that tool; the confirm wording is the one-time value, not a phrase.</summary>
+    [Test]
+    public static void Public_skills_name_only_listed_tools_and_their_actions()
+    {
+        var bad = new List<string>();
+        foreach (var file in Directory.GetFiles(PublicSkills(Repo()), "SKILL.md", SearchOption.AllDirectories))
+        {
+            var skill = Path.GetFileName(Path.GetDirectoryName(file))!;
+            var text = File.ReadAllText(file);
+            foreach (Match m in Regex.Matches(text, @"(?<![\w_])concord_([a-z_]+)"))
+                if (!McpServer.Grouped.ContainsKey("concord_" + m.Groups[1].Value)) bad.Add($"{skill}: concord_{m.Groups[1].Value}");
+            foreach (Match m in Regex.Matches(text, @"(?<![\w_])(concord_[a-z]+) action=(?:""([^""]+)""|([a-z_]+))"))
+            {
+                var group = m.Groups[1].Value;
+                if (!McpServer.Grouped.TryGetValue(group, out var g)) continue;
+                var known = g.Actions.Select(a => a.Name).Concat(McpServer.OwnActions(group)).ToHashSet();
+                var value = m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value;
+                var parts = value.Split("\\|");
+                var prefix = parts[0].Contains(' ') ? parts[0][..parts[0].LastIndexOf(' ')] + " " : "";
+                foreach (var a in parts.Select((p, i) => i == 0 ? p : prefix + p))
+                    if (!known.Contains(a)) bad.Add($"{skill}: {group} action={a}");
+            }
+            if (text.Contains("the user, in chat")) bad.Add($"{skill}: confirm phrase");
+        }
+        Assert.True(bad.Count == 0, "not listed: " + string.Join("; ", bad.Distinct()));
+    }
+
+    /// <summary>C24 and C35: the shipped notices and changelog hold no control characters, and the CHANGELOG no lane or
+    /// reviewer names in its headings.</summary>
+    [Test]
+    public static void Shipped_texts_hold_no_control_characters_or_lane_names()
+    {
+        var root = Repo();
+        foreach (var rel in new[] { "THIRD-PARTY-NOTICES.md", "NOTICE", "CHANGELOG.md", Path.Combine("src", "Concord.Desktop", "README-Desktop.txt") })
+        {
+            var text = File.ReadAllText(Path.Combine(root, rel));
+            Assert.False(text.Any(c => c < ' ' && c is not '\n' and not '\r' and not '\t'), $"{rel}: a control character");
+        }
+        var log = File.ReadAllLines(Path.Combine(root, "CHANGELOG.md"));
+        var lanes = log.Where(l => Regex.IsMatch(l, @"\(lanes? |\bGrok\b(?!FixTests)|\bp3\d\d\b")).ToList();
+        Assert.True(lanes.Count == 0, "lane / reviewer names: " + string.Join(" | ", lanes));
+    }
+
+    /// <summary>The lead's page check of 22 Dec: credits say "with permission", never he / his (we do not know anyone's
+    /// pronouns); README-Desktop.txt has no Performance mode line; nothing sends the user to MCM Bridge's Nexus page
+    /// while it is hidden.</summary>
+    [Test]
+    public static void Shipped_texts_name_people_neutrally_and_link_no_hidden_page()
+    {
+        var root = Repo();
+        var web = Path.Combine(root, "src", "Concord.Desktop", "web");
+        var texts = new[] { "THIRD-PARTY-NOTICES.md", "NOTICE", "CHANGELOG.md", "README.md", Path.Combine("src", "Concord.Desktop", "README-Desktop.txt"), Path.Combine("companion-mo2", "README.md"), Path.Combine("companion-mo2", "VENDORED.txt") }
+            .Select(rel => Path.Combine(root, rel))
+            .Concat(new[] { Path.Combine(root, "plugin"), Path.Combine(root, "docs"), web }.Where(Directory.Exists)
+                .SelectMany(d => Directory.EnumerateFiles(d, "*.*", SearchOption.AllDirectories)).Where(f => Path.GetExtension(f) is ".md" or ".js" or ".html" or ".txt" or ".json"))
+            .Where(File.Exists).ToList();
+        Assert.True(texts.Count > 60, $"{texts.Count} texts read");
+        var bad = new List<string>();
+        foreach (var f in texts)
+        {
+            var lines = File.ReadAllLines(f);
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (Regex.IsMatch(lines[i], @"\b([Hh]e|[Hh]is|[Hh]im)\b")) bad.Add($"{Path.GetRelativePath(root, f)}:{i + 1} he / his");
+                if (lines[i].Contains("skyrimspecialedition/mods/193476")) bad.Add($"{Path.GetRelativePath(root, f)}:{i + 1} MCM Bridge's hidden page");
+            }
+        }
+        Assert.True(bad.Count == 0, string.Join("; ", bad));
+        Assert.False(File.ReadAllText(Path.Combine(root, "src", "Concord.Desktop", "README-Desktop.txt")).Contains("Performance mode"), "README-Desktop.txt: no Performance mode line");
+    }
+}

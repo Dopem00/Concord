@@ -44,8 +44,10 @@ public sealed class DependencyGraph
         var active = VirtualData.ActivePluginsInOrder(profile, v);
         var activeSet = new HashSet<string>(active, StringComparer.OrdinalIgnoreCase);
         var layerOf = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        using var meter = log.Part("reading the plugin headers", active.Count, "plugins");
         foreach (var p in active)
         {
+            using var counted = meter.One();
             var w = v.Winner(p);
             if (w == null || !w.Loose) { Health.MissingMasters.Add($"{p}: active but no file found"); continue; }
             layerOf[p] = w.Layer;
@@ -79,8 +81,10 @@ public sealed class DependencyGraph
         var archives = new ConcurrentDictionary<string, Bsa>(StringComparer.OrdinalIgnoreCase);
         var results = new ConcurrentBag<ScriptSummary>();
         var unreadable = new ConcurrentBag<string>();
+        using (var meter = log.Part("parsing the scripts", winners.Count, "scripts"))
         Parallel.ForEach(winners, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, w =>
         {
+            using var counted = meter.One();
             try
             {
                 byte[] bytes;

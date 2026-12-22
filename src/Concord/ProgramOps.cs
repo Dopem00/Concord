@@ -19,6 +19,9 @@ public static partial class Program
 
     // ---- updates plan ----
 
+    /// <summary>How updates plan and upstream check ask Nexus; a test answers in its place.</summary>
+    internal static Func<string, string?> UpdatesHttp { get; set; } = NexusLive.Http;
+
     /// <summary>Where the plan's sources are, remembered per workspace (decisions\updates-sources.json) once given.</summary>
     private sealed class UpdateSources
     {
@@ -54,34 +57,53 @@ public static partial class Program
         var mods = UpdatePlan.Installed(profile.EnabledModsLowToHigh().Where(m => only.Count == 0 || only.Contains(m, StringComparer.OrdinalIgnoreCase)), inst.ModsDir);
         // Nexus's answers are cached a day (cache\updates-nexus.json); --refresh asks again
         var cacheFile = Path.Combine(ws.CacheDir, "updates-nexus.json");
-        var cache = o.ContainsKey("refresh") ? null : Json.Read<UpdatesCache>(cacheFile);
-        if (cache != null && (!DateTime.TryParse(cache.Taken, out var t) || DateTime.Now - t > TimeSpan.FromHours(24))) cache = null;
-        cache ??= new UpdatesCache { Taken = DateTime.Now.ToString("s") };
-        // --offline: the cache only, never the network (a page not cached counts as not fetched)
-        var offline = o.ContainsKey("offline");
+        // --offline or CONCORD_OFFLINE=1 (M17): the cache only, however old and with its date, never the network (a page not
+        // cached counts as not fetched); the cache file is left as it is
+        var offline = o.ContainsKey("offline") || Concord.Core.Util.Offline.On;
+        var saved = Json.Read<UpdatesCache>(cacheFile);
+        var cache = o.ContainsKey("refresh") && !offline ? null : saved;
+        if (cache != null && !offline && (!DateTime.TryParse(cache.Taken, out var t) || DateTime.Now - t > TimeSpan.FromHours(24))) cache = null;
+        cache ??= new UpdatesCache { Taken = offline ? "" : DateTime.Now.ToString("s") };
         var ids = mods.Select(m => m.ModId).Distinct().Where(id => !cache.Pages.ContainsKey(id)).ToList();
-        if (offline && ids.Count > 0) Console.Error.WriteLine($"--offline: {ids.Count} page(s) not in the cache are left out");
-        else if (ids.Count > 0)
+        if (offline && ids.Count > 0) Concord.Core.Util.RunLog.Line($"--offline: {ids.Count} page(s) not in the cache are left out");
+        bool noAnswer = false, kept = false;   // kept: the older saved answers are shown instead
+        if (!offline && ids.Count > 0)
         {
-            Console.Error.WriteLine($"Nexus: asking {ids.Count} page(s) (keyless GraphQL, ~{Math.Ceiling(ids.Count / (double)NexusLive.Batch)} batches)");
-            foreach (var (id, p) in NexusLive.Fetch(ids, NexusLive.Http, changelog: false, progress: m => Console.Error.WriteLine(m))) cache.Pages[id] = p;
+            Concord.Core.Util.RunLog.Line($"Nexus: asking {ids.Count} page(s) (keyless GraphQL, ~{Math.Ceiling(ids.Count / (double)NexusLive.Batch)} batches)");
+            // the window: a counted part (RunLog.Meter, about once a second); a terminal: a line per batch, as before
+            using var meter = log.Part("Nexus pages", ids.Count, "pages");
+            foreach (var (id, p) in NexusLive.Fetch(ids, UpdatesHttp, changelog: false, progress: RunLog.Jsonl ? null : RunLog.Line, counted: meter.Set)) cache.Pages[id] = p;
+            // no network or an outage: what has no answer reads "not asked", and answers saved before (however old, with their
+            // date) are better than none; nothing of it is saved as an answer (review S5)
+            var left = ids.Count(id => !cache.Pages.ContainsKey(id));
+            if (left > 0)
+            {
+                noAnswer = true;
+                if (cache.Pages.Count == 0) (cache, kept) = saved is { Pages.Count: > 0 } ? (saved, true) : (new UpdatesCache(), false);
+                ids = mods.Select(m => m.ModId).Distinct().Where(id => !cache.Pages.ContainsKey(id)).ToList();
+                Concord.Core.Util.RunLog.Line($"Nexus did not answer: {left} page(s) not looked up" + (kept ? $", using the answers of {cache.Taken}" : "") + ". Try again later.");
+            }
         }
         var pages = cache.Pages;
         // the changelog text for candidates only (pages with a newer file than the installed one)
         var first = UpdatePlan.Build(mods, pages, [], [], [], _ => false);
         var cand = first.Rows.Where(r => r.Successor != null || r.Verdict is "NEWER-OTHER-FILE").Select(r => r.ModId).Distinct()
             .Where(id => !cache.Changelogs.Contains(id)).ToList();
-        if (cand.Count > 0 && !offline)
+        if (cand.Count > 0 && !offline && !noAnswer)
         {
-            Console.Error.WriteLine($"Nexus: changelogs for {cand.Count} candidate page(s)");
-            foreach (var (id, p) in NexusLive.Fetch(cand, NexusLive.Http, changelog: true, progress: m => Console.Error.WriteLine(m)))
+            Concord.Core.Util.RunLog.Line($"Nexus: changelogs for {cand.Count} candidate page(s)");
+            using var meter = log.Part("Nexus changelogs", cand.Count, "pages");
+            foreach (var (id, p) in NexusLive.Fetch(cand, UpdatesHttp, changelog: true, progress: RunLog.Jsonl ? null : RunLog.Line, counted: meter.Set))
             {
                 if (!p.Missing) cache.Pages[id] = p;
                 cache.Changelogs.Add(id);
             }
         }
-        Directory.CreateDirectory(ws.CacheDir);
-        Json.Write(cacheFile, cache);
+        if (!offline && cache.Pages.Count > 0 && !kept)
+        {
+            Directory.CreateDirectory(ws.CacheDir);
+            Json.Write(cacheFile, cache);
+        }
 
         var redo = UpdatePlan.RedoSections(src.Redo);
         // the workspace's redo records (concord redo) count like REDO_AFTER_UPDATE.md sections, with their state now
@@ -96,7 +118,11 @@ public static partial class Program
         }
         var r = UpdatePlan.Build(mods, pages, redo, registry, held, HasDll);
         r.Enabled = profile.EnabledModsLowToHigh().Count;
-        r.Sources.Add($"Nexus pages: {cache.Taken} (cached a day; --refresh asks again)");
+        r.NexusTaken = cache.Taken;
+        (r.Offline, r.NoAnswer, r.NotAsked) = (offline, noAnswer, offline || noAnswer ? ids.Count : 0);
+        r.Sources.Add(offline ? $"Nexus pages: {(cache.Taken.Length > 0 ? cache.Taken : "none cached")} (offline: Nexus not asked{(ids.Count > 0 ? $"; {ids.Count} page(s) not cached are left out" : "")})"
+            : noAnswer ? $"Nexus pages: {(cache.Taken.Length > 0 ? cache.Taken : "none")} (Nexus did not answer: {ids.Count} page(s) not looked up)"
+            : $"Nexus pages: {cache.Taken} (cached a day; --refresh asks again)");
         r.Sources.Add(src.Redo != null ? $"redo list: {src.Redo}" : "redo list: none (--redo-list FILE: REDO_AFTER_UPDATE.md)");
         r.Sources.Add(records.Count > 0 ? $"redo records: {RedoRecords.FileFor(ws.DecisionsDir)} ({RedoRecords.Summary(records)[6..]})" : "redo records: none ('concord redo add')");
         r.Sources.Add(src.Registry != null ? $"patch registry: {src.Registry} ({registry.Count} rows)" : "patch registry: none (--registry FILE: the patch CSV)");
@@ -257,7 +283,38 @@ public static partial class Program
                     r.Findings.Add(new ReleaseFinding("warning", "tag", repo, $"the working tree differs from {tag}: {string.Join(", ", differs.Take(12))}{(differs.Count > 12 ? ", ..." : "")} - build the release from the tag"));
             }
         }
-        return PrintRelease(r, o.GetValueOrDefault("out") ?? Path.Combine(Path.GetTempPath(), "concord-release-check.md"));
+        return PrintRelease(r, o.GetValueOrDefault("out") ?? ReportInWorkspace(o, "release-check.md"));
+    }
+
+    /// <summary>A check's report with no --out (review C41): the workspace's state folder when one is there (--workspace,
+    /// CONCORD_WORKSPACE or the last init), else null = printed only, nothing written.</summary>
+    internal static string? ReportInWorkspace(Dictionary<string, string> o, string name)
+    {
+        var root = o.GetValueOrDefault("workspace") is { Length: > 0 } w ? w : DefaultWorkspace();
+        if (root is not { Length: > 0 } || !File.Exists(Path.Combine(root, "workspace.json"))) return null;
+        return Path.Combine(Path.GetFullPath(root), "state", name);
+    }
+
+    /// <summary>Writes a report (review C2): a file already there that is not an earlier report of the same kind (its first
+    /// line differs) is copied to FILE.TIME.bak first, never replaced without one. Returns the backup's path, or null.</summary>
+    internal static string? WriteReport(string file, string text)
+    {
+        string? backup = null;
+        if (File.Exists(file))
+        {
+            string first;
+            try { using var rd = new StreamReader(file); first = rd.ReadLine() ?? ""; }
+            catch (IOException) { first = ""; }
+            var own = new StringReader(text).ReadLine() ?? "";
+            // an empty first line counts as someone else's file: only a report's own title line is ours
+            if (first.Length == 0 || first != own)
+            {
+                backup = $"{file}.{DateTime.Now:yyyyMMdd-HHmmss}.bak";
+                File.Copy(file, backup, overwrite: true);
+            }
+        }
+        Concord.Core.Util.AtomicFile.WriteAllText(file, text);
+        return backup;
     }
 
     /// <summary>The privacy / licence / layout part of the release check over files and folders: the account, the real
@@ -274,14 +331,16 @@ public static partial class Program
         return r;
     }
 
-    internal static int PrintRelease(ReleaseReport r, string outFile)
+    internal static int PrintRelease(ReleaseReport r, string? outFile)
     {
-        Concord.Core.Util.AtomicFile.WriteAllText(outFile, ReleaseCheck.Render(r));
+        var backup = outFile != null ? WriteReport(outFile, ReleaseCheck.Render(r)) : null;
+        if (outFile == null) Console.Write(ReleaseCheck.Render(r));
         Console.WriteLine(ReleaseCheck.Summary(r));
         foreach (var f in r.Findings.Where(f => f.Severity == "error").Take(15)) Console.WriteLine($"  ERROR [{f.Check}] {r.Shown(f.Where)}: {r.Shown(f.What)}");
         foreach (var f in r.Findings.Where(f => f.Severity == "warning").Take(10)) Console.WriteLine($"  WARN  [{f.Check}] {r.Shown(f.Where)}: {r.Shown(f.What)}");
         if (r.PathPrefixes.Count > 0) Console.WriteLine("  path prefixes: " + string.Join(", ", r.PathPrefixes.OrderByDescending(x => x.Value).Take(8).Select(x => $"{x.Key} ({x.Value})")));
-        Console.WriteLine($"-> {r.Shown(outFile)}");
+        if (backup != null) Console.WriteLine($"  the file that was there is kept: {r.Shown(backup)}");
+        Console.WriteLine(outFile != null ? $"-> {r.Shown(outFile)}" : "(no workspace and no --out: the report above was not written to a file)");
         return r.Findings.Any(f => f.Severity == "error") ? 2 : 0;
     }
 
@@ -423,14 +482,24 @@ public static partial class Program
             {
                 Dictionary<string, LivePage>? pages = null;
                 string? note = null;
-                if (sub == "check")
+                // offline (M17): check reads the last answers like status, and the cache stays as it is
+                if (sub == "check" && Concord.Core.Util.Offline.On)
+                    Console.Error.WriteLine("Nexus not asked (offline): the page versions of the last 'upstream check' are used");
+                if (sub == "check" && !Concord.Core.Util.Offline.On)
                 {
                     var ids = data.Rows.Where(r => r.NexusId != null && long.TryParse(r.NexusId, out _)).Select(r => r.NexusId!).Distinct().ToList();
                     Console.Error.WriteLine($"Nexus: asking {ids.Count} page(s)");
-                    pages = NexusLive.Fetch(ids, NexusLive.Http, changelog: false, progress: m => Console.Error.WriteLine(m));
-                    note = $"Checked against Nexus {DateTime.Now:yyyy-MM-dd HH:mm}: {pages.Count(p => !p.Value.Missing)} page(s) read, {pages.Count(p => p.Value.Missing)} gone.";
-                    Directory.CreateDirectory(ws.CacheDir);
-                    Json.Write(Path.Combine(ws.CacheDir, "upstream-nexus.json"), pages);
+                    pages = NexusLive.Fetch(ids, UpdatesHttp, changelog: false, progress: Concord.Core.Util.RunLog.Line);
+                    var silent = ids.Count - pages.Count;
+                    note = $"Checked against Nexus {DateTime.Now:yyyy-MM-dd HH:mm}: {pages.Count(p => !p.Value.Missing)} page(s) read, {pages.Count(p => p.Value.Missing)} gone" +
+                           (silent > 0 ? $", {silent} not looked up (Nexus did not answer)." : ".");
+                    if (silent > 0) Console.Error.WriteLine($"Nexus did not answer: {silent} page(s) not looked up. Try again later.");
+                    // the last answers stay when Nexus gave none this time
+                    if (pages.Count > 0 || ids.Count == 0)
+                    {
+                        Directory.CreateDirectory(ws.CacheDir);
+                        Json.Write(Path.Combine(ws.CacheDir, "upstream-nexus.json"), pages);
+                    }
                 }
                 else if (Json.Read<Dictionary<string, LivePage>>(Path.Combine(ws.CacheDir, "upstream-nexus.json")) is { } cached)
                 {
@@ -589,12 +658,14 @@ public static partial class Program
                 if (a.Count < 2) return Fail("usage: concord deploy check DEPLOY.md [--root DIR]");
                 if (!File.Exists(a[1])) return Fail($"no file {a[1]} - name the deploy list (a DEPLOY.md with the files and their sha256)");
                 var r = DeployCheck.Check(a[1], o.GetValueOrDefault("root"));
-                var outFile = o.GetValueOrDefault("out") ?? Path.Combine(Path.GetTempPath(), "concord-deploy-check.md");
-                Concord.Core.Util.AtomicFile.WriteAllText(outFile, DeployCheck.Render(r));
+                var outFile = o.GetValueOrDefault("out") ?? ReportInWorkspace(o, "deploy-check.md");
+                var backup = outFile != null ? WriteReport(outFile, DeployCheck.Render(r)) : null;
+                if (outFile == null) Console.Write(DeployCheck.Render(r));
                 Console.WriteLine(DeployCheck.Summary(r));
                 foreach (var i in r.Items.Where(i => i.State is not ("DEPLOYED" or "SAME" or "REMOVED")).Take(30)) Console.WriteLine($"  {i.State,-13} {i.Path}: {i.Why}");
                 foreach (var n in r.Notes) Console.WriteLine("  NOTE: " + n);
-                Console.WriteLine($"-> {outFile}");
+                if (backup != null) Console.WriteLine($"  the file that was there is kept: {backup}");
+                Console.WriteLine(outFile != null ? $"-> {outFile}" : "(no workspace and no --out: the report above was not written to a file)");
                 return r.Items.Any(i => i.State is "CHANGED-SINCE" or "MISSING" or "NO-ROOT") ? 2 : 0;
             }
             case "guard":

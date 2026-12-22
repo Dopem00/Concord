@@ -71,7 +71,11 @@ tools = {t["name"]: t for t in s.request("tools/list")["result"]["tools"]}
 check("tools/list: the 10 groups", sorted(tools) == sorted(["concord_workspace", "concord_scan", "concord_look", "concord_logs", "concord_skyrimnet",
                                                           "concord_decisions", "concord_map", "concord_ship", "concord_update", "concord_release"]), str(sorted(tools)))
 size = len(json.dumps(list(tools.values()), separators=(",", ":")))
-check("tools/list under 32,000 characters", size < 32_000, str(size))
+# 33,000 since the SkySteward merge (stewardmerge1221): catalog, author and the patches actions add ~515 characters to
+# main's 31,819. Provisional: Grok p336/p337/p341 asked for one decision for all Steward lanes (raise, or a group of their own)
+# 34,000 for 0.2.0 (lead 21 Dec): the 0.2.0 fixes + the Performance-mode actions put tools/list at ~33,400; in 0.2.1 the
+# SkySteward actions move into their own group and the cap goes back down (ROADMAP).
+check("tools/list under 34,000 characters", size < 34_000, str(size))
 check("capabilities: tools, resources, logging", all(k in s.init.get("capabilities", {}) for k in ("tools", "resources", "logging")), json.dumps(s.init))
 for name, t in tools.items():
     acts = t["inputSchema"]["properties"]["action"]["enum"]

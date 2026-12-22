@@ -88,7 +88,7 @@ public static class CoSave
     /// reported (Problem) and the walk stops there.</summary>
     public static CoSaveReport Read(string path)
     {
-        var data = System.IO.File.ReadAllBytes(path);
+        var data = Util.LiveFile.ReadAllBytes(path);
         var r = new CoSaveReport { File = path, Size = data.Length, Written = System.IO.File.GetLastWriteTime(path).ToString("s") };
         if (data.Length < 20 || Encoding.ASCII.GetString(data, 0, 4) != "SKSE")
             throw new InvalidDataException($"{Path.GetFileName(path)} is no SKSE co-save (it does not start with \"SKSE\")");
@@ -186,12 +186,25 @@ public static class CoSave
         return sb.ToString();
     }
 
-    /// <summary>The saves folder of a profile: its own (MO2 LocalSaves=true) or the game's in My Games.</summary>
-    public static string SavesFolder(Mo2.Profile profile, string? myGames = null)
+    /// <summary>The saves folder of a profile: its own (MO2 LocalSaves=true) or the game's in My Games, under the
+    /// sLocalSavePath its Skyrim.ini sets (the profile's own INI with MO2 LocalSettings=true, else My Games').</summary>
+    public static string SavesFolder(Mo2.Profile profile, string? myGames = null) => SavesPlace(profile, myGames).Folder;
+
+    /// <summary>SavesFolder with the reason, for concord logs where.</summary>
+    public static (string Folder, string Why) SavesPlace(Mo2.Profile profile, string? myGames = null)
     {
         var settings = Path.Combine(profile.Path, "settings.ini");
-        var local = System.IO.File.Exists(settings) && Mo2.IniFile.Load(settings).Get("General", "LocalSaves") is "true";
-        return local ? Path.Combine(profile.Path, "saves") : Path.Combine(myGames ?? GameLogs.DefaultMyGames(), "Saves");
+        var ini = System.IO.File.Exists(settings) ? Mo2.IniFile.Load(settings) : null;
+        if (ini?.Get("General", "LocalSaves") is "true") return (Path.Combine(profile.Path, "saves"), "the profile's own saves (MO2: this profile uses local saves)");
+        var games = myGames ?? GameLogs.DefaultMyGames();
+        var localInis = ini?.Get("General", "LocalSettings") is "true";
+        var skyrimIni = Path.Combine(localInis ? profile.Path : games, "Skyrim.ini");
+        string? sub = null;
+        try { if (System.IO.File.Exists(skyrimIni)) sub = Mo2.IniFile.Load(skyrimIni).Get("General", "sLocalSavePath")?.Trim().Trim('\\', '/'); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return sub is { Length: > 0 } && !Path.IsPathRooted(sub) && !sub.Contains("..")
+            ? (Path.Combine(games, sub), $"sLocalSavePath={sub} in {(localInis ? "the profile's own Skyrim.ini" : "Skyrim.ini")}")
+            : (Path.Combine(games, "Saves"), "the game's saves folder in My Games");
     }
 
     /// <summary>The co-save to read: a path, a save's name in the folder (with or without .ess / .skse), or the newest
@@ -234,10 +247,12 @@ public static class CoSave
         if (wanted.Count == 0 || dlls.Count == 0) return;
         var hits = wanted.ToDictionary(w => w, _ => new List<string>());
         var patterns = wanted.ToDictionary(w => w, UidBytes);
+        using var meter = Util.RunLog.Counting(null, "reading the SKSE plugins for the co-save's ids", dlls.Count, "DLLs");
         foreach (var (name, file) in dlls)
         {
+            using var counted = meter.One();
             byte[] bytes;
-            try { bytes = System.IO.File.ReadAllBytes(file); }
+            try { bytes = Util.LiveFile.ReadAllBytes(file); }
             catch (IOException) { continue; }
             foreach (var w in wanted)
                 if (bytes.AsSpan().IndexOf(patterns[w]) >= 0) hits[w].Add(name);

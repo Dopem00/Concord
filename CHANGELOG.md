@@ -1,8 +1,485 @@
 # Changelog
 
+## 0.2.0 - 21 Dec 2026
+
+### From SkySteward by Piranha91 (ported with permission; Piranha91 is co-author of these parts, GPL-3.0-only)
+
+- **`concord catalog`**: Nexus pages kept on disk (per user, outside the workspace) with their whole file lists, old
+  and removed files too, archive listings and what changed since; `status`, `where`, `page`, `add`, `refresh`,
+  `import`, `history`, `search`, `names`. Nexus is asked only on `add` / `refresh`, never while Concord is offline.
+- **`concord patches local | pool | fomod`**: the patch you already have: a plugin that masters both mods (active,
+  installed but off, in another MO2 list), a never-installed download whose plugin would install now, an installer
+  option the FOMOD recommends for your active plugins that you did not take. Candidates, not fixes; what was not
+  searched is listed.
+- **`concord patches search | candidates`**: a patch for two mods on the held Nexus pages, every call kept, and
+  whether "no patch" may be said at all; one candidates record per pair joins those finds with the local ones.
+- **`concord patches wham search-files | dependents`**: the Nexus archives holding a plugin of this exact filename and
+  the pages that declare they need a mod (the method of WHAM nexus-api-tool by Cecell; see "Nexus lookups built in").
+- **`concord patches age`, `patches review prepare | local | housecarl | collect`**: patches uploaded before the
+  master upload you have, by the exact Nexus upload that holds each plugin; one pair then compared against the
+  earlier master staged outside MO2, by Concord's own reader and field by field by houseCARL. Concord downloads
+  nothing: it names the exact file to fetch (SkySteward's key-based download is not ported). `--history` reads
+  Concord's own installation ledger.
+- **`concord patches facts | track | plan | next | capture | import | compare | review | stash | order`**: patch
+  tracking, adapted in SkySteward from the same author's HappyCRappy. What a tracked patch carries and every record it
+  shares, kept as an observation; after an update or reorder, a new one compared with the last reviewed one. Only the
+  user's review moves the baseline. HappyCRappy snapshots and LoadOrderStash files import as data. Concord's changes: houseCARL
+  reads at depth 4, and storage-only header fields (version control, form version, the compression bit) are left out,
+  so placed-reference positions are seen and copies that differ only in storage agree (representation
+  houseCARL/everything/2; older snapshots stay apart as incomparable).
+- **`concord author prepare | facts | verify`**: quote-checked author advice: an AI's reading of a mod page, every
+  quote checked word for word against the saved page, order advice and clashes checked against the profile.
+- **`concord installs show | gaps | choices | join | import-ric`** and **Concord Capture**, an optional MO2 plugin:
+  installation history (each archive's hash, version, Nexus ids, install / merge / replace, FOMOD choices); join puts
+  the installs into the change ledger. Remember Installation Choices saves can be imported.
+- `concord tools` finds 7-Zip and WHAM. Skills: concord-mod-research gains the patch rows, the author advice section
+  and the check for functionality already included in another mod (from SkySteward's mod-vetting skill); concord-update gains
+  patch age and tracked patches.
+- None of these has an MCP action yet except `patches local | pool | fomod`, `catalog`, `author` and the read-only
+  `installs show | gaps | choices` (`concord_logs action=installs`); the rest are command line only until the MCP size
+  decision.
+
+### One download, houseCARL recommended, Performance mode for the AI
+
+- **One download.** `Concord-<version>.zip` holds everything: the command line and MCP server (`concord.exe`), the
+  Claude Code plugin and skills, the window (`ConcordDesktop.exe` with `README-Desktop.txt`). The optional Concord Companion is its own download
+  (`ConcordCompanion-<version>.zip`), never inside it. There is no separate window zip any more. With "Window and AI app (both)", the window's setup ends with "You're set":
+  from then on just ask your AI app; the window is there to look at things yourself. The window needs the .NET 10
+  Desktop Runtime and WebView2; without them it says what is missing, and the AI side and the command line work.
+  Concord Capture is still not in the download.
+- **One `Concord` folder in the zip.** Everything sits in a `Concord` folder at the top of the zip: unzip it and
+  drag that folder wherever you like. To update from 0.1.x, delete the old `plugin\` folder (and `companion\`) first,
+  then copy the new folder's contents into the old one (README, Updating).
+- **Double-clicking `concord.exe` opens the window.** It used to print its help into a console that closed at once.
+  From a terminal, from an AI app and with any argument it is the command line as before.
+- **houseCARL is recommended, not required.** The setup check no longer counts it as required, Get ready lists it
+  under Recommended with what it adds and its page, and a part that needs it (the plugin check, MCM hotkeys, patch
+  tracking's readings) says so in one line with the link. Without houseCARL, the Nexus facts come from Concord's own
+  keyless request to Nexus (only very long file lists wait for houseCARL).
+- **Performance mode**: when another tool (Process Lasso, for example) already keeps the game on the fast cores and
+  the helpers on the slow ones, status, the window and the AI say it would change nothing, and `perf on` starts
+  nothing. The AI can use Performance mode (`concord_ship action="perf ..."`, asking first for on, next game and off).
+- `concord init`'s setup check lists each mod folder once (13.5 s -> about 1 s on 4,225 mods) and prints a line per
+  step.
+- The window puts a check's relative `--out` into the list's `state\` folder for every check.
+- Upgrading: a houseCARL entry an earlier Concord added to Claude Code now counts as your own (Concord keeps no record
+  of it from before 0.2.0), so Concord does not offer to remove it; `claude mcp remove --scope user housecarl` does.
+
+### The AI app finds the list the window set up
+
+- **The window's setup makes its list the default when this PC has none.** An AI app added after setting up in the
+  window (Claude Code, Codex, any app that runs `concord mcp`) answered "no workspace" to every question. The setup
+  step now runs `init --default-if-none`: the list becomes the default for the command line and AI apps only when
+  there is no usable default (`last-workspace.txt` missing, empty, or naming a folder that is gone or holds no
+  `workspace.json`). A default that is still there is never moved, so an AI app already set up keeps its list, and no
+  later check or page changes it. `concord capabilities` lists `init-default-if-none`.
+
+### Fixes from a real-use test of the release candidate
+
+- **An old Companion is told where the new one is.** With Companion 0.1.0, Get ready said "this download has no
+  ConcordCompanion-0.2.0.zip, so keep it until a release brings one". It now names the download (an asset of the GitHub
+  release, the optional file "Concord Companion" on Nexus and Dwemer) and says to install it through Mod Organizer.
+- **Settings > Set file...** for houseCARL and ReSaver++ also sets the command line's own tool setting (`concord tools
+  set` / `tools forget`), so setup says "Set by you" instead of "Not found"; a folder without `resaverpp-cli.exe` is
+  refused with the reason.
+- **Links:** the SKSE, ffmpeg and 7-Zip download pages Concord names now open from the window (they were refused).
+- **Add to Claude Code:** without Claude Code's `claude` command on the PATH the dialog no longer ends in "Done." with
+  nothing added: it shows the line to run in a new terminal, with a Copy button. A connect that ends without its change
+  (exit 2) shows as not done. When this MO2 has several lists, or another list is this PC's default, the dialog says
+  which list Claude Code uses and how to switch.
+- **Plugin check:** without LOOT's masterlist the card and the LOOT tab say to run LOOT once, not a green "nothing to
+  say"; houseCARL there but its check not run is no longer a green Fine; missing masters not read yet say "not checked
+  yet" with Check now.
+- **Home, Get ready and Settings:** when a status or setup read fails, they no longer say "Nothing is checked yet", "No
+  AI app found" or "Not found"; a known error is said in plain words, the raw line under Technical detail.
+- **Running:** the full-check note no longer says its title twice, and says where to set houseCARL up (Settings > Tools).
+- **Installs:** Concord Capture is named as a later, separate download. **First check:** the estimate's badge says "a
+  rough guess".
+- **README: updating from 0.1.x** deletes the old `plugin\` (and `companion\`) folder first and copies the new files
+  in, so the old skills are not left beside the new ones and no `Concord\Concord` folder is made.
+
+### Nexus lookups built in
+
+- **Nexus lookups built in** (the method of WHAM nexus-api-tool by Cecell, no separate download): which Nexus
+  archives hold a file with an exact name (a patch inside a collection) and which Nexus pages declare that they need
+  a mod. Keyless, a few requests 3 seconds apart, behind the Internet switch (Never: the answer saved before, with its
+  date; Ask: the window asks first). `concord nexus find-file NAME`, `concord nexus dependents MODID`; `concord patches
+  wham search-files | dependents` now asks Nexus itself (the same saved record, so patch search keeps reading it, and
+  older WHAM records still read); `--use-wham-exe` runs WHAM's own program to compare. MCP: `concord_scan
+  action="lookup find-file" | "lookup dependents"`. Window: Patch search, Ask Nexus (a file-name box, a mod-number box,
+  Who needs this mod on a page row), with each saved answer's links, date and what was not covered; on Your tools,
+  WHAM's own program is optional. Nexus's index also matches longer names with the same words; Concord
+  keeps the exact name and counts the others.
+
+### The Updates page on a real list
+
+- **Only real updates count as newer.** On a 3,048-mod list the plan said 861 "newer"; 49 of a 50-row sample checked
+  against the live Nexus pages were other files of the page (a patch for another mod, a 3BA / BHUNP variant, the main
+  file when an optional patch is installed, a same or older version). A newer file now follows an installed file of
+  its own line only (main/update, optional, misc); a still-listed file only by the same name with a higher version.
+  Other newer files are "check by hand" only when the author files them as UPDATE, or as a main file above the
+  installed and the page's version. A mod with no file id is "no file id", not a date guess. On that list: 149 instead
+  of 861.
+- **MO2's version spelling** (`5.0.0.0b-` for 5.0.0-beta, `f1.03`, `d2026.10.5.0`) is read as MO2 writes it
+  (VersionInfo::canonicalString); a beta ranks below its release. Rows gain `have`: the installed version as Nexus
+  spells it.
+- **The Updates page**: columns no longer wrap letter by letter (tables break inside a word only when it is wider than
+  its column; file names, paths and save names still break anywhere in their own cells); the care codes in words
+  (Safe to update, Update then redo a setting / a step, Held back, Check by hand, Page gone, Nothing to do); rows that
+  need a look first, up to date behind its button, 100 a page; every row in one box, "No file id: Concord can't tell
+  which file you have" included; the Nexus link made from the mod id. The download list and Copy as text follow the
+  page.
+
+### Fixes from the final review and the last test of the window
+
+- **An AI app can no longer choose which program Concord starts.** `resaver=` and `pitfalls=` are gone from the MCP
+  tools, and only a file named `resaverpp-cli.exe` is ever started as ReSaver++. The user sets its place
+  (`concord tools set resaver`, or Settings).
+- **An AI app can no longer add options to a command.** A text argument that starts with `--` is refused before anything
+  runs, and Concord's question to the user can no longer be passed by one.
+- **Files that are not Concord's stay as they are.** `concord init` no longer writes over a `README.txt` of another
+  program in the folder named as workspace; the release check asked for by an AI app writes only a new `.md` / `.txt`
+  file or over an earlier report.
+- **Internet = Never** also holds while `settings.json` cannot be read (another program has it open), and a settings
+  file that could not be read at start is never written over with the defaults.
+- **Update check with the network down**: it stops after the first pages that do not answer and says "not asked". The
+  mods were shown as "Page gone" for a day before.
+- **Patch search, Ask Nexus**: both buttons failed in the window, because the command refused options the window adds.
+  They work now; with Internet = Never they show the saved answer or say that the lookup needs the internet setting. A
+  test now runs every command line the window can send against the real `concord.exe`.
+- **A refused command shows as failed**, with its message, on the Running page and on the page that started it. It was
+  shown as done.
+- **Which mod wins, Look up** works. Before, the button never looked the file up, and a click into the text box opened
+  a question about Nexus.
+- `concord records` without houseCARL says so instead of "this is a bug in Concord"; `concord author verify` takes
+  `--workspace`; `concord catalog refresh stale` with nothing stale is a normal answer.
+- **The check's percent** follows the time the parts really take. It waited at 22 % and then at 99 % for minutes before.
+  The lines under it are shorter, with no raw data in them.
+- **A card's first check** says "Checking now" with its percent while it runs, and its button is off.
+- Settings, setup and `README-Desktop.txt` list every Nexus lookup and what each one sends.
+- MCM Bridge's Nexus page is hidden at the moment: Concord links its GitHub page and says that Concord Companion is only
+  for people who already have MCM Bridge.
+
+### Last fixes before the release
+
+- **houseCARL not installed** is noticed everywhere again. Since houseCARL became recommended, not required, setup
+  writes a missing houseCARL as an information row, and Home, the Plugin check, Hotkeys, Patch tracking and Check again
+  still looked for the old "missing" row: Home had no "houseCARL not installed" line, the Plugin check said Fine, and
+  Check again ran the houseCARL check anyway. One test now reads both rows, and the window's texts no longer say the
+  Nexus facts go through houseCARL (Concord asks Nexus itself when houseCARL is not there).
+- **Performance mode**: on and off still start beside a running check, but now wait for each other, so an off pressed
+  while an on is starting can no longer leave the mode on. The buttons are off from the press.
+- **Release build**: `publish.ps1 -Package` builds `ConcordCompanion-<version>.zip` when the companion's build root is
+  there (as 0.1.x did); `-RequireCompanion` makes a missing build root an error.
+- **Run a test in the game**: Make test plans on a list whose full check has not run showed a raw command-line error.
+  It now says that test plans need the full check (it reads your plugins through houseCARL). Without houseCARL it says
+  so, with the houseCARL page; with houseCARL, one button runs the full check and then makes the plans.
+- **Check again on a list never read**: closing the window after Get ready and before the first check, then opening it
+  again, started a check that failed at once with a raw command-line error. The window now leaves such a list to your
+  first check; Check again reads the list first (and the plugin records before the houseCARL check), and that error,
+  wherever it shows, is said in plain words.
+- **The release check asked for by an AI app** never answered. It answers in seconds now.
+- **Nexus facts while offline**: a page Concord had not looked up yet was listed as "Page not found". It is no longer; the
+  line that says how many pages were not looked up stays.
+- **Saved Nexus pages**: when Nexus did not answer, Save page and Refresh still said the page was saved. Now they say it
+  was not, and why; a refresh that got only some pages says how many it got and how many not.
+
+### Fixes from an in-game check of the window
+
+- **Performance mode** on / off no longer waits behind a running check: it takes no list lock, so it starts at once.
+  While it works the page says so, and when it ends the page shows the new state without being opened again.
+- **DevBench ready**: DevBench also lists the overlays mods keep open beside the HUD (BTPS Menu, TrueHUD,
+  NeedsWidget ...) as menus in the way. Concord now counts only the game's own blocking menus (main menu, loading,
+  message boxes, console, inventory, dialogue ...): a loaded, playable game is Ready, and `devbench status` lists the
+  overlays as information (`overlays` in `--json`).
+- **Run a test without plans**: the page makes them itself (Make test plans: `concord test export`, a check that writes
+  only `state\tests`). When nothing is chosen for the list yet, it says so with the two commands to copy
+  (`concord bridge status`, `concord bridge use ID`).
+
+### Fixes from the two re-tests of the full Concord Desktop
+
+- **`connect claude-code --part server --replace` works again.** import-ric's `--replace "A;B"` had made `--replace` a
+  value option for every command, so the window's Replace... failed with "--replace needs a value". It is a bare switch
+  for `connect` again; `connect`'s usage names it.
+- **A user's own houseCARL entry is theirs.** Claude Code's `housecarl` server counts as Concord's only when Concord's
+  record (connect.json, written when Concord adds it) names the same program; Codex's only inside Concord's marked
+  block. Otherwise `connect --part housecarl` answers `exists-outside`, its undo removes nothing, and setup's row says
+  "your own entry" with no action (the window offers no Remove).
+- **Updates after an offline plan that asked nobody**: never "Up to date" or "Asked Nexus". Mods with no cached page
+  are "Not asked" (the version from the mod facts is shown as that), and the time shown is when Nexus was really asked
+  (`nexus_taken`), or that it was not.
+- **Concord Capture** is not in either zip: the window now says so and where its source is (companion-mo2 on GitHub)
+  instead of "it comes with Concord".
+- **Hotkeys' Check again** runs `concord sheet` first (hotkeys reads the sheets), and a failure stays on the card.
+- **Running** lists a finished check once (this window's job and its kept copy were both listed), the overall bar never
+  goes back within a job, and a stopped check's Run the rest goes once the rest ran.
+- **No dead ends without an AI app**: Patch search shows the commands (with Copy) and points to Patches you already have;
+  Patch tracking has its own Track it; Author advice says what to read instead.
+- **Patches you already have**: downloads that need a mod you do not have are folded apart and not counted; the same
+  plugin in two archive versions is one row.
+- **MCP**: the server's instructions and the routing table name the saved Nexus pages (`concord_update action=catalog`)
+  and the install history (`concord_logs action=installs`); `pairs` is passed to `patches local` only.
+- Smaller: long commands wrap inside their card; the full window's extra screens fold into "More checks" and "Tools", so
+  Settings stays in view; Patch age gives an honest time and one line when no pair has a date; Settings, Your tools, Tool
+  tips and Concord in Codex show the last answer at once and read a fresh one behind it; Papyrus Pitfalls says it has no
+  public download yet; the known-fix table shows only the fix's text; Run a test and Performance mode say that opening
+  them reads the game (read only); the busy line no longer claims the page waits for another Concord; the welcome
+  tagline matches the pages (", in plain words").
+
+Version 0.2.0 (Concord.csproj `<Version>`, the one place: the program, its MCP serverInfo, houseCARL's clientInfo, the
+companion build and the plugin manifest all follow it; a test checks the manifest and the companion's vcpkg.json).
+Concord Desktop carries the same number. The 0.1.2 work below was never released on its own: it ships in 0.2.0.
+
+### What Concord Desktop's cards and Running page read
+
+All additive: every command, option and file stays as it was; the new fields sit beside the old ones.
+- **One offline switch for every Nexus call (M17).** `CONCORD_OFFLINE=1` (environment) or `--offline` (`extract`,
+  `nexus`; `updates plan` had it) is checked where Concord reaches Nexus: the Nexus facts (`NexusFacts.Collect`: no
+  houseCARL is started, the cached answers are used however old, with their date, and the cache file is not rewritten)
+  and `NexusLive.Http` (`updates plan`, `upstream check`: no request). `nexus.json` gains `offline` and `not_asked`
+  (pages not looked up), `nexus.md` and the summary say so. `updates plan` offline keeps a stale cache with its date
+  (before, a cache older than a day was dropped, so offline had nothing), never writes the cache, and
+  `updates-plan.json` gains `offline`, `not_asked` and `nexus_taken`. `upstream check` offline reads the last answers
+  like `upstream status`.
+- **`--progress jsonl` (or `CONCORD_PROGRESS=jsonl`) on every command (M3):** the progress lines go to stderr as JSON,
+  `{"step":"extract","line":"...","elapsed_s":4.1}` with `done` and `total` when the line counts ("660/1031"), counted
+  lines per houseCARL check part and per save, and `{"event":"start"}` / `{"event":"end","exit":0}` around the command.
+- **A cancel file stops a long command (M15):** `<workspace>\gui\cancel`, written after the command started, ends it
+  at its next progress line or houseCARL wait: exit code 4, the workspace lock released, houseCARL closed, the files of
+  the finished steps kept (they are written atomically). A cancel file older than the process is ignored.
+- **Exit code 3 = busy (M16):** a writer that waited the whole lock wait for another one ends with 3 (was 1), with the
+  same message. Exit codes: 0 ok, 1 failed, 2 something blocking found, 3 busy, 4 stopped.
+- **Temporary files a hard kill left** (`.<name>.<pid>.<guid>.tmp` beside a state file) are cleared by the next writer,
+  only those whose process is gone.
+- **`status --json` (M2):** workspace, steps and the cards' files with their times, game and SKSE version of the last
+  DLL check, the Nexus answers' date and offline state, next step, open MO2 change, lock holder, a pending cancel.
+- **`crashes.json`:** each group's `known_fixes` (id, name, url, own, line, source), as `crashes.md` names them (M4).
+- **`skse-dlls.json`:** `known_fixes` and `verdicts` (every verdict value with its meaning) (M8).
+- **`state\saves\list.json` (M7):** `saves list` and every `saves` report write it: the saves newest first, with each
+  one's last verdict and whether that report is of the same file (`report_current`).
+- **`updates-plan.json` rows gain `latest`** (the page's version on Nexus) (M10).
+- **`saves clean` writes a ledger entry** (new kind `save-clean`: the save, the cleaned copy, the actions, before /
+  after counts, the folder) (M19).
+
+### Concord Desktop, later parts: a dropped tool archive, the later cards' data
+
+- **`concord tools install ARCHIVE [--name NAME]`** unpacks a standalone tool's zip, 7z or rar into
+  `Concord\tools\<Label>\` (houseCARL, ReSaver++, ffmpeg, Papyrus Pitfalls). It only unpacks: the archive is listed and
+  checked first (the tool's program must be inside, every entry stays inside the tool's folder - no absolute path, drive,
+  `..`, stream or device name, link entry - no password, no unpack far beyond the archive's size), unpacked into
+  `tools\.incoming\` and moved in with one rename. One test start afterwards (the same start Concord does for any check);
+  only then is the path remembered. `--dry-run` lists and checks without writing (the window's confirm dialog).
+  `--update` replaces an installed copy: the old one is moved aside, and goes to the Recycle Bin only after the new one
+  answered; otherwise the new one goes out and the old one comes back. Windows' downloaded-from-the-internet mark on the
+  archive is kept on each unpacked file. `--fingerprint` compares the archive's MD5 with Nexus through houseCARL's
+  keyless identify (only the hash is sent; skipped with `--offline` or `CONCORD_OFFLINE=1`). With `--workspace`, a
+  ledger entry (kind `tool`). Exit codes: 0 ok, 3 busy (the copy is in use), 10 not the tool, 11 another known tool,
+  12 unsafe, 13 rolled back, 14 needs `--update`, 15 not a readable archive. 7z / rar through SharpCompress (MIT).
+  Link entries are found per format (a RAR5 redirection, a Unix symlink mode or the Windows reparse bit in the
+  attributes), since SharpCompress leaves its link field empty. The busy check comes before anything moves (the
+  folder is renamed and back: Windows refuses while a program in it runs). An update cut off half way (an
+  `<Label>.old-<stamp>` folder with no `<Label>` folder) gets its old copy back at the next install, and the tool's
+  leftover `tools\.incoming` folders are removed.
+- **A step that fails half way** (a rename, the rollback, the remembered path, a damaged stream, a full disk) no
+  longer ends `tools install` with an unhandled error: the new copy is taken out, the old one comes back, and the
+  answer is state `failed` (exit 16; a damaged archive is `unreadable`, 15) with a plain message - one JSON object with
+  `--json`. The remembered path is written before the old copy goes to the Recycle Bin. A busy check that cannot
+  rename the folder back, a new copy that cannot be deleted (`<Label>.failed-*`) and a cut-off update are put right
+  by `concord tools` and `concord tools --json` as well as the next install. One install at a time
+  (`tools\.install.lock`; a second one answers busy). houseCARL's process is waited for after it is stopped. The
+  ledger knows the kind `tool` (`ledger record --kind tool`).
+- **`concord tools remove NAME`** sends `tools\<Label>\` to the Recycle Bin and forgets its remembered path; a program
+  picked elsewhere is only forgotten, never deleted. **`concord tools open NAME`** makes `tools\<Label>\` and names it.
+  **`concord tools --json`**: each tool, where it was found, own folder / loose in `tools\` / elsewhere, the exit codes.
+  Every `tools install / open / remove` answer also as one JSON object with `--json`.
+- **Which mod wins:** `which --conflicts` also writes `conflicts.summary.json` beside its rows (paths, differ,
+  identical, not compared, winner > loser pairs biggest first).
+- **Hotkeys:** `hotkeys` also writes `state\hotkeys-summary.json`: each clash candidate with its verdict (clash /
+  no-clash / probably-no-clash / judge, the words `hotkeys.md` uses), its bindings and contexts, and the free keys.
+- **Decisions:** `decide show --json` writes `state\decisions.json`: every kept decision in one shape (crash verdicts,
+  pins with their state now, redo edits with theirs, settings decisions per mod, job decisions, upstream findings, the
+  ignore list), with what needs you (a pin that drifted, a hand edit an update undid).
+
+### Performance mode
+
+- **`concord perf status | explain | on | off | watch | ab`.** For a CPU with fast and slow cores (Intel 12th gen and
+  later hybrids): while the game runs it gets the fast cores and High priority, and the helper programs in
+  `rules\perf-helpers.json` (MO2, Steam, the NVIDIA overlay, Discord, browsers, modding tools, AI apps) go to the slow
+  cores, checked every 30 s so later ones are moved too; all of it is put back when the game exits, on `off`, on
+  Ctrl+C or a closed window, and by the next perf command after a watcher was killed (`%LOCALAPPDATA%\Concord\perf\
+  state.json`, written before each change). `on` starts a hidden watcher (through the shell: no console or pipe shared
+  with the caller) and returns; `watch` runs in the window; `--until-exit` ends after one game. Port of our 11 Dec
+  corepin.ps1, with the masks built from the detection instead of fixed numbers.
+- **Detection:** GetSystemCpuSetInformation's efficiency class per logical processor; the top class is fast. One
+  class: "your CPU has one kind of core, this does nothing", and nothing is touched. Masks are unsigned (0xFFFF0000 as
+  a signed 32-bit number is negative and Windows refuses it). More than 64 logical processors (several processor
+  groups): default CPU sets (SetProcessDefaultCpuSets) instead of affinity masks.
+- **What it touches:** only processes named in the list (a user copy in `%LOCALAPPDATA%\Concord\perf-helpers.json`
+  wins), never Windows' own (csrss, dwm, svchost, explorer, ... refused even when listed), never Concord itself; a
+  helper the user had limited keeps its limit inside the slow cores; a restored process must have the same id AND start
+  time (a reused id is left alone). Service-owned helpers (session 0, or `"system": true`) only with `--elevated`, which
+  asks for administrator rights once and is marked ELEVATED in every line. No registry, no game file.
+- **`perf ab --log FILE [--arm A|B] [--note TEXT]`:** one JSON line per test run (arm, the arm the machine is really
+  in, CPU, split, watcher, the game's cores + priority, each running helper's cores, the power plan) for an A/B at the
+  next game launch; it launches nothing. `perf explain` / `docs\performance-mode.md`: the plain explanation (what it
+  does, what not, no guaranteed gain, how to undo); a test keeps the two word for word the same.
+
+### Tools without Windows settings
+
+- **Concord's own `tools` folder.** Standalone tools are found by their program file in `Concord\tools\`, up to three
+  folders down (houseCARL's zip alone is `housecarl\server\housecarl-mcp.exe`, so unzipped into its own folder it is
+  three down): `housecarl-mcp.exe`, `resaverpp-cli.exe` (ReSaver++), `ffmpeg.exe`, `papyrus-pitfalls.exe`. The
+  release carries the folder with a README. MO2-installed tools (DevBench, SkyLink, Concord Companion, MCM tools) are
+  still found through the profile.
+- **`concord tools [list] | set NAME PATH | forget NAME`.** `set` remembers a program file (or a folder holding it) in
+  `%LOCALAPPDATA%\Concord\tools.json`, beside `last-workspace.txt`; it wins over every other place except `CONCORD_HOUSECARL`. A remembered path
+  that is gone is passed over with a note (setup: a warning with the fix). `list` says where each tool was found.
+- **houseCARL search order:** `CONCORD_HOUSECARL` (an explicit pin, as before: comparing two releases, the tests' fake
+  server; a pin naming no file is still an error), then the remembered path, Concord's tools folder, a `houseCARL`
+  folder next to Concord's folder, Claude Code (as before), Codex (`CODEX_HOME` or `%USERPROFILE%\.codex\config.toml`,
+  `[mcp_servers.housecarl] command`, read only; then houseCARL's Codex install in `%LOCALAPPDATA%\houseCARL\server`).
+  The home folder now comes from `USERPROFILE` first, so a shell or a test can hide the real one.
+- ReSaver++: `--resaver`, then the remembered path, the tools folder, then its places as before (`CONCORD_RESAVER`, a
+  private pack, an MO2 executable, PATH). ffmpeg: remembered, tools folder, PATH. Papyrus Pitfalls: `--pitfalls`,
+  remembered / tools folder (`papyrus-pitfalls.exe`), `CONCORD_PITFALLS`, PATH.
+- **houseCARL gets the workspace's MO2 instance.** Concord starts houseCARL with `HouseCarl__Mo2InstanceDir` = the
+  workspace's instance in that process's environment only, so a houseCARL never set up by an AI app reads the right
+  list with no Windows setting. houseCARL's own `houseCARL.user.json` wins over the variable (checked with 2.2.3), so an
+  instance chosen there stays; the binding check still refuses a mismatch, and the binding cache key uses the value
+  houseCARL is given.
+- **Setup's houseCARL row** says where houseCARL was found and which MO2 instance it reads (its own setting, or the
+  workspace's given by Concord), and warns when houseCARL's own setting names another instance than the workspace's
+  (records would refuse). "houseCARL not found" (setup and the error) no longer says "install it in Claude Code": it
+  names the Nexus page, Concord's tools folder and `concord tools set housecarl <path>` ("AI app users: or add it to
+  your AI app").
+- Checked on a 4,225-mod list with no Windows settings at all (no `CONCORD_*`, no `HouseCarl__*`, empty home, Claude
+  Code and Codex folders, its own LOCALAPPDATA): a fresh houseCARL 2.2.3 unzipped into a scratch `Concord\tools\` was
+  found by `setup` ("ok", instance given by Concord) and `records` read the whole list through it (165.7 s); no
+  `houseCARL.user.json` was written.
+
+### Docs: Concord without Claude Code
+
+- **README: Claude Code, or any AI app, is optional.** The quickstart's Needs line, the houseCARL requirement and the
+  Claude Code requirement now say so; the MCP registration steps (3 and 4) are marked "AI users only".
+- **houseCARL without an AI app:** download it from its Nexus page, then either move its `housecarl` folder to
+  `%USERPROFILE%\.claude\skills\housecarl` or set `CONCORD_HOUSECARL` to its `server\housecarl-mcp.exe`, and set
+  `HouseCarl__Mo2InstanceDir` to the MO2 instance folder (a fresh houseCARL otherwise refuses every call until an AI
+  app sets its instance). The README lists which commands need houseCARL and which run without it. (Replaced in the
+  same release by the tools folder above: the README now says unzip houseCARL into its own folder in `tools`, no
+  Windows settings; `CONCORD_HOUSECARL` stays as a fallback.)
+- Checked on a 4,225-mod list with an empty home folder and an empty Claude Code config: `init`, `setup`,
+  `inventory` and `deps` started no houseCARL process. `extract` does not need houseCARL, but when it is there extract
+  uses it for its Nexus page facts, and it did in this run. `records` ran through `CONCORD_HOUSECARL` (the installed
+  houseCARL 2.2.3), and again through a fresh houseCARL 2.2.3 copy with `HouseCarl__Mo2InstanceDir` set; without it
+  the fresh copy refused.
+
+### Docs
+
+- README and `tools\README.txt`: unzip each tool into its own folder inside `tools` (`tools\houseCARL\`,
+  `tools\ReSaver++\`), so their files never overwrite each other; the test count is 383.
+
+### Concord Desktop's setup steps
+
+- **`init --no-default`.** Makes or opens the workspace and runs `setup`, but leaves `%LOCALAPPDATA%\Concord\last-workspace.txt`
+  as it was ("default: unchanged"), so the window never moves the list a command line or AI session uses. `init
+  --instance` now gives the folder check's plain words for a folder it cannot use (a mods folder names the instance
+  around it; a dropped `ModOrganizer.exe` / `.ini` is its folder).
+- **`instances [--json] [--picked "A;B"]`.** The MO2 instances without a drive search: MO2's own list (the global
+  instances), MO2's Nexus link setting (`nxmhandler.ini`: a registered `ModOrganizer.exe` with `ModOrganizer.ini`
+  beside it is a portable instance; Vortex is only noted) and Wabbajack's record of installs (`saved_settings\install-
+  settings-*.json`: the install folder, the list's title; a folder that is gone is counted). One row per folder (case,
+  slashes and a trailing slash ignored), each with where it was found and its folder check. `init` without
+  `--instance` lists the same rows.
+- **`instances --check PATH [--json]`.** The folder check: ok, inside-mo2, other-game, no-profiles, global-exe, vortex,
+  game-folder, wabbajack-app, not-a-folder, not-found, unreadable, not-mo2, with the folder to use, the game, the
+  profiles, the selected profile and a plain sentence. inside-mo2 uses the instances' real mods / profiles / overwrite /
+  downloads folders (they can sit elsewhere) and re-checks the instance around it.
+- **`setup --json` / `setup --mode ai|solo [--apps "claude-code;codex"]`.** The Get ready checklist: required rows
+  (Windows, .NET 10, MO2 and the profile, the game, SKSE; with an AI app, Concord in that app) and suggested rows (the
+  AI app's skills and houseCARL; houseCARL, Address Library, ReSaver++, LOOT, Crash Logger, a freeze recorder, the
+  Papyrus compiler, Papyrus Pitfalls, the Creation Kit, MCM Memory, MCM Bridge + Companion; DevBench and ffmpeg with an
+  AI app), each with what it adds, what to do, its page and the command that does it. The AI apps found are read
+  only (Claude Code, Codex, the Claude desktop app, Cursor, VS Code, Windsurf / Devin: one table of places, newest
+  first). Without `--mode`: ai when an app already has Concord, else solo. `state\checklist.json`; plain `setup`
+  prints as before.
+- **`connect claude-code|codex --part server|plugin|guide|housecarl [--dry-run] [--undo] [--yes]`, `connect <app>
+  --print`.** Claude Code through its own `claude mcp` / `claude plugin` commands. Codex: a block between marker lines
+  in `config.toml` (backup first, the file must parse before and after, a `[mcp_servers.concord]` Concord did not add is
+  left alone); undo removes the block only while it is what Concord wrote, line ends and BOM kept, byte-identical. The
+  guide copies Concord's skills to `%USERPROFILE%\.agents\skills` and its helper agents, when the plugin has any, to `CODEX_HOME\agents` as TOML;
+  an `AGENTS.md` note only with `--agents-note`, never when `AGENTS.override.md` exists. Other apps: the lines to
+  paste, nothing written. Nothing changes without `--yes`.
+- **`capabilities [--json]`** for the window. **The plugin marketplace file** (`plugin\.claude-plugin\marketplace.json`,
+  in both plugins), so `claude plugin marketplace add <Concord>\plugin` and `claude plugin install concord@concord`
+  work; the concord-ask skill's description is quoted (its YAML did not parse).
+
+### Run a test plan without an AI app
+
+- **`concord devbench status [--port N] [--json]`:** whether DevBench is enabled in the profile, its server switched on
+  (the winning `config.json`, MO2's overwrite first), the game running, DevBench answering on `127.0.0.1` (ports from
+  `config.json`, then the port its last start wrote to `runtime.json`, then 8920), its version, and a save loaded. One
+  plain sentence says what is missing. Reads only; exit 0.
+- **`concord devbench run ID [--set "NAME=VALUE"]... [--wait S] [--force] [--json] [--progress jsonl]`:** runs a plan
+  `test export` wrote (`state\tests\<id>.scenario.json`) through DevBench's REST `scenario` tool, step by step, with a
+  line per step and a plain result, then the Papyrus log check (`test check`) as a proposed result. Two placeholders come
+  from the game (the speaker: the reference picked in the console; the next game hour); an action's parameters are given
+  with `--set` (by placeholder text or parameter name). It refuses, in plain words and before any step, when DevBench is
+  not enabled or switched off, the game is not running, nothing answers, no save is loaded, a menu blocks play, a value
+  is missing, or the plan is not ready (`--force` runs it anyway). Writes only `state\tests\<id>.run.json`; holds no
+  workspace lock. Exit 0 ran, 1 failed / refused / stopped, 3 DevBench busy with another scenario. The result is never
+  recorded on its own: `test record` stays the user's call.
+- Localhost only: the client talks to `http://127.0.0.1:<port>` without a proxy or an Origin header; no AI is involved.
+  DevBench has no documented way to stop a scenario, so a timeout or a stop (the window's `gui\cancel` file) ends
+  Concord's waiting and says the run may go on in the game.
+
+### What the full Concord Desktop reads on top of the three parts before
+
+All additive.
+- **`perf status --json`:** the processor, the split and the plan, the helper list, `state` off | on | leftover, the
+  watcher, the game's cores and priority, what is changed now: one object (the window's Performance mode page).
+- **`session --list --json`:** the play sessions newest first (id, start, end, minutes, which logs, the next launch's note
+  on how it ended), the ids `bisect --good / --bad` take; no session is an empty list, not an error.
+- **`update status` writes `state\update-status.json`** (concord-update-status/1): the baseline's time, the mods new /
+  changed / patched by others / removed, the work list and the hand edits' states (also when there is no baseline yet).
+  **`update accept --why TEXT`** writes the reason as one ledger line (kind `update`, source `user` unless `--source`).
+- **`capabilities`** also names the full screens' parts (tools-install, conflicts-summary, hotkeys-summary,
+  decisions-json, devbench, perf, perf-status-json, session-list-json, update-status-json, update-accept-why).
+- **`devbench run`**: the Stop is the same cancel file as every other command (`CONCORD_CANCEL_FILE` or
+  `<workspace>\gui\cancel`), counted from the process's start, so a Stop pressed during the checks before the run counts
+  too; an id with a folder part or `..` is refused.
+
+### Small fixes before release
+
+- **Long runs say how far they are.** `hccheck` prints a line at least every 20 seconds while houseCARL works: parts
+  and plugins done so far ("4 of 12 part(s) done (1210 of 3689 plugins) - still working"); a first full check of a
+  large list used to print nothing for about 12 minutes. `records` does the same while its reads run ("houseCARL
+  reading quests, dialogue and script attachments (2 of 4 reads written)"). Nothing else in either command changed.
+- **Setup questions:** `init` and `setup` now say the open setup questions are for setting Concord up with an AI app,
+  and that without an AI app you can ignore them (also in `state\setup.md`).
+- **Tool hints name the tool's own folder:** "not found" for houseCARL, ReSaver++, ffmpeg and Papyrus Pitfalls says
+  "unzip it into its own folder inside Concord's tools folder (...\tools\houseCARL)", and so does `concord tools` when
+  the tools folder is not there yet.
+- **README: where the Companion is.** `ConcordCompanion-<version>.zip` is its own download on every site: an asset of
+  the GitHub release, the optional file "Concord Companion" on Nexus and Dwemer (Nexus allows no archive inside an
+  archive, so the Concord zip carries none). The README no longer points to a `companion\README.md` the zip does not have: it is inside the archive.
+- 384 automated tests.
+
+### Concord Desktop window polish
+
+- **Every page scrolls.** The setup steps, the start page and the error pages scroll the window (mouse wheel, touchpad,
+  PgUp/PgDn, Home/End, arrows, Space, the scrollbar); the step bar stays on top and each step's Back/Next row stays at
+  the bottom, so Next is always in view. Before, a step taller than the window was cut off and its Next button out of
+  reach. Long names in tables and panels wrap instead of pushing the page sideways; scrollbars are dark.
+- **Concord's icon** in the title bar, the taskbar and Alt+Tab (16 to 256 px, `tools/desktop_icon.py`), and a **dark
+  title bar**.
+- **A start splash:** Concord's mark, "Starting Concord..." and a moving bar; after 10 seconds it says what it is still
+  waiting for.
+- **Size and place:** the first open fits a 1080p screen and is centred; the window opens again where it was closed (size,
+  place, maximised), unless that screen is gone; a smallest size.
+
 ## 0.1.1 - 20 Dec 2026
 
-### Community known fixes (lane knownfixes1220, completed by concordpublish1220)
+### Community known fixes
 
 - **53 community fixes in `rules\knownfixes.json`**, each with its author, Nexus page and the source of its signature:
   Crash Fix Compendium by Yuof (26 crashes, from its own write-ups' Crash Logger lines), Chicken Soup by Asciim0v
@@ -39,7 +516,7 @@
 - `session` matched crash families against an empty call stack on current Crash Logger logs (it looked for "PROBABLE
   CALL STACK" only); it reads "CALL STACK (...)" too.
 
-### Crash and hang recorders (lane crashread1220)
+### Crash and hang recorders
 
 - **The recorders at their current versions:** `crashes` and `session` read BlackBox 1.9's session journals
   (`Session_*.log`: stalls, a stall that never resumed as a hang, slow loading screens, VRAM and RAM warnings, a session
@@ -102,7 +579,7 @@ the Chronicle have been built and checked offline, but not yet played in a game 
   DevBench test plans.
 - **S12 updates** - what changed since the accepted run, renames, the work list.
 
-### A new user's first run: fixes from a fresh install of the release zip (20 Dec 2026, lane concordnewuser1220)
+### A new user's first run: fixes from a fresh install of the release zip (20 Dec 2026)
 
 - `which --under PREFIX` with no match printed nothing (over MCP only "exit code 0"); it now says so, and that `under`
   is a folder (`skse/plugins`) unless it ends with `*` (`skse/plugins/po3*`).
@@ -116,7 +593,7 @@ the Chronicle have been built and checked offline, but not yet played in a game 
   `live`; how the build finds `build_plugin.ps1`. `tools\package-companion.ps1` takes `-BuildRoot` (or
   `CONCORD_BUILD_ROOT`, else a `Build` folder beside the repository) instead of a fixed path.
 
-### One houseCARL process limit per hccheck run (20 Dec 2026, lane concordprocs1220)
+### One houseCARL process limit per hccheck run (20 Dec 2026)
 
 - The reuse path runs its facegen, dialogue and changed-plugin sweeps at once, and the base game's call beside them.
   Before, each could start `Processes` houseCARL processes of its own (up to 9 and ~18 GB with the default 3). Now
@@ -127,7 +604,7 @@ the Chronicle have been built and checked offline, but not yet played in a game 
 - Tests: 3 new ones in `HangTests` (three sweeps of three workers peak at 3; CONCORD_HC_PROCS=1 runs one at a time;
   a cancelled wait ends at once and a slot goes back once).
 
-### houseCARL calls that hang or die, dialogue in seed parts (20 Dec 2026, lane concordhang1220)
+### houseCARL calls that hang or die, dialogue in seed parts (20 Dec 2026)
 
 - The cause of the six failed `hccheck --dialogue` runs on a large test profile: houseCARL's dialogue family costs
   ~4 s a seed on 3,688 plugins (20 seeds 138 s, 200 seeds 849 s), so one call over 8,224 seeds runs ~9 hours: past the 30-minute wall,
@@ -146,7 +623,7 @@ the Chronicle have been built and checked offline, but not yet played in a game 
 - Tests HangTests.cs: a fake houseCARL (the test program with CONCORD_FAKE_HOUSECARL) that hangs, spins, exits or
   hangs once.
 
-### Companion: menu values and their read-back (20 Dec 2026, lane concordmenu1220)
+### Companion: menu values and their read-back (20 Dec 2026)
 
 - `concord live dump`: a menu option's `value` is now its current index (with `value_text`, the item), not null. The
   index comes only from the menu's dialog, so with `--no-dialogs` `value` stays null and `value_detail` says the dump
@@ -158,7 +635,7 @@ the Chronicle have been built and checked offline, but not yet played in a game 
   `after_text`; `set_unverified` keeps a `detail` (no index read back, or another one).
 - Companion DLL change: rebuild and reinstall it (`tools\package-companion.ps1`); `live status` asks for it by source hash.
 
-### hccheck reuse for facegen and dialogue (20 Dec 2026, lane concordfast1220)
+### hccheck reuse for facegen and dialogue (20 Dec 2026)
 
 - `hccheck --force` keys its answer too: the next run with nothing changed reuses it at once (before, a run after
   `--force` swept again, the base masters' check as well). The whole-run key now also covers the facegen and SkyPatcher
@@ -329,7 +806,7 @@ the Chronicle have been built and checked offline, but not yet played in a game 
   "SkyrimNet not installed"; a meta.ini that links another mod's Nexus page says so. The release folder's Concord
   Companion zip is the reviewed build (source 449301e86fcb).
 
-### Grok's review fixes: approvals, jobs, the open b2 / b3 points, timing (19 Dec 2026)
+### Review fixes: approvals, jobs, the open points, timing (19 Dec 2026)
 
 - **A caller can no longer approve its own write outside the workspace** (deliver / bridge / chronicle install, chronicle
   compact put, live apply write=true, update renames apply=true; old tool names too). A client that can ask the user
@@ -394,8 +871,8 @@ the Chronicle have been built and checked offline, but not yet played in a game 
   and update renames apply=true ask the user through the client's form when it supports elicitation; otherwise the
   answer is the question and the call needs confirm="who approved". concord_decisions action="ask user" puts the next
   open questionnaire question to the user (options or their own words, a note) and stores it as theirs.
-- Merged lanes concordb2_1218 (settings, refs, deadkeys, which --conflicts, SkyrimDiag in session, annotations,
-  freshness stamps, update fixes) and concordb3_1218 (updates plan, release check, upstream, skyrimnet budget,
+- Merged two earlier rounds (settings, refs, deadkeys, which --conflicts, SkyrimDiag in session, annotations,
+  freshness stamps, update fixes; updates plan, release check, upstream, skyrimnet budget,
   papyrus lint, assets, deploy check) into the groups; annotations are combined per group; upstream / deploy actions
   became value lists. The concord skill has the tool map and a routing table (houseCARL / DevBench / SkyLink / Concord).
 - Tests: McpGroupsTests.cs (+9); tools/mcp_groups.py (a real server: every action's help, refusals, old forms, short /
@@ -481,12 +958,12 @@ timings interleaved old/new. Same outputs (byte compares).
 - **MCP**: every tool carries annotations (readOnlyHint / destructiveHint / idempotentHint / openWorldHint, title);
   every answer ends with a freshness stamp (workspace, when inventory / deps / extract / records ran, when each file
   the answer names was written).
-- **Update fixes** (concordtest1218b #11-#14): houseCARL's own instance and profile are checked before any record read
+- **Update fixes**: houseCARL's own instance and profile are checked before any record read
   (records-source.json keeps the instance); a version-only change is listed ("version", no redo work); `update
   accept` builds the sheets first, and a baseline without sheets says so instead of "new settings"; plugins added /
   removed and distributor files changed are listed per mod, and a plugin added or removed asks for `concord records`.
 
-### Ops tools (18 Dec 2026, lane concordb3_1218, not committed)
+### Ops tools (18 Dec 2026)
 
 - `updates plan`: live Nexus versions (keyless GraphQL), changelog digest, redo steps from REDO_AFTER_UPDATE.md and the
   patch registry, safety tiers with reasons, held items, download lists.

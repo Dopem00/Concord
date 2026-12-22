@@ -42,8 +42,10 @@ public static class Conflicts
         var archives = new ConcurrentDictionary<string, Bsa>(StringComparer.OrdinalIgnoreCase);
         var spent = 0L;
         var rows = new ConcurrentBag<ConflictRow>();
+        using (var meter = RunLog.Counting(null, "comparing the files more than one mod provides", cands.Count, "paths"))
         Parallel.ForEach(cands, kv =>
         {
+            using var counted = meter.One();
             var provs = kv.Value;
             var copies = new (Provider P, long Size, string? Hash)[provs.Count];
             for (var i = 0; i < provs.Count; i++)
@@ -109,6 +111,34 @@ public static class Conflicts
             }
         if (spent > archiveBudget) r.Notes.Add($"archive budget of {archiveBudget / (1 << 20)} MB used up: {r.Unknown} path(s) not compared (--budget MB to raise it)");
         return r;
+    }
+
+    /// <summary>The Which-mod-wins card's counts (M9: conflicts.summary.json beside conflicts.jsonl): paths, how many differ,
+    /// identical copies, not compared, and the winner > loser pairs, biggest first. own_archive: a mod's loose file over its
+    /// own archive's copy (one mod, two forms).</summary>
+    public static System.Text.Json.Nodes.JsonObject Summary(ConflictsResult r, string? under, string? mod, string rowsFile)
+    {
+        var pairs = new System.Text.Json.Nodes.JsonArray();
+        foreach (var (key, n) in r.Pairs.OrderByDescending(x => x.Value).ThenBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            const string own = " (loose over its own archive)";
+            var split = key.IndexOf(" > ", StringComparison.Ordinal);
+            pairs.Add(new System.Text.Json.Nodes.JsonObject
+            {
+                ["winner"] = key.EndsWith(own) ? key[..^own.Length] : key[..split],
+                ["loser"] = key.EndsWith(own) ? key[..^own.Length] : key[(split + 3)..],
+                ["own_archive"] = key.EndsWith(own), ["paths"] = n,
+            });
+        }
+        return new System.Text.Json.Nodes.JsonObject
+        {
+            ["format"] = "concord-conflicts-summary/1", ["taken"] = DateTime.Now.ToString("s"), ["under"] = under, ["mod"] = mod,
+            ["paths"] = r.Paths, ["differ"] = r.Rows.Count(x => x.Real), ["identical"] = r.Identical, ["unknown"] = r.Unknown,
+            ["mods_involved"] = r.Rows.Where(x => x.Real).SelectMany(x => x.Copies.Select(c => c.Layer)).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+            ["pairs"] = pairs,
+            ["notes"] = new System.Text.Json.Nodes.JsonArray(r.Notes.Select(n => (System.Text.Json.Nodes.JsonNode)n!).ToArray()),
+            ["rows_file"] = rowsFile,
+        };
     }
 
     private static Bsa Open(string path) => Bsa.Open(path);

@@ -619,7 +619,10 @@ public static partial class SessionReport
     }
 
     // ---------------------------------------------------------------- Crash Logger, Trainwreck
-    public static List<SessionCrash> Crashes(string skse, DateTime? t0, DateTime? t1, SessionRules rules, IReadOnlyList<CrashVerdict>? verdicts)
+    /// <summary>data: the profile's files, so a fix already in the list is said as installed (KnownFixRef.Say), as
+    /// concord crashes does; null names each fix as one to install.</summary>
+    public static List<SessionCrash> Crashes(string skse, DateTime? t0, DateTime? t1, SessionRules rules, IReadOnlyList<CrashVerdict>? verdicts,
+        Vfs.VirtualData? data = null)
     {
         var list = new List<SessionCrash>();
         if (!Directory.Exists(skse)) return list;
@@ -648,7 +651,7 @@ public static partial class SessionReport
                 var fam = rules.CrashFamilies.FirstOrDefault(x => Regex.IsMatch(probe + "\n" + stackText, x.Pattern));
                 if (fam != null) (c.Family, c.FamilyLabel) = (fam.Code, fam.Label);
                 known ??= KnownFixes.Load();
-                c.KnownFixes = KnownFixes.ForCrash(known, log.Location, () => string.Join("\n", ReadLinesShared(f))).Select(x => x.Line).ToList();
+                c.KnownFixes = KnownFixes.ForCrash(known, log.Location, () => string.Join("\n", ReadLinesShared(f))).Select(x => data == null ? x.Line : KnownFixRef.Of(x, data, t).Say).ToList();
                 var v = verdicts?.LastOrDefault(x => x.Signature.Equals(c.Signature, StringComparison.OrdinalIgnoreCase));
                 if (v != null)
                 {
@@ -790,7 +793,7 @@ public static partial class SessionReport
 
     // ---------------------------------------------------------------- one session
     public static SessionSummary Summarize(string myGames, GameSession s, DateTime? t0, DateTime? t1, SessionRules rules,
-        IReadOnlyList<CrashVerdict>? verdicts, bool skyrimNet, string? ownPrefix = null)
+        IReadOnlyList<CrashVerdict>? verdicts, bool skyrimNet, string? ownPrefix = null, Vfs.VirtualData? data = null)
     {
         var skse = Path.Combine(myGames, "SKSE");
         var (w0, w1) = (s.Start, s.WindowEnd);
@@ -803,7 +806,7 @@ public static partial class SessionReport
         };
         if (s.Papyrus != null) r.Papyrus = ParsePapyrus(s.Papyrus, t0, t1, rules, ownPrefix);
         if (s.BlackBox != null) r.BlackBox = ParseBlackBox(s.BlackBox, t0, t1);
-        r.Crashes = Crashes(skse, lo, hi, rules, verdicts);
+        r.Crashes = Crashes(skse, lo, hi, rules, verdicts, data);
         r.Hangs = Hangs(Path.Combine(skse, "BlackBox"), lo, hi, rules);
         (r.Dlls, r.DllFailures, r.LongStringFix) = DllLogs(skse, w0, w1, t0, t1, rules);
         r.Watched = Watched(skse, s.Papyrus, w0, w1, rules);

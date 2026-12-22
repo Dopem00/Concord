@@ -302,7 +302,14 @@ public static class Builders
             var source = Directory.Exists(sourceFolder)
                 ? Directory.EnumerateFiles(sourceFolder, "*.ini").FirstOrDefault(f => Path.GetFileName(f).Equals(g.Key, StringComparison.OrdinalIgnoreCase))
                 : null;
-            var text = source != null ? File.ReadAllText(source) : "";
+            // no file to start from: a Skyrim.ini of the decided keys alone would replace every other setting the game
+            // reads from it (another edition's My Games folder, or the game never ran) - refused (review 22 Dec, C9)
+            if (source == null)
+            {
+                foreach (var i in g) res.Failed.Add((i, $"no {g.Key} in {sourceFolder} to patch: start the game once so it writes it, or name the game's My Games folder ('concord tools set logs <folder>'), then build again"));
+                continue;
+            }
+            var text = Concord.Core.Util.LiveFile.Read(source, out var encoding);
             var changes = g.GroupBy(i => i.S.Row.Key!, StringComparer.OrdinalIgnoreCase).ToDictionary(x => x.Key, x => x.Last().S.Final!, StringComparer.OrdinalIgnoreCase);
             var r = ConfigPatcher.Patch(".ini", text, changes);
             if (r.Problems.Count > 0)
@@ -311,11 +318,11 @@ public static class Builders
                 continue;
             }
             Directory.CreateDirectory(outDir);
-            var name = Path.GetFileName(source ?? g.Key);
-            Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(outDir, name), r.Text, new UTF8Encoding(false));
+            var name = Path.GetFileName(source);
+            Concord.Core.Util.LiveFile.WriteText(Path.Combine(outDir, name), r.Text, encoding);
             res.Files.Add("(new profile) " + name);
             res.Delivered.AddRange(g);
-            res.Notes.Add($"{name}: {r.Changed.Count} key(s) patched from {(source ?? "an empty file")}; install puts it into the new profile");
+            res.Notes.Add($"{name}: {r.Changed.Count} key(s) patched from {source}; install puts it into the new profile");
         }
         return res;
     }

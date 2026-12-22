@@ -52,6 +52,27 @@ namespace Companion
 			pending->promise.set_value(result);
 		}
 
+		// A DLL's file version ("1.2.0"), or "unknown" when it carries none.
+		std::string FileVersion(REX::W32::HMODULE a_module)
+		{
+			wchar_t path[1024]{};
+			if (!REX::W32::GetModuleFileNameW(a_module, path, 1024))
+				return "unknown";
+			std::uint32_t handle{};
+			const auto    size = REX::W32::GetFileVersionInfoSizeW(path, &handle);
+			if (!size)
+				return "unknown";
+			std::vector<std::byte> data(size);
+			// VS_FIXEDFILEINFO: dwSignature, dwStrucVersion, dwFileVersionMS, dwFileVersionLS, ...
+			std::uint32_t* fixed{};
+			std::uint32_t  length{};
+			if (!REX::W32::GetFileVersionInfoW(path, 0, size, data.data()) ||
+				!REX::W32::VerQueryValueW(data.data(), L"\\", reinterpret_cast<void**>(&fixed), &length) || !fixed ||
+				length < 4 * sizeof(std::uint32_t) || fixed[0] != 0xFEEF04BD)
+				return "unknown";
+			return VersionText(fixed[2], fixed[3]);
+		}
+
 		Snapshot Copy(const MCMHostDataView& a_view)
 		{
 			Snapshot snapshot;
@@ -190,27 +211,7 @@ namespace Companion
 		}
 	}
 
-	const char* TypeName(std::uint32_t a_type)
-	{
-		switch (a_type) {
-		case MCM_HOST_TEXT:
-			return "text";
-		case MCM_HOST_TOGGLE:
-			return "toggle";
-		case MCM_HOST_SLIDER:
-			return "slider";
-		case MCM_HOST_MENU:
-			return "menu";
-		case MCM_HOST_COLOR:
-			return "color";
-		case MCM_HOST_KEYMAP:
-			return "keymap";
-		case MCM_HOST_INPUT:
-			return "input";
-		default:
-			return "unknown";
-		}
-	}
+	const char* TypeName(std::uint32_t a_type) { return TypeText(a_type); }
 
 	const Mod* Snapshot::Open() const
 	{
@@ -243,21 +244,25 @@ namespace Companion
 	{
 		if (api)
 			return true;
-		const auto module = GetModuleHandleW(L"MCMBridge.dll");
-		const auto get = module ? reinterpret_cast<MCMBridgeGetHost>(GetProcAddress(module, "MCMBridge_GetHost")) : nullptr;
+		const auto module = REX::W32::GetModuleHandleW(L"MCMBridge.dll");
+		const auto get = module ? reinterpret_cast<MCMBridgeGetHost>(REX::W32::GetProcAddress(module, "MCMBridge_GetHost")) : nullptr;
 		const auto* host = get ? get() : nullptr;
-		// The struct carries no version field: every entry must at least be there.
+		// The struct carries no version field: every entry must at least be there, and the DLL's file version says which
+		// build it is (Concord refuses a write on a Bridge the companion was not tested on, C19).
 		if (host && host->is_ready && host->begin_context && host->invoke && host->cancel_context && host->end_context &&
 			host->acquire_data && host->release_data)
 			api = host;
+		if (module)
+			bridgeVersion = FileVersion(module);
 		return api != nullptr;
 	}
 
-	bool Host::Ready()
+	std::optional<bool> Host::Ready()
 	{
 		if (!api)
 			return false;
-		return OnGame<bool>([api = api] { return api->is_ready() != 0; }).value_or(false);
+		// nullopt: the game did not run the task within kGameWait (a loading screen) - no answer about the save (C20)
+		return OnGame<bool>([api = api] { return api->is_ready() != 0; });
 	}
 
 	MCMHostResult Host::Begin(const std::string& a_owner, bool a_restore, MCMHostContext& a_context)
@@ -296,7 +301,7 @@ namespace Companion
 		std::scoped_lock guard{ handoff->lock };
 		if (!handoff->done) {
 			handoff->gaveUp = true;
-			return MCM_HOST_UNAVAILABLE;
+			return MCM_HOST_TIMED_OUT;  // the game did not run the task in time, not "unavailable" (C20)
 		}
 		a_context = handoff->context;
 		return handoff->result;
