@@ -46,7 +46,7 @@ public static class Verifier
         var r = new VerifyReport { Logs = GameLogs.Read(myGames) };
         if (ForeignSession(r.Logs.SkseDlls, ctx.Data) is { } foreign) r.Findings.Add(foreign);
         var modlist = File.Exists(Path.Combine(ctx.Profile.Path, "modlist.txt")) ? File.ReadAllLines(Path.Combine(ctx.Profile.Path, "modlist.txt")) : [];
-        var plugins = File.Exists(Path.Combine(ctx.Profile.Path, "plugins.txt")) ? File.ReadAllLines(Path.Combine(ctx.Profile.Path, "plugins.txt")) : [];
+        var plugins = File.Exists(Path.Combine(ctx.Profile.Path, "plugins.txt")) ? Util.ListText.ReadLines(Path.Combine(ctx.Profile.Path, "plugins.txt")).ToArray() : [];
         foreach (var p in new[] { BridgePackage.Package, ChroniclePackage.Package })
         {
             var dir = ModPackageInstaller.FindPluginMod(ctx.Profile.Instance, p.PluginFile);

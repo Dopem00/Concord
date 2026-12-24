@@ -56,7 +56,7 @@ public static partial class TrackJson
         return sb.ToString();
     }
 
-    private static void Write(StringBuilder sb, JsonNode? node)
+    internal static void Write(StringBuilder sb, JsonNode? node)
     {
         switch (node)
         {
@@ -105,7 +105,7 @@ public static partial class TrackJson
         }
     }
 
-    private static void Str(StringBuilder sb, string s)
+    internal static void Str(StringBuilder sb, string s)
     {
         sb.Append('"');
         foreach (var c in s)
@@ -139,7 +139,7 @@ public static partial class TrackJson
         catch (JsonException e) { throw new TrackRefusal($"{label} is not usable JSON ({e.Message})"); }
     }
 
-    private static JsonNode? Build(JsonElement e)
+    internal static JsonNode? Build(JsonElement e)
     {
         switch (e.ValueKind)
         {
@@ -208,17 +208,50 @@ public static partial class TrackJson
 
     /// <summary>write_new: the whole document is written beside the target and then moved into place without replacing
     /// a file, even one another process created first.</summary>
-    public static void WriteNew(string path, JsonNode doc)
+    public static void WriteNew(string path, JsonNode doc) =>
+        WriteNew(path, fs =>
+        {
+            using (var w = new Utf8JsonWriter(fs, new JsonWriterOptions { Encoder = Pretty.Encoder, Indented = true, IndentSize = 2 }))
+                if (doc is JsonObject top) Rows(w, top);
+                else doc.WriteTo(w);
+            fs.Write("\n"u8);
+        });
+
+    /// <summary>The document with every row of its lists written out before the next one.</summary>
+    private static void Rows(Utf8JsonWriter w, JsonObject top)
+    {
+        w.WriteStartObject();
+        foreach (var (name, value) in top)
+        {
+            w.WritePropertyName(name);
+            if (value is not JsonArray list)
+            {
+                if (value == null) w.WriteNullValue();
+                else value.WriteTo(w);
+                continue;
+            }
+            w.WriteStartArray();
+            foreach (var row in list)
+            {
+                if (row == null) w.WriteNullValue();
+                else row.WriteTo(w);
+                w.Flush();
+            }
+            w.WriteEndArray();
+        }
+        w.WriteEndObject();
+    }
+
+    internal static void WriteNew(string path, Action<Stream> write)
     {
         path = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var tmp = Path.Combine(Path.GetDirectoryName(path)!, $".{Path.GetFileName(path)}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp");
         try
         {
-            using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))
+            using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1 << 16))
             {
-                var bytes = new UTF8Encoding(false).GetBytes(doc.ToJsonString(Pretty) + "\n");
-                fs.Write(bytes);
+                write(fs);
                 fs.Flush(true);
             }
             try { File.Move(tmp, path, overwrite: false); }
@@ -284,11 +317,14 @@ public static partial class TrackJson
         return key!;
     }
 
-    /// <summary>patchreview.evidence_folder: a new directory outside MO2, the game data and the mods directory.</summary>
-    public static void EvidenceFolder(string folder, JsonObject facts)
+    /// <summary>patchreview.evidence_folder: a new directory outside MO2, the game data and the mods directory.
+    /// own: the workspace's own patch-tracking folder, which lies inside the MO2 instance by default (Concord\&lt;profile&gt;);
+    /// a folder in it needs no place outside MO2, the game data and the mods directory stay closed.</summary>
+    public static void EvidenceFolder(string folder, JsonObject facts, string? own = null)
     {
         folder = Path.GetFullPath(folder);
-        var protectedDirs = new List<string> { Str(facts["instance"])! };
+        var protectedDirs = new List<string>();
+        if (own == null || !Inside(folder, Path.GetFullPath(own))) protectedDirs.Add(Str(facts["instance"])!);
         protectedDirs.AddRange((facts["directories"] as JsonArray ?? []).Select(d => Str(d?["path"])).OfType<string>());
         protectedDirs.AddRange((facts["mods"] as JsonArray ?? []).Select(m => Str(m?["path"])).OfType<string>().Select(p => Path.GetDirectoryName(p)).OfType<string>());
         Require(!Directory.Exists(folder) && !File.Exists(folder) && !protectedDirs.Any(p => Inside(folder, p)),
@@ -308,60 +344,67 @@ public static partial class TrackJson
         a != null && b != null && Path.GetFullPath(a).TrimEnd('\\', '/').Equals(Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>patchreview.scan: check the transport, scope and record identities of one housecarl_records spill.
-    /// Returns the evidence (with its manifest), the rows by case-folded FormID and whether the spill is whole.</summary>
-    public static (JsonObject Evidence, Dictionary<string, JsonObject> Rows, bool Complete) Scan(JsonObject call, JsonObject expected, bool partial = false)
+    /// The rows are read one at a time, and each is given to row with its case-folded FormID (good until row returns).
+    /// Returns the evidence (with its manifest) and whether the spill is whole.</summary>
+    public static (JsonObject Evidence, bool Complete) Scan(JsonObject call, JsonObject expected, Action<string, JsonElement> row, bool partial = false)
     {
-        var path = Str(call["to_file"])!;
-        var (raw, evidence) = ReadFile(path);
-        var lines = SplitLines(raw);
-        Require(lines.Count > 0, $"{Path.GetFileName(path)} is empty");
-        var manifest = JsonBytes(lines[0], path) as JsonObject;
-        Require(manifest != null, $"{Path.GetFileName(path)} has no manifest");
-        var query = manifest!["query"];
-        if (expected.ContainsKey("plugins") && call["source"] is { } src && Str(src) is { } s && Path.IsPathFullyQualified(s))
+        var path = Path.GetFullPath(Str(call["to_file"])!);
+        var name = Path.GetFileName(path);
+        Require(File.Exists(path), $"{name} does not exist");
+        var before = new FileInfo(path);
+        var (size, time) = (before.Length, before.LastWriteTimeUtc);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        JsonObject? manifest = null;
+        var complete = false;
+        long? rowCount = null;
+        var count = 0L;
+        TrackRefusal? bad = null;   // a wrong count of rows is the better reason, and it is known only at the end
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        var wrong = $"{name} has the wrong query, incomplete coverage or a degraded order";
+        foreach (var line in BigJson.Lines(path, hash))
         {
-            var sources = new[] { Str(expected["plugins"]), s }.Select(v => $"{v} (out-of-load-order)").ToHashSet();
-            Require(Str(query?["source"]) is { } qs && sources.Contains(qs), $"{Path.GetFileName(path)} has an unexpected off-order source");
-            expected["source"] = Str(query!["source"]);
+            if (manifest == null)
+            {
+                manifest = JsonBytes(line.ToArray(), path) as JsonObject;
+                Require(manifest != null, $"{name} has no manifest");
+                var query = manifest!["query"];
+                if (expected.ContainsKey("plugins") && call["source"] is { } src && Str(src) is { } s && Path.IsPathFullyQualified(s))
+                {
+                    var sources = new[] { Str(expected["plugins"]), s }.Select(v => $"{v} (out-of-load-order)").ToHashSet();
+                    Require(Str(query?["source"]) is { } qs && sources.Contains(qs), $"{name} has an unexpected off-order source");
+                    expected["source"] = Str(query!["source"]);
+                }
+                rowCount = Int(manifest["row_count"]);
+                var total = Int(manifest["total"]);
+                complete = rowCount == total && !Truthy(manifest["truncated"]) && !Truthy(manifest["capped"])
+                           && (manifest["complete"] is null || Bool(manifest["complete"]) == true)
+                           && !Truthy(manifest["offset"]) && !Truthy(manifest["has_more"]);
+                Require(Int(manifest["housecarl_artifact"]) == 1 && Str(manifest["tool"]) == "housecarl_records"
+                        && Str(manifest["identity"]) == "formid" && Truthy(manifest["epoch"]) && !Truthy(manifest["order_degraded"])
+                        && rowCount != null && total != null && rowCount <= total && (complete || partial) && Same(query, expected), wrong);
+                continue;
+            }
+            count++;
+            if (bad != null) continue;
+            try
+            {
+                using var doc = BigJson.Document(line, name);
+                Require(doc.RootElement.ValueKind == JsonValueKind.Object, $"{name} has a row that is not an object");
+                var key = FormKey(doc.RootElement.TryGetProperty("formid", out var id) && id.ValueKind == JsonValueKind.String ? id.GetString() : null);
+                Require(keys.Add(key), $"{name} has a repeated FormID");
+                row(key, doc.RootElement);
+            }
+            catch (TrackRefusal e) { bad = e; }
         }
-        var rowCount = Int(manifest["row_count"]);
-        var total = Int(manifest["total"]);
-        var complete = rowCount == total && !Truthy(manifest["truncated"]) && !Truthy(manifest["capped"])
-                       && (manifest["complete"] is null || Bool(manifest["complete"]) == true)
-                       && !Truthy(manifest["offset"]) && !Truthy(manifest["has_more"]);
-        Require(Int(manifest["housecarl_artifact"]) == 1 && Str(manifest["tool"]) == "housecarl_records"
-                && Str(manifest["identity"]) == "formid" && Truthy(manifest["epoch"]) && !Truthy(manifest["order_degraded"])
-                && manifest["row_count"] is JsonValue rc && rc.GetValueKind() == JsonValueKind.Number && rowCount != null
-                && manifest["total"] is JsonValue tc && tc.GetValueKind() == JsonValueKind.Number && total != null
-                && lines.Count - 1 == rowCount && rowCount <= total
-                && (complete || partial) && Same(query, expected),
-            $"{Path.GetFileName(path)} has the wrong query, incomplete coverage or a degraded order");
-        evidence["manifest"] = manifest.DeepClone();
-        var rows = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        foreach (var line in lines.Skip(1))
+        Require(manifest != null, $"{name} is empty");
+        Require(count == rowCount, wrong);
+        if (bad != null) throw bad;
+        var after = new FileInfo(path);
+        Require(after.Length == size && after.LastWriteTimeUtc == time, $"{name} changed while it was read");
+        return (new JsonObject
         {
-            var row = JsonBytes(line, path) as JsonObject;
-            Require(row != null, $"{Path.GetFileName(path)} has a row that is not an object");
-            var key = FormKey(Str(row!["formid"]));
-            Require(!rows.ContainsKey(key), $"{Path.GetFileName(path)} has a repeated FormID");
-            rows[key] = row;
-        }
-        return (evidence, rows, complete);
-    }
-
-    /// <summary>bytes.splitlines() for \n and \r\n files.</summary>
-    private static List<byte[]> SplitLines(byte[] raw)
-    {
-        var list = new List<byte[]>();
-        var start = 0;
-        for (var i = 0; i <= raw.Length; i++)
-        {
-            if (i < raw.Length && raw[i] != (byte)'\n' && raw[i] != (byte)'\r') continue;
-            if (i < raw.Length || i > start) list.Add(raw[start..i]);
-            if (i < raw.Length && raw[i] == (byte)'\r' && i + 1 < raw.Length && raw[i + 1] == (byte)'\n') i++;
-            start = i + 1;
-        }
-        return list;
+            ["path"] = path, ["sha256"] = BigJson.Hex(hash), ["modifiedAt"] = Utc(new DateTimeOffset(time, TimeSpan.Zero)), ["manifest"] = manifest!.DeepClone(),
+        }, complete);
     }
 
     /// <summary>patchreview.same_epoch: every artifact of one capture describes one load order.</summary>

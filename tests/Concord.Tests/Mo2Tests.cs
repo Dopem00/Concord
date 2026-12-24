@@ -6,6 +6,21 @@ namespace Concord.Tests;
 public static class Mo2Tests
 {
     [Test]
+    public static void Lists_names_every_mod_and_plugin_with_its_tick()
+    {
+        var dir = Directory.CreateTempSubdirectory("concord-mo2list-").FullName;
+        try
+        {
+            File.WriteAllLines(Path.Combine(dir, "modlist.txt"), ["# written by MO2", "+Top Mod", "-houseCARL - Skyrim Tools", "+Looks_separator", "*DLC: Dawnguard", "+Lowest Mod"]);
+            File.WriteAllLines(Path.Combine(dir, "plugins.txt"), ["# written by MO2", "*A.esm", "B.esp"]);
+            var (mods, plugins) = Concord.Core.Verify.Mo2Edit.Lists(dir);
+            Assert.Equal("Lowest Mod+|houseCARL - Skyrim Tools-|Top Mod+", string.Join("|", mods.Select(m => m.Name + (m.On ? "+" : "-"))), "the left pane's order, no separator, no game entry");
+            Assert.Equal("A.esm+|B.esp-", string.Join("|", plugins.Select(p => p.Name + (p.On ? "+" : "-"))), "the plugins");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Test]
     public static void Ini_values_unescape_like_qt()
     {
         Assert.Equal(@"C:\Program Files (x86)\Steam\steamapps\common\Skyrim Special Edition",

@@ -181,7 +181,7 @@ public static class PeCompare
             if (differs) { r.DiffBytes++; if (start < 0) start = i; continue; }
             if (start < 0) continue;
             var where = o.Where(start, out var rva);
-            var kind = Classify(o, oldBytes, newBytes, start, i - 1, where);
+            var kind = Classify(o, n, oldBytes, newBytes, start, i - 1, where);
             r.Ranges.Add(new Range(start, i - 1, where, rva, Hex(oldBytes, start, i - start), Hex(newBytes, start, i - start), kind));
             start = -1;
         }
@@ -197,9 +197,8 @@ public static class PeCompare
     private static string Hex(byte[] b, long from, long count) => Convert.ToHexString(b, (int)from, (int)Math.Min(count, 48)).ToLowerInvariant();
 
     /// <summary>timestamp | debug | anon-namespace-tag | code/data.</summary>
-    private static string Classify(PeImage o, byte[] a, byte[] b, long from, long to, string where)
+    private static string Classify(PeImage o, PeImage n, byte[] a, byte[] b, long from, long to, string where)
     {
-        var ts = BitConverter.GetBytes(o.TimeDateStamp);
         if (where == "headers") return "timestamp";
         if (where.Contains("/DEBUG") || where.Contains("debugdata")) return "debug";
         // MSVC's anonymous-namespace tag: "?A0x" + 8 hex digits; the differing bytes are inside the 8 digits
@@ -207,8 +206,11 @@ public static class PeCompare
             if (s + 12 <= a.Length && a[s] == '?' && a[s + 1] == 'A' && a[s + 2] == '0' && a[s + 3] == 'x' && to < s + 12 &&
                 b[s] == '?' && b[s + 1] == 'A' && b[s + 2] == '0' && b[s + 3] == 'x')
                 return "anon-namespace-tag";
-        // the link time copied elsewhere (rare outside the debug directory)
-        if (to - from + 1 <= 4 && a.AsSpan((int)from, (int)(to - from + 1)).SequenceEqual(ts.AsSpan(0, (int)(to - from + 1)))) return "timestamp";
+        // the link time copied elsewhere (rare outside the debug directory): all four bytes stand there, the old time in the
+        // old file and the new one in the new; one changed byte that happens to equal a byte of the time is code
+        for (var s = Math.Max(0, from - 3); s <= from; s++)
+            if (to < s + 4 && s + 4 <= a.Length && s + 4 <= b.Length &&
+                BitConverter.ToUInt32(a, (int)s) == o.TimeDateStamp && BitConverter.ToUInt32(b, (int)s) == n.TimeDateStamp) return "timestamp";
         return "code/data";
     }
 

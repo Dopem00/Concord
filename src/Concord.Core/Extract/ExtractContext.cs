@@ -190,11 +190,14 @@ public sealed class ExtractContext
 
     /// <summary>The text of the copy a provider holds: a loose file, or an entry of a BSA (FullPath = the archive, Archive =
     /// the path inside it).</summary>
-    public static string ReadText(Provider p)
+    public static string ReadText(Provider p) => Decode(ReadBytes(p));
+
+    /// <summary>The bytes of the copy a provider holds, as ReadText finds it.</summary>
+    public static byte[] ReadBytes(Provider p)
     {
-        if (p.Loose) return ReadText(p.FullPath);
+        if (p.Loose) return File.ReadAllBytes(p.FullPath);
         var bsa = Formats.Bsa.Open(p.FullPath);
-        return Decode(bsa.Read(bsa.Find(p.Archive!) ?? throw new FileNotFoundException($"{p.Archive} not in {p.FullPath}")));
+        return bsa.Read(bsa.Find(p.Archive!) ?? throw new FileNotFoundException($"{p.Archive} not in {p.FullPath}"));
     }
 
     /// <summary>Text by byte-order mark (UTF-16 LE - translation files - or UTF-8), else UTF-8.</summary>

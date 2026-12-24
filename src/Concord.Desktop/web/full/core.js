@@ -10,12 +10,12 @@ window.Concord = window.Concord || {};
   // args: the read-only command a "Check again" runs (an array, never a shell string); steps: when it needs more than one
   // (hotkeys needs the settings sheets first), the commands in order, args the last of them. A plan of steps keeps a
   // "Not done" line for the card when it fails (F.steward.refusedNote(title)), not only the Running page's row
-  function detail({ title, args, steps, what, why, todo, body, report, copy, crumbs }) {
+  function detail({ title, args, steps, what, why, todo, body, report, copy, crumbs, again }) {
     if (steps && !args) args = steps[steps.length - 1];
     return `<div class="crumbs">${crumbs || `<a href="#home">Home</a>`} &rsaquo; ${esc(title)}</div>
       <div class="row" data-fs="jc-space-between"><h1>${esc(title)}</h1>
-        <div class="row">${args ? `<button class="btn" data-act="check" data-title="${esc(title)}" data-args="${esc(JSON.stringify(args))}"${steps ? ` data-steps="${esc(JSON.stringify(steps))}"` : ""}>&#x21BB; Check again</button>` : ""}
-          ${copy != null ? `<button class="btn" data-act="copy" data-text="${esc(copy)}">&#x2398; Copy as text</button>` : ""}
+        <div class="row">${args ? `<button class="btn" data-act="check" data-title="${esc(title)}" data-args="${esc(JSON.stringify(args))}"${steps ? ` data-steps="${esc(JSON.stringify(steps))}"` : ""}>&#x21BB; ${again || "Check again"}</button>` : ""}
+          ${copy != null ? `<button class="btn" data-act="copy" data-text="${esc(C.util.share.anonymize(copy))}">&#x2398; Copy as text</button>` : ""}
           ${report ? `<button class="btn ghost" data-act="report" data-path="${esc(report)}">Full report</button>` : ""}</div></div>
       ${args ? cmd((steps || [args]).map((s) => s.join(" ")).join(" · then ") + (report ? "   → " + report : "")) : ""}
       <div class="wwd"><div><h4>What this is</h4>${what}</div><div><h4>Why it matters</h4>${why}</div><div><h4>What to do</h4>${todo}</div></div>
@@ -38,10 +38,10 @@ window.Concord = window.Concord || {};
     return r && r.job_id;
   }
 
-  // one read-only step; the job event refreshes the page
-  async function runRead(ctx, title, args) {
-    const id = await start(ctx, { title, steps: [{ id: args[0], label: title, args }] });
-    if (id) toast(`&#x23F3; ${esc(title)}: running. The page fills in when it ends.`);
+  // one read-only step; the job event refreshes the page. o.id: the step's own id; o.say: another line for the toast
+  async function runRead(ctx, title, args, o) {
+    const id = await start(ctx, { title, steps: [{ id: (o && o.id) || args[0], label: title, args }] });
+    if (id) toast(`&#x23F3; ${esc(title)}: ${esc((o && o.say) || "running. The page fills in when it ends.")}`);
     return id;
   }
 
@@ -52,6 +52,15 @@ window.Concord = window.Concord || {};
       const off = ctx.adapter.on("job", (d) => check(d && d.job));
       ctx.adapter.jobs().then((list) => check((list || []).find((j) => j.id === jobId)));
     });
+  }
+
+  // draws the page again when its job has ended. Only the pages nothing else redraws: main.js does it for the cards, and
+  // Fix it, Navmesh and Performance mode listen for their own jobs
+  async function redraw(ctx, jobId) {
+    const at = location.hash;
+    if (!jobId || !/^#(history|install|full\/(maintain|devbench))(\/|$)/.test(at)) return;
+    await ended(ctx, jobId);
+    if (location.hash === at && F.ctx && F.ctx.rerender) F.ctx.rerender();
   }
 
   // a write: the host's one-time token for exactly these arguments (asked here, right after the confirm dialog said
@@ -66,18 +75,44 @@ window.Concord = window.Concord || {};
     return o.wait === false ? { id } : ended(ctx, id);
   }
 
+  // after a write (lane w021-winwrite): the result dialog. What Concord said it did (its own lines, or o.lines), the ledger
+  // entry it wrote as a link into History (#history/entry/<id>; o.ledger, else the "ledger entry ID" line Concord prints),
+  // and how to take it back (o.undo, plain words). A failed or refused run says so and that nothing changed. Resolves when
+  // the dialog closes. j: the ended job (null: nothing started)
+  const LEDGER_LINE = /\bledger(?: entry|:)\s+([0-9a-f]{12})\b/i;
+  const ledgerOf = (lines) => { for (const l of lines || []) { const m = LEDGER_LINE.exec(String(l)); if (m) return m[1]; } return null; };
+  const plainLines = (lines) => (lines || []).map(String).filter((l) => l.trim() && !/^\s*[{}[\]"]/.test(l) && !/^\[\d\d:\d\d:\d\d\]/.test(l));
+  async function result(ctx, title, j, o) {
+    if (!j) return null;
+    const opt = o || {}, done = j.state === "done";
+    const lines = (opt.lines || plainLines(j.stdout)).slice(-12);
+    // ledger: false - the step wrote nothing down (the ESLifier hand-off changes nothing itself)
+    const id = done && opt.ledger !== false ? opt.ledger || ledgerOf(j.stdout) : null;
+    const why = !done ? (j.error && j.error.first_line) || "The step did not finish." : "";
+    const r = await ctx.openModal(`<h2 id="modal-title">${done ? "&#x2714; " : "&#x2716; Not done: "}${esc(title)}</h2>
+      ${done ? "" : `<div class="err" role="alert"><p class="small">${lineHtml(why)}</p><p class="small">Concord changed nothing it did not say above; a step it refuses leaves everything as it was.</p></div>`}
+      ${lines.length ? `<div class="logtail" data-result data-fs="max-height-220px-overflow-auto">${lines.map(esc).join("\n")}</div>` : ""}
+      ${done && opt.next ? `<p class="small">${opt.next}</p>` : ""}
+      ${done && opt.undo ? `<p class="small" data-result-undo><b>To take it back:</b> ${opt.undo}</p>` : ""}
+      <p class="small">${id ? `<a href="#history/entry/${encodeURIComponent(id)}" data-close="history" data-ledger-link="${esc(id)}">Written down in History (entry ${esc(id)})</a>`
+        : done && opt.ledger !== false ? `<a href="#history" data-close="history" data-ledger-link="">See it in History</a>` : "Nothing new in History."}</p>
+      <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn primary" data-close>Close</button></div>`);
+    return r;
+  }
+
   // a read-only call whose answer changes rarely (setup --json for Tool tips and Concord in Codex: ~20 s each): the last
   // answer (up to 10 minutes old) at once, a fresh one behind it when it is older than 15 s; then() runs when that one
   // differs. forgetCall() after a change the page made itself (no-AI re-test 21 Dec, B10)
   const callCache = new Map();
+  let callAge = 0;   // up by one at each forgetCall: an answer asked for before it is not kept
   async function cachedCall(a, args, then) {
-    const key = JSON.stringify(args), hit = callCache.get(key);
-    const fresh = () => a.call(args).then((r) => { if (r && r.exit_code === 0) callCache.set(key, { r, at: Date.now() }); else callCache.delete(key); return r; });
+    const key = JSON.stringify(args), hit = callCache.get(key), age = callAge;
+    const fresh = () => a.call(args).then((r) => { if (age !== callAge) return r; if (r && r.exit_code === 0) callCache.set(key, { r, at: Date.now() }); else callCache.delete(key); return r; });
     if (!hit || Date.now() - hit.at > 600000) return fresh();
     if (Date.now() - hit.at > 15000) fresh().then((r) => { if (then && r && r.stdout !== hit.r.stdout) then(r); }).catch(() => null);
     return hit.r;
   }
-  const forgetCall = () => callCache.clear();
+  const forgetCall = () => { callCache.clear(); callAge++; };
 
   // the last JSON object a step printed on stdout (tools install --json, connect --json, perf status --json)
   function lastJson(lines) {
@@ -92,7 +127,15 @@ window.Concord = window.Concord || {};
   const HOUSECARL_PAGE = "https://www.nexusmods.com/skyrimspecialedition/mods/181738";
   const needsHouseCarl = () => `This part needs houseCARL, which is recommended, not required: ${C.util.ext(HOUSECARL_PAGE, "get houseCARL")}.`;
   // a refusal or error line as HTML: houseCARL not found becomes that line (without its full stop), anything else escaped
-  const lineHtml = (line) => /houseCARL( server)? not found/.test(String(line || "")) ? needsHouseCarl().slice(0, -1) : C.util.esc(line);
+  const lineHtml = (line) => /houseCARL( server)? not found/.test(String(line || "")) ? needsHouseCarl().slice(0, -1) : C.util.esc(windowWords(line));
+  // the command line's own sentences name commands; in the window they name what to press (review 22 Dec)
+  const windowWords = (line) => {
+    const s = String(line == null ? "" : line);
+    if (/no face check yet/.test(s)) return "No face check yet. Press Check faces: houseCARL looks at every NPC's face";
+    if (/no good mark yet|^no anchor: /.test(s)) return "No good point yet. When the game plays well, press Mark current state as good";
+    if (/no preview( yet)?: run 'concord /.test(s)) return "No preview yet. Make the preview first, read it, then apply";
+    return s.replace(/\s*\('concord [^']*'[^)]*\)/g, "");
+  };
   const firstLine = (r) => String((r && (r.error_line || r.stderr || r.stdout)) || "").split(/\r?\n/).find((l) => l.trim()) || "";
 
   document.addEventListener("click", async (e) => {
@@ -100,7 +143,7 @@ window.Concord = window.Concord || {};
     if (!b || !F.ctx) return;
     const a = F.ctx.adapter;
     if (b.dataset.act === "check" && b.dataset.steps && F.steward) { e.preventDefault(); await F.steward.runSteps(F.ctx, b.dataset.title, JSON.parse(b.dataset.steps)); }
-    else if (b.dataset.act === "check") { e.preventDefault(); await runRead(F.ctx, b.dataset.title, JSON.parse(b.dataset.args)); }
+    else if (b.dataset.act === "check") { e.preventDefault(); await redraw(F.ctx, await runRead(F.ctx, b.dataset.title, JSON.parse(b.dataset.args))); }
     else if (b.dataset.act === "report") { e.preventDefault(); await a.openFile(b.dataset.path); }
     else if (b.dataset.act === "copy") { e.preventDefault(); await a.copyText(b.dataset.text); toast("&#x2714; Copied as plain text."); }
   });
@@ -122,8 +165,10 @@ window.Concord = window.Concord || {};
   R.hotkeys = (s) => !s ? null : !s.format && s.clashes && (s.clashes[0] || {}).state ? s : {
     taken: s.taken, bindings: s.bindings || 0, keys: s.keys || 0, sources: s.sources || null,
     clashes: (s.clashes || []).map((c) => ({ code: c.code, key_name: c.key_name, state: HK[c.verdict] || "candidate", probably: c.verdict === "probably-no-clash",
-      bindings: (c.bindings || []).map((b) => ({ mod: b.mod, label: b.label, where: b.where, context: b.context || null, proven: !!b.proven, user_set: !!b.user_set, why: b.why || null })) })),
-    free: (s.free_keys || s.free || []).map((k) => ({ code: k.code, key_name: k.key_name || k.name }))
+      bindings: (c.bindings || []).map((b) => ({ mod: b.mod, label: b.label, where: b.where, setting: b.setting || "", context: b.context || null, proven: !!b.proven, user_set: !!b.user_set, why: b.why || null })) })),
+    free: (s.free_keys || s.free || []).map((k) => ({ code: k.code, key_name: k.key_name || k.name, game: k.game || null })),
+    // where each key lives and whether Concord can change it (lane w022-hotkeychange); null = an older concord.exe
+    all: s.all || null, mod: s.mod || null, stale: s.stale || []
   };
 
   // decide show --json: state\decisions.json (concord-decisions/1); "when" is the page's "at"
@@ -153,7 +198,9 @@ window.Concord = window.Concord || {};
       other: r.found_label ? { tool: r.found_label, name: r.found_tool, exe: r.found_program || r.program || "" } : null,
       old: { version: r.old_version || "the installed copy", kept_as: r.old_kept || `tools\\${label}.old-<time>` },
       error: [r.message].concat(r.notes || []).filter(Boolean).join("\n"),
-      profile: r.start && r.start.line ? r.start.line : null, start_ok: r.start ? !!r.start.ok : null, exit_code: r.exit_code
+      profile: r.start && r.start.line ? r.start.line : null, start_ok: r.start ? !!r.start.ok : null, exit_code: r.exit_code,
+      // an update on a drive with no Recycle Bin: the old folder stays there
+      old_stays: r.state === "done" && r.old_kept && !r.old_recycled ? r.old_kept : null
     };
     // a first install whose program did not answer: the CLI takes the new copy out again, and there is no old copy to put
     // back (Grok p332: "nothing is installed"), so it is said as a failed install, not as "the old one is back"
@@ -196,5 +243,5 @@ window.Concord = window.Concord || {};
   // session --list --json
   R.sessions = (o) => ((o && o.sessions) || []).map((s) => Object.assign({}, s, { crashed: s.crashed != null ? s.crashed : /crash|ctd|froze|freeze/i.test(s.ended_note || "") }));
 
-  Object.assign(F, { detail, toast, start, runRead, write, ended, lastJson, firstLine, needsHouseCarl, lineHtml, HOUSECARL_PAGE, read: R, MB, cachedCall, forgetCall });
+  Object.assign(F, { detail, toast, start, runRead, redraw, write, ended, result, ledgerOf, lastJson, firstLine, needsHouseCarl, lineHtml, HOUSECARL_PAGE, read: R, MB, cachedCall, forgetCall });
 })(window.Concord);

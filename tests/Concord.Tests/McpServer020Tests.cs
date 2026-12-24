@@ -29,23 +29,23 @@ public static class McpServer020Tests
     }
 
     [Test]
-    public static void Installs_refuses_join_and_import_ric_after_options_too()
+    public static void Installs_reads_its_verb_after_options_too()
     {
-        static string? Refused(params string[] words)
+        // join and import-ric are MCP actions since 0.2.1 (they write the workspace only): wherever the verb stands, the
+        // words go through as given and the lock rule reads the same verb as the CLI
+        static string Words(params string[] words)
         {
-            try
-            {
-                var (call, problem) = McpServer.Prepare("concord_logs", new JsonObject { ["action"] = "installs", ["args"] = new JsonArray(words.Select(w => (JsonNode)w!).ToArray()) });
-                return problem;
-            }
-            catch (ArgumentException e) { return e.Message; }
+            var (call, problem) = McpServer.Prepare("concord_steward", new JsonObject { ["action"] = "installs", ["args"] = new JsonArray(words.Select(w => (JsonNode)w!).ToArray()) });
+            Assert.Null(problem, string.Join(" ", words));
+            return string.Join(" ", call!.Cmd!);
         }
-        Assert.Contains("only show, gaps and choices", Refused("join") ?? "", "join first");
-        Assert.Contains("installs join", Refused("--records", @"C:\cap", "join") ?? "", "join after an option and its value");
-        Assert.Contains("installs import-ric", Refused("--records", @"C:\cap", "import-ric", "--ric-dir", "x") ?? "", "import-ric after an option");
-        Assert.Null(Refused("--records", @"C:\cap", "show"), "show after an option runs");
-        Assert.Null(Refused("choices", "join"), "a mod named join is not the verb");
-        Assert.Equal("join", Concord.Cli.Program.Positional(["--records", @"C:\cap", "join"]).FirstOrDefault(), "the CLI reads join there too");
+        string[] join = ["--records", @"C:\cap", "join"], ric = ["--records", @"C:\cap", "import-ric", "--ric-dir", "x"], show = ["--records", @"C:\cap", "show"];
+        foreach (var w in new[] { join, ric, show }) Assert.Equal("installs " + string.Join(" ", w), Words(w), "the words as given");
+        Assert.True(Concord.Cli.Program.Writes(["installs", .. join]), "join after an option and its value takes the lock");
+        Assert.True(Concord.Cli.Program.Writes(["installs", .. ric]), "import-ric after an option takes the lock");
+        Assert.False(Concord.Cli.Program.Writes(["installs", .. show]), "show after an option reads");
+        Assert.False(Concord.Cli.Program.Writes(["installs", "choices", "join"]), "a mod named join is not the verb");
+        Assert.Equal("join", Concord.Cli.Program.Positional(join).FirstOrDefault(), "the CLI reads join there too");
     }
 
     /// <summary>A job that runs ~30 s (a batch file: cmd.exe and its ping child) and ignores its arguments.</summary>

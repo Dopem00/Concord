@@ -40,7 +40,8 @@ window.Concord = window.Concord || {};
   const fileName = (s) => typeof s === "string" && s.trim() === s && s.length > 0 && !/[\\/*?\x00-\x1f]/.test(s) && !s.startsWith("-");
   const modNumber = (s) => /^[1-9]\d{0,9}$/.test(String(s).trim());
   const findArgs = (name) => ["nexus", "find-file", name];
-  const needArgs = (id) => ["nexus", "dependents", String(id)];
+  const MORE = 25; // --max-pages, 200 rows each: up to 5,000 pages, about five minutes at one request per three seconds
+  const needArgs = (id, more) => ["nexus", "dependents", String(id), ...(more ? ["--max-pages", String(MORE)] : [])];
   const whoNeeds = (id) => `<button class="btn ghost small" data-lookup="dependents" data-mod="${esc(String(id))}" title="Ask Nexus which mods declare a requirement on this mod">Who needs this mod</button>`;
   const asked = (d) => d.query.command === "search-files" ? `Archives holding ${d.query.name}` : `Mods that need ${d.requiredMod && d.requiredMod.name ? d.requiredMod.name + " (Nexus " + d.query.modId + ")" : "Nexus mod " + d.query.modId}`;
   const day = (iso) => (C.util.when ? C.util.when(iso) : iso);
@@ -55,18 +56,20 @@ window.Concord = window.Concord || {};
   function lookupPanel(d, open) {
     const cov = d.coverage || {}, cs = d.candidates || [], files = d.query.command === "search-files";
     const unread = (cov.unreadSources || []).map((u) => u.why).filter(Boolean);
+    const cut = !files && unread.some((w) => /--max-pages/.test(w)), more = cut && (d.query.maxPages || 5) < MORE;
     const who = d.provider === NATIVE ? "Concord asked Nexus" : "WHAM's own program asked Nexus";
-    const head = cov.complete ? badge("green", "Complete for this question") : badge("amber", "Incomplete");
+    const head = cov.complete ? badge("green", "Everything searched") : badge("amber", "Not everything searched");
     return `<details class="item" data-lookup-answer="${esc(files ? "find-file" : "dependents")}"${open ? " open" : ""}><summary><span class="t">${esc(asked(d))}: ${plural((d.pageIds || []).length, "page")}</span>
         <span class="small muted">${esc(who)} ${esc(day(d.createdUtc))}${d.earlier ? `, ${plural(d.earlier, "earlier answer")} kept` : ""}</span> ${head}</summary><div class="body">
       ${cs.length ? `<table><thead><tr>${files ? "<th>Nexus page</th><th>File</th><th>Inside the archive</th><th></th>" : "<th>Nexus page</th><th>Its note on the requirement</th><th></th>"}</tr></thead>
         <tbody>${cs.slice(0, 200).map((c) => lookupRow(d, c)).join("")}</tbody></table>${cs.length > 200 ? `<p class="small muted">${plural(cs.length - 200, "more row")} in the saved answer.</p>` : ""}`
-        : `<p class="muted">${files ? "No Nexus archive Concord could search holds a file of this name." : "No Nexus page declares a requirement on this mod."}</p>`}
-      ${unread.length ? `<p class="small">${badge("amber", "Not read")} ${unread.map(esc).join("; ")}</p>` : ""}
+        : `<p class="muted">${files ? "Concord found no download on Nexus with a file of this name." : "No mod page on Nexus says it needs this mod."}</p>`}
+      ${unread.length ? `<p class="small">${badge("amber", "Not read")} ${unread.map((w) => /--max-pages/.test(w) ? `Nexus lists more mods than this question read (${plural((d.query.maxPages || 5) * (d.query.pageSize || 200), "row")} at most)` : esc(w)).join("; ")}.</p>` : ""}
       ${(cov.skipped || []).length ? `<p class="small muted">Left out: ${plural(cov.skipped.length, "page")} of another game.</p>` : ""}
       ${(cov.notCovered || []).length ? `<p class="small muted">Not covered: ${cov.notCovered.map(esc).join("; ")}.</p>` : ""}
       <p class="small muted">${esc(ST().CANDIDATE)}</p>
       <div class="row"><button class="btn ghost small" data-lookup="${files ? "find-file" : "dependents"}" ${files ? `data-name="${esc(d.query.name)}"` : `data-mod="${esc(String(d.query.modId))}"`}>&#x21BB; Ask again</button>
+        ${more ? `<button class="btn ghost small" data-lookup="dependents" data-mod="${esc(String(d.query.modId))}" data-more="1" title="About five minutes: Concord asks Nexus once every three seconds">Ask for up to 5,000</button>` : ""}
         <button class="btn ghost small" data-act="report" data-path="${esc(d.file)}">The saved answer</button></div></div></details>`;
   }
 
@@ -92,17 +95,17 @@ window.Concord = window.Concord || {};
       <p class="small muted">What is sent: only the file name or the mod number you typed, to api.nexusmods.com, without an account or key, a few requests 3 seconds apart. Internet set to Ask: the window asks you first. Never: nothing is asked; the answer saved before opens with its date, and without one the lookup needs the Internet setting.</p>
       ${l.errors.map(ST().errorPanel).join("")}
       ${l.list.length ? `<h4>Saved answers (${l.list.length})</h4>${l.list.map((d, i) => lookupPanel(d, i === at)).join("")}` : `<p class="muted small">No Nexus lookup saved for this list yet.</p>`}
-      <p class="small muted">Searches only what Nexus has indexed: archives Nexus has not indexed, other spellings of a name and requirements an author did not declare are not found.</p></div>`;
+      <p class="small muted">Not everything can be found: a name spelled another way, or a mod whose author did not write down what it needs.</p></div>`;
   }
 
   const KINDS = ["find-file", "dependents"];
   // the buttons: from the boxes or from a page row; the plan goes through the window's Internet question (F.start)
-  async function ask(kind, value) {
+  async function ask(kind, value, more) {
     const ctx = F.ctx;
     if (!ctx || !KINDS.includes(kind)) return;
     if (kind === "find-file" && !fileName(value)) { F.toast("&#x2716; Type the exact file name: no folder, no * or ?."); return; }
     if (kind !== "find-file" && !modNumber(value)) { F.toast("&#x2716; Type the Nexus mod number (the number in the page's address)."); return; }
-    const args = kind === "find-file" ? findArgs(value) : needArgs(String(value).trim());
+    const args = kind === "find-file" ? findArgs(value) : needArgs(String(value).trim(), more);
     const title = kind === "find-file" ? `Nexus: archives holding ${value}` : `Nexus: who needs mod ${String(value).trim()}`;
     last = { kind, value, note: null };
     const again = () => { if (ctx.rerender) ctx.rerender(); };
@@ -124,7 +127,7 @@ window.Concord = window.Concord || {};
       const kind = b.dataset.lookup;
       const box = document.querySelector(`[data-lookup-input="${kind}"]`);
       const value = kind === "find-file" ? (b.dataset.name != null ? b.dataset.name : box && box.value.trim()) : (b.dataset.mod != null ? b.dataset.mod : box && box.value.trim());
-      ask(kind, value || "");
+      ask(kind, value || "", b.dataset.more === "1");
     });
     document.addEventListener("keydown", (e) => {
       const box = e.target && e.target.closest ? e.target.closest("[data-lookup-input]") : null;
@@ -158,7 +161,7 @@ window.Concord = window.Concord || {};
       const ps = pairs(s), sp = searchedPairs(s);
       if (!ps.length && !sp.length) {
         const set = await ctx.adapter.settings().catch(() => ({}));
-        if (set.mode === "solo") return ST().notYet(Object.assign(base, { tag: badge("grey", "Command line or AI app"), big: "No patch search is recorded for this list yet.", small: "Open the card for the command that searches your saved Nexus pages for a patch, and for Patches you already have, which the window runs itself." }));
+        if (set.mode === "solo") return ST().notYet(Object.assign(base, { tag: badge("grey", "Needs your AI app"), big: "No patch search is recorded for this list yet.", small: "Your AI app searches for a patch of two mods. Patches you already have works without one." }));
         return ST().notYet(Object.assign(base, { tag: badge("grey", "No searches yet"), big: "No patch search is recorded for this list yet.", small: "When your AI app looks for a patch of two mods, the search and what it found are kept here." }));
       }
       const cands = ps.flatMap((p) => p.candidates || []);
@@ -184,9 +187,9 @@ window.Concord = window.Concord || {};
     const cs = p.candidates || [];
     const ab = search && search.absence;
     return `<div class="panel" data-pair><h3>${(p.pair || []).map(esc).join(" + ")}</h3>
-      ${ab ? `<p>${ab.claimable ? badge("green", "No patch may be said") : badge("amber", "No patch may not be said")} <span class="small">${esc(ab.why || "")}</span></p>` : ""}
+      ${ab ? `<p>${ab.claimable ? badge("green", "There is no patch") : badge("amber", "There may still be a patch")} <span class="small">${esc(ab.why || "")}</span></p>` : ""}
       ${cs.length ? `<table><thead><tr><th>Candidate</th><th>State</th><th>Found in</th><th>Where</th></tr></thead><tbody>${cs.map(cand).join("")}</tbody></table>
-        <p class="small muted">${esc(p.candidateMeaning || F.steward.CANDIDATE)}</p>` : `<p class="muted">No candidate recorded for this pair.</p>`}
+        <p class="small muted">${esc(p.candidateMeaning || F.steward.CANDIDATE)}</p>` : `<p class="muted">No patch found for these two mods yet.</p>`}
       ${(p.searches || []).length ? `<details class="item"><summary><span class="t">What was searched (${(p.searches || []).length})</span></summary><div class="body small"><ul>${p.searches.map((x) => `<li>${esc(x.what || x.kind)}${x.unreadSources ? ` ${badge("amber", plural(x.unreadSources, "source") + " not read")}` : ""}</li>`).join("")}</ul></div></details>` : ""}
       ${search ? `<details class="item"><summary><span class="t">The saved-pages search</span></summary><div class="body small">
         <p>${esc(search.result || "")}. ${plural((search.searchedPages || []).length, "page")} searched${search.oldestCheckedAt ? `, the oldest read ${esc(C.util.when ? C.util.when(search.oldestCheckedAt) : search.oldestCheckedAt)}` : ""}.</p>
@@ -203,14 +206,14 @@ window.Concord = window.Concord || {};
     const key = (pr) => (pr || []).slice().sort().join("|").toLowerCase();
     const all = ps.map((p) => ({ p, search: sp.find((x) => key(x.pair) === key(p.pair)) }))
       .concat(sp.filter((x) => !ps.some((p) => key(p.pair) === key(x.pair))).map((x) => ({ p: { pair: x.pair, candidates: (x.hits || []).map((h) => ({ file: h.file, status: "candidate", foundBy: "nexus-catalogue", where: { pageId: h.pageId, fileId: h.fileId } })) }, search: x })));
-    const what = `<p>Each patch search kept for this list: the two mods, what was searched and what was not, and every patch candidate with who checked it. Ask Nexus finds the archives that hold a file of an exact name, and the mods that need a mod.</p>`;
-    const why = `<p>Saying there is no patch is only right when every place that could hold one was read. This record says when that may be said.</p>`;
+    const what = `<p>Patches for two mods that clash: what was found, and where Concord looked. With Ask Nexus you can look up a file name, or the mods that need a mod.</p>`;
+    const why = `<p>A patch can sit in a place nobody searched. This page says whether every place was looked at.</p>`;
     return F.detail({ title: "Patch search", what, why, report: s.record ? s.record.file : null,
-      todo: `<p>${esc(ST().CANDIDATE)} Ask your AI app to search a pair, or to mark a candidate verified or rejected after checking it. Without an AI app: the steps below.</p>`,
+      todo: `<p>${esc(ST().CANDIDATE)} Ask your AI app to search a pair, and to note which patch fits after you looked at it.</p>`,
       copy: "Patch search (Concord):\n" + all.map(({ p, search }) => `- ${(p.pair || []).join(" + ")}: ${(p.candidates || []).length} candidate(s)${search && search.absence ? (search.absence.claimable ? ", no patch may be said" : ", no patch may not be said") : ""}`).join("\n"),
       body: `${askPanel(l)}${s.errors.map(ST().errorPanel).join("")}
         ${all.length ? all.map(({ p, search }) => pairPanel(p, search)).join("") : `<div class="panel"><h3>No searches yet</h3><p class="muted">When your AI app looks for a patch of two mods, the search and its candidates are kept here.</p></div>`}
-        ${ST().noAi({ window: `For a patch already on this PC (in your other lists, your downloads or an installer option you skipped), open <a href="#card/patches">Patches you already have</a>: the window searches those itself. In the steps below the numbers and names are examples: put in your two mods' own.`,
+        ${ST().noAi({ window: `For a patch already on this PC (in your other lists, your downloads or an installer option you skipped), open <a href="#card/patches">Patches you already have</a>: the window searches those itself.`,
           steps: [
             { say: "Save the two mods' Nexus pages once (this asks Nexus; the number is the one in the page's address):", cmd: "catalog add 12345" },
             { say: "Search the saved pages for a patch of the two plugins (each: plugin name = Nexus number = the mod's name):", cmd: `patches search --pair "First Mod.esp=12345=First Mod" --pair "Second Mod.esp=67890=Second Mod"` },

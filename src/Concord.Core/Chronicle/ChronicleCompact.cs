@@ -62,11 +62,8 @@ public static class ChronicleCompact
     /// the installed Chronicle mod, newest first.</summary>
     public static List<string> Mirrors(Mo2.Instance inst)
     {
-        var dirs = new[]
-        {
-            Path.Combine(inst.OverwriteDir, "SKSE", "Plugins", "Concord", "Chronicle"),
-            Path.Combine(inst.ModsDir, ChroniclePackage.PatchName, "SKSE", "Plugins", "Concord", "Chronicle"),
-        };
+        var dirs = Deliver.ModPackageInstaller.Folders(inst, ChroniclePackage.Package).Prepend(inst.OverwriteDir)
+            .Select(d => Path.Combine(d, "SKSE", "Plugins", "Concord", "Chronicle"));
         return dirs.Where(Directory.Exists).SelectMany(d => new DirectoryInfo(d).GetFiles("*.json"))
             .Where(f => !f.Name.StartsWith(ImportPrefix, StringComparison.OrdinalIgnoreCase) && !f.Name.StartsWith(ArchivePrefix, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(f => f.LastWriteTimeUtc).Select(f => f.FullName).ToList();

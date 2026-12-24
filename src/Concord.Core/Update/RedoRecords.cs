@@ -27,6 +27,14 @@ public sealed class RedoEdit
     public string Added { get; set; } = "";
     /// <summary>add | import: FILE (an imported row's sha256 is the file as found at the import, not proven edited).</summary>
     public string Source { get; set; } = "add";
+    /// <summary>The values the edit set, exactly (redo add --set, or a change text of one KEY = VALUE once redo apply wrote
+    /// it): what 'redo apply' writes again. Null: the change is free text.</summary>
+    public List<RedoSet>? Sets { get; set; }
+    /// <summary>A plugin edit redone by 'redo apply': the patch plugin holding the values (full path) and its sha256.</summary>
+    public string? Patch { get; set; }
+    public string? PatchSha256 { get; set; }
+    /// <summary>The day 'redo apply' last wrote it again.</summary>
+    public string? Redone { get; set; }
 }
 
 public sealed class RedoFile
@@ -81,6 +89,8 @@ public static class RedoRecords
         var now = Sha256(path);
         if (now == null) return new RedoState(e, "gone", null, path);
         if (e.Sha256 == null) return new RedoState(e, "unhashed", now, path);
+        // a plugin edit redone by a patch plugin: applied while that patch is there as written
+        if (now == e.Sha256 && e.Patch != null) return new RedoState(e, RedoRecords.Sha256(e.Patch) is { } p && p == e.PatchSha256 ? "applied" : "lost", now, path);
         if (now == e.Sha256) return new RedoState(e, "applied", now, path);
         if (e.StockSha256 != null && now == e.StockSha256) return new RedoState(e, "lost", now, path);
         return new RedoState(e, "changed", now, path);
@@ -97,7 +107,8 @@ public static class RedoRecords
     public static string What(RedoState s) => s.State switch
     {
         "applied" => "still applied",
-        "lost" => "LOST - the file equals the stock file again: redo it",
+        "lost" => s.Edit.Patch != null && s.Now == s.Edit.Sha256 ? "LOST - its redo patch plugin is gone or changed: redo it ('concord redo apply')"
+            : "LOST - the file equals the stock file again: redo it ('concord redo apply' writes it when its change is KEY = VALUE)",
         "gone" => "GONE - the file is not there (renamed, moved or the mod removed)",
         "changed" => s.Edit.StockSha256 == null
             ? "CHANGED - not the edited file any more (no stock sha256 recorded, so an update and a new edit look alike): look at it"
@@ -118,6 +129,9 @@ public static class RedoRecords
         sb.AppendLine($"  file:    {(e.File.Length > 0 ? e.File : "(none recorded)")}");
         sb.AppendLine($"  change:  {e.Change}");
         if (e.Why != null) sb.AppendLine($"  why:     {e.Why}");
+        if (e.Sets is { Count: > 0 }) sb.AppendLine($"  sets:    {string.Join("; ", e.Sets.Select(x => (x.Kind == "key" ? "" : x.Kind.ToUpperInvariant() + " ") + x.Key + " = " + x.Value))}");
+        if (e.Patch != null) sb.AppendLine($"  patch:   {e.Patch} (redone {e.Redone})");
+        else if (e.Redone != null) sb.AppendLine($"  redone:  {e.Redone} (concord redo apply)");
         if (e.How != null) sb.AppendLine($"  redo:    {e.How}");
         sb.AppendLine($"  sha256:  edited {e.Sha256 ?? "-"}, stock {e.StockSha256 ?? "-"}, now {s.Now ?? "-"}");
         sb.AppendLine($"  state:   {What(s)}");

@@ -311,6 +311,22 @@ public static class StewardPatchFindTests
             Assert.Equal(1, code, bad);
             Assert.Contains($"unknown option {bad}", sw.ToString(), bad);
         }
+        // review M1: a file that is there is never replaced by the hit list
+        var list = Path.Combine(m.Root, "modlist.txt");
+        File.WriteAllText(list, "+Mod");
+        foreach (var sub in new[] { "local", "pool", "fomod" })
+        {
+            var (c, _, said) = StewardFixtures.Capture((_, er) =>
+            {
+                var was = Console.Error;
+                Console.SetError(er);
+                try { return Concord.Cli.Program.RunPatches(ws, ["patches", sub, "--out", list, "--roots", m.Roots, "--downloads", m.Pool]); }
+                finally { Console.SetError(was); }
+            });
+            Assert.Equal(1, c, sub);
+            Assert.Contains("exists already", said, sub);
+            Assert.Equal("+Mod", File.ReadAllText(list), sub + " left it alone");
+        }
     });
 
     // ---- Concord's own cases

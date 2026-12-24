@@ -1,6 +1,6 @@
 // Web A's test harness: loaded by web/index.html from disk with the fake adapter when the URL has ?do= or ?test=
 // (main.js), never inside the window. ?do=step;step runs after the first page is drawn, for screenshots:
-//   click:<css>    route:<hash>    wait:<ms>    stopall (Stop on every running job)
+//   click:<css>    type:<css>=<text>    route:<hash>    wait:<ms>    stopall (Stop on every running job)
 //   fx:<name>      a state from the real-list tests (FX below: longsave, manyplugins, dllsfine, nexusnever, fixesin, stopping, slowpage,
 //                  plan: the updates plan at ?plan=<file URL>)
 // When the steps are done: body[data-done="1"].
@@ -71,6 +71,10 @@ window.Concord = window.Concord || {};
         if (el) el.click(); else console.error("harness: nothing matches " + v);
       } else if (k === "route") await go(v);
       else if (k === "wait") await sleep(Number(v));
+      else if (k === "type") {   // type:<css>=<text>
+        const at = v.lastIndexOf("="), el = await waitFor(() => document.querySelector(v.slice(0, at)), 2000);
+        if (el) { el.value = v.slice(at + 1); el.dispatchEvent(new Event("input", { bubbles: true })); } else console.error("harness: nothing matches " + v);
+      }
       else if (k === "stopall") { for (const j of await C.app.a.jobs()) if (j.state === "running") await C.app.a.stop(j.id); }
       else if (k === "fx" && FX[v]) { await FX[v](C.app.a); await C.app.render(); }
     }

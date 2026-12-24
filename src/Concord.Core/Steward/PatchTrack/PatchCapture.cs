@@ -13,6 +13,8 @@
 // history is checked by its projection only (Concord Capture's reader checks its full shape).
 
 using System.Globalization;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Concord.Core.Steward.Catalog;
@@ -40,7 +42,7 @@ public static class PatchCapture
     }
 
     public sealed record PlanArgs(string Track, string Patch, IReadOnlyList<string> Include, string? Previous, bool PatchOnly,
-        string? Age, string? History, string Out);
+        string? Age, string? History, string Out, string? Own = null);
 
     /// <summary>plan: the first housecarl_records request for one tracked active patch, in a new evidence folder.</summary>
     public static JsonObject Plan(PlanArgs a, JsonObject facts, JsonObject source)
@@ -57,12 +59,13 @@ public static class PatchCapture
         var follow = new JsonObject();
         if (a.Previous != null)
         {
-            var (previous, p) = PatchState.Load(a.Previous);
-            prior = p;
+            using var saved = new SavedSnapshot(a.Previous);
+            var previous = saved.Head;
+            prior = saved.Source;
             PatchState.SameProfile(previous, facts);
             Require(Str(previous["patch"]) == patch, "the previous observation belongs to another patch");
-            foreach (var (k, r) in previous["records"]!.AsObject())
-                if (r!["order"]!.AsArray().Any(o => Str(o) == patch) || r["bodies"]!.AsObject().ContainsKey(patch))
+            foreach (var (k, r) in saved.Keys.Select(k => (k, saved.Get(k)!)))
+                if (r["order"]!.AsArray().Any(o => Str(o) == patch) || r["bodies"]!.AsObject().ContainsKey(patch))
                     follow[k] = Str(r["formid"]);
             if (!a.PatchOnly)
                 include = include.Union(previous["participants"]!.AsArray().Select(n => Str(n)!).Where(active.ContainsKey)).Distinct().Order(StringComparer.Ordinal).ToList();
@@ -104,7 +107,7 @@ public static class PatchCapture
             ["previous"] = prior, ["follow"] = follow, ["housecarl_records"] = new JsonArray(call),
         });
         doc["contentSha256"] = Fingerprint(doc);
-        EvidenceFolder(folder, facts);
+        EvidenceFolder(folder, facts, a.Own);
         return doc;
     }
 
@@ -237,19 +240,43 @@ public static class PatchCapture
     /// resolved value is a gap, never a value.</summary>
     public static JsonObject Projection(JsonObject row, JsonArray issues)
     {
-        var fields = new JsonObject();
-        Require(Text(row["type"]) && row["fields"] is JsonArray, "expected typed houseCARL fields");
+        using var doc = JsonDocument.Parse(row.ToJsonString());
+        var found = new List<string>();
+        var text = new StringBuilder();
+        Projection(doc.RootElement, found, text);
+        foreach (var i in found) issues.Add(i);
+        return Parse(text.ToString(), "projection")!.AsObject();
+    }
+
+    /// <summary>A row without its fields: small whatever the record is.</summary>
+    private static JsonObject Outline(JsonElement row)
+    {
+        var o = new JsonObject();
+        foreach (var p in row.EnumerateObject())
+            if (p.Name != "fields") o[p.Name] = Build(p.Value);
+        return o;
+    }
+
+    /// <summary>The projection of one row as Canonical would write it, appended to text without a tree in between: a row of a
+    /// worldspace has hundreds of thousands of fields. Returns the row without its fields.</summary>
+    public static JsonObject Projection(JsonElement element, List<string> issues, StringBuilder text)
+    {
+        var row = Outline(element);
+        Require(Text(row["type"]) && element.TryGetProperty("fields", out var list) && list.ValueKind == JsonValueKind.Array, "expected typed houseCARL fields");
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
         var source = Str(row["source"]);
-        foreach (var f in row["fields"]!.AsArray())
+        foreach (var field in element.GetProperty("fields").EnumerateArray())
         {
-            var field = (JsonObject)f!;
-            var path = Str(field["path"]);
+            var path = field.TryGetProperty("path", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
             Require(path != null && path.Trim().Length > 0, "empty houseCARL field path");
+            var known = field.TryGetProperty("value", out var v) && v.ValueKind != JsonValueKind.Null;
+            var resolved = !(field.TryGetProperty("link", out var link) && link.ValueKind == JsonValueKind.Object
+                             && link.TryGetProperty("resolved", out var ok) && ok.ValueKind == JsonValueKind.False);
             string? value;
-            if (Str(field["value"]) is { } v && Bool(field["link"]?["resolved"]) != false) value = v;
-            else if (field["value"] is null && Str(field["note"]) is { } note)
+            if (known && v.ValueKind == JsonValueKind.String && resolved) value = v.GetString();
+            else if (!known && field.TryGetProperty("note", out var n) && n.ValueKind == JsonValueKind.String)
             {
-                var (meaning, unread) = ReadNote(path!, note);
+                var (meaning, unread) = ReadNote(path!, n.GetString()!);
                 if (unread) { issues.Add($"{source} {path} has no resolved value. Inspect the saved field notes."); continue; }
                 if (meaning == null) continue;
                 value = meaning;
@@ -260,28 +287,34 @@ public static class PatchCapture
                 value = (flags & ~CompressedBit).ToString(CultureInfo.InvariantCulture);
             else if (path == "SkyrimMajorRecordFlags" && value != null)
                 value = WithoutCompressed(value);
-            Require(!fields.ContainsKey(path!), $"repeated field {path}");
-            fields[path!] = value;
+            Require(fields.TryAdd(path!, value!), $"repeated field {path}");
         }
-        if (fields.ContainsKey("FormKey"))
-        {
-            Require(string.Equals(Str(fields["FormKey"]), Str(row["formid"]), StringComparison.OrdinalIgnoreCase), "field FormKey differs from the row");
-            fields.Remove("FormKey");
-        }
+        if (fields.Remove("FormKey", out var formKey))
+            Require(string.Equals(formKey, Str(row["formid"]), StringComparison.OrdinalIgnoreCase), "field FormKey differs from the row");
         bool? deleted = null;
-        if (fields.ContainsKey("IsDeleted"))
-        {
-            deleted = Str(fields["IsDeleted"]) switch { "True" => true, "False" => false, _ => null };
-            fields.Remove("IsDeleted");
-        }
+        if (fields.Remove("IsDeleted", out var flag))
+            deleted = flag switch { "True" => true, "False" => false, _ => null };
         if (deleted == null) issues.Add($"{source} has no known deletion flag.");
         if (fields.Count == 0 || Bool(row["complete"]) == false || new[] { "truncated", "fields_truncated", "unresolved_string_count", "partial", "partial_record" }.Any(k => Truthy(row[k])))
             issues.Add($"{source} has an incomplete field projection.");
-        return new JsonObject
+        text.Append("{\"deleted\":").Append(deleted switch { true => "true", false => "false", _ => "null" }).Append(",\"editorid\":");
+        Write(text, row["editorid"]);
+        text.Append(",\"fields\":");
+        var mark = '{';
+        foreach (var path in fields.Keys.Order(StringComparer.Ordinal))
         {
-            ["type"] = Str(row["type"]), ["editorid"] = row["editorid"]?.DeepClone(), ["fields"] = fields, ["deleted"] = deleted,
-            ["representation"] = Representation,
-        };
+            text.Append(mark);
+            mark = ',';
+            Str(text, path);
+            text.Append(':');
+            Str(text, fields[path]);
+        }
+        text.Append(fields.Count == 0 ? "{}" : "}").Append(",\"representation\":");
+        Str(text, Representation);
+        text.Append(",\"type\":");
+        Str(text, Str(row["type"])!);
+        text.Append('}');
+        return row;
     }
 
     /// <summary>The query echo houseCARL writes in a spill's manifest for one call (checked against 2.2.3's own
@@ -302,7 +335,13 @@ public static class PatchCapture
         return query;
     }
 
-    /// <summary>Recompute each next request from the plan and checked evidence, including during final collection.</summary>
+    /// <summary>One checked spill: its rows without their fields, and for a body its projection (packed) and that one's
+    /// gaps. Size and time tell whether the file is still the one that was read.</summary>
+    public sealed record Spill(long Size, DateTime Time, string Call, JsonObject Evidence, bool Complete, List<SpillRow> Rows);
+    public sealed record SpillRow(string Key, JsonObject Row, byte[]? Body, List<string> Gaps);
+
+    /// <summary>Recompute each next request from the plan and checked evidence, including during final collection.
+    /// spills: what an earlier round of the same run has read already; without it every file is read again.</summary>
     public sealed class Collection
     {
         public JsonObject PlanDoc { get; }
@@ -315,15 +354,18 @@ public static class PatchCapture
         public string? Epoch { get; private set; }
         public JsonArray Pending { get; } = [];
         private readonly JsonArray _artifacts = [];
-        private readonly Dictionary<string, JsonObject> _forms = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, JsonObject> _forms = new(StringComparer.Ordinal);   // in "bodies" only the type; the rest is in _bodies
+        private readonly Dictionary<(string Key, string Who), byte[]> _bodies = [];
+        private readonly Dictionary<string, Spill> _spills;
         private readonly SortedSet<string> _inventories = new(StringComparer.Ordinal);
         private readonly HashSet<string> _trees = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _positions;
         private bool _patchTreeComplete;
         private List<string> _focus = [], _excluded = [];
 
-        public Collection(string path)
+        public Collection(string path, Dictionary<string, Spill>? spills = null)
         {
+            _spills = spills ?? new Dictionary<string, Spill>(StringComparer.OrdinalIgnoreCase);
             var (plan, source) = Read(path, "patch-capture-plan");
             var digest = Str(plan["contentSha256"]);
             plan.Remove("contentSha256");
@@ -335,25 +377,47 @@ public static class PatchCapture
             PatchState.SameProfile(plan, _facts);
             _plugins = PatchState.Active(_facts);
             Gaps = _facts["warnings"]!.AsArray().Select(w => Str(w)!).ToList();
-            if (Bool(_facts["complete"]) != true) Gaps.Add("Profile facts are incomplete. Missing providers cannot be ruled out.");
+            if (Bool(_facts["complete"]) != true) Gaps.Add("Concord could not read all of your list, so another mod may change these things too.");
             foreach (var p in _plugins.Values)
-                if (!Truthy(p["path"]) || !Truthy(p["sha256"])) Gaps.Add($"{Str(p["name"])} lacks an active file hash.");
+                if (!Truthy(p["path"]) || !Truthy(p["sha256"])) Gaps.Add($"{Str(p["name"])} could not be read.");
             _patch = Str(plan["patch"])!;
             _positions = _plugins.Keys.Select((n, i) => (n, i)).ToDictionary(x => x.n, x => x.i, StringComparer.Ordinal);
         }
 
-        private (Dictionary<string, JsonObject> Rows, bool Complete) ReadCall(JsonObject call)
+        private Spill Rows(JsonObject call, string path, JsonObject query, bool bodies)
+        {
+            var file = new FileInfo(path);
+            var same = Canonical(call);
+            if (_spills.TryGetValue(path, out var had) && had.Size == file.Length && had.Time == file.LastWriteTimeUtc && had.Call == same) return had;
+            var rows = new List<SpillRow>();
+            var text = new StringBuilder();
+            var (evidence, complete) = Scan(call, query, (key, row) =>
+            {
+                var gaps = new List<string>();
+                if (!bodies || row.TryGetProperty("error", out _)) rows.Add(new SpillRow(key, (JsonObject)Build(row)!, null, gaps));
+                else
+                {
+                    var outline = Projection(row, gaps, text);
+                    rows.Add(new SpillRow(key, outline, BigJson.Pack(text), gaps));
+                }
+            }, partial: true);
+            return _spills[path] = new Spill(file.Length, file.LastWriteTimeUtc, same, evidence, complete, rows);
+        }
+
+        private (HashSet<string> Rows, bool Complete) ReadCall(JsonObject call)
         {
             var path = Str(call["to_file"])!;
             if (!File.Exists(path))
             {
                 Pending.Add(call.DeepClone());
                 Gaps.Add($"Missing {Path.GetFileName(path)}. Run the corresponding housecarl_records call.");
-                return (new Dictionary<string, JsonObject>(), false);
+                return ([], false);
             }
             var form = Str(call["project"]!["form"])!;
             var query = ExpectedQuery(call);
-            var (evidence, rows, complete) = Scan(call, query, partial: true);
+            var spill = Rows(call, path, query, form != "tree");
+            var (evidence, complete) = (spill.Evidence, spill.Complete);
+            var keys = spill.Rows.Select(r => r.Key).ToHashSet(StringComparer.Ordinal);
             Epoch = SameEpoch(Epoch, evidence);
             var start = WholeSeconds(ParseTime(Str(PlanDoc["createdUtc"])!));
             var created = ParseTime(Str(evidence["manifest"]!["created"])!);
@@ -361,13 +425,13 @@ public static class PatchCapture
             if (call.ContainsKey("formids"))
             {
                 var expected = call["formids"]!.AsArray().Select(f => FormKey(Str(f))).ToHashSet(StringComparer.Ordinal);
-                Require(rows.Keys.All(expected.Contains) && (!complete || expected.SetEquals(rows.Keys)), $"{Path.GetFileName(path)} has a different FormID selection");
+                Require(keys.All(expected.Contains) && (!complete || expected.SetEquals(keys)), $"{Path.GetFileName(path)} has a different FormID selection");
             }
-            if (!complete) Gaps.Add($"{Path.GetFileName(path)} is paged or truncated. Repeat with a whole spill before inferring absence.");
+            if (!complete) Gaps.Add($"{Path.GetFileName(path)} is not complete, so something may be missing here. Compare again.");
             var artifact = (JsonObject)evidence.DeepClone();
             artifact["call"] = call.DeepClone();
             _artifacts.Add(artifact);
-            foreach (var (key, row) in rows)
+            foreach (var (key, row, body, gaps) in spill.Rows)
             {
                 if (!_forms.TryGetValue(key, out var record))
                     _forms[key] = record = new JsonObject
@@ -382,9 +446,9 @@ public static class PatchCapture
                     continue;
                 }
                 if (form == "tree") Tree(key, row, record, Str(query["plugins"]));
-                else Body(row, record, Str(query["source"])!);
+                else Body(key, row, body!, gaps, record, Str(query["source"])!);
             }
-            return (rows, complete);
+            return (keys, complete);
         }
 
         private void Winner(JsonObject record, string? name)
@@ -420,7 +484,7 @@ public static class PatchCapture
             _trees.Add(key);
         }
 
-        private void Body(JsonObject row, JsonObject record, string source)
+        private void Body(string key, JsonObject row, byte[] body, List<string> gaps, JsonObject record, string source)
         {
             var who = Plugin(source);
             Require(Plugin(Str(row["source"])) == who && !record["bodies"]!.AsObject().ContainsKey(who), "unexpected or repeated plugin contribution");
@@ -428,7 +492,9 @@ public static class PatchCapture
             var depth = row["override_depth"] is JsonValue dv && dv.GetValueKind() == System.Text.Json.JsonValueKind.Number ? Int(dv) : null;
             Require(depth is > 0 && (record["depth"] is null || Int(record["depth"]) == depth), "invalid or inconsistent override depth");
             record["depth"] ??= depth;
-            record["bodies"]![who] = Projection(row, record["gaps"]!.AsArray());
+            record["bodies"]![who] = new JsonObject { ["type"] = Str(row["type"]) };
+            _bodies[(key, who)] = body;
+            foreach (var g in gaps) record["gaps"]!.AsArray().Add(g);
             if (record["type"] is null || who == Str(record["winner"])) record["type"] = Str(row["type"]);
         }
 
@@ -456,14 +522,14 @@ public static class PatchCapture
             _patchTreeComplete = whole && _forms.Values.All(r => Bool(r["chainComplete"]) == true);
             var participants = _forms.Values.SelectMany(r => Strings(r["order"])).ToHashSet(StringComparer.Ordinal);
             participants.Remove(_patch);
-            Targeted(PlanDoc["follow"]!.AsObject().Select(k => k.Key).Where(k => !patchRows.ContainsKey(k)));
+            Targeted(PlanDoc["follow"]!.AsObject().Select(k => k.Key).Where(k => !patchRows.Contains(k)));
             var include = Strings(PlanDoc["include"]).ToList();
             participants.UnionWith(include);
             var inherited = new HashSet<string>(StringComparer.Ordinal);
             foreach (var name in participants)
             {
                 var masters = _plugins[name]["masters"];
-                if (masters is null) Gaps.Add($"{name} has no readable header. Its inherited masters are unknown.");
+                if (masters is null) Gaps.Add($"{name} could not be read, so Concord does not know which mods it needs.");
                 inherited.UnionWith(Strings(masters).Select(Plugin));
             }
             var excluded = participants.Intersect(inherited).Except(include).ToHashSet(StringComparer.Ordinal);
@@ -471,9 +537,9 @@ public static class PatchCapture
             if (Bool(PlanDoc["patchOnly"]) == true)
             {
                 focus.Clear();
-                Gaps.Add("Patch-only capture. Other shared records were not searched.");
+                Gaps.Add("Only the patch itself was looked at, not the other mods that change the same things.");
             }
-            if (!_patchTreeComplete) Gaps.Add("Patch tree coverage is incomplete. Other participating plugins may be missing.");
+            if (!_patchTreeComplete) Gaps.Add("Not every mod that changes the same things was looked at.");
             var scanning = focus.Append(_patch).ToHashSet(StringComparer.Ordinal);
             foreach (var who in scanning.Order(StringComparer.Ordinal))
             {
@@ -483,9 +549,9 @@ public static class PatchCapture
                 {
                     _inventories.Add(who);
                     if (who == _patch && whole)
-                        Require(rows.Keys.ToHashSet().SetEquals(patchRows.Keys), "patch tree and patch inventory disagree");
+                        Require(rows.SetEquals(patchRows), "patch tree and patch inventory disagree");
                 }
-                else Gaps.Add($"The {name} inventory is incomplete.");
+                else Gaps.Add($"The {name} list is not complete.");
             }
             // Capture the actual chain even outside the patch, then request only the missing providers' bodies.
             Targeted(_forms.Where(f => !_trees.Contains(f.Key) && (f.Value["bodies"]!.AsObject().ContainsKey(_patch)
@@ -510,8 +576,8 @@ public static class PatchCapture
             foreach (var (who, keys) in missing)
             {
                 // Keep patch lookups stable as later rounds uncover new overlaps.
-                Targeted(keys.Where(patchRows.ContainsKey).ToList(), who);
-                Targeted(keys.Where(k => !patchRows.ContainsKey(k)).ToList(), who);
+                Targeted(keys.Where(patchRows.Contains).ToList(), who);
+                Targeted(keys.Where(k => !patchRows.Contains(k)).ToList(), who);
             }
             foreach (var (key, row) in _forms)
             {
@@ -524,17 +590,17 @@ public static class PatchCapture
                     var order = bodies.Select(b => b.Key).OrderBy(k => _positions[k]).ToList();
                     row["order"] = new JsonArray(order.Select(o => (JsonNode?)o).ToArray());
                     if (order.Count == Int(row["depth"]) && Str(row["winner"]) == order[^1]) row["chainComplete"] = true;
-                    else if (order.Count >= 2 || order.Contains(_patch)) gaps.Add("Only part of the contributor order is known.");
+                    else if (order.Count >= 2 || order.Contains(_patch)) gaps.Add("Concord knows only part of the order in which the mods load.");
                 }
                 else if ((Int(row["depth"]) ?? row["order"]!.AsArray().Count) != row["order"]!.AsArray().Count)
                 {
                     row["chainComplete"] = false;
-                    gaps.Add("Provider count differs from the reported depth.");
+                    gaps.Add("The number of mods that change this does not add up. Compare again.");
                 }
                 foreach (var who in Strings(row["order"]))
-                    if (!bodies.ContainsKey(who)) gaps.Add($"Missing field evidence from {who}.");
+                    if (!bodies.ContainsKey(who)) gaps.Add($"Concord could not read what this mod changes: {who}.");
                 if (bodies.Select(b => Str(b.Value!["type"])).Distinct().Count() > 1)
-                    gaps.Add("Record type differs between providers. Inspect possible FormID reuse.");
+                    gaps.Add("Two mods use the same ID for two different things.");
             }
             _focus = focus.Order(StringComparer.Ordinal).ToList();
             _excluded = excluded.Order(StringComparer.Ordinal).ToList();
@@ -547,15 +613,14 @@ public static class PatchCapture
             ["housecarl_records"] = Pending.DeepClone(), ["gaps"] = new JsonArray(Gaps.Select(g => (JsonNode?)g).ToArray()),
         };
 
-        public JsonObject Snapshot(string status)
+        /// <summary>The observation as a new snapshot file; returns it without its records.</summary>
+        public JsonObject Snapshot(string status, string path)
         {
             Require(_trees.Count > 0 || _inventories.Count > 0 || _forms.Values.Any(r => r["bodies"]!.AsObject().Count > 0),
                 "no usable houseCARL record evidence was supplied");
             var context = CheckStatus(status, _facts, Epoch);
             Require(ParseTime(Str(context["source"]!["modifiedAt"])!) >= WholeSeconds(ParseTime(Str(PlanDoc["createdUtc"])!)),
                 "the status file predates this capture");
-            var records = new JsonObject();
-            foreach (var (k, v) in _forms) records[k] = v.DeepClone();
             var plugins = new JsonObject();
             foreach (var (k, v) in _plugins) plugins[k] = v.DeepClone();
             var doc = new JsonObject { ["schemaVersion"] = 1, ["kind"] = "patch-snapshot", ["origin"] = "houseCARL", ["createdUtc"] = Now() };
@@ -570,9 +635,40 @@ public static class PatchCapture
                 ["inventories"] = new JsonArray(_inventories.Select(i => (JsonNode?)i).ToArray()),
                 ["participants"] = new JsonArray(_focus.Select(i => (JsonNode?)i).ToArray()),
                 ["inherited"] = new JsonArray(_excluded.Select(i => (JsonNode?)i).ToArray()),
-                ["records"] = records, ["gaps"] = new JsonArray(Gaps.Select(g => (JsonNode?)g).ToArray()),
+                ["gaps"] = new JsonArray(Gaps.Select(g => (JsonNode?)g).ToArray()),
             });
+            BigJson.WriteSnapshot(path, doc, _forms.Keys, WriteRecord);
             return doc;
+        }
+
+        private void WriteRecord(string key, StringBuilder text, Stream to)
+        {
+            var mark = '{';
+            foreach (var (name, value) in _forms[key].OrderBy(p => p.Key, StringComparer.Ordinal))
+            {
+                text.Append(mark);
+                mark = ',';
+                Str(text, name);
+                text.Append(':');
+                if (name != "bodies")
+                {
+                    Write(text, value);
+                    continue;
+                }
+                text.Append('{');
+                var first = true;
+                foreach (var who in value!.AsObject().Select(b => b.Key).Order(StringComparer.Ordinal))
+                {
+                    if (!first) text.Append(',');
+                    first = false;
+                    Str(text, who);
+                    text.Append(':');
+                    BigJson.Emit(text, to);
+                    BigJson.Unpack(_bodies[(key, who)], to);
+                }
+                text.Append('}');
+            }
+            text.Append('}');
         }
     }
 }

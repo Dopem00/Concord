@@ -18,7 +18,7 @@ public sealed record Binding(int Code, string KeyName, string Mod, string Settin
 /// Two bindings of one key are a CLASH CANDIDATE: a clash only when both are live in the same context (always / in a
 /// scene / in a menu / in dialogue). The mod's OnKeyDown handler proves the context where it can (KeyHandlers, G3); a
 /// candidate whose every binding has a proven context is settled, Claude judges the rest with the help text.</summary>
-public static class Hotkeys
+public static partial class Hotkeys
 {
     // a config key that names a key binding: "...key" (not "keys" = lock keys, "keyboard", "keyword"...), hotkey, keycode,
     // keybind, shortcut
@@ -179,17 +179,18 @@ public static class Hotkeys
     /// <summary>The Hotkeys card's data (state\hotkeys-summary.json, beside hotkeys.json): each clash candidate with its
     /// verdict, the same words Render prints - clash (settled, the same context) | no-clash (settled, contexts differ) |
     /// probably-no-clash (contexts differ by their words) | judge (the same context by their words: a person decides) - and
-    /// the common keys nobody binds.</summary>
-    public static System.Text.Json.Nodes.JsonObject Summary(List<Binding> all)
+    /// the common keys nobody binds. With rows (HotkeyHomes) it also lists every binding with where it lives and whether
+    /// Concord can change it.</summary>
+    public static System.Text.Json.Nodes.JsonObject Summary(List<Binding> all, IReadOnlyList<HotkeyRow>? rows = null, HotkeyChanges? changes = null)
     {
         var clashes = Clashes(all);
-        var rows = new System.Text.Json.Nodes.JsonArray();
+        var list = new System.Text.Json.Nodes.JsonArray();
         foreach (var g in clashes)
         {
             var contexts = g.Select(Context).ToList();
             var apart = Apart(contexts);
             var settled = Settled(g);
-            rows.Add(new System.Text.Json.Nodes.JsonObject
+            list.Add(new System.Text.Json.Nodes.JsonObject
             {
                 ["code"] = g.Key, ["key_name"] = g.First().KeyName, ["settled"] = settled,
                 ["verdict"] = settled ? apart ? "no-clash" : "clash" : apart ? "probably-no-clash" : "judge",
@@ -203,15 +204,25 @@ public static class Hotkeys
             });
         }
         var used = all.Select(b => b.Code).ToHashSet();
-        return new System.Text.Json.Nodes.JsonObject
+        var taken = (rows ?? []).Select(r => r.Pending ?? r.B.Code).Concat(used).ToHashSet();
+        var o = new System.Text.Json.Nodes.JsonObject
         {
             ["format"] = "concord-hotkeys-summary/1",
             ["bindings"] = all.Count, ["keys"] = used.Count, ["clash_candidates"] = clashes.Count,
             ["settled"] = clashes.Count(g => Settled(g)),
-            ["clashes"] = rows,
-            ["free_keys"] = new System.Text.Json.Nodes.JsonArray(Common.Where(c => !used.Contains(c))
-                .Select(c => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject { ["code"] = c, ["name"] = Name(c) }).ToArray()),
+            ["clashes"] = list,
+            ["free_keys"] = new System.Text.Json.Nodes.JsonArray(Common.Where(c => !taken.Contains(c))
+                .Select(c => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject { ["code"] = c, ["name"] = Name(c), ["game"] = GameUse(c) }).ToArray()),
         };
+        if (rows == null) return o;
+        o["all"] = System.Text.Json.JsonSerializer.SerializeToNode(rows.OrderBy(r => r.B.Mod, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.B.Label, StringComparer.OrdinalIgnoreCase).Select(r => new
+        {
+            mod = r.B.Mod, label = r.B.Label, where = r.B.Where, setting = r.B.Setting, code = r.B.Code, key_name = r.B.KeyName, kind = r.Home.Kind, file = r.Home.File, key = r.Home.Key,
+            can_change = r.Home.CanChange, why = r.Home.Why, how = r.Home.How, blocked = r.Blocked, pending = r.Pending is { } p ? Name(p) : null, codes = r.Home.Codes, mouse_and_pad = r.Home.MouseAndPad,
+        }));
+        o["mod"] = System.Text.Json.JsonSerializer.SerializeToNode(new { name = HotkeyChanges.ModName, there = changes != null && Directory.Exists(changes.ModDir), on = changes?.ModOn ?? false });
+        o["stale"] = System.Text.Json.JsonSerializer.SerializeToNode((changes?.Stale() ?? []).Select(x => new { file = x.File, mod = x.Mod, keys = x.Keys, can_reapply = x.CanReapply, why = x.Why }));
+        return o;
     }
 
     // where a key is live, read from its label, page and help: a scene-only key may share a key with a menu-only one

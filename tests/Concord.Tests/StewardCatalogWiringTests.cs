@@ -4,7 +4,7 @@ using Concord.Cli;
 namespace Concord.Tests;
 
 /// <summary>stewardcatalog1221 WIRING: concord catalog in the command table, its help, the workspace lock, and the MCP
-/// action catalog (in concord_update, args = the CLI words). No network: every call here reads or is offline.</summary>
+/// action catalog (in concord_steward, args = the CLI words). No network: every call here reads or is offline.</summary>
 public static class StewardCatalogWiringTests
 {
     [Test]
@@ -23,7 +23,7 @@ public static class StewardCatalogWiringTests
     [Test]
     public static void TheMcpActionPassesTheCliWords()
     {
-        var (call, problem) = McpServer.Prepare("concord_update", new JsonObject
+        var (call, problem) = McpServer.Prepare("concord_steward", new JsonObject
             { ["action"] = "catalog", ["args"] = new JsonArray("search", "Alpha|A", "--mods", "12604", "--format", "json") });
         Assert.True(problem == null, "catalog search: " + problem);
         Assert.Equal("catalog search Alpha|A --mods 12604 --format json", string.Join(" ", call!.Cmd!.Where(x => x != "--workspace")).Trim(),

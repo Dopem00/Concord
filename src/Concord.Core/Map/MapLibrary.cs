@@ -123,7 +123,7 @@ public static class MapLibrary
                     if (Json.Read<LibraryEntry>(f) is { Format: Format } e) list.Add((e, f));
                     else log.Warn($"library: {f} is not a {Format} entry");
                 }
-                catch (Exception ex) when (ex is System.Text.Json.JsonException or IOException) { log.Warn($"library: unreadable {f}: {ex.Message}"); }
+                catch (Exception ex) when (ex is InvalidDataException or IOException) { log.Warn($"library: unreadable {f}: {ex.Message}"); }
         }
         return list;
     }

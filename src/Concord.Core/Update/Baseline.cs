@@ -59,7 +59,7 @@ public static class Baselines
         var st = SnContent.Resolve(ctx.Data);
         var b = new Baseline
         {
-            Taken = DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
+            Taken = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
             ConcordVersion = BridgePackage.Generator,
             Profile = ws.Config.Profile,
             SkyrimNetBuild = log?.Build,

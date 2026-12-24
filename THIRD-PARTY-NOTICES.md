@@ -10,6 +10,10 @@ Concord (GPL-3.0-or-later) ships these libraries in its release. Their licenses 
 | Tomlyn | 0.17.0 | BSD-2-Clause | https://github.com/xoofx/Tomlyn |
 | YamlDotNet | 16.3.0 | MIT | https://github.com/aaubry/YamlDotNet |
 
+The download also holds Microsoft's .NET 10 runtime for win-x64, unchanged (Microsoft.NETCore.App and
+Microsoft.WindowsDesktop.App; `ConcordDesktop.deps.json` names the exact version), https://github.com/dotnet/runtime. Its
+licence and its own third-party notices are in `licenses\dotnet\`.
+
 ## Concord Desktop (ConcordDesktop.exe)
 
 The optional window, ConcordDesktop.exe in the same download as concord.exe (GPL-3.0-or-later, like Concord). Besides Concord's own files it ships:
@@ -95,6 +99,31 @@ Author: Cecell. Source: https://github.com/cecell/wham-nexus-api-tool, src/main.
   legacyModsByDomain's modRequirements.modsRequiringThisMod, 50 a request), with WHAM's query pace of one request per
   3 seconds -> src/Concord.Core/Steward/Wham/NexusLookup.cs (C#; through Concord's keyless POST and Internet switch).
   Tests: tests/Concord.Tests/NexusLookupTests.cs on Nexus answers recorded by Concord (Fixtures/nexus-lookup).
+
+## xEdit script ports (methods, no code)
+
+`concord xfix` re-implements what these xEdit scripts do on Concord's own plugin reader (src/Concord.Core/Xfix,
+src/Concord.Core/Formats/EspRecords.cs, NifTextures.cs). No script file is shipped and no line of script code is copied:
+the checks, settings and output columns follow the scripts' descriptions and behaviour.
+- nicktheduke, Sloppy xEdit Utility Package, https://www.nexusmods.com/skyrimspecialedition/mods/197466 (Missing Assets,
+  Stacked Duplicates, Clean Invalid Keywords, NPC Gear Duplicates 1.0, Relevel Gear 1.0), used as its page allows, with credit. The page
+  says: "Use, edit and include these in your own tools and lists. Credit appreciated. Please don't reupload the pack
+  as-is." The page credits ElminsterAU and the xEdit team, and UESP for the material tables.
+- robertgk2017, Rob's Bug Fixes - Our xEdit Scripts, https://www.nexusmods.com/skyrimspecialedition/mods/66652 (z-range
+  scripts 2.0), research with Kojak; the page credits xEdit's Jonathan Ostrus and Zilav for help with the scripts.
+  Concord applies the rule from the page (objects and navmesh vertices outside z +-30,000; objects set to -30,000);
+  none of the script code.
+- xEdit (SSEEdit) by ElminsterAU and the xEdit team, https://github.com/TES5Edit/TES5Edit (MPL-2.0): the scripts run on
+  it; its concepts (winning override, referenced-by) are mirrored, its code is not used.
+
+## Record clashes (ideas and a file format, no code)
+
+Record clashes was inspired by Mutagen Conflict Check by ProxyTwisted. Conflict ideas and the ModGroups file format come
+from xEdit by ElminsterAU and the xEdit team.
+- ProxyTwisted, Mutagen Conflict Check, https://www.nexusmods.com/skyrimspecialedition/mods/204453 (GPL-3.0). No code is
+  taken and the program is not shipped. Concord does not use Mutagen to read or write plugins here; it uses its own reader.
+- xEdit (SSEEdit) by ElminsterAU and the xEdit team, https://github.com/TES5Edit/TES5Edit (MPL-2.0). Concord reads
+  `.modgroups` files, a format made for xEdit, and mirrors its idea of losing and winning records. No code is taken.
 
 ## Concord Companion (ConcordCompanion.dll)
 

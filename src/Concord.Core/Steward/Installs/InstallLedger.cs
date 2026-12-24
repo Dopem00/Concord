@@ -116,7 +116,7 @@ public sealed class InstallLedger
         var binding = Path.Combine(l.Root, "capture.json");
         if (!File.Exists(binding))
         {
-            l.Problems.Add($"{l.Root} has no capture.json: enable capture in MO2 (Tools > Concord Capture) with this folder first");
+            l.Problems.Add($"{l.Root} holds no install history yet: switch Concord Capture on in MO2 (Tools > Concord Capture)");
             return l;
         }
         if (ReadObject(binding, l.Problems) is { } b && Str(b, "kind") == "mo2-capture-store")
@@ -235,7 +235,7 @@ public sealed class InstallLedger
             if (line.Trim().Length == 0) continue;
             JsonObject? e;
             try { e = JsonNode.Parse(line) as JsonObject; }
-            catch (JsonException) { Problems.Add($"journal line {n} is unreadable (a write interrupted by a crash leaves one); skipped"); continue; }
+            catch (JsonException) { Problems.Add($"journal line {n} is unreadable (this happens when the PC crashes while saving); skipped"); continue; }
             if (e == null || Str(e, "observation") is not { } oid || Str(e, "type") is not { } type || e["data"] is not JsonObject data) continue;
             if (type == "started")
             {
@@ -305,18 +305,18 @@ public sealed class InstallLedger
             var installed = ArchiveName(meta?.GetValueOrDefault("installationfile"));
             if (!last.TryGetValue(folder.Name, out var recorded))
             {
-                g.Unrecorded.Add(new GapRow(folder.Name, installed, meta == null ? "MO2 keeps no meta.ini for this folder"
-                    : installed == null ? "MO2 names no installation archive for this folder (created in MO2 or by a tool)"
-                    : "no installation into this folder is recorded in the ledger"));
+                g.Unrecorded.Add(new GapRow(folder.Name, installed, meta == null ? "MO2 knows nothing about where this folder came from"
+                    : installed == null ? "not installed from a download: made in MO2 or by a tool"
+                    : "Concord was not watching when this mod was installed"));
                 continue;
             }
             if (installed == null || !installed.Equals(recorded.ArchiveFile, StringComparison.OrdinalIgnoreCase))
-                g.DifferentArchive.Add(new GapRow(folder.Name, installed, installed == null ? "MO2 names no installation archive for this folder now"
-                    : "MO2's last installation archive for this folder is not the last one the ledger records", recorded));
+                g.DifferentArchive.Add(new GapRow(folder.Name, installed, installed == null ? "MO2 no longer knows which download this folder came from"
+                    : "MO2 names another download than the last one Concord saw", recorded));
         }
         foreach (var (key, row) in last.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase))
             if (!seen.Contains(key) && !pendingFolders.Contains(key))
-                g.MissingFolders.Add(new GapRow(row.Mod, null, "the ledger records this folder but the mods folder no longer holds it (removed or renamed)", row));
+                g.MissingFolders.Add(new GapRow(row.Mod, null, "this mod was installed once; its folder is gone or has a new name", row));
         // capture switched off and on, from the journal's capture-disabled / capture-enabled lines
         string? off = null, first = null;
         var journal = Path.Combine(Root, "journal.jsonl");

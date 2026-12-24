@@ -99,6 +99,33 @@ public static class Release020Tests
     }
 
     [Test]
+    public static void The_words_in_args_never_say_yes_for_the_user()
+    {
+        // 0.2.1: args= is also the words of commands that write; the yes comes only from apply=true
+        foreach (var (tool, args) in new[]
+                 {
+                     ("concord_plugin", Arr("write", "Mine.esp", "New.esp", "--old", "--yes")),
+                     ("concord_plugin", Arr("write", "Mine.esp", "New.esp", "--YES=1")),
+                     ("concord_fixit", Arr("--plugin", "--apply")),
+                     ("concord_eslifier", Arr("--save", "--launch")),
+                 })
+        {
+            var o = new JsonObject { ["args"] = args };
+            if (tool == "concord_fixit") o["action"] = "links";
+            if (tool == "concord_eslifier") o["action"] = "slots";
+            var (call, problem) = McpServer.Prepare(tool, o);
+            Assert.Null(call, $"{tool} is not run");
+            Assert.Contains("is not taken here", problem ?? "", $"{tool} says why");
+        }
+        // a first word that is no action must not be dropped: "x undo ID" would undo without the question
+        var (undo, why) = McpServer.Prepare("concord_plugin", new JsonObject { ["args"] = Arr("x", "undo", "1") });
+        Assert.Null(undo, "an unknown first word is not run");
+        Assert.Contains("args starts with", why ?? "", "and is named");
+        var (asked, _) = McpServer.Prepare("concord_plugin", new JsonObject { ["args"] = Arr("undo", "1"), ["apply"] = true });
+        Assert.NotNull(asked!.Outside, "a real undo asks the user");
+    }
+
+    [Test]
     public static void A_save_name_never_becomes_the_action_the_user_is_asked_about()
     {
         var (call, problem) = McpServer.Prepare("concord_saves", new JsonObject { ["saves"] = Arr("clean", "MySave") });

@@ -73,10 +73,14 @@ window.Concord = window.Concord || {};
   S.files["decisions\\patch-search\\wham\\dependents-9002-20261221T093100Z.json"] = lookup("dependents", { modId: 9002, pageSize: 200, maxPages: 5 },
     [{ modId: 9200, sourceUrl: "https://www.nexusmods.com/skyrimspecialedition/mods/9200", basis: "dependents", name: "Frost Armour Patch Hub", notes: "for the Frost Armour patches", requiresModId: 9002 }],
     { createdUtc: "2026-12-21T09:31:00.000Z", requiredMod: { modId: 9002, name: "Frost Armour Pack" } });
+  // a mod more pages need than one question reads (SkyUI on the real list: 1,000 rows, then "--max-pages")
+  S.files["decisions\\patch-search\\wham\\dependents-9003-20261221T093200Z.json"] = lookup("dependents", { modId: 9003, pageSize: 200, maxPages: 5 },
+    [{ modId: 9200, sourceUrl: "https://www.nexusmods.com/skyrimspecialedition/mods/9200", basis: "dependents", name: "Frost Armour Patch Hub", notes: null, requiresModId: 9003 }],
+    { createdUtc: "2026-12-21T09:32:00.000Z", requiredMod: { modId: 9003, name: "Snowy Menus" }, coverage: { complete: false, total: 2400, returned: 1000, unreadSources: [{ source: "dependents", why: "the dependency enumeration reached --max-pages; raise that limit and retry" }], skipped: [], notCovered: [] } });
   S.writes.push({ match: (a) => a[0] === "nexus" && ["find-file", "dependents"].includes(a[1]), apply: (a, ad) => {
     const name = "decisions\\patch-search\\wham\\" + (a[1] === "find-file" ? "search-files-" + a[2].replace(/ /g, "_") : "dependents-" + a[2]) + "-20261222T100000Z.json";
     ad.files[name] = a[1] === "find-file" ? lookup("search-files", { name: a[2], maxResults: 1000 }, [], { createdUtc: "2026-12-22T10:00:00.000Z" })
-      : lookup("dependents", { modId: Number(a[2]), pageSize: 200, maxPages: 5 }, [], { createdUtc: "2026-12-22T10:00:00.000Z" });
+      : lookup("dependents", { modId: Number(a[2]), pageSize: 200, maxPages: a.includes("--max-pages") ? Number(a[a.indexOf("--max-pages") + 1]) : 5 }, [], { createdUtc: "2026-12-22T10:00:00.000Z" });
     return { exit_code: 0, stdout: ["Nexus lookup by Concord: 0 candidate page(s), complete for this query"] };
   } });
 

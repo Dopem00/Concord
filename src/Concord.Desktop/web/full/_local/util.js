@@ -33,5 +33,9 @@ window.Concord = window.Concord || {};
   const about = (s) => s == null ? "" : s < 60 ? `about ${Math.max(1, Math.round(s))} s` : `about ${Math.round(s / 60)} min`;
   // the same test as web A's util.js houseCarlGone (the reason is there)
   const houseCarlGone = (row) => !!row && (row.status === "missing" || row.status === "info");
-  C.util = { esc, n, day, when, toDate, plural, badge, cmd, ext, $, $$, joinPath, stamp, secs, about, houseCarlGone };
+  // and its share.anonymize: no user folder in a copied text
+  const anonymize = (t) => String(t ?? "").replace(/\b[A-Za-z]:[\\/]+Users[\\/]+(?:[^\\/"'<>|:*?\r\n]+(?=[\\/])|[^\\/\s"'<>|:*?]+)/gi, "%USERPROFILE%");
+  // web A's onJob without its replay: the preview's shell listens on while a page is read
+  const onJob = (ctx, fn) => ctx.adapter.on("job", fn);
+  C.util = { onJob, esc, n, day, when, toDate, plural, badge, cmd, ext, $, $$, joinPath, stamp, secs, about, houseCarlGone, share: { anonymize } };
 })(window.Concord);

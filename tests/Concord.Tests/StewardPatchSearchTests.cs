@@ -463,7 +463,7 @@ public static class StewardPatchSearchTests
         Assert.False(B(Pair(doc)["absence"]!["claimable"]), "an incomplete list without named sources still counts one unread");
         doc = PatchCandidates.Compose([], [clean], [("Alpha.esp", "Beta.esp")], null);
         Assert.False(B(Pair(doc)["absence"]!["claimable"]), "local places only");
-        Assert.Contains("no Nexus catalogue search", S(Pair(doc)["absence"]!["why"]), "why");
+        Assert.Contains("only your own PC was searched", S(Pair(doc)["absence"]!["why"]), "why");
         Assert.Equal(0, PatchCandidates.Check(doc).Count, "holds");
     }
 

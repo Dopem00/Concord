@@ -22,6 +22,7 @@ public static class ToolDrop
         new("pitfalls", "Papyrus Pitfalls", "papyrus-pitfalls.exe", []),
         new("7z", "7-Zip", "7z.exe", []),
         new("wham", "WHAM nexus-api-tool", "nexus-api-tool.exe", []),
+        new("eslifier", "ESLifier", "ESLifier-SSE.exe", []),
     ];
 
     /// <summary>The page's names for a tool row (Your tools' ids, Settings' resaverpp) to the CLI's names; null = unknown.</summary>

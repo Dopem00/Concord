@@ -36,6 +36,8 @@ public static class CliTests
                 {
                     "boolean" => true,
                     "integer" => 3,
+                    // plugin refuses a first word that is no action of its own
+                    "array" when t.Name == "concord_plugin" => new JsonArray("changes"),
                     "array" => new JsonArray("Mod A", "Mod B"),
                     _ when p["enum"] is JsonArray values => values.Any(x => x!.GetValue<string>() == "status") ? "status" : values[0]!.GetValue<string>(),
                     _ => "x",

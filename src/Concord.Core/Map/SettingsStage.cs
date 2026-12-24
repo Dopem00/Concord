@@ -70,8 +70,9 @@ public static class SettingsStage
     {
         var staged = Path.Combine(folder, relInFolder);
         // a second change to the same file builds on the first
-        var baseText = File.Exists(staged) ? File.ReadAllText(staged)
-            : live != null && File.Exists(live) ? ExtractContext.ReadText(live)
+        Encoding encoding = new UTF8Encoding(false);
+        var baseText = File.Exists(staged) ? Concord.Core.Util.LiveFile.Read(staged, out encoding)
+            : live != null && File.Exists(live) ? Concord.Core.Util.LiveFile.Read(live, out encoding)
             : mcmUser ? "" : throw new InvalidOperationException($"{m.Target}: no file to patch");
         var ext = m.Format is "ini" or "toml" or "json" or "yaml" or "yml" ? m.Format : Path.GetExtension(m.Target).TrimStart('.');
         var before = ConfigExtractor.Keys(ext, baseText).LastOrDefault(k => k.Key.Equals(m.Key, StringComparison.OrdinalIgnoreCase))?.Value;
@@ -88,8 +89,10 @@ public static class SettingsStage
             if (p.Problems.Count > 0) throw new InvalidOperationException($"{m.Target}: not staged - {string.Join("; ", p.Problems)}");
             after = p.Text;
         }
+        var bytes = Concord.Core.Util.LiveFile.Encode(after, encoding, [value])
+            ?? throw new InvalidOperationException($"{m.Target}: not staged - the file is in an old code page, so Concord cannot tell how to write the letters of '{value}' in it. Make this edit by hand");
         Directory.CreateDirectory(Path.GetDirectoryName(staged)!);
-        Concord.Core.Util.AtomicFile.WriteAllText(staged, after, new UTF8Encoding(false));
+        Concord.Core.Util.AtomicFile.WriteAllBytes(staged, bytes);
         return new StagedSetting(folder, staged, live, before ?? "(not set)", value, Diff(baseText, after, m.Target), [steps]);
     }
 

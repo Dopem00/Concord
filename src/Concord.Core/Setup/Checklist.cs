@@ -95,11 +95,13 @@ public sealed class Checklist
             Fix: win ? null : "Concord needs 64-bit Windows 10 or 11"));
         var net = Environment.Version.Major >= 10;
         Row(new("dotnet", "required", "required", both, ".NET 10 Runtime", net ? "ok" : "missing", $".NET {Environment.Version}",
-            "Concord runs on it", Fix: net ? null : "install the .NET 10 Runtime", Link: "https://dotnet.microsoft.com/download/dotnet/10.0"));
+            "Concord runs on it; it comes with the download", Fix: net ? null : "unzip the whole Concord download again", Link: "https://dotnet.microsoft.com/download/dotnet/10.0"));
         var mo2 = Pre("mo2");
         var sel = Pre("selected_profile");
+        // reading works whatever MO2 has selected, so this is a note and no lock (first-user test 23 Dec)
         Row(new("mo2", "required", "required", both, "Mod Organizer 2 and the profile", mo2 == null ? "missing" : sel != null ? "warn" : "ok",
-            mo2?.Detail + (sel != null ? $"; {sel.Detail}" : ""), "everything: Concord reads the list from MO2's profile", Fix: sel?.Fix,
+            mo2?.Detail + (sel != null ? $"; MO2 has the profile '{inst.SelectedProfile}' selected right now" : ""), "everything: Concord reads the list from MO2's profile",
+            Fix: sel == null ? null : $"you can go on: Concord reads '{pre.Profile}' either way. Only the full check needs '{pre.Profile}' selected in Mod Organizer 2",
             Link: "https://www.nexusmods.com/skyrimspecialedition/mods/6194"));
         var game = Pre("game");
         Row(new("game", "required", "required", both, "Skyrim Special Edition / Anniversary Edition", St(game), game?.Detail ?? "",

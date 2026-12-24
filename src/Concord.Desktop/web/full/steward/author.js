@@ -62,10 +62,10 @@ window.Concord = window.Concord || {};
       ${(r.rules || []).length ? `<h4>Order tips that apply to you</h4><table><thead><tr><th>Load</th><th>Before</th><th>Why, in the author's words</th></tr></thead><tbody>${r.rules.map((x) => `<tr><td><b>${esc(x.before)}</b></td><td><b>${esc(x.after)}</b></td><td class="small">${esc(x.reason || "")}<div class="muted">${esc((x.provenance || {}).note || "")}</div><div class="muted">${ST().page(r.targetPageId, "the author's page")}, read ${esc((x.provenance || {}).checked || "")}</div></td></tr>`).join("")}</tbody></table><p class="small muted">Advice, in relative order only. Concord never applies it to your list.</p>` : ""}
       ${(r.clashes || []).length ? `<h4>Clashes the author names</h4>${r.clashes.map((x) => `<div class="item"><b>${esc(x.symptom)}</b><div class="small">${esc(x.interpretation || "")}</div>${quotes(x.quotes)}</div>`).join("")}` : ""}
       ${!(r.rules || []).length && !(r.clashes || []).length ? `<p class="muted">No order tip or clash from this page applies to your profile.</p>` : ""}
-      ${open.length ? `<details class="item"><summary><span class="t">${plural(open.length, "claim")} left open</span></summary><div class="body small">${open.map((c) => {
+      ${open.length ? `<details class="item"><summary><span class="t">${plural(open.length, "sentence")} Concord could not match to your list</span></summary><div class="body small">${open.map((c) => {
         const rs = RES[(c.resolution || {}).status] || RES.unresolved, cd = c.conditionResult ? COND[c.conditionResult.state] || COND.unknown : null;
         return `<div class="item"><b>${esc(c.interpretation || c.kind || "")}</b> ${badge(rs[0], rs[1])}${cd ? " " + badge(cd[0], cd[1]) : ""}<div class="muted">${esc((c.resolution || {}).reason || (c.conditionResult || {}).reason || "")}</div>${quotes(c.quotes)}</div>`; }).join("")}</div></details>` : ""}
-      ${notRead.length ? `<p class="small">${badge("amber", "Not read")} ${notRead.map((p) => esc(p.name || "page " + p.pageId)).join(", ")}: what these pages say is unassessed, not empty.</p>` : ""}</div>`;
+      ${notRead.length ? `<p class="small">${badge("amber", "Not read")} ${notRead.map((p) => esc(p.name || "page " + p.pageId)).join(", ")}: nobody has read these pages yet, so there may be advice on them.</p>` : ""}</div>`;
   }
 
   async function view(ctx) {
@@ -77,7 +77,7 @@ window.Concord = window.Concord || {};
       copy: "Author advice (AI reading of the author's page, quotes checked by Concord):\n" + s.reports.map((r) => `- ${pageName(r)}: ${(r.rules || []).map((x) => x.before + " before " + x.after).join("; ") || "no order tip"}`).join("\n"),
       body: `${s.errors.map(ST().errorPanel).join("")}
         ${s.reports.length ? s.reports.map(report).join("") : `<div class="panel"><h3>Nothing read yet</h3><p class="muted">Ask your AI app what a mod's author says about order, clashes or patches. Its reading lands here once Concord has checked the quotes.</p></div>
-          ${ST().noAi({ intro: "This card is the one part of Concord that needs an AI app: an AI reads the author's page and Concord checks every quote it brings back. Concord does not guess advice on its own.",
+          ${ST().noAi({ intro: "This page needs an AI app: the AI reads the author's page, and Concord checks every quote.",
             window: `Without one, read the author's page yourself: <a href="#card/pages">Saved Nexus pages</a> saves a page on this PC by its Nexus number (that asks Nexus once), and <a href="#card/conflicts">Which mod wins</a> and the Plugin check show what each mod changes in your list.` })}`}
         ${ST().CREDIT}` });
   }

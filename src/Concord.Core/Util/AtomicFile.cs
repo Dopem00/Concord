@@ -123,6 +123,9 @@ public static class AtomicFile
                     // a reader (MO2, an editor, the game) holds the target open without delete sharing: ask again
                     Thread.Sleep(100);
                 }
+                // Windows' own words here name no file ("Access to the path is denied.")
+                catch (UnauthorizedAccessException e) { throw new UnauthorizedAccessException($"could not write {full}: {e.Message}", e); }
+                catch (IOException e) when (e.GetType() == typeof(IOException)) { throw new IOException($"could not write {full}: {e.Message}", e.HResult); }
             }
         }
         finally

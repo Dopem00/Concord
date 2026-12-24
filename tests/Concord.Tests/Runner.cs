@@ -35,6 +35,8 @@ public static class Program
         var home = Directory.CreateTempSubdirectory("concord-home-").FullName;
         Environment.SetEnvironmentVariable("LOCALAPPDATA", Path.Combine(home, "AppData", "Local"));
         Environment.SetEnvironmentVariable("CONCORD_DOCUMENTS", Path.Combine(home, "Documents"));
+        // nor a pack in rules\private of the source tree: its mo2_lock is this PC's real MO2 write lock
+        Concord.Core.Util.PrivatePack.Override = [];
         var filter = args.FirstOrDefault();
         var tests = typeof(Program).Assembly.GetTypes()
             .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static).Where(m => m.GetCustomAttribute<TestAttribute>() != null))

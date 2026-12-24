@@ -169,7 +169,7 @@ tr:last-child td { border-bottom: 0; }
 /* modal */
 .scrim { position: fixed; inset: 0; background: rgba(3, 7, 15, .72); display: none; align-items: center; justify-content: center; z-index: 50; }
 .scrim.on { display: flex; }
-.modal { width: 560px; max-width: 92vw; background: var(--panel); border: 1px solid #4a5f8e; border-radius: 14px; padding: 22px 24px; box-shadow: 0 30px 80px rgba(0, 0, 0, .6); }
+.modal { width: 560px; max-width: 92vw; max-height: 92vh; overflow-y: auto; background: var(--panel); border: 1px solid #4a5f8e; border-radius: 14px; padding: 22px 24px; box-shadow: 0 30px 80px rgba(0, 0, 0, .6); }
 .modal ul { padding-left: 20px; margin: 6px 0 14px; }
 
 .toast { position: fixed; right: 22px; bottom: 22px; width: 360px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); z-index: 20; font-size: 13px; }

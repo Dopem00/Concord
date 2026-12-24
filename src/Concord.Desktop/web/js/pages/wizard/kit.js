@@ -77,11 +77,11 @@ window.Concord = window.Concord || {};
   }
   const normed = (r, f) => r.ok ? { ok: true, data: f(r.data) } : r;
   const setupArgs = (mode, apps) => ["setup", "--json", "--mode", mode].concat(apps && apps.length ? ["--apps", apps.join(";")] : []);
-  let lastSetup = null;
+  let lastSetup = null, setupAge = 0;   // setupAge: up by one each time the answer is forgotten
   async function setup(a, mode, apps) {
-    const args = setupArgs(mode, apps);
+    const args = setupArgs(mode, apps), age = setupAge;
     const r = normed(await callJson(a, args), normSetup);
-    lastSetup = r.ok ? { key: args.join("\u0001"), at: Date.now(), r } : null;
+    if (age === setupAge) lastSetup = r.ok ? { key: args.join("\u0001"), at: Date.now(), r } : null;
     return r;
   }
   // the answer read in the last two minutes with the same mode (any apps: the counts and tools do not depend on them),
@@ -90,7 +90,7 @@ window.Concord = window.Concord || {};
     if (lastSetup && Date.now() - lastSetup.at < 120000 && lastSetup.key.split("\u0001")[3] === mode) return lastSetup.r;
     return setup(a, mode, apps);
   }
-  const forgetSetup = () => { lastSetup = null; };
+  const forgetSetup = () => { lastSetup = null; setupAge++; };
   // Settings and Your tools: the last answer of this mode (up to 10 minutes old) at once, and a fresh one read behind it
   // when it is older than 15 s; then(fresh) runs when that one differs, so the page draws again from it (no-AI re-test
   // 21 Dec, B10: about 18 s on every open). A connect, a tool set or Check again forgets it (forgetSetup).
@@ -443,15 +443,17 @@ window.Concord = window.Concord || {};
     if (!done && r.need === "suggested") out.push(`<button class="btn ghost" data-b-skip>Skip</button>`);
     return out.join("");
   }
+  // a required row that is only a note: MO2 has another profile selected
+  const isNote = (r) => r.id === "mo2" && r.status === "warn";
   function ckRow(r, ctx) {
-    const done = r.status === "ok";
+    const done = r.status === "ok", note = isNote(r);
     const place = r.kind === "standalone" && r.folder ? `<div class="dropzone slim b-place">${badge("grey", "Where it goes")} Unzip it into <span class="mono">tools\\${esc(r.folder)}</span> in Concord's folder, or press <b>Set file&hellip;</b> and pick <span class="mono">${esc(r.exe || "the program")}</span> wherever it is.
         <div class="row mt6"><button class="btn ghost" data-b-toolsfolder="${esc(r.tool || "")}">&#x1F4C2; Open tools folder</button><button class="btn ghost" data-b-recheck>&#x21BB; Check again</button></div></div>`
       : r.kind === "mod" ? `<div class="small b-mt4">${badge("grey", "A mod")} Install it through Mod Organizer, like your other mods. Concord finds it in your profile.</div>`
       : r.kind === "mo2plugin" ? `<div class="small b-mt4">${badge("grey", "A Mod Organizer plugin")} It comes with its own installer.</div>` : "";
-    return `<tr class="${done ? "" : r.need === "required" ? "need" : ""}" data-row="${esc(r.id)}"><td>${statusBadge(r)}</td>
+    return `<tr class="${done || note ? "" : r.need === "required" ? "need" : ""}" data-row="${esc(r.id)}"><td>${statusBadge(r)}</td>
       <td><b>${esc(r.name)}</b>${r.recommended ? ` ${badge("gold", "Recommended")}` : ""}<br><span class="small muted">${pathBreaks(r.detail || "")}</span>
-        ${!done && r.need === "required" && r.fix ? `<div class="doit"><b>${r.status === "warn" ? "Your call" : "Do this"}:</b> ${ticks(r.fix)}</div>` : ""}
+        ${!done && r.need === "required" && r.fix ? `<div class="doit${note ? " note" : ""}"><b>${note ? "Note" : r.status === "warn" ? "Your call" : "Do this"}:</b> ${ticks(r.fix)}</div>` : ""}
         ${/* a standalone tool's own "Where it goes" box below says what to do with the window's buttons; Concord's fix line
              names command-line steps ("Set folder...", "concord tools set") the window does not have (test_noai 20) */ ""}
         ${!done && r.need !== "required" && r.fix && r.kind !== "mod" && r.kind !== "standalone" && !r.app ? `<div class="small b-mt4">${ticks(r.fix[0].toUpperCase() + r.fix.slice(1))}${/[.!?]$/.test(r.fix) ? "" : "."}</div>` : ""}
@@ -480,15 +482,18 @@ window.Concord = window.Concord || {};
   }
   // re-read when a job this page started ends (the connect commands)
   function watchJob(a, jobId, then) {
-    const off = a.on("job", (d) => {
-      const j = d && (d.job || d);
-      if (!j || j.id !== jobId || j.state === "running") return;
+    let over = false;
+    const check = (j) => {
+      if (over || !j || j.id !== jobId || j.state === "running") return;
+      over = true;
       off();
       forgetSetup();
       // a connect that ended without its change (exit 2: claude gone, another entry) is failed by the adapter (p402 Q3)
       toast(j.state === "done" ? "&#x2714; Done." : `&#x2716; It did not work: ${esc(((j.error && j.error.first_line) || j.state).replace(/`/g, ""))}. Nothing else was changed.`);
       if (then) then(j);
-    });
+    };
+    const off = a.on("job", (d) => check(d && (d.job || d)));
+    a.jobs().then((list) => check((list || []).find((j) => j.id === jobId))).catch(() => {}); // it can be over already
   }
 
   // ---------- standalone tools: Set file... / Clear / Open tools folder (concord tools set, M27) ----------
@@ -524,7 +529,7 @@ window.Concord = window.Concord || {};
 
   C.B = {
     ctxOf, HOUSECARL_PAGE, RESAVER_PAGE, ONE_CLICK, callJson, aiApps, normSetup, lines, errorBox, setup, instances, checkFolder, settings, set, modal, closeModal, toast,
-    VERDICT, isGood, verdictBox, dropVeil, wireDrop, toolHint, toolDropMsg, wireToolDrop, pickAndCheck, oneClick, appName, openConnect, listNote, openCopy, statusBadge, ckRow, ckTable,
+    VERDICT, isGood, verdictBox, dropVeil, wireDrop, toolHint, toolDropMsg, wireToolDrop, pickAndCheck, oneClick, appName, openConnect, listNote, openCopy, statusBadge, isNote, ckRow, ckTable,
     wireRows, watchJob, setTool, clearTool, openToolsFolder, houseCarlState, name, setupRecent, setupCached, forgetSetup, ticks, pathBreaks,
   };
 })(window.Concord);

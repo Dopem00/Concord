@@ -101,6 +101,27 @@ public static class McpSafeTests
     }
 
     [Test]
+    public static void Mo2_lock_named_by_the_ai_is_one_Concord_knows()
+    {
+        // 0.2.0 review, LATER 6: any *.lock was taken, so an empty or absent one of another program could be written over
+        var dir = Temp("locks");
+        var was = Environment.GetEnvironmentVariable("CONCORD_MO2_LOCK");
+        string? Refused(string file) => McpServer.PathRefusal(["mo2", "begin", "--reason", "r", "--lock", file], dir);
+        string Put(string name, string text) { var f = Path.Combine(dir, name); File.WriteAllText(f, text); return f; }
+        try
+        {
+            foreach (var other in new[] { Put("yarn.lock", ""), Put("poetry.lock", "# generated"), Put("x.lock", "freeze: 1"), Path.Combine(dir, "not-there.lock") })
+                Assert.Contains("no MO2 lock Concord knows", Refused(other) ?? "", Path.GetFileName(other) + " is refused");
+            Assert.Null(Refused(Path.Combine(dir, "MO2_WRITE.lock")), "the lock's own name, not there yet");
+            Assert.Null(Refused(Put("sessions.lock", "FREE (lead 12:07, refresh done)")), "a lock the user's sessions gave back");
+            Assert.Null(Refused(Put("sessions2.lock", "HELD by lane 12:07 (2026-12-22): sort")), "or hold");
+            Environment.SetEnvironmentVariable("CONCORD_MO2_LOCK", Path.Combine(dir, "mine.lock"));
+            Assert.Null(Refused(Path.Combine(dir, "sub", "..", "MINE.lock")), "the user's CONCORD_MO2_LOCK, there or not");
+        }
+        finally { Environment.SetEnvironmentVariable("CONCORD_MO2_LOCK", was); Directory.Delete(dir, true); }
+    }
+
+    [Test]
     public static void Report_paths_named_by_the_ai_stay_inside()
     {
         var ws = Temp("ws");
@@ -125,6 +146,11 @@ public static class McpSafeTests
             Assert.Null(McpServer.PathRefusal(["release", "check", zip, "--out", Path.Combine(ws, "state", "r.md")], ws), "inside the workspace");
             Assert.Null(McpServer.PathRefusal(["release", "check", zip], ws), "no out=: the workspace default");
 
+            foreach (var cmd in new[] { new[] { "catalog", "names", "--out", victim }, ["catalog", "names", "--out=" + victim], ["author", "prepare", "--mod", "9", "--out", elsewhere], ["author", "verify", "--out", ws, "--out", elsewhere] })
+                Assert.Contains("outside the workspace", McpServer.PathRefusal(cmd, ws) ?? "", string.Join(" ", cmd) + " is refused");
+            Assert.Contains("no workspace", McpServer.PathRefusal(["author", "facts", "--out", elsewhere], null) ?? "", "no workspace: nothing is inside");
+            Assert.Null(McpServer.PathRefusal(["author", "prepare", "--mod", "9", "--out", Path.Combine(ws, "decisions", "reading")], ws), "a new folder inside the workspace");
+
             Assert.Contains("not a .lock file", McpServer.PathRefusal(["mo2", "begin", "--reason", "r", "--lock", victim, "--workspace", ws], ws) ?? "",
                 "mo2 lock= on another kind of file is refused");
             Assert.Null(McpServer.PathRefusal(["mo2", "begin", "--reason", "r", "--lock", Path.Combine(inst, "MO2_WRITE.lock")], ws), "a .lock file is fine");
@@ -137,6 +163,44 @@ public static class McpSafeTests
             Assert.Null(McpServer.PathRefusal(["library", "match", "--from", elsewhere], ws), "a read is not limited");
         }
         finally { foreach (var d in new[] { ws, rel, elsewhere, inst }) Directory.Delete(d, true); }
+    }
+
+    /// <summary>Review M1: patches local --out wrote over the profile's modlist.txt. Every action that takes --out in its
+    /// args, as the tool call prepares it: outside the workspace is refused, an existing file too, a new one inside runs.</summary>
+    [Test]
+    public static void An_out_in_args_never_names_an_existing_file_or_one_outside()
+    {
+        var ws = Temp("ws");
+        var profile = Temp("profile");
+        try
+        {
+            var modlist = Path.Combine(profile, "modlist.txt");
+            var mine = Path.Combine(ws, "notes.md");
+            File.WriteAllText(modlist, "+Mod");
+            File.WriteAllText(mine, "mine");
+            string? Refusal(string tool, string action, params string[] args)
+            {
+                var (call, problem) = McpServer.Prepare(tool, new System.Text.Json.Nodes.JsonObject
+                    { ["action"] = action, ["args"] = new System.Text.Json.Nodes.JsonArray(args.Select(x => (System.Text.Json.Nodes.JsonNode)x).ToArray()) });
+                Assert.Null(problem, action + " is prepared");
+                Assert.True(call!.Cmd!.Any(x => x.StartsWith("--out", StringComparison.OrdinalIgnoreCase)), action + " passes --out on");
+                return McpServer.PathRefusal(call.Cmd!, ws);
+            }
+            foreach (var sub in new[] { "local", "pool", "fomod", "facts", "age", "review", "candidates" })
+            {
+                Assert.Contains("outside the workspace", Refusal("concord_steward", "patches", sub, "--out", modlist) ?? "", sub + " over the profile's list");
+                Assert.Contains("outside the workspace", Refusal("concord_steward", "patches", sub, "--OUT", modlist) ?? "", sub + " in capitals");
+                Assert.Contains("exists already", Refusal("concord_steward", "patches", sub, "--out", mine) ?? "", sub + " over a file in the workspace");
+                Assert.Null(Refusal("concord_steward", "patches", sub, "--out", Path.Combine(ws, "state", "new.json")), sub + " as a new file");
+            }
+            foreach (var cmd in new[] { new[] { "catalog", "names" }, ["author", "facts"], ["installs", "import-ric"], ["plugin", "update"], ["plugin", "diff"] })
+            {
+                Assert.Contains("outside the workspace", McpServer.PathRefusal([.. cmd, "--Out=" + modlist], ws) ?? "", cmd[0] + " outside");
+                Assert.Contains("exists already", McpServer.PathRefusal([.. cmd, "--out", mine], ws) ?? "", cmd[0] + " over a file");
+                Assert.Null(McpServer.PathRefusal([.. cmd, "--out", Path.Combine(ws, "new.json")], ws), cmd[0] + " as a new file");
+            }
+        }
+        finally { foreach (var d in new[] { ws, profile }) Directory.Delete(d, true); }
     }
 
     [Test]

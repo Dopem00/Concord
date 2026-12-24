@@ -49,7 +49,7 @@ public static class NexusLive
                 if (text.TrimStart().StartsWith('{')) return text;
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { }
-            Thread.Sleep(TimeSpan.FromSeconds(5 * (attempt + 1)));
+            if (attempt < 3) Thread.Sleep(TimeSpan.FromSeconds(5 * (attempt + 1)));
         }
         return null;
     }
@@ -92,7 +92,8 @@ public static class NexusLive
                     var page = new LivePage { ModId = id };
                     var m = Parse(graph("query{ " + ModField(id) + " }"));
                     var f = m == null ? null : Parse(graph("query{ " + FilesField(id, changelog) + " }"));
-                    if (m == null || f == null)
+                    // an answer with another error than "Mod not found" (Nexus is down or busy) says nothing about the page
+                    if (m == null || f == null || !Told(m, $"m{id}") || m["data"]?[$"m{id}"] != null && !Told(f, $"f{id}"))
                     {
                         if (++silent >= 2) return pages;
                         continue;
@@ -119,6 +120,9 @@ public static class NexusLive
         }
         return pages;
     }
+
+    private static bool Told(JsonObject answer, string part) => answer["data"]?[part] != null || answer["errors"] is not JsonArray { Count: > 0 } errors ||
+        errors.Any(e => e?["message"]?.ToString().Contains("not found", StringComparison.OrdinalIgnoreCase) == true);
 
     private static JsonObject? Parse(string? text)
     {
@@ -683,7 +687,9 @@ public static class UpdatePlan
         if (hasDll) row.Why.Add("SKSE DLL in the folder: check the new DLL loads on this runtime");
         if (row.ChangelogFlags.Contains("removes files") || row.ChangelogFlags.Contains("install rule")) { tier = Math.Max(tier, 2); row.Why.Add("changelog: files removed / install rule"); }
         if (row.ChangelogFlags.Contains("new requirement") || row.ChangelogFlags.Contains("new game")) { tier = Math.Max(tier, 3); row.Why.Add("changelog: " + string.Join(", ", row.ChangelogFlags.Where(f => f is "new requirement" or "new game"))); }
-        if (row.Why.Count == 0) row.Why.Add("no redo step, no risk words");
+        // a file built for other game versions than the user's does not load, or crashes: never "safe" by itself
+        if (row.ChangelogFlags.Contains("runtime")) { tier = Math.Max(tier, 2); row.Why.Add("changelog names game versions or Address Library: check that this file fits your game"); }
+        if (row.Why.Count == 0) row.Why.Add(row.Changelog.Length == 0 ? "no redo step; no changelog to check" : "no redo step, no risk words");
         row.Tier = tier.ToString(CultureInfo.InvariantCulture);
     }
 

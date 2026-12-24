@@ -27,6 +27,7 @@ public static class GuiCliCTests
             Recycled.Clear();
             Started.Clear();
             ToolInstall.Recycle = p => { Recycled.Add(p); Directory.Delete(p, true); };
+            ToolInstall.NoBin = _ => null;
             ToolInstall.ProbeOverride = (t, exe) => { Started.Add(exe); return File.Exists(exe) && startOk ? (true, "it answered (test)") : (false, "it did not answer (test)"); };
             ToolInstall.IdentifyOverride = _ => throw new InvalidOperationException("Nexus must not be asked in this test");
             body(root);
@@ -36,6 +37,7 @@ public static class GuiCliCTests
             foreach (var t in ToolFinder.Known) ToolFinder.Forget(t.Name);
             ToolFinder.ConcordDirOverride = null;
             ToolInstall.Recycle = recycle;
+            ToolInstall.NoBin = Concord.Core.Util.RecycleBin.WhyNone;
             ToolInstall.ProbeOverride = null;
             ToolInstall.IdentifyOverride = null;
             ToolInstall.FailAt = null;

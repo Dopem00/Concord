@@ -1,5 +1,730 @@
 # Changelog
 
+## 0.2.1 - 22 Dec 2026
+
+**In short.** In 0.2.0 Concord told you what to do. Now it can do many of those fixes for you. You see each change
+first, you say yes, and Undo takes it back. The long version for each part is below.
+
+What is new:
+
+- **Nothing to install first.** .NET is inside the download now. That makes the zip bigger: about 50 MB.
+- **Fix it, from the window.** Repair broken links, turn a mod or plugin on or off, move it, or write a small patch.
+  Patches go into a new mod folder of their own. Your mods stay as they are.
+- **Record clashes.** Pick a mod and see which of its changes another mod overwrites. Put back the ones you want.
+- **Dark faces.** Which NPC, which two mods disagree, and a fix you see before it is written.
+- **Navmesh Doctor.** A score for the ground NPCs walk on, the worst places, and which mod wins there.
+- **Too many plugins.** Which plugins could be made light. ESLifier does the job, Concord checks the result.
+- **Wrong links to light plugins.** Old patches that now change the wrong object are found and named.
+- **Since it last worked.** What changed in your list since your last session without a crash.
+- **Health check and fix plan.** One short summary, and one list of fixes with the worst first.
+- **Cell bisect.** One place always crashes? Concord narrows it down to the plugin, then to the object.
+- **Lost edits.** An update overwrote your settings? Concord writes them again from its notes.
+- **Install a batch.** Mods you already downloaded, one after another, through MO2's own installer.
+- **Change a key.** A new hotkey for a mod, where its settings file is known to be read.
+- **Ask Nexus.** Which downloads hold a file, and which mods need a mod. No extra program needed.
+- **Copy for help.** One button makes a ready text about a crash for Reddit or Discord.
+- **Logging check and log copies.** Is your crash logger working? Concord also keeps the logs of past sessions.
+
+What was fixed:
+
+- What changed: after "Accept the list", only what comes later counts. Before, everything of the same day was counted again.
+- Track a patch saves its first reading again. Before, Concord refused its own folder when it lies inside Mod Organizer 2, which is the normal place.
+- Track a patch also works for big patches. Before, it could use more than 4 GB of memory and never end. A big patch still takes over 10 minutes, and Concord says so first.
+- Track a patch no longer stops now and then with "already exists".
+- Run a test, History and Install a tool show the result of a check without a reload, also when the check ends at once.
+- Undo now moves the whole folder or nothing, and says which file is open.
+- A missing master counts on Home as something that needs you.
+- With two windows open, the second no longer puts old settings back.
+- Internet set to Never also stops a Nexus check that is already running.
+- A tool update on a drive without a Recycle Bin keeps the old folder. Before, it was deleted for good.
+- A damaged settings or tools file is kept and reported. Before, your tool paths could be lost.
+- A damaged list of your mods' archives (a file Concord keeps for speed) is made again by itself. Before, some checks stopped until you deleted it.
+- A save that lies in the folder where Concord makes its own copies is never removed. Before, the save check could delete it.
+- When one of Concord's own files is damaged, Concord no longer tells you to delete it. An undo may still need it.
+- You picked another mod list in the open window? The pages no longer show answers from the list before.
+- An AI app cannot make Concord write over a file outside its own folder, and every change to your mods, your lists or the running game needs your yes.
+- If concord.exe cannot start because one of its files is missing or damaged, the window says what to do.
+- Setup goes on when Mod Organizer 2 has another profile selected. Only the full check needs the profile you picked.
+- Setup goes on when SKSE is not in the game folder. Some mods put it there only when the game starts, so Concord asks and lets you decide.
+- "Put it back" says when it waits for a running check. If you leave the page, the preview is still there when you come back.
+- Which mod wins opens faster on big lists: the long file list is read only when you ask for it.
+- No crash logs is good news only when Concord knows you have a crash logger.
+- Undo of a patch also unticks its plugin, so Home does not say that a file is missing.
+- A change to MO2's lists says that Undo works until MO2 is opened. MO2 then writes its lists again.
+- The plugin check shows the time left only once it can tell.
+- You copied your whole MO2 folder? Undo in the copy no longer changes the first one. Concord says so and writes nothing.
+- "Safe to update" no longer lists an update whose changelog names game versions. Concord asks you to check that it fits yours.
+- When Nexus has an error, Concord no longer says that the mod's page is gone.
+- The health check says "up to date" and "All good" only for what it really checked.
+- Text copied for help, crash details and error files no longer show your Windows name, also when it has a space in it. Your own note on a crash stays out.
+- Copy as text on Saves leaves out your character's name.
+- "Copied." is shown only when the text was really copied.
+- Plugin names with accents or other local letters are read as MO2 writes them.
+- When xEdit stops without a result, Concord says so. Before, it looked as if there was nothing to clean.
+- Cleaned plugin copies: the advice now says to keep them below the other mods in MO2. The lower mod wins.
+- Ignoring "Armor #2" no longer ignores "Armor" instead.
+- A requirement with a note like "Version 5.2 or newer" no longer counts as optional.
+- A damaged or cut-off save no longer stops the check before you play.
+- `mo2 rollback` tells you when your list was changed since the backup. It goes on only with `--force`.
+- `pex --calls` with a bad search pattern says what is wrong. Before, it crashed.
+- The setup's first check offers Go to Home when there are results from an earlier check.
+- Record clashes says in plain words what was lost, what you would notice in the game and what to do. Normal overlaps are one closed line.
+- Record clashes asks you to check your mods once more after this update. It does not show an old answer.
+- Fix it shows the plan as soon as it is made. Before, the page did not notice that it was finished.
+- Home: the Fix it card counts the open steps of your plan. Before, it could show a green tick beside them.
+- Turning a mod off by hand: you pick it from a list and can type any part of its name.
+- Dark faces: mods that only bring better skin textures are no longer counted. Big lists showed thousands of false alarms.
+- Crashes: the newest comes first, and crashes from an older game version are marked.
+- Patch age says so when none of your plugins is a patch for the mod. Before, it said "1 gap".
+- A question or preview that is taller than the window can be scrolled. Before, its buttons could lie below the edge on a small screen.
+
+### Everything, in detail
+
+- **IDs too high for a light master** (`concord lightid [--json]`; `deps` and `extract` run it too): under a light
+  (ESL) plugin the game keeps only the last three digits of an ID, so a patch made before its master was flagged
+  light can change a different object in game. Concord reads the active plugins itself (no houseCARL) and names each
+  record: what it lands on (a real object, an extra copy, nothing), whether a later plugin sets it right, and what to
+  do. Links in the common record fields and script properties are checked too; conditions, INI files and Papyrus code
+  are not. The window: Plugin check > Light IDs, and the health check's Plugins line. MCP: `concord_scan
+  action="lightid"`. Nothing is changed.
+- **Record clashes** (`concord clashes`): pick a mod and see which of its records another plugin changes and what your
+  mod loses by it. Each one is marked: worth a look, looks wanted, or harmless. You can answer "Put it back", "Leave it as
+  it is" or "Ask me later", for one record or a whole group. If a plugin changes after your answer, Concord tells you.
+  "Put it back" (`concord clashes fix`) first shows every old and new value. `--yes` then writes one patch plugin,
+  `Concord - Record Choices Patch.esp`, in its own new mod folder, with MO2 and the game closed; it is read back and
+  noted in the ledger. No other plugin is changed. `--drop` takes one choice back; `concord xfix undo ID --apply` takes
+  the patch back (your answers stay). The window: the page Record clashes. MCP: `concord_look action=clashes` reads,
+  `concord_update action="clashes fix"` previews, and writes only with apply=true and your yes.
+  What it can put back: people and where they stand, placed objects, items, outfits and leveled lists. What it cannot
+  do: it reads plugins only, so changes SkyPatcher or SPID make while the game runs are not seen. Scripts, face tints,
+  navmeshes and quests cannot be put back, and other kinds (cells, land, spells, perks, recipes, races and more) not yet;
+  those are shown with the reason.
+  Record clashes was inspired by Mutagen Conflict Check by ProxyTwisted. Conflict ideas and the ModGroups file format
+  come from xEdit by ElminsterAU and the xEdit team.
+- **Nexus lookups built in** (the method of WHAM nexus-api-tool by Cecell, no separate download): which Nexus
+  archives hold a file with an exact name (a patch inside a collection) and which Nexus pages declare that they need
+  a mod. Keyless, a few requests 3 seconds apart, behind the Internet switch (Never: the answer saved before, with its
+  date; Ask: the window asks first). `concord nexus find-file NAME`, `concord nexus dependents MODID`; `concord patches
+  wham search-files | dependents` now asks Nexus itself (the same saved record, so patch search keeps reading it, and
+  older WHAM records still read); `--use-wham-exe` runs WHAM's own program to compare. MCP: `concord_scan
+  action="lookup find-file" | "lookup dependents"`. Window: Patch search, Ask Nexus (a file-name box, a mod-number box,
+  Who needs this mod on a page row), with each saved answer's links, date and what was not covered; on Your tools,
+  WHAM is now "Nexus lookups (part of Concord)". Nexus's index also matches longer names with the same words; Concord
+  keeps the exact name and counts the others.
+- **Redo lost edits** (`concord redo apply`): the hand edits an update undid, written again from their redo records.
+  A config key (INI, TOML, JSON, YAML) is set again in the mod's own file; a game setting or global (GMST / GLOB)
+  goes into one new patch plugin through houseCARL, never into the mod's plugin. First a preview with a diff per
+  file (`--dry-run`), then `--yes` writes exactly that preview: a backup, the write, a read-back, a ledger entry, and
+  the record's sha256 updated. A change written as free text stays a step you do by hand, listed with the others.
+  `redo add --set "KEY=VALUE"` records an edit exactly; `redo undo ID --yes` takes an apply back. The window:
+  History > Hand edits > Redo lost edits. MCP: `concord_update action=redo apply` (apply=true writes).
+- **Recipe writers**: `concord recipe plan --file RECIPES.json` turns short
+  recipes (`{"id": "r1", "what": "keyword", "form": "X.esp|0x800", "to": {"faction": "BanditFaction", "level": ">=10"}}`)
+  into SPID, KID and SkyPatcher lines. Every line is checked against the grammar the houseCARL skills carry (SPID
+  7.3.0, KID 4.1.0, SkyPatcher 8.0.1) and against the version of the installed DLL (its file version, not SPID's
+  SKSE manifest); a recipe the grammar cannot express, a key it does not have, or a feature newer than your DLL is
+  refused with the reason. The preview shows each file's diff; `recipe apply` writes it into one Concord file per mod
+  (`Concord_<mod>_DISTR.ini`, `Concord_<mod>_KID.ini`, `SKSE\Plugins\SkyPatcher\<type>\Concord\Concord_<mod>.ini`)
+  in the mod folder `Concord - Recipes`, each line under a comment with its recipe id, with MO2 and the game closed,
+  a backup, a read-back and a ledger entry; `recipe undo` takes it back. `concord_ship action="recipe plan"`. The
+  window: Maintenance > Recipes (pick a recipe file, read the preview, write it, undo it).
+
+- **Plugin update**: when a mod updates and you keep a compacted or edited copy of its plugin,
+  `concord plugin update OURS NEW --old OLD --map CSV` compares the update with your copy record by record through
+  the FormID map your compaction left: stale (the author changed it, your copy still has the old value), missing (new
+  in the update), conflict (you both changed it), cut, removed. `concord plugin write` writes the stale fields and the
+  new records, every FormID moved into your copy's numbering: a dry run with the diff first; `--yes` writes a new patch
+  plugin in a new mod folder, `--in-place --yes` your copy itself (backed up, the map extended). Read back, ledger,
+  `concord plugin undo ID` (`--dry-run` shows what it would do); refused while MO2 or the game runs.
+  `concord_update action=plugin`. The window: Maintenance > Plugin update (pick the update, the old version and the
+  map, compare, write the patch plugin, undo it; writing into your copy itself stays on the command line).
+- **Batch install queue**: `concord mo2 queue FILE [--apply]` (`concord_release action="mo2 queue"`) installs a list
+  of archives you already downloaded (archive, new folder name, FOMOD choices page by page, plugins to tick) in one
+  MO2 change window: each through MO2's own installer, then the mod turned on and its plugins ticked, with a check
+  after each. The lock and the ticked-plugin floor are checked once for the batch. The first error stops it, and
+  `concord mo2 rollback` (MO2 closed) puts the lists back and moves the new folders into the backup; `mo2 undo ID`
+  does the same for a finished batch. Concord never downloads. Needs MO2 running with MO2 Agent Control and the new
+  Concord Install MO2 plugin (`companion-mo2\concord_install`).
+- **Apply from the window** (Maintenance, Fix it): the xEdit Checks patches (Stacked Duplicates, Invalid Keywords,
+  NPC Gear Duplicates, Z-Range, Deleted Refs) have a Write the patch button: a preview in plain words, then your
+  yes, then one new plugin in its own new mod folder, read back from disk, written down in History, with Undo
+  beside it under Patches written. Relevel Gear only behind its own switch (it changes game balance). The ITM
+  preview offers Clean a copy, and Where is ESLifier? offers Open ESLifier. Every write (these, recipes, plugin updates, the dark face fix,
+  the link patch, the load order change, the cleaned save) ends in one result dialog: what Concord did, how to
+  take it back, and a link to its line in History. `concord xfix write PORT [--opt-in-relevel] [--apply] [--json]`,
+  `concord xfix changes`, `concord xfix undo ID [--apply]`. The dark face fix and ITM clean / undo now refuse while
+  MO2 or the game runs, and write a History line too.
+- **Change a key** (Hotkeys page): each key setting whose file is proven to be read by its mod has a Change key button.
+  Press the new key or pick a free one; a key in use names the mod that has it. A preview shows the file, the old and
+  the new value; on your yes Concord writes a copy of that file, with this one value changed, into its own mod
+  `Concord - Hotkeys`, reads it back, and lists the change with Undo. Covers MCM Helper settings, SKSE plugin configs
+  whose DLL names the file and the key, and SkyrimNet's keys (Windows key codes). A key kept in the save says "change
+  it in the game" with its MCM menu and page. When MO2's Overwrite holds the same file, Concord says so and writes
+  nothing. After a mod update the copy is shown as stale, with a button to put your keys into the new file. Refused
+  while MO2 or the game runs. `concord hotkeys set SETTING --key NAME | --code N [--apply]`, `hotkeys changes`,
+  `hotkeys undo ID [--apply]`, `hotkeys reapply [--apply]` (command line and window only). Keys in files that use
+  Windows key codes are now shown under their right name.
+- **Copy for help**: on each crash and each SKSE plugin that will not load, one button copies a ready text for a
+  Reddit or Discord post: what crashed, the named cause, the known fix and whether it is installed, the versions,
+  the newest log's name. A user folder becomes `%USERPROFILE%`. Also `concord crashes --share N` and
+  `concord_logs action=crashes share=N`.
+- **Logging check**: a crash logger installed and loading (Crash Logger or Trainwreck), where the game, SKSE and
+  Papyrus logs really go, Papyrus logging on only while hunting a script problem, missing or old logs. Papyrus
+  logging is read from the INI files the game really loads. To turn it off or on, Concord shows the Skyrim.ini the
+  game reads and the exact lines to set, with Copy the lines; it does not change your INI files (Mod Organizer
+  does not apply a mod's INI Tweaks to the game, so an INI tweak mod would do nothing). `concord logs check`,
+  `concord logs fix papyrus-off|papyrus-on`, the Crashes page's Your logs.
+- **Log copies**: Concord keeps each game session's crash logs, skse64.log with the SKSE plugins' logs and the
+  Papyrus logs in the workspace's `logs\<session>`; the last 30 sessions or 200 MB
+  (`concord tools set log-copies-sessions N` / `log-copies-mb N`). Crashes uses them to say whether a crash came
+  back and in how many sessions it happened. `concord logs keep`. Concord copies when it checks (Check again,
+  `concord crashes`, the health check): if you play twice before that, only the last session's logs are still
+  there to copy, because the game overwrites them at each start.
+- **Health check**: one plain summary a user reads in a minute (crashes, SKSE plugins, the newest save,
+  plugins, updates, logging, log copies), worst first, each with its next step and when that part was checked. Home's Health check button (Copy
+  as text), `concord health`, `concord_workspace action=health`.
+- **Health fix plan**: `concord health plan [--json]` turns every check's findings into one list of
+  fixes, worst first (critical, warning, advisory, info): a published fix for your crashes, SKSE plugins built for
+  another game version, a missing master, broken links, dark faces, an ITM-cleaned copy gone stale, plugin slots
+  over the limit (ESLifier), no crash logger, Papyrus logging left on, a game session's logs not copied yet, a save
+  that needs a cleaned copy. Each fix says why in plain words, the exact command, how safe it is (read only, a copy
+  into the workspace, preview first, or a download / tool outside Concord) and how to undo it; a check never run
+  or older than a week is named with its command. `concord health fix --id ID [--dry-run]` runs only a fix's read,
+  preview or copy (for example the log copy, or the dark-face and broken-link previews) and refuses every write
+  (`--apply`, `--yes`) with the exact apply command for you to run after reading the preview. state\health-plan.md.
+- **MCP**: the SkySteward parts have a group of their own, `concord_steward` (`patches local|pool|fomod`,
+  `catalog`, `author`, `installs`); they left concord_scan, concord_map, concord_update and concord_logs. The old
+  per-command names (`concord_patches`, `concord_catalog`, ...) still work. tools/list is back under 33,000
+  characters (shorter texts every group repeated). `detail` says again that summary (~1,500 characters) is the
+  default.
+- **MCP, every SkySteward part**: `concord_steward action=patches` with `args` (the words after `concord patches`)
+  runs patch search and candidates, WHAM, patch age and patch tracking, which were command line only; `installs`
+  takes `join` and `import-ric` too (they write only the workspace). The program a part runs (`--tool`, `--7z`) is
+  still the command line's choice. tools/list stays under 33,000 characters.
+- **Start-up problems in plain words**: when concord.exe cannot start .NET (missing, too old or damaged), the window
+  says so in one line with Microsoft's download page instead of a bare exit code; when Windows or an antivirus does
+  not let concord.exe start, or it is gone, the window says that and what to do.
+- **Game INIs**: MO2's initweaks.ini (the profile's INI Tweaks) is no longer read as a layer the game applies; when
+  it sets something, the report says those settings are not in effect.
+- **`concord fixit [--json]`** (Fix it, recommend and point): from the SKSE plugin check and the crash check that ran,
+  what to install, each with its page: SKSE when plugins need a newer one; the file of a mod whose DLL SKSE will not
+  load on this game (an SE-only build, the wrong game version, a build for the old Address Library), with the mod's
+  page from MO2's meta.ini and the version MO2 recorded; each published fix for a crash or finding that is not
+  installed; an installed fix the game crashed past (update it). No game file is written. A DLL that SKSE's own log says
+  loaded correctly asks for nothing (the log wins over the static rules). -> state\fixit.md / .json.
+- **`concord mo2 set --mod|--plugin NAME --on|--off|--before X|--after X [--apply]`**, **`mo2 changes`**,
+  **`mo2 undo ID [--apply]`**: Concord's own change to modlist.txt / plugins.txt / loadorder.txt. A preview in plain
+  words (with a note when ticked plugins need the one unticked, or a master is missing); with --apply the change runs
+  in the safe change window (lock, backup, check, ledger) with MO2 and the game closed, and a check error puts the
+  lists back at once. Every line not changed stays byte for byte. Undo works while the lists still hold what the
+  change wrote, and is a change of its own (in the ledger, undoable). A finished window now keeps its lists' sha256.
+- MCP: concord_release action="mo2 set" / "mo2 undo" (apply=true asks the user first) / "mo2 changes"; concord_logs
+  action=fixit. The window: a Fix it screen and Home card (the steps with their pages; the load order form with a
+  preview, the confirm dialog and Undo).
+- **Fix it, the cleaned save copy**: when ReSaver++ read the newest save (concord saves) and found
+  script instances whose script is gone, unattached ones or calls queued in floods, Fix it lists a step to make a
+  cleaned COPY of that save (the existing `saves clean SAVE --yes`; the save itself is never touched). The window's Fix
+  it screen has the button, with the same confirm dialog.
+- **`concord fixit links [--plugin "A.esp;B.esp"] [--repoint "OLD=NEW;..."] [--max N] [--apply]`**, **`fixit changes`**,
+  **`fixit undo ID [--apply]`**: the plugin check's broken links (a link to a record no plugin
+  defines) as ONE override patch. Every finding of houseCARL's own check file is read (not only the 10 per plugin
+  hccheck.json keeps); houseCARL reads each record as the game uses it (its winner) and Concord finds the field holding
+  the link: a list entry is removed, an entry of a list of structures is removed whole, a single link is cleared, or
+  each is pointed at the record --repoint names. A link in a condition row is left to the user (removing a condition
+  changes when something applies). houseCARL dry-runs every record; a record it refuses, one the game takes from
+  another plugin without the link, and every record of a plugin whose master is missing are left out, each with its
+  reason. --apply (MO2 and the game closed; the plan must equal the preview) has houseCARL write the patch into a NEW
+  mod folder, reads it back with houseCARL's check, writes a ledger entry (new kind: patch). The mod stays off until
+  the user turns it on in MO2. Undo moves the folder into backups\linkfix (turned off first through mo2 set when it is
+  on). A missing master is a step, not a patch: install it, or the plugin off through mo2 set. -> state\linkfix.md
+- Plugin check: houseCARL names a missing master's row class missing_master (singular; missing_masters is only its
+  findings= token), so Concord listed missing masters as records houseCARL cannot read. Both spellings now count as a
+  missing master.
+- MCP: concord_logs action="fixit links" / "fixit changes" / "fixit undo" (apply=true asks the user first).
+- Review fixes: `mo2 set --apply` keeps the sha256 of each list the plan read and refuses (the window
+  rolled back, nothing written) when a list changed between the plan and the apply. `mo2 undo --apply` checks the
+  same again inside its own window (by the window's backup), so a list changed just before the undo is kept and
+  the undo refused. A second link fix while an earlier
+  one is still in MO2's mods gets its own folder and plugin name ("Concord Link Fix 2", ...). A link fix counts only
+  when houseCARL's check of the written patch finds 0 broken links; otherwise (or when the check cannot run) the folder
+  moves straight back out into backups\linkfix and the command fails, saying what the read-back said. The concord_mo2
+  description no longer says Concord writes no list itself.
+- **`concord eslifier slots | find | open | check`** (MCP: `concord_scan action="eslifier slots|find|check"`): plugin
+  slots (full against 254, light against 4,096) and every full plugin judged by ESLifier's own rules (flag only,
+  needs renumbering, cannot), with what ESLifier cannot fix: every save using it, SkyrimNet's people kept by
+  record number, SKSE DLLs naming it, new worldspaces and weathers. `find` locates your own ESLifier (MaskPlague,
+  Nexus 145168) and checks its settings; `open --launch` starts it; `check` reads its output after a run and says
+  which dependents, FaceGen or voice files are missing and whether the output mod wins in MO2. Concord never ships,
+  ports or changes ESLifier.
+- **`concord ledger since-good [--since REF] [--json]`**: what changed since it last worked. The anchor
+  is the newer of the last good mark and the end of the last game session that did not crash (no crash log inside it,
+  and BlackBox did not say it ended uncleanly). `--since` can name a mark id, `good`, a ledger entry id, a session or a
+  time instead. Mods and plugins are added, removed, enabled / disabled or reordered by net change. That change comes
+  from the lists at the anchor (a mark's copy, or the backup the first MO2 write after it took) compared with the
+  profile now; without those lists, from the ledger's MO2 entries folded per name, so something switched on and off
+  again cancels out. Also listed: installs / updates / deploys / tools, settings, reverts and cleaned saves, one row
+  per file, with a file changed and changed back left out. Crashes since then are grouped by signature as new or
+  recurring. Prints one plain-word line ("Since ... (last crash-free run, session ...): +2 plugins, ...") and the
+  details, or the whole report as JSON. It only reads, so it takes no workspace lock.
+- **`concord ledger mark-good [--note TEXT]`**: marks now as known good. The mark goes into `ledger\good.jsonl`
+  (append-only, apart from the change ledger, so bisect never sees it) with a copy of the profile's modlist.txt /
+  plugins.txt / loadorder.txt in `ledger\good\<id>`. It takes the workspace lock.
+- **`concord itm status | plan PLUGIN | apply PLUGIN | check | undo PLUGIN`**: ITM cleaning as an
+  override copy. xEdit's Quick Auto Clean runs only on a scratch copy (its own Data folder, plugin list and log); the
+  original's SHA-256 is taken before and after, and a change refuses the write. `plan` shows the records it would
+  remove or undelete before anything is written, with the original's SHA-256, the other copies of the plugin, and
+  "ITMs are often harmless: your choice". `apply` writes the cleaned copy (same file name) and a manifest
+  (`concord-itm.json`: original path and SHA-256, cleaned SHA-256, time, records) into a new mod folder
+  `Concord - Cleaned <plugin>`; MO2's lists are never written. `check` says when the original changed (STALE) or is
+  gone, when another mod's copy wins above the cleaned one (SHADOWED), when another mod's copy came to sit between the
+  original and the cleaned one (IN BETWEEN: the cleaned copy hides it), and when the folder is not enabled;
+  -> `state\itm-check.md`, exit 2 when something needs a look. `undo` moves the folder into `backups\itm`. xEdit is
+  found through `--xedit`, `CONCORD_XEDIT`, an `xedit` entry in tools.json, MO2's own program list, or Concord's
+  tools folder. `apply` / `undo` take the workspace lock; `status` / `plan` / `check` do not.
+- **MCP, all of 0.2.1 under 33,000**: with Fix it, Concord's own MO2 changes and ESLifier in, tools/list was 34,254
+  characters; now 32,825. A group's description names each command without its sub-actions (the action enum already
+  lists them, e.g. "ledger show"), `concord_scan action="eslifier ..."` takes its options as `args`
+  (`--no-save`, `--save S`, `--eslifier D`, `--output D`) instead of four arguments, and a few texts every group
+  repeats are shorter. A core test now checks the 33,000 too.
+- **.NET inside the one download**: `publish.ps1 -Package` publishes concord.exe and ConcordDesktop.exe
+  `--self-contained true -r win-x64` into one `Concord\` folder, so the .NET files are there once (about 50 MB zipped,
+  130 MB unpacked). Concord uses only this copy: a missing, older or newer .NET on the PC does not matter. .NET's own
+  licence and notices are in `licenses\dotnet\`. `-NoRuntime` writes the small package that needs the .NET 10 Desktop
+  Runtime (`release\small\Concord-<version>.zip`); it is not a second download. `-Runtime` takes win-x86 and win-arm64
+  too, not tried. dist\ stays the build that runs on the PC's own .NET. `-DryRun` prints the dotnet publish command
+  lines and the zip path and builds, copies and removes nothing. Tests: PublishScriptTests (2).
+
+### Small fixes carried over from the 0.2.0 reviews
+
+- **Who needs this mod**: when Nexus lists more mods than one question reads (1,000), Patch search says so in plain
+  words and offers "Ask for up to 5,000", which takes about five minutes.
+- **Patch search** is no longer wider than the window when it shows a long command.
+- **Settings**: a choice put back to its default while the settings file could not be read is kept, and a damaged file
+  that another program holds is reported in words.
+- **AI apps (MCP)**: `concord catalog names --out` and `concord author ... --out` write inside the workspace only. The
+  command line still takes any folder.
+- **Updates**: Concord no longer waits after the last failed try to reach a page.
+
+### Dark faces
+
+- **`concord darkface status | explain NPC | plan | apply | undo`**: hccheck's face findings worked out against the list
+  as it is now. Per NPC: editor id, form id and defining master; the plugin that wins its record and the MO2 mod that
+  ships that plugin; the mod that wins its FaceGeom head mesh and its FaceTint (loose, or which archive in which mod);
+  whether the record winner's own face files lose to another mod's (the plugin-vs-asset mismatch); whether the winners
+  moved since hccheck ran. Each kind (split bake, stale bake, no bake, missing mesh, missing tint, face files for a
+  plugin not loaded; benign ones with `--all`) gets its own diagnosis and fix in plain words: the pair a copy fixes
+  (the record winner's own pair first, else the highest mod with both), whether moving mods in MO2 can do the same (not
+  when the pair is inside an archive), forward the face or re-bake in the Creation Kit, reinstall the mod with the half
+  that is there. `explain` takes a form id, `Plugin.esp|01328D`, a bare hex id or an editor id; an NPC hccheck listed
+  nothing for gets Concord's own look (record winner from the plugins, the two files' winners). `--json` on status,
+  explain and plan.
+- **The override mod** (`Concord - FaceGen Fixes`, or `--mod NAME`): `plan` previews which pairs go in
+  (state\darkface\plan.md / .json) and writes nothing else; `apply` writes exactly that preview (refused without one,
+  or when a source or the folder changed since), copying both halves of each pair from one mod (loose files, or read
+  out of the archive), each file read back; another mod's files are only ever read. A file in the override folder
+  Concord did not write blocks its pair and is left alone; Concord's own earlier copy is backed up before it is
+  replaced. Every apply is journalled (state\darkface\journal); `undo` takes the last one back and leaves any file
+  changed since. Never into a mod folder Concord did not make. MO2's modlist is not edited: enable the new mod.
+- status, explain and plan run without the workspace lock; apply and undo take it. Command line only (no MCP action:
+  tools/list is unchanged). Tests: DarkFaceTests (9).
+
+### In the window: since it last worked, plugin slots, dark faces, ITM copies
+
+- **History, Since it last worked**: a card above the changes: where Concord counts from (the last crash-free play
+  session, or your newest good mark), then the net change since: mods and plugins added, removed, moved, switched on
+  or off; installs and settings; crashes since, a kind never seen before marked new; files put back as before left
+  out. Refresh reads it again (`ledger since-good --json`); **Mark current state as good** asks first, then runs
+  `ledger mark-good [--note]` with the confirm dialog's one-time token.
+- **Maintenance** (a new screen, shown when concord.exe names `eslifier-slots`, `darkface` and `itm-json`):
+  - Plugin slots (ESLifier): full slots of 254 and light ones of 4,096 with bars, how tight it is, how many plugins
+    ESLifier can flag as they are and how many only by renumbering (with the save warning), and the after-check of
+    ESLifier's output (`eslifier slots`, `eslifier find`, `eslifier check`; all reads, ESLifier does the work).
+  - Dark faces (FaceGen): NPCs by kind, the first findings with the fix in words, Preview the fix (`darkface plan
+    --json`) and, from that preview, Write the fix (`darkface apply`); Undo the last fix (`darkface undo`). Both writes
+    ask first and need the token.
+  - ITM cleaning (override copies): the cleaned copies with stale, shadowed or not-enabled ones flagged, "ITMs are
+    often harmless: your choice", Preview a clean of a named plugin (`itm plan PLUGIN`, a scratch copy) and Undo
+    (`itm undo PLUGIN`, asks first, token). The clean itself (`itm apply`) stays on the command line.
+- **`concord itm status|check --json`**: the cleaned copies as JSON on stdout, and kept in `state\itm-check.json`.
+  `concord capabilities` names `ledger-since-good`, `eslifier-slots`, `darkface` and `itm-json`.
+- **The window's command rules**: `ledger mark-good` is now a write (it needed no token before); `eslifier slots |
+  find | check`, `itm status | check | plan` and `darkface status | explain | plan` run without one; `darkface apply
+  | undo` and `itm undo` only with the token. These commands run only in the shapes the cards send: another
+  subcommand (`itm apply`, `eslifier open`), an option the window has no use for, or a path (`--dir`, `--my-games`,
+  `--eslifier`, `--output`, `--xedit`, a plugin or mod name with a folder in it) is refused before anything starts.
+
+### In the window: navmesh, crash fixes, the health fix plan, the cell bisect
+
+- **Navmesh** (a new screen, shown when concord.exe names `navmesh`; the page brought onto this
+  version): the navmesh score out of 100 in a word, the worst places with whose navmesh wins there and what a
+  re-bake would touch, and the bake pre-flight (`navmesh check`, `navmesh preflight CELLS`). New beside them:
+  **Long-distance routes (NVPP)**: how many of the game's preferred routes cross broken ground, and the last route
+  plan (`navmesh plan nvpp`: hubs moved off ground that is gone, routes no longer reachable, the plan's own check).
+  All reads. Writing the NAVI patch (`navmesh nvpp patch`) stays on the command line.
+- **Fix it, Crash fixes: did it come back?** (shown when concord.exe names `crash-loop-json`): each tracked crash fix
+  with its verdict in words (resolved, came back, not known yet), clean runs since, when it came back, other crashes
+  apart. **Did it come back?** runs `crash loop verify --json`; **I played without a crash** asks first, then runs
+  `crash loop checkin` with the token. Tracking a fix (`crash loop track`) stays on the command line.
+- **Fix it, Health fix plan** (shown when concord.exe names `health-plan-json`): `state\health-plan.json` as a list,
+  Critical, then Warning, then Advisory, each with its next step as a plain command, the apply you run after the
+  preview, its safety (only reads, copies into Concord's folder, preview first, outside Concord), its undo, and the
+  checks to run first. **Make the plan again** runs `health plan --json`.
+- **Run a test, Cell bisect** (shown when concord.exe names `bisect-cell-json`): the place that crashes, the round
+  out of about how many, the plugins on and off this round, the ones still suspected, the ones cleared, and the
+  plugin to blame once found (`bisect cell status --json`). Each round's switching and verdict stay on the command line.
+- **The window's command rules**: `ledger repair` is now a write (it appends correcting entries; it needed no token
+  before), `ledger repair --dry-run` stays a read; `concord ledger repair` also takes the workspace lock now unless
+  `--dry-run`. `navmesh check | show | list | why | diff | preflight | plan nvpp` and `navmesh nvpp check | verify`
+  are reads, any other navmesh action counts as a write, and `navmesh nvpp patch` is refused. `crash loop status |
+  plan | verify`, `health plan` and `bisect cell status` (each with `--json`) are reads and run only in those shapes
+  (`--sessions N` on verify): `--store`, `--dir`, `--state`, `--my-games` or a crash log path are refused. `crash loop
+  checkin` needs the token; `crash loop track` and `bisect cell init | next | record | abort` are refused (they were
+  checks before: they write the bisect's state file, or a file anywhere through `--state` / `--emit-devbench`).
+  `concord capabilities` names `navmesh`, `crash-loop-json`, `health-plan-json` and `bisect-cell-json`.
+
+### From nicktheduke's Sloppy xEdit Utility Package (methods rebuilt; used as its page allows, with credit)
+
+- **`concord xfix missing-assets`**: records whose winner points at a mesh that does not exist, meshes that point at
+  missing textures (texture sets and effect shaders read from the NIF), texture sets with missing textures, NPCs with
+  a FaceGen race and no head mesh or face tint; each row BROKEN (something points at the record) or UNUSED. Report only.
+- **`concord xfix stacked-duplicates`**: objects two mods placed at the same spot; keeps the later copy unless only the
+  other one is load-bearing, leaves enable-parent pairs and two load-bearing copies alone and says who points at a
+  copy. `--plan` writes the houseCARL edits that set Initially Disabled on the losing copies; `--apply` hands them to
+  houseCARL (a new plugin in a new mod folder; `--dry-run` checks and writes nothing).
+- **`concord xfix invalid-keywords`**: blank, missing and wrong-type keyword entries on the winning weapons, armor,
+  ammo, misc items, potions, ingredients, books, scrolls, keys, soul gems, apparatus and NPCs; `--plan` / `--apply`
+  remove them in an override, as Duke's script does.
+- All three read the plugin files themselves (no xEdit, no houseCARL for the read), write Duke's CSV columns and log
+  lines next to report.md, and leave a generator's output (DynDOLOD, Occlusion, Synthesis...) unpatched.
+- **`concord xfix npc-gear-duplicates`**: two things in one equipment slot (two cuirasses, two bows, two hoods) in the
+  winning NPC inventories, default outfits and the "Use All" leveled lists NPCs draw from, death items included; keeps
+  the entry the latest-loaded mod added unless the other covers more slots (no gear is lost), sets worn counts to 1 and
+  ammo stacks to 20; one-handers, work tools, template-inventory NPCs and the player are left alone, as Duke's script
+  does. `--plan` / `--apply` write the removals and counts through houseCARL.
+- **Checked against Duke's own runs** (a real list, logs of 17 Nov): three fixes. A FormID whose master index is past the
+  plugin's own slot now names the plugin itself, as the game and xEdit read it (it was dropped, so an outfit lost an
+  item). In a pick-one leveled list, a misc item or potion now counts as filling no slot (it was skipped, so a list
+  of rings and trophies looked like it always gave a ring). A landscape's height data no longer counts as pointing at
+  a placed object (it turned round which stacked copy was kept).
+
+### From Rob's Bug Fixes - Our xEdit Scripts by robertgk2017, research with Kojak (the rule, no code)
+
+- **`concord xfix z-range`**: placed objects and navmesh vertices outside z -30,000 to +30,000, and deleted navmeshes
+  that still win. `--plan` / `--apply` move placed objects below the band to z -30,000 (Rob's script 3); objects above
+  the band and navmeshes are reported only (navmesh vertices go through Navmesh Doctor's writer).
+
+### Crash loop
+
+- **`concord crash loop status | plan | track | verify | checkin`**: crash -> named cause -> fix plan ->
+  "did it come back". `plan` reads a crash log (default: the newest in the SKSE log folder, `--dir`) into a signature
+  (exception + module + offset without leading zeros, plus the Address Library id for the game, so a moved offset on
+  another game build is still the same crash) and names the cause: a known fix made for it (rules\knownfixes.json;
+  installed already: check that it loads), a mod's own DLL (update or disable it in an `mo2 begin` / `end` window), the
+  game's code with plugins near the crash, or a manual review; each plan has its steps, what changes and how to undo it.
+  Concord changes nothing itself. `track` records the fix the user applied (from `--crash-log`, or `--signature` and
+  `--cause`) in the workspace's decisions\crash-loop.json (`--store FILE` for another); a newer fix for the same crash
+  supersedes an open one. `verify` reads the crash logs written since each fix: the same signature again is Recurred
+  (exit 2), N clean runs (`--sessions N`, default 1: crash-free game launches of the profile in MO2's usvfs logs, or a
+  `checkin` after a clean session) is Resolved, else PendingVerification. A crash with another signature is named beside
+  the fix and never counted against it; the fix's own crash log, or a copy of it, is not a new crash. Plain lines
+  ("Fix for X — did it come back? No (2 clean runs since fix)") or `--json`.
+- Crash logs: the Address Library id ("-> 13663+0x1F") on the crash's frame is read wherever Crash Logger writes it on
+  the line, also after the instruction and its "| Symbol" (it was read only right after module+offset, so those crashes
+  had no id and a moved offset on another game build was not matched to the same crash). Tests: CrashLogFrameTests (2).
+
+### Cell bisect
+
+- **`concord bisect cell init | next | record | status | abort`**: one cell crashes and several plugins touch it.
+  Binary-searches the candidates round by round with the pinned plugins always on and every master an active plugin needs
+  kept on (an uneven split says why), until one culprit, a conflict (plugins that crash only together: neither half alone),
+  or a group the masters tie together is left. An all-on round first (not reproduced: stop) and an all-off round (crashes
+  anyway: the cause is outside the candidates); a final rerun of the culprit set catches a flaky crash, and
+  `--clean-repeats N` asks a clean result N times. `next --emit-devbench FILE` writes the round as a DevBench scenario
+  (go to the cell with coc / cow, wait the soak, ask the game). State in `bisect\cell.json` in the workspace's state
+  folder or `--state FILE`; `--json` everywhere. Core: `CellBisect` with an injectable `ICellBisectRunner`, so a person
+  stepping through and an automated runner share one state machine. It never starts the game or changes the MO2 profile.
+
+### Navmesh: per-cell stamps for the generator, and an out-of-date patch
+
+- **`concord navmesh cells [--force] [--exclude A.esp;B.esp] [--json]`**: one stamp for every exterior cell
+  (worldspace + grid) and interior cell, written to `state\navmesh-cells.json`. It covers the winning CELL, LAND and
+  NAVM, the placed REFR / ACHR, their bases' collision fields and the winning model files. Each cell also lists which
+  plugins and archives contributed. A plugin is read again only when its size or time changed (`cache\navcells\`): on a
+  3,768-plugin list the stamps take 2.3 s when nothing changed (9 to 12 s on the first run). The file names the cells changed
+  since the last run. Format: `docs\navmesh-cells.md`.
+- **`concord navmesh status [--json]`**: a generated navmesh patch carries a sidecar `<stem>.navstamp.json` next to it
+  with the stamps it was baked from. Status compares those with today's stamps, names the cells out of date and the mods
+  that changed them, and writes `state\navmesh\patch-status.json`. It exits 1 when a patch is out of date. The health plan's fix
+  `navmesh-patch-stale` and the Maintenance page's "Navmesh patch" part say "your navmesh patch is out of date for N
+  cells (mod X changed them)". MCP: `concord_scan action="navmesh cells" | "navmesh status"`. Capability
+  `navmesh-stamps`.
+
+### Navmesh Doctor: the NAVI / NVPP patch
+
+- **`concord navmesh nvpp check --plugins "A.esm,B.esp,..." [--json]`**: the NAVI record (NVER, NVMI navmesh info,
+  NVPP preferred pathing) across the plugins named, in load order, read straight from the files (no houseCARL, no
+  workspace). Finds a winning navmesh with no NVMI, NVMI for a deleted or missing navmesh, duplicate NVMI in one
+  plugin, an NVMI placing its navmesh in another worldspace / cell than the navmesh says, merged / preferred
+  neighbours that are gone, NVPP hubs and paths through gone navmeshes, and an NVER other than 12. A navmesh whose
+  plugin was not named is "unverified" and kept, never called stale. Exit 0 clean, 2 defects found.
+- **`concord navmesh nvpp patch --plugins ... --out PATCH.esp [--dry-run] [--esl] [--json]`**: one new override
+  plugin: TES4 with only the masters its FormIDs need, GRUP NAVI with the NAVI record (NVER 12, every winning NVMI
+  once, gone neighbours dropped, a wrong cell taken from the navmesh, NVMI rebuilt for a navmesh that has none, NVPP
+  with dead hubs dropped and renumbered and broken paths rerouted over the live navmeshes' portal graph). A preview
+  in plain words first; `--dry-run` writes nothing; never written over an existing file, an input or a load-order
+  plugin's name; verified from disk after writing. `--esl` (or an .esl name) sets the light flag: the patch adds no
+  records of its own.
+- **`concord navmesh nvpp verify --patch PATCH.esp [--plugins ...] [--json]`**: the round trip: TES4 and its HEDR
+  record count, every group and record size, subrecord framing byte for byte (XXXX for fields over 64 KB), NVER, every
+  NVMI and the NVPP re-encoding to the same bytes, no duplicate NVMI, no FormID into the patch itself; with
+  `--plugins`, no reference to a deleted or missing navmesh and every winning navmesh accounted for. Exit 0 / 1.
+- Core: `Concord.Core.Navmesh.NaviPatch` (NaviBinary, NaviModel, NaviPlugin, NvppPatch, NaviVerifier), its own
+  namespace beside the navmesh doctor's types; the NVMI / NVPP layouts are the doctor's (concord-nav NavData).
+- Tests: 13 in NvppPatchTests on synthetic SE plugins written byte by byte.
+
+### From Duke's Relevel Gear (material tables from UESP)
+
+- **`concord xfix relevel --opt-in-relevel`** (opt-in only): Duke's Relevel Gear 1.0 on Concord's plugin reader. Sets the
+  level of each weapon and armor entry in the winning leveled lists to its material's UESP tier (Iron / Hide 1,
+  Steel 10, Dwarven 25, Elven 30, Glass 60, Ebony 65, Daedric / Dragonscale 75...), sub-list entries to the lowest level
+  inside (8 lists deep), and optionally weight, value, damage and armor rating to the UESP values. Duke's options:
+  `--scale`, `--round-up`, `--enchanted-offset`, `--no-stats`, `--include-use-all`, `--include-tiered`, `--skip-lists`,
+  `--boss-words`, `--sublist-depth`, `--ledger`, `--no-halt` / `--halt-on-no-material`. Unknown materials stop the run
+  with a "Needs Classification" list. A preview by default; `--write-plan` adds the houseCARL manifest for a new patch.
+  It changes game balance, so without `--opt-in-relevel` it refuses and says why. Sloppy xEdit Loot Patcher does the
+  same job another way: use one, not both.
+
+### Undelete and Disable References (xEdit's Quick Auto Clean feature, read side)
+
+- **`concord xfix udr`**: deleted placed objects (REFR, ACHR, PGRE, PMIS, PHZD, PARW, PBAR, PBEA, PCON, PFLA) whose deleted
+  version wins, with the plugin, cell and worldspace: "N deleted refs (UDRs) across M plugins; K deleted NAVMs flagged
+  for Navmesh Doctor". `--plan` adds the safe override plan (restore from the last version that is not deleted, set
+  Initially Disabled, clear the Enable Parent, z to -30,000) for a new Concord plugin; no plugin is edited. Deleted
+  navmeshes are listed apart for Navmesh Doctor. Both ports take `--plugins A;B` (no workspace needed) and `--json`.
+- **`concord xfix udr --plugins A,B,... --out PATCH.esp [--dry-run] [--esl] [--json]`**: writes the UDR override
+  plugin itself, in pure C# (no houseCARL, no xEdit): each planned ref restored from its last version that is not
+  deleted, Deleted (0x20) cleared, Initially Disabled (0x800) set, its base object (NAME) and scale kept, z moved to
+  -30,000 with x, y and rotation kept. The rest of the ref (Enable Parent, links, scripts) is left out, and the
+  preview lists what was left out per ref. Each parent cell (and worldspace) is copied unchanged from its winning
+  version, with its FormIDs moved onto the patch's own master list, in the proper CELL / WRLD block groups. Deleted
+  navmeshes are never written; they stay with Navmesh Doctor. The patch has only overrides, so it can take the ESL
+  flag (`--esl`, or an `.esl` name). Like the NAVI patch, it is written only to a new file: never over an input, a
+  load-order name or an existing file. `--dry-run` writes nothing and lists the records and masters it would
+  write. After writing, the patch is read back from disk and checked.
+- **`concord xfix udr verify --patch PATCH.esp [--json]`**: the round trip on its own. It checks the TES4 header (HEDR
+  record count, each master with its DATA) and every group, record and subrecord size, byte for byte, plus the group
+  nesting. It also checks that no record is marked Deleted, that there is no NAVM and no record of the patch's own,
+  and that every ref is Initially Disabled with its NAME and z at -30,000. Exit 1 when it does not verify.
+
+### The xEdit ports write their own patches
+
+- **`concord xfix stacked | keywords | gear | zrange [--plugins A;B] --out PATCH.esp [--dry-run] [--esl] [--json]`** and
+  **`concord xfix relevel --opt-in-relevel ... --out PATCH.esp`**: Stacked Duplicates, Clean Invalid Keywords, NPC Gear
+  Duplicates, Z-Range and Relevel Gear now write their planned edits as a new override plugin, in pure C#, with no
+  houseCARL and no xEdit. Before this they could only write a houseCARL manifest (`--plan`) or hand it to houseCARL
+  (`--apply`). The edits are exactly the ones in the port's manifest, applied to a full copy of each record's winning
+  version: every field is kept, and its FormIDs are moved onto the patch's own master list. Placed objects go inside a
+  copy of their parent cell (and worldspace), as in the UDR patch.
+- A record is left out, with the reason in the preview, when Concord cannot copy it safely: it has a field whose layout
+  Concord does not know (it may hold FormIDs), its names are string ids of a localized plugin, or the edit no longer fits
+  the winner. Such records stay with `--apply`.
+- **Stacked Duplicates** keeps its rule in the written patch: a ref that a script, link or quest needs is never disabled.
+  The preview lists the refs left alone for that reason, with each reason. The writer also checks each copy once more
+  (Editor ID, scripts, map marker, teleport, linked refs, location ref type, activate parents, navmesh door link, enable
+  parent).
+- **Relevel Gear** still refuses without `--opt-in-relevel`, and without an explicit `--out PATCH.esp` it stays a preview.
+- **Same safety as the UDR patch**: the preview comes first, in plain words. The output goes only to a new file: never
+  over an input, a load-order name or an existing file. `--dry-run` writes nothing. `--esl` (or an `.esl` name) sets
+  the light flag. `--apply` and `--out PATCH.esp` cannot be combined.
+- **Checked after writing**: the patch is read back from disk. The header, the masters and every size are checked byte
+  for byte, and each record must be exactly the planned one, with none more and none missing. Compared with the
+  winning version on disk, only the fields the planned edits touch may differ. Exit 1 when it does not verify.
+- **The window's card**: the `--json` keys of the xEdit Checks card are unchanged. A Concord-written patch adds
+  `patchWrite` (preview, records, skipped, protected, masters, verify), and `written` is true once the file is written.
+  The four ports also take `--plugins` (no workspace; report files only when `--out` names a folder).
+- Tests: XfixApplyWriterTests (12) cover the following, on synthetic plugins:
+  - For each port: plan, write, verify, and with the patch loaded nothing is left to fix.
+  - Dry runs, refusals of an input or an existing file, and the verifier catching corruption and unplanned edits.
+  - Relevel without its opt-in, and protected refs in Stacked Duplicates.
+
+### Navmesh doctor and bake pre-flight (command line)
+
+- **`concord navmesh check`**: the navmesh doctor (every active plugin's navmesh read by Concord itself, no houseCARL):
+  portals, unlinked seams, the game's navmesh list, door links, overlapping navmeshes with who sank them and who brought
+  them back, islands, the long-distance routes and travel spots; the base game's own findings are left out. A score out
+  of 100, and when the base game cannot be read the check still finishes and says so.
+- **`concord navmesh show [--json]`**: the last check in plain words: the worst places, whose navmesh wins there and
+  what a re-bake of that place would touch. Also `navmesh list | why PLACE | diff | plan nvpp`.
+- **`concord navmesh preflight CELLS`**: before a navmesh bake, which outdoor cells the generator would refuse or fail
+  on, and why (enable/disable portals, doors, broken or doubled neighbour borders, earlier bake reports with
+  `--reports`), so the bake can leave them out up front.
+- Command line only for now: no MCP action (tools/list stays at 32,825 characters) and no Desktop page yet.
+- Design note for driving a bake from Concord later: `docs/navmesh-bake-driver.md`.
+- One `concord navmesh` command: the doctor, `preflight` and `plan nvpp` sit beside `navmesh nvpp check | patch | verify`
+  (the NAVI / NVPP patch, no workspace needed); `concord help navmesh` lists both.
+- **`concord eslifier slots | find | check --json`**: each answers with one JSON object on stdout (snake_case, the same
+  shape as its state file; `find` gives `found`, `exe`, `data_dir`, `output_dir`, `output_mod` and the settings checks
+  as `{ok, line}`); notes stay on stderr. The state files are written as before, the exit codes are the same (`find`
+  2 when ESLifier is not found, `check` 2 when something is missing) and the plain output did not change.
+- **`concord health plan | fix --stale-days N`**: a check's note older than N days is named stale (default 7). N is a
+  whole number of 1 or more; anything else fails with the option and the value named, and no plan is written.
+- **`concord bisect cell init --data-dir DIR[;DIR2]`**: each candidate's and pinned plugin's masters are read from its
+  own TES4 header (MAST), the file looked up in the folders in order, so `--masters` is optional. Only masters in the
+  list are kept. A plugin not found or with an unreadable header is named in the notes. `--masters` still works on its
+  own, and with `--data-dir` it adds to what the headers say (a header's master cannot be dropped by hand).
+- **README**: a short "New in 0.2.1" overview of the new command-line parts.
+
+### Navmesh Doctor: the z band and a weighted NVPP reroute
+
+- **Z check in `concord navmesh check`**: every winning navmesh with a vertex below -30,000 or above +30,000 (Rob's z-range
+  rule, the band `concord xfix z-range` uses; exactly -30,000 is inside) is a `Z.out_of_band` finding with its FormID,
+  winning plugin, lowest and highest z, and how many of its vertices are outside. A live navmesh is "bad", one a plugin
+  sank on purpose (retired) is "minor"; base-game ones are netted out like every other check. `navmesh show` lists them
+  (report.json `z_band`), `navmesh list Z` lists every one. Report only: moving vertices is a re-bake.
+- **Health fix plan**: once `navmesh check` has run, its new z-band and NVPP findings (dead hubs, broken or out-of-date
+  routes) become one read-only fix, `navmesh-doctor` (a warning; advisory when only sunk-on-purpose navmeshes are out of
+  band), pointing at `concord navmesh show`, `navmesh list Z | P` and `concord navmesh nvpp check / patch --dry-run`. A
+  workspace that never ran the doctor gets no new gap.
+- **`navmesh nvpp patch` reroutes by weight**: a broken preferred path is now rerouted with the doctor's own weighted
+  Dijkstra (`NavPlan.ShortestPath` and `NavPlan.HopCost`, shared by `navmesh plan nvpp`) instead of the fewest-hops
+  search: distance between navmesh centres, NVMI preferred merges at half cost, hops without portals both ways at double
+  cost. It still cuts a path to a direct hop only when no live route exists; the preview's rerouted / direct-hop counts
+  and the verify round trip are unchanged.
+- Tests: 4 in NavmeshTests (z band in / out, sunk vs raised, inherited, scan state to the health plan), 1 in
+  HealthFixesTests, 2 in NvppPatchTests (weighted route beats the fewest hops; direct-hop fallback).
+
+### Wave 5 merge follow-ups (concord_next_merge4)
+
+- **Maintenance, Plugin slots card**: Count the slots, Check ESLifier's output and Where is ESLifier? run
+  `eslifier slots | check | find --json` and draw the JSON on stdout (the newer of it and the state file); when stdout is
+  empty or not JSON (a concord.exe before 0.2.1) the card reads state\eslifier-slots.json / eslifier-check.json and find
+  shows its plain text, as before.
+- **Navmesh score**: live navmeshes outside the z band (`Z.out_of_band`) have a bucket of their own, "navmeshes outside the
+  z band (-30,000 to +30,000)" (up to 10 points, half at ~5), instead of counting as broken links. The five buckets add up
+  to 100; a navmesh a mod sank on purpose still costs nothing.
+- **The window's command rules**: `bisect --good A --bad B --symptom cell` compares two sessions (a read) and is no longer
+  refused as `bisect cell`: like the command line, the window takes a cell bisect only from the first word after bisect,
+  and the value of --good / --bad / --symptom is never a subcommand. `bisect cell ...` keeps its strict rules, now in any
+  case (`bisect CELL init` needs a token and is refused, as `bisect cell init` is).
+- Tests: 15 in pages.test.js (the --json card and its fallbacks), 1 in NavmeshTests (the z bucket), 1 in PolicyTests
+  (--symptom cell).
+
+### In the window: xEdit Checks (xfix) on Maintenance
+
+- **Maintenance, xEdit Checks (xfix) card** (shown when concord.exe names `xfix-json`): a picker for the six read-only
+  checks, Missing Assets, Stacked Duplicates, Invalid Keywords, NPC Gear Duplicates, Z-Range and Deleted Refs (UDR). Run
+  the check runs `xfix KEY --json` as a tracked read and draws the finding count, the counts in plain words, the first
+  findings and a Full report button; Preview the patch (all but Missing Assets) runs `xfix KEY --plan --json` and names the
+  patch plugin the plan would make, with nothing written. The card says that override patches are previewed first and
+  applied on the command line (`concord xfix KEY --apply`), and that Relevel Gear is opt-in on the command line only.
+- **The window's command rules**: `xfix assets | stacked | keywords | gear | zrange | udr [--plan] [--json]` are reads, word
+  for word (Missing Assets takes no --plan). `xfix ... --apply` (any case, anywhere) and `xfix relevel` /
+  `--opt-in-relevel` are refused: they stay on the command line. Everything else of xfix (the long names, --out, --plugins,
+  --dry-run, tuning options, a second word) is refused too.
+- **CLI**: `xfix assets | stacked | keywords | gear | zrange` are short names for missing-assets, stacked-duplicates,
+  invalid-keywords, npc-gear-duplicates and z-range. With `--json` those five print one object on stdout (port, title,
+  summary, counts, findings, the first 20 items, more, report, plan, edits, patches, originalsEdited, written) and their
+  plain lines on stderr; `xfix udr --json` adds the same keys to its own. New capability `xfix-json`. The MCP tools are
+  unchanged.
+- Tests: 112 in pages.test.js (the card, each check, each preview, nothing found, an older concord.exe, the capability),
+  3 in PolicyTests (reads, apply / relevel refused, other shapes refused), 1 in XfixTests (short names and --json), 5
+  assertions in XfixExtraTests (udr's window keys).
+- **Merged with the UDR writer** (concord-next): the card's Deleted Refs (UDR) note now says the override patch is
+  previewed here (the plan / dry run) and written on the command line with `concord xfix udr --out <patch.esp>`, checked
+  with `concord xfix udr verify --patch <patch.esp>`; the window still only runs `xfix udr [--plan] --json`.
+  `xfix udr --out PATCH.esp --json` carries the same window keys (written is true once the plugin is on disk; its
+  verify is under patchWrite), next to its patchWrite object. `xfix udr --out DIR` still writes the report folder.
+
+### Object-level Cell Bisect
+
+- **`concord bisect objects CELL --start | --good | --bad | --stop | --status`**: Duke's Cell Bisect. One cell freezes
+  or breaks: its placed objects are halved round by round to the one that does it. The candidates are the cell's
+  winning placed refs (REFR, ACHR, PGRE, PMIS, PARW, PBEA, PFLA, PCON, PBAR, PHZD) that are not deleted and not
+  already Initially Disabled, sorted by load-order FormID as Duke sorts them, so both name the same object in the same
+  number of rounds (ceil(log2 n): 10-14 for 1,000-16,000 objects). CELL is a FormID (`0001A26F`), an id
+  (`01A26F:Skyrim.esm`), an interior's editor ID or `WORLD:X,Y`. A baseline round first (every object on): if the
+  problem does not show, the hunt stops as inconclusive. Each step says it in plain words ("Round 3: 64 of 128
+  objects off; answer good or bad"); `--json` for the window and scripts. `--stop` ends the hunt and lists what to
+  roll back by hand. When the hunt ends on an enable-parent marker (or a ref other refs are enabled through), Duke's
+  note says the trouble may be one of its children. State: `--state FILE`, default
+  `state\bisect\objects\<cell>\state.json` in the workspace; a `--state` file that is not a hunt is never overwritten.
+- **The round plugin**: `--out FILE.esp|DIR [--replace] [--esl]` writes `Concord - Cell Bisect.esp` for the pending
+  round: an override of each object switched off (EDID, NAME, XSCL and DATA kept, Initially Disabled set, position
+  unchanged; its own enable parent left out so the flag decides) inside a copy of the winning cell (and worldspace),
+  with only the masters it names and an exact HEDR count, verified in memory and again from disk (every size byte for
+  byte, exactly this round's objects, each flagged). It is never an input plugin, never a plugin's name; an existing
+  file is replaced only with `--replace` and only when it is a round plugin Concord wrote. Concord never installs it
+  and never touches the MO2 profile or plugins.txt: the output says so. `concord bisect cell` (the plugin-level
+  bisect) is unchanged.
+- **The window refuses it**: every `bisect objects` line (any case, also after a leading option) needs the command line,
+  `--status` included, since each step saves its state file again and `--out` writes a plugin anywhere. `bisect --good A
+  --bad B` and `bisect cell status` run as before (Desktop PolicyTests.ObjectBisectIsRefusedInEveryShape).
+
+### Override writers keep each record's form version
+
+- **Checked with Mutagen**: every plugin the pure-C# writers make (`xfix udr`, `udr --esl`, `stacked`, `keywords`,
+  `gear`, `zrange`, `relevel --opt-in-relevel` and the `bisect objects` round plugin) was read back with Mutagen, a
+  separate Skyrim SE parser, and compared field by field with its source records. Every field, FormID, flag, master
+  list, HEDR count and group nesting matched, except one thing: each copied record was stamped form version 44.
+- **Fixed**: a copied record (and its parent cell or worldspace) now keeps its source's form version and the 16 bits
+  after it. An Oldrim-era record (43 or lower) keeps saying which layout its data is in; the game and Mutagen read
+  some fields (BOD2 for one) by it. The TES4 header Concord writes stays 44. New tests WriterFormVersionTests.
+
+### Safer writing, from the last review before 0.2.1
+
+- **Settings files keep their letters.** Redo lost edits, the delivery, a plugin update and `settings set` write a file
+  back in the encoding it had. A file in an old code page is left alone when the new value has letters Concord cannot
+  place in it, with a message.
+- **A write that stops half way is taken back, or can be undone.** This covers redo, plugin update, recipes, dark faces,
+  cleaned copies, `bridge install`, `chronicle install`, `--resync` and a new profile. An undo that meets a file in use
+  says so and can be run again.
+- **Cleaned copies**: `itm apply` refuses a copy that was edited after the preview was made.
+- **Recipes**: two mods whose names give the same file name get a file each.
+- **Hotkeys**: a written key that another mod's file wins over is named in the list, with that mod.
+- **xEdit script patches** (`xfix write`): they are light plugins now, so they take no full plugin slot. Rooms and worlds
+  with translated names keep their name. A record that the active patch of another script changes is left out and named,
+  so the second patch does not take back the first.
+- **Turning on a full plugin** says when it takes the last of the 254 slots, or one too many.
+- **`patch-test --out`** refuses to write over the file it reads.
+
+### Small fixes left over from the 0.2.0 review
+
+- **Tool folders on a drive without a Recycle Bin**: `tools install --update` and `tools remove` keep the old folder
+  beside the new one as `<name>.kept-<time>` and say so. Before, Windows deleted it for good while Concord said it was in
+  the Recycle Bin.
+- **A damaged `tools.json`** is moved to `tools.json.broken` and Concord says so. Before, the next write replaced it and
+  every remembered tool path was lost.
+- **`chronicle compact put` and the mirror search** find the Chronicle in the folder the installer made
+  (`houseCARL - Concord Chronicle`), not only in `Concord Chronicle`.
+- **Codex files not saved as UTF-8** (AGENTS.md, config.toml) are left alone, with a message that says how to save them.
+- **`mo2 rollback` run twice** after one that stopped half way keeps your own lists from before the first try.
+- **`mo2 lock=`** takes only a lock file Concord knows, so an AI app cannot name another program's lock.
+- **The delivery mod `Concord - <profile>`** has a marker in its meta.ini. Concord refuses to replace a mod of that name
+  it did not make. The new one is built beside the old one and then swapped in, so a copy that stops half way leaves the
+  old one whole.
+- **Internet set to Never during a Nexus run** stops the questions still to come. Answers that came are kept. A page not
+  asked, in any offline run, is no longer listed as "page not found".
+- **WebView2** (it draws the window): its SmartScreen checks and crash uploads are off. README, Privacy, says what it
+  can still send to Microsoft.
+- **A shortcut another program holds open**, dropped on the window, gives a normal message instead of an error.
+
+### Fixes from the last review before 0.2.1
+
+- **Undo is whole or not at all.** Undo of a patch, a link fix, hotkeys, a cleaned copy or a batch install moves the
+  complete folder, also to another drive, or leaves it where it is and says which file is open. You can run it again. The
+  mod is turned off only after the move.
+- **Batch install** (`mo2 queue`): after a stop in the middle, rollback also knows the folder MO2 was still installing.
+  It stops before the next archive when the game starts, and the preview refuses an archive outside MO2's downloads.
+- **AI apps**: `out` stays inside Concord's folder and never replaces a file. A writing command needs your yes in any
+  spelling, capitals too.
+- **Two windows**: the second one no longer puts back what the first one saved, such as Internet set to Never.
+- **A missing master** counts on Home as something that needs you, with or without houseCARL.
+- **MO2's lists** keep every byte except the mark that changes: names in another code page, and a missing last line break.
+- **The write lock** goes to one program only, and a lock left behind says how to free it.
+- **Clearer words**: a file that cannot be written is named, History names the mod you turned on or off, and the window
+  no longer shows command lines where a button does the job. A damaged `hotkey-files.json` no longer stops the hotkeys.
+- **README and the Welcome page** now say exactly what Concord writes, and when.
+
 ## 0.2.0 - 21 Dec 2026
 
 ### From SkySteward by Piranha91 (ported with permission; Piranha91 is co-author of these parts, GPL-3.0-only)
@@ -64,6 +789,45 @@
 - The window puts a check's relative `--out` into the list's `state\` folder for every check.
 - Upgrading: a houseCARL entry an earlier Concord added to Claude Code now counts as your own (Concord keeps no record
   of it from before 0.2.0), so Concord does not offer to remove it; `claude mcp remove --scope user housecarl` does.
+
+### Cards that no longer say "fine" over a check that did not run
+
+- **Add to Claude Code** names which list Claude Code's Concord will use when that can surprise: this PC's default list
+  is another one, or this Mod Organizer has several lists (`status --json` gains `default_workspace` and `lists`).
+- **A connect that ends without its change** (exit 2: `claude` gone between the dry run and the run, another entry
+  there, a settings file edited or damaged) is said as "It did not work" with Concord's reason, never "Done."
+- **Errors on Get ready and Settings** that Concord knows (busy, no list, houseCARL missing ...) are said in plain words;
+  the command line's own line stays under Technical detail. When Settings could not check the AI apps or the tools, it
+  says so instead of "No AI app found" or "Not found".
+- **Cards over results that are missing**: Home no longer says "Nothing is checked yet" above cards that have results;
+  the Plugin check is not a green Fine while houseCARL's check has not run, and its Missing masters tab says "not
+  checked yet" until they are read; Crashes with only logs Concord could not read says "Could not read" and names them
+  (not "No crash logs yet"); Patches you already have says "None found so far" when a place could not be read; Installs
+  says "Gaps not checked" when the gap check failed, not "Up to date".
+
+### Settings and links
+
+- **Settings > Set file... / Clear** for houseCARL and ReSaver++ also run `concord tools set` / `tools forget`, so the
+  command line and AI apps use the same file (`tools.json`) and the setup row says "Set by you" instead of "Not found". A
+  folder without resaverpp-cli.exe is refused with the command line's words.
+- **The SKSE, ffmpeg and 7-Zip links open**: skse.silverlock.org, ffmpeg.org and www.7-zip.org, the download pages
+  Concord itself names, were refused by the window's link list.
+
+### A real-use test of the release candidate
+
+- **Add to Claude Code without the `claude` command** says so instead of "Done.": with Claude Code's settings found but
+  `claude` not on PATH, the dry run now answers "unavailable", and the dialog shows the line to run in a new terminal
+  with a Copy button (no Add it button). The first check's estimate says "a rough guess".
+- **The companion note finds the zip in `companion\`**: Get ready said the download had no ConcordCompanion-0.2.0.zip;
+  it now looks in `companion\` first, then beside concord.exe, and names where it is.
+- **Plugin check without LOOT's masterlist** says LOOT's notes come once LOOT has run once, instead of "LOOT's 0 notes"
+  and a green "LOOT has nothing to say". The Installs card says Concord Capture comes later as its own download.
+- **Running's records step** no longer says its title twice; it says what the full check needs and where to set
+  houseCARL up (Settings > Tools).
+- **A new user's read of the setup and Home**: Get ready says the required AI-app rows are the apps ticked on the first
+  page and that Skip only marks a row; "Go to Home" and "See every step (Running)"; the Hotkeys and What changed cards say
+  what to press; the SkySteward cards say a known command-line error (an older concord.exe, a step that needs the list
+  read first) in plain words.
 
 ### The AI app finds the list the window set up
 

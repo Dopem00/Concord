@@ -7,14 +7,14 @@ window.Concord = window.Concord || {};
   const F = (C.full = C.full || { pages: [], homeCards: [], dialogs: {} });
   const { esc, badge, cmd } = C.util;
 
-  const CANDIDATE = "Every hit is a candidate, not a fix: read its page or its records before you install anything.";
-  const DATE = "A date is a reason to check, not proof.";
+  const CANDIDATE = "These are only suggestions: read the mod page before you install anything.";
+  const DATE = "The date alone does not prove it.";
   const CREDIT = `<p class="small muted">From SkySteward by Piranha91, ported into Concord with permission.</p>`;
 
-  // a read that never throws: { data } or { error: one plain line } (a damaged file, a refused path)
+  // a read that never throws: { data } or { error: one plain line, code } (a damaged file, a refused path)
   async function read(a, path) {
     try { return { data: await a.read(path) }; }
-    catch (e) { return { error: `${path} could not be read (${(e && (e.message || e.code)) || "unknown reason"})` }; }
+    catch (e) { return { error: `${path} could not be read (${(e && (e.message || e.code)) || "unknown reason"})`, code: e && e.code }; }
   }
 
   // the newest file in a folder whose name matches re (the CLI's names carry a sortable time stamp), or null
@@ -104,14 +104,12 @@ window.Concord = window.Concord || {};
     : `<button class="btn${opts && opts.primary ? " primary" : ""}" data-title="${esc(title)}" data-steward-run="${esc(JSON.stringify(steps))}"${opts && opts.disabled ? " disabled" : ""}>${label}</button>`;
 
   // the way without an AI app, for a card whose work an AI app usually starts (no-AI re-test 21 Dec, B5: Patch search,
-  // Author advice and Patch tracking only said "ask your AI app"): what the window does instead, then the command-line
-  // steps, each with a Copy button (the window's generic data-act="copy"). steps: [{ say, cmd }] (cmd without "concord ")
+  // Author advice and Patch tracking only said "ask your AI app"): what the window does instead, then the command
+  // lines, which only show when the person turned them on in Settings. steps: [{ say, cmd }] (cmd without "concord ")
   function noAi({ intro, window: w, steps }) {
-    const rows = (steps || []).map((s) => `<li><span>${s.say}</span>${s.cmd ? `<div class="row b-mt4"><span class="pathbox mono small" data-fs="ws-pre">.\\concord.exe ${esc(s.cmd)}</span>
-      <button class="btn ghost" data-act="copy" data-text="${esc(".\\concord.exe " + s.cmd)}">&#x2398; Copy</button></div>` : ""}</li>`).join("");
+    const line = (steps || []).filter((s) => s.cmd).map((s) => s.cmd).join(" · ");
     return `<div class="panel" data-part="no-ai"><h3>Without an AI app</h3>${intro ? `<p>${intro}</p>` : ""}${w ? `<p>${w}</p>` : ""}
-      ${rows ? `<p class="small">On the command line: open a terminal (PowerShell) in Concord's folder, the one with concord.exe, and run (PowerShell needs the <span class="mono">.\\</span> in front):</p><ol class="small">${rows}</ol>
-      <p class="small muted">The card fills in from what these commands save. They read your list and write only Concord's own notes.</p>` : ""}</div>`;
+      ${line ? cmd(line) : ""}</div>`;
   }
 
   // a Nexus page link from a mod id

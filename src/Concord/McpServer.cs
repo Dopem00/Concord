@@ -91,6 +91,7 @@ public static partial class McpServer
         new("concord_map", "action", ["draft"], "mods|all"),
         new("concord_rank", "action", ["propose", "check", "put"], "file"), new("concord_rank", "action", ["draft"], "jobs"),
         new("concord_crashes", "verdict", null, "number"),
+        new("concord_logging", "action", ["fix"], "fix"),
         new("concord_skyrimnet", "key", null, "verdict"), new("concord_skyrimnet", "verdict", null, "key"),
         new("concord_live", "action", ["apply"], "file"),
         new("concord_ignore", "action", ["add", "remove"], "mods"),
@@ -211,6 +212,53 @@ public static partial class McpServer
                 if (a["paths"] is JsonArray ps) l.AddRange(ps.Select(x => x!.GetValue<string>()));
                 if (a["under"]?.GetValue<string>() is { Length: > 0 } u) l.AddRange(["--under", u]);
                 if (a["out"]?.GetValue<string>() is { Length: > 0 } o) l.AddRange(["--out", o]);
+                return l.ToArray();
+            }),
+        new("concord_clashes",
+            "Which records of a mod other plugins change too, field by field: what the mod loses (the later plugin's values are " +
+            "used) and what it changes of others. Every record is sorted into look (something the mod did is gone and nobody " +
+            "seems to have meant it), wanted (a known patch or a tool's output, or both changed it: counted apart) and harmless. " +
+            "The answer has the counts and the top cards (plugin, record type, how many, why, first ids); the files it names hold " +
+            "every record with its values before, the mod's and now. name= shows one record. Without mods=, the last answer again. " +
+            "The first read takes about 20-60 s on a big list, the same mods again a second or two. Plugin records only: SkyPatcher, " +
+            "SPID and KID change them in the running game and are not seen. Read-only for the game, MO2 and the mods; answers " +
+            "(this is fine, ask me later) are the player's, on the Record clashes page.",
+            Schema(WorkspaceProp, ("mods", "string[]", "MO2 mod folder names, one or several.", false),
+                ("name", "string", "Record, script, event, key or plugin (clashes: a record's id, editor id or name: 0354EE, 0354EE:Skyrim.esm).", false),
+                ("filter", "string", "look|wanted|harmless|wins, TYPE or text (clashes: look is the default; wins: where the mod wins; a record type: NPC_, REFR ...).", false),
+                ("limit", "integer>=1", "Most items to list (clashes: default 5 cards, 3 records).", false)),
+            a =>
+            {
+                var l = With(a, "clashes", "read").ToList();
+                if (a["mods"] is JsonArray { Count: > 0 } m) l.AddRange(["--mod", string.Join(";", m.Select(x => x!.GetValue<string>()))]);
+                if (a["name"]?.GetValue<string>() is { Length: > 0 } n) l.AddRange(["--name", n]);
+                if (a["filter"]?.GetValue<string>() is { Length: > 0 } f) l.AddRange(["--filter", f]);
+                if (a["limit"] is { } k) l.AddRange(["--limit", k.GetValue<int>().ToString()]);
+                return l.ToArray();
+            }),
+        new("concord_clashes_fix",
+            "Put a mod's lost values back (Record clashes): one patch plugin, 'Concord - Record Choices Patch', in a mod folder of its " +
+            "own, made anew from every record the player chose. args = the CLI words after 'clashes fix': --mod NAME with --card CARD " +
+            "(the card ids are in the clashes answer's file: loses|look|Other.esp|NPC_) or --record 0354EE:Skyrim.esm adds a choice, " +
+            "--drop with them takes one back, no words makes the patch anew. Without apply=true this is the preview: every old and new " +
+            "value and what is left out and why. apply=true writes exactly the patch shown last, after the user's yes; MO2 and the game " +
+            "must be closed. args = changes lists the patches written, undo ID (apply=true) takes the last write back and the one before it returns, undo ID --all takes back every write. Scripts, face tints, " +
+            "quests and walking paths are not written.",
+            Schema(WorkspaceProp, ("args", "string[]", "clashes fix: the CLI words after it", false),
+                ("apply", "boolean", "clashes fix: write it", false)),
+            a =>
+            {
+                var w = (a["args"] as JsonArray ?? []).Select(x => x!.GetValue<string>()).ToList();
+                var apply = a["apply"]?.GetValue<bool>() == true;
+                if (w is ["changes", ..]) return With(a, "xfix", "changes");
+                // the ID must be the one the user is asked about
+                if (w is ["undo", var id, ..] && !id.StartsWith('-')) return [.. With(a, "xfix", "undo"), id, .. w.Contains("--all") ? new[] { "--all" } : [], .. apply ? new[] { "--apply" } : []];
+                var l = With(a, "clashes", "fix").ToList();
+                // --yes only through apply=true (the user's yes), also not as the "value" of another option
+                for (var i = 0; i < w.Count; i++)
+                    if (w[i] is "--mod" or "--card" or "--record" && i + 1 < w.Count && !w[i + 1].StartsWith("--")) { l.AddRange([w[i], w[i + 1]]); i++; }
+                    else if (w[i] is "--drop" or "--allow-overwrite" or "--json" || !w[i].StartsWith('-')) l.Add(w[i]);
+                if (apply) l.Add("--yes");
                 return l.ToArray();
             }),
         new("concord_ignore",
@@ -373,6 +421,30 @@ public static partial class McpServer
                 var l = With(a, "deliver", a["action"]!.GetValue<string>()).ToList();
                 if (a["to"]?.GetValue<string>() is { Length: > 0 } to) l.AddRange(["--to", to]);
                 if (a["resync"]?.GetValue<bool>() == true) l.Add("--resync");
+                return l.ToArray();
+            }),
+        new("concord_recipe",
+            "Recipe writers (DESIGN 51 writing half, item 2): SPID / KID / SkyPatcher lines from a recipe file " +
+            "({\"mod\": \"X\", \"recipes\": [{\"id\": \"r1\", \"what\": \"keyword\", \"form\": \"X.esp|0x800\", \"to\": {\"faction\": \"BanditFaction\", \"level\": \">=10\"}}]}; " +
+            "KID: to.items = an item type; SkyPatcher: record=, where={filter keys}, change={operations}). Every line is built and checked against the " +
+            "bundled grammars (SPID 7.3.0, KID 4.1.0, SkyPatcher 8.0.1) and the installed DLL's file version; a recipe the grammar cannot express, a token " +
+            "it does not have, or a feature newer than the installed DLL is refused with the reason. action=plan file=: the dry run with each file's diff " +
+            "(state\\recipes\\plan.md); to=NAME: another mod folder than 'Concord - Recipes'. A file MO2's overwrite folder also holds is refused " +
+            "(the CLI's --allow-overwrite writes it anyway). action=apply: writes exactly the preview into one Concord-owned file per mod and tool in " +
+            "that mod folder (MO2 and the game closed; backup, read-back, ledger; only with the user's yes). action=list; action=undo [id=]: takes an " +
+            "apply back (the last by default; only with the user's yes).",
+            Schema(WorkspaceProp, ("action", "plan|apply|list|undo", "plan | apply | list (default) | undo", true),
+                ("file", "string", "plan: the recipe file (JSON).", false),
+                ("to", "string", "plan: the mod folder (default 'Concord - Recipes').", false),
+                ("id", "string", "undo: an apply id (default: the last).", false)),
+            a =>
+            {
+                var action = a["action"]!.GetValue<string>();
+                var l = With(a, "recipe", action).ToList();
+                if (action == "plan" && a["file"]?.GetValue<string>() is { Length: > 0 } f) l.AddRange(["--file", f]);
+                if (action == "plan" && a["to"]?.GetValue<string>() is { Length: > 0 } to) l.AddRange(["--mod-folder", to]);
+                // the MCP approval (OutsideWrite) is the user's yes: undo runs, it does not stop at its preview
+                if (action == "undo") l.AddRange(a["id"]?.GetValue<string>() is { Length: > 0 } id ? [id, "--apply"] : ["--apply"]);
                 return l.ToArray();
             }),
         new("concord_bridge",
@@ -558,10 +630,17 @@ public static partial class McpServer
             "extract run it too; dossiers (health), facts and the early report show it. Writes state\\loot.md.",
             Schema(WorkspaceProp),
             a => With(a, "loot")),
+        new("concord_lightid",
+            "Records whose ID does not fit a light (ESL) master, read from the plugin files by Concord itself: the game keeps " +
+            "only the last three hex digits, so an ID above FFF (from a patch older than the flag) lands on another object. " +
+            "Says per plugin what each lands on (a real object replaced, an extra copy, nothing) and what to do. Common links " +
+            "and script properties too. Seconds; deps and extract run it too. Writes state\\lightid.md and .json; changes no plugin.",
+            Schema(WorkspaceProp),
+            a => With(a, "lightid")),
         new("concord_hccheck",
             "houseCARL's check (housecarl_check) over the mod plugins, ignored mods left out: dangling references, missing " +
             "masters, records houseCARL cannot read (errors), and script properties never bound in a record's VMAD. Code " +
-            "settles the unbound ones the script fills itself, another script sets, the base game also leaves unbound, or " +
+            "settles links to the game's own forms (IDs below 0x800 no plugin holds, e.g. the player) and the unbound ones the script fills itself, another script sets, the base game also leaves unbound, or " +
             "the plugin leaves unbound on every record carrying the script; what is left is a flag to verify. ~30 s, " +
             "reused while the load order is unchanged. Dossiers (health), facts and the early report show it. Also dark " +
             "faces (facegen: an NPC whose baked head, face texture and winning record come from different sources), and " +
@@ -587,6 +666,32 @@ public static partial class McpServer
             "early report show it. Writes state\\skse-dlls.md.",
             Schema(WorkspaceProp),
             a => With(a, "dlls")),
+        new("concord_fixit",
+            "Fix it, recommend and point (no write): from the SKSE plugin check and the crash check that ran (skse-dlls.json, " +
+            "crashes.json), what to install - SKSE when plugins need a newer one, the right file of each mod whose DLL SKSE will " +
+            "not load on this game (its page from MO2's meta.ini, the version MO2 recorded), each published fix for a crash or " +
+            "finding that is not installed, and an installed fix the game crashed past (update it); a cleaned COPY of the newest save " +
+            "when ReSaver++ found something to clean (concord_logs saves clean). Writes state\\fixit.md. action=links: the plugin " +
+            "check's broken links as ONE new patch plugin through houseCARL (entries removed, fields cleared, or pointed elsewhere; " +
+            "the game's own forms, IDs below 0x800 such as the player 000014, are never broken; a link whose removal is not sure to be right - a condition, " +
+            "a quest alias, a recipe, a form list, a cell - is left and named; args: --plugin \"A.esp;B.esp\", --repoint \"OLD=NEW;...\", --max N), a preview in state\\linkfix.md; apply=true writes it into a " +
+            "new mod folder (MO2 and the game closed, the plan must equal the preview), reads it back, ledger. Missing masters: a step " +
+            "(the plugin off via concord_mo2 set). action=changes: the patches written; action=undo id= apply=true: the folder moves into backups.",
+            Schema(WorkspaceProp, ("action", "list|links|changes|undo", "list | links | changes | undo", false),
+                ("args", "string[]", "links: --plugin P, --repoint OLD=NEW, --max N. CLI words, e.g. --plugin A.esp;B.esp --repoint OLD=NEW;...", false),
+                ("id", "string", "undo: a patch id", false),
+                ("apply", "boolean", "links / undo: do it", false)),
+            a =>
+            {
+                var l = With(a, "fixit", a["action"]?.GetValue<string>() ?? "list").ToList();
+                if (a["id"]?.GetValue<string>() is { Length: > 0 } id) l.Add(id);
+                // only the link options pass through args (the rest of the command line is this tool's own)
+                var w = (a["args"] as JsonArray ?? []).Select(x => x!.GetValue<string>()).ToList();
+                for (var i = 0; i + 1 < w.Count; i++)
+                    if (w[i] is "--plugin" or "--repoint" or "--max") { l.AddRange([w[i], w[i + 1]]); i++; }
+                if (a["apply"]?.GetValue<bool>() == true) l.Add("--apply");
+                return l.ToArray();
+            }),
         new("concord_audio",
             "Sound files the game may not play, all code: every WAV / XWM / FUZ the list's mods win, by its header - WAV " +
             "codecs other than PCM (bad: the game reads PCM), malformed files, and odd PCM (not 16-bit, more than two " +
@@ -609,6 +714,34 @@ public static partial class McpServer
             "Default: the newest save of the profile; concord_saves gives the whole save's health. Writes state\\cosave.md.",
             Schema(WorkspaceProp, ("save", "string", "a save's name or path (default: the newest)", false)),
             a => With(a, a["save"] is { } s ? ["cosave", s.ToString()] : ["cosave"])),
+        new("concord_plugin",
+            "Our compacted or edited copy of a mod's plugin against the mod's update (DESIGN 51 item 4), all code. args = the CLI " +
+            "words after 'plugin': update OURS NEW [--old OLD] [--map CSV] - record by record through the FormID map (CSV " +
+            "old_id,new_id,type,editorid), with --old three-way: stale (the update changed it, our copy has the old value), " +
+            "missing (new in the update), conflict (both changed), cut, removed; read-only. write OURS NEW --old OLD [--map CSV] " +
+            "[--in-place] [--esl] [--allow-overwrite] - the dry run (the diff); apply=true writes: a NEW patch plugin in a new mod " +
+            "folder (default) or, with --in-place, our copy itself (backed up first, the map extended); read back, ledger; MO2 and " +
+            "the game closed. changes | undo ID (apply=true): the writes, and taking one back. OURS is the plugin's name in the profile.",
+            Schema(WorkspaceProp, ("args", "string[]", "plugin: the CLI words after plugin", false),
+                ("apply", "boolean", "write / undo: do it", false)),
+            a =>
+            {
+                var w = (a["args"] as JsonArray ?? []).Select(x => x!.GetValue<string>()).ToList();
+                var l = With(a, "plugin").ToList();
+                // the command's own words and options; --yes only through apply=true (the user's yes)
+                // undo runs only on apply=true; without it the writes are listed (what undo would pick from)
+                if (w.Count > 0 && w[0] == "undo" && a["apply"]?.GetValue<bool>() != true) return [.. l, "changes"];
+                // the first word decides what the user is asked, so a word that is no action is refused, not left out
+                if (w.Count > 0 && w[0] is not ("update" or "write" or "changes" or "undo" or "diff"))
+                    throw new ArgumentException($"plugin: args starts with update, write, changes, undo or diff (not '{w[0]}')");
+                if (w.Count > 0) l.Add(w[0]);
+                for (var i = 1; i < w.Count; i++)
+                    if (w[i] is "--old" or "--map" or "--out" && i + 1 < w.Count) { l.AddRange([w[i], w[i + 1]]); i++; }
+                    else if (w[i] is "--in-place" or "--esl" or "--allow-overwrite" or "--json") l.Add(w[i]);
+                    else if (!w[i].StartsWith('-')) l.Add(w[i]);
+                if (a["apply"]?.GetValue<bool>() == true && w.Count > 0 && w[0] is "write") l.Add("--yes");
+                return l.ToArray();
+            }),
         new("concord_updates",
             "The update plan, all code (method of the 18 Dec update sweep): every Nexus-linked enabled mod (meta.ini id, version, " +
             "file ids) against its live page through Nexus's keyless v2 GraphQL (no key, no browser; cached a day): installed " +
@@ -641,24 +774,20 @@ public static partial class McpServer
             "max-requests per call) and never when Concord is offline: held pages are served, a page not held is refused by name.",
             Schema(WorkspaceProp, ("args", "string[]", "The words after 'concord catalog'.", false)),
             a => With(a, ["catalog", .. (a["args"] as JsonArray ?? []).Select(x => x!.GetValue<string>())])),
-        // the installation history Concord Capture records, read only (show / gaps / choices); join and import-ric write,
-        // so they stay on the command line (AI re-test 21 Dec, B10: the AI said Concord cannot know how a mod was installed)
+        // the installation history Concord Capture records (AI re-test 21 Dec, B10: the AI said Concord cannot know how a mod
+        // was installed). join and import-ric write only the workspace (the change ledger, append-only; a new installs\ric
+        // record, never over one), so they are MCP actions too since concordquick2_1221
         new("concord_installs",
-            "Installation history (from SkySteward by Piranha91), read only: what Concord Capture recorded in MO2 per archive " +
+            "Installation history (from SkySteward by Piranha91): what Concord Capture recorded in MO2 per archive " +
             "(hash, version, Nexus ids, install / merge / replace, FOMOD choices with Remember Installation Choices). args = " +
             "the words after 'concord installs': [show] or [show, MOD]: each mod folder's archives in order; [gaps]: folders the " +
             "history does not account for (installed before capture, while it was off, or copied past MO2's installer); " +
             "[choices, MOD]: the installer options picked; options --records DIR (the capture folder; default the workspace's " +
-            "installs). No history yet: Concord Capture is not set up (an optional MO2 plugin).",
-            Schema(WorkspaceProp, ("args", "string[]", "The words after 'concord installs': show [MOD] | gaps | choices MOD.", false)),
-            a =>
-            {
-                var w = (a["args"] as JsonArray ?? []).Select(x => x!.GetValue<string>()).ToArray();
-                // the verb is the first word that is not an option or an option's value, as the CLI reads it (review C16)
-                if (Program.Positional(w).FirstOrDefault() is "join" or "import-ric")
-                    throw new ArgumentException($"installs {Program.Positional(w)[0]}: only show, gaps and choices here (join and import-ric write: the command line)");
-                return With(a, ["installs", .. w]);
-            }),
+            "installs). [join] (+ --dry-run first): the history into the change ledger (append-only); [import-ric, --ric-dir, " +
+            "DIR]: Remember Installation Choices' saves into a new installer-choices record. No history yet: Concord Capture " +
+            "is not set up (an optional MO2 plugin).",
+            Schema(WorkspaceProp, ("args", "string[]", "The words after 'concord installs': show [MOD] | gaps | choices MOD | join | import-ric.", false)),
+            a => With(a, ["installs", .. (a["args"] as JsonArray ?? []).Select(x => x!.GetValue<string>())])),
         new("concord_author",
             "Author reading (from SkySteward by Piranha91), no network: [prepare, --mod, ID, --out, DIR] turns whole held pages " +
             "into numbered passages (+ --facts-from-workspace); you read them and write claims with exact quotes; [verify, --pages, " +
@@ -701,27 +830,33 @@ public static partial class McpServer
             "applied / lost (the file equals the stock again) / gone / changed (neither: a new version, or edited differently) -> " +
             "state\\redo-check.md, exit 1 when one is owed | import file= (REDO_AFTER_UPDATE.md, '## <MO2 folder>' sections; a " +
             "section's one file in that mod is hashed as found) | drop id=. 'update status' and 'updates plan' read the store on " +
-            "their own.",
-            Schema(WorkspaceProp, ("action", "add|list|show|check|import|drop", "add | list (default) | show | check | import | drop", false),
+            "their own. action=apply [mods=]: the lost edits written again (KEY = VALUE changes: config keys in place, GLOB / GMST into a " +
+            "new patch plugin), a diff per file in state\\redo-apply.md; apply=true writes that preview (backup, read-back, ledger, the " +
+            "record's sha256); free text stays a manual step. action=undo id= apply=true takes one back.",
+            Schema(WorkspaceProp, ("action", "add|list|show|check|import|drop|apply|undo", "add | list (default) | show | check | import | drop | apply | undo", false),
                 ("mod", "string", "add: the MO2 mod folder.", false),
                 ("file", "string", "add: the edited file (relative to the mod folder, or a full path); import: the REDO_AFTER_UPDATE.md.", false),
                 ("change", "string", "add: what was changed.", false),
                 ("why", "string", "add: why.", false),
                 ("how", "string", "add: how to redo it after an update.", false),
                 ("stock", "string", "add: a copy of the stock file, or its sha256 (tells a lost edit from a new version).", false),
-                ("id", "string", "add: an id (default r<N>); drop: the edit.", false),
-                ("mods", "string[]", "show / check: only these mods (or edit ids).", false)),
+                ("id", "string", "add: an id (default r<N>); drop: the edit; undo: the apply.", false),
+                ("mods", "string[]", "show / check / apply: only these mods (or edit ids).", false),
+                ("set", "string", "add: the values exactly, KEY=VALUE;GLOB X=5 (what apply writes again).", false),
+                ("apply", "boolean", "apply / undo: write it (default: preview)", false)),
             a =>
             {
                 var action = a["action"]?.GetValue<string>() is { Length: > 0 } x ? x : "list";
                 var l = With(a, "redo", action).ToList();
                 if (action == "import" && a["file"]?.GetValue<string>() is { Length: > 0 } f) l.Add(f);
-                else if (action == "drop" && a["id"]?.GetValue<string>() is { Length: > 0 } d) l.Add(d);
+                else if (action is "drop" or "undo" && a["id"]?.GetValue<string>() is { Length: > 0 } d) l.Add(d);
                 else if (action == "add")
-                    foreach (var (k, o) in new[] { ("mod", "--mod"), ("file", "--file"), ("change", "--change"), ("why", "--why"), ("how", "--how"), ("stock", "--stock"), ("id", "--id") })
+                    foreach (var (k, o) in new[] { ("mod", "--mod"), ("file", "--file"), ("change", "--change"), ("why", "--why"), ("how", "--how"), ("stock", "--stock"), ("id", "--id"), ("set", "--set") })
                         if (a[k]?.GetValue<string>() is { Length: > 0 } v)
                             l.AddRange([k == "stock" && System.Text.RegularExpressions.Regex.IsMatch(v, "^[0-9a-fA-F]{64}$") ? "--stock-sha" : o, v]);
-                if (action is "show" or "check" && a["mods"] is JsonArray ms) l.AddRange(ms.Select(v => v!.GetValue<string>()));
+                if (action is "show" or "check" or "apply" && a["mods"] is JsonArray ms) l.AddRange(ms.Select(v => v!.GetValue<string>()));
+                if (a["apply"]?.GetValue<bool>() == true && action is "apply" or "undo") l.Add("--yes");
+                else if (action == "apply") l.Add("--dry-run");
                 return l.ToArray();
             }),
         new("concord_upstream",
@@ -800,6 +935,48 @@ public static partial class McpServer
                 if (a["top"] is JsonValue t && t.TryGetValue<int>(out var n)) l.AddRange(["--top", n.ToString()]);
                 return l.ToArray();
             }),
+        // lane w021-navstamp: the navmesh generator's per-cell input stamps and the installed patch's out-of-date check
+        new("concord_navmesh",
+            "Navmesh bake inputs, read only, all code (no houseCARL). action=cells: per exterior cell (worldspace + grid) and " +
+            "interior cell a stamp over the winning CELL / LAND / NAVM / placed REFR + ACHR there, their bases' collision fields " +
+            "and the winning model files, with each plugin's and archive's part -> state\\navmesh-cells.json (a plugin is read " +
+            "again only when its size or time changed; force= reads all). action=status: each installed navmesh patch whose " +
+            "sidecar '<stem>.navstamp.json' holds its bake's stamps, against today's: the cells out of date and the mods that " +
+            "changed them -> state\\navmesh\\patch-status.json (exit 1 when one is out of date).",
+            Schema(WorkspaceProp, ("action", "cells|status", "cells | status", true),
+                ("force", "boolean", "cells: read every plugin again.", false)),
+            a =>
+            {
+                var l = With(a, "navmesh", a["action"]!.GetValue<string>()).ToList();
+                if (a["force"]?.GetValue<bool>() == true) l.Add("--force");
+                return l.ToArray();
+            }),
+        new("concord_eslifier",
+            "ESL flagging through ESLifier (MaskPlague, Nexus 145168), read only, all code; Concord never runs or changes it. " +
+            "action=slots: full plugins against 254 and light against 4,096, every full plugin judged by ESLifier's own rules " +
+            "(flag-only: numbers stay; needs-compacting: renumbered; not-eligible; generator output never picked) with what ESLifier " +
+            "cannot fix: every save that uses it, SkyrimNet's people kept by record number, SKSE DLLs naming it, new worldspaces / " +
+            "weathers -> state\\eslifier-slots.md (the plan check reads). action=find: where the user's ESLifier is (tools set, " +
+            "Concord's tools folder, the ESLifier MO2 plugin's setting, an MO2 executable) and its settings pre-flight (MO2 mode, " +
+            "instance, profile, output on the mods drive). action=check: after the user's run, its output against the plan and MO2: " +
+            "every flagged / compacted plugin light in the output, every dependent patched, FaceGen / voice under new numbers, the " +
+            "output ticked and winning, stale output plugins, its log's unpatched files -> state\\eslifier-check.md. Opening its window " +
+            "is the CLI's 'concord eslifier open --launch', on the user's word.",
+            Schema(WorkspaceProp, ("action", "slots|find|check", "slots | find | check", true),
+                // its options as CLI words, one argument instead of four: tools/list stays under 33,000 (concord_next_merge)
+                ("args", "string[]", "--no-save, --save S, --eslifier D, --output D. slots: --no-save reads no save, --save S the " +
+                    "one save to compare with (name or path; default every save in the folder); check: --eslifier D is ESLifier's " +
+                    "folder when not the one found, --output D its output folder when not the one its settings name.", false)),
+            a =>
+            {
+                var l = With(a, "eslifier", a["action"]!.GetValue<string>()).ToList();
+                // only these options pass through args (open --launch stays the CLI's, on the user's word)
+                var w = (a["args"] as JsonArray ?? []).Select(x => x!.GetValue<string>()).ToList();
+                for (var i = 0; i < w.Count; i++)
+                    if (w[i] is "--no-save") l.Add(w[i]);
+                    else if (w[i] is "--save" or "--eslifier" or "--output" && i + 1 < w.Count) { l.AddRange([w[i], w[i + 1]]); i++; }
+                return l.ToArray();
+            }),
         new("concord_deploy",
             "Checks only, writes nothing. action=check: a lane's DEPLOY.md / DEPLOY_LIST.txt against the live files - each line " +
             "with a path and sha256 hashes: DEPLOYED (live = new), NOT-YET (live = old), MISSING, CHANGED-SINCE (neither: look " +
@@ -828,30 +1005,54 @@ public static partial class McpServer
                 return l.ToArray();
             }),
         new("concord_mo2",
-            "Safe MO2 changes: a guard AROUND a write you make with mo2-agent / houseCARL / MO2 (Concord writes no list itself, " +
-            "except a rollback's restore). action=begin (reason=, holder=, lock=, floor=): takes the MO2 write lock (absent or " +
-            "'FREE...' = free; default MO2_WRITE.lock in the instance folder, or CONCORD_MO2_LOCK), backs up modlist.txt / " +
+            "Safe MO2 changes: a guard AROUND a write you make with mo2-agent / houseCARL / MO2, or Concord's own set / undo below. " +
+            "action=begin (reason=, holder=, lock=, floor=): takes the MO2 write lock (absent or " +
+            "'FREE...' = free), backs up modlist.txt / " +
             "plugins.txt / loadorder.txt into the workspace, counts the ticked plugins. action=check: what changed since begin - " +
-            "mods on / off / added / removed / moved, plugins ticked / unticked / added / removed / moved, the ticked count; an " +
+            "mods and plugins on / off / added / removed / moved, the ticked count; an " +
             "error when plugins.txt was cut short or is under the floor, a warning on a drop; refused while the game runs. " +
-            "action=end (accept=, source=): checks again, writes a ledger entry (kind mo2) with the old / new sha256 and frees the " +
-            "lock. action=rollback: restores the three files (only with MO2 and the game closed - MO2 rewrites them on exit). " +
-            "action=status. Writes state\\mo2-change.md.",
-            Schema(WorkspaceProp, ("action", "begin|check|end|rollback|status", "begin | check | end | rollback | status", true),
+            "action=end (accept=, source=): checks again, writes a ledger entry (kind mo2, old / new sha256), frees the " +
+            "lock. action=rollback: restores the three files (MO2 and the game closed: MO2 rewrites them on exit). " +
+            "action=status. Writes state\\mo2-change.md. Concord's own writes (MO2 and the game closed): action=set (mod= or " +
+            "plugin=, then on=true|false or before= / after= another one; after = loads after it and wins): a preview, " +
+            "with apply=true the change in a window of its own (backup, check, ledger) and its undo id; action=changes: the finished " +
+            "changes and whether each can be undone; action=undo id= (apply=true): puts the lists back while nothing else changed them. " +
+            "action=queue file= (apply=true, approved=): downloaded archives {items:[{archive, folder, fomod:[{page, select:[..]}], " +
+            "plugins:[..]}]} each through MO2's installer, enabled, ticked, checked, in ONE window; the first error stops it " +
+            "(rollback / undo move its folders out).",
+            Schema(WorkspaceProp, ("action", "begin|check|end|rollback|status|set|undo|changes|queue", "begin | check | end | rollback | status | set | undo | changes | queue", true),
                 ("reason", "string", "begin: what the write is for", false),
                 ("holder", "string", "begin: who holds the lock (default: a private pack's mo2_holder, else the Windows user)", false),
-                ("lock", "string", "the lock file, a *.lock (default: CONCORD_MO2_LOCK, a private pack's mo2_lock, else <instance>\\MO2_WRITE.lock)", false),
+                ("lock", "string", "the MO2 lock file: named MO2_WRITE.lock, or one that reads FREE / HELD by (default: CONCORD_MO2_LOCK, a private pack's mo2_lock, else <instance>\\MO2_WRITE.lock)", false),
                 ("floor", "integer", "begin: the fewest ticked plugins plugins.txt may hold after the write", false),
                 ("profile_dir", "string", "the profile folder, when not the workspace's", false),
                 ("accept", "boolean", "end: end even though check found errors (the write meant it)", false),
-                ("source", "string", "end / rollback: whose word - user | reviewer | lead (default lead)", false)),
+                ("force", "boolean", "rollback: go on although the lists changed since begin", false),
+                ("source", "string", "end / rollback: whose word - user | reviewer | lead (default lead)", false),
+                ("mod", "string", "set: a mod folder name", false),
+                ("plugin", "string", "set: a plugin", false),
+                ("on", "boolean", "set: on or off", false),
+                ("before", "string", "set: load before it", false),
+                ("after", "string", "set: load after it", false),
+                ("id", "string", "undo: a change id", false),
+                ("apply", "boolean", "set / undo / queue: do it", false),
+                ("file", "string", "queue: the queue file", false),
+                ("approved", "string", "queue: who approved installing while MO2 is in use", false)),
             a =>
             {
                 var l = With(a, "mo2", a["action"]!.GetValue<string>()).ToList();
+                if (a["id"]?.GetValue<string>() is { Length: > 0 } id) l.Add(id);
+                if (a["file"]?.GetValue<string>() is { Length: > 0 } qf) l.Add(qf);
+                if (a["approved"]?.GetValue<string>() is { Length: > 0 } ok) l.AddRange(["--confirm", ok]);
+                foreach (var (k, o) in new[] { ("mod", "--mod"), ("plugin", "--plugin"), ("before", "--before"), ("after", "--after") })
+                    if (a[k]?.GetValue<string>() is { Length: > 0 } v) l.AddRange([o, v]);
+                if (a["on"] is JsonValue on && on.TryGetValue<bool>(out var onV)) l.Add(onV ? "--on" : "--off");
+                if (a["apply"]?.GetValue<bool>() == true) l.Add("--apply");
                 foreach (var (k, o) in new[] { ("reason", "--reason"), ("holder", "--holder"), ("lock", "--lock"), ("profile_dir", "--profile-dir"), ("source", "--source") })
                     if (a[k]?.GetValue<string>() is { Length: > 0 } v) l.AddRange([o, v]);
                 if (a["floor"] is JsonValue fl && fl.TryGetValue<int>(out var n)) l.AddRange(["--floor", n.ToString()]);
                 if (a["accept"]?.GetValue<bool>() == true) l.Add("--accept");
+                if (a["force"]?.GetValue<bool>() == true) l.Add("--force");
                 return l.ToArray();
             }),
         new("concord_nexus",
@@ -890,20 +1091,35 @@ public static partial class McpServer
                 return Offline(a, l.ToArray());
             }),
         new("concord_patches",
-            "Patches already on this PC, all code, no network, nothing installed (from SkySteward by Piranha91). action=local: " +
-            "every plugin of this instance and of this user's other MO2 instances indexed by the master pairs it declares; per " +
-            "pair (pairs=): active, installed but off, in another list, a download whose name fits, and which other lists ship " +
-            "both mods with or without a patch; no pair: what other lists ship that would apply here now or one master short " +
-            "(tool output left out). action=pool: never-installed archives in the download folder opened with 7-Zip, their " +
-            "plugins that would install now (long on a big folder: background=true). action=fomod: installer options the FOMOD " +
-            "itself recommends for your active plugins and you did not take, after a self-check per mod. Every hit is a " +
-            "candidate, not a fix, with the sha256 of its bytes; what was not searched is listed. Other roots, another download " +
-            "folder, 7-Zip's path, jobs: the CLI (concord help patches). Writes state\\patches\\<probe>.json.",
-            Schema(WorkspaceProp, ("action", "local|pool|fomod", "local | pool | fomod", true),
-                ("pairs", "string[]", "local only: A.esp|B.esp (pool and fomod leave it out)", false)),
+            "Patches already on this PC, no network, nothing installed (from SkySteward by Piranha91). action=local: every " +
+            "plugin of this and the user's other MO2 instances indexed by the master pairs it declares; per pair (pairs=): " +
+            "active, installed but off, in another list, a download whose name fits, which other lists ship both mods with or " +
+            "without a patch; no pair: what other lists ship that would apply here (or one master short). action=pool: " +
+            "never-installed downloads opened with 7-Zip, their plugins that would install now (long: background=true). " +
+            "action=fomod: installer options the FOMOD recommends for your active plugins that you did not take. Every hit is a " +
+            "candidate, not a fix, with its sha256; what was not searched is listed. Writes state\\patches\\<probe>.json. " +
+            "args = the words after 'concord patches ACTION' (its options: --roots, --downloads, --list), or without action " +
+            "the other parts (concord help patches): [search, ...] / [candidates, ...]: a patch of two mods in the held Nexus " +
+            "pages; [wham, ...]: the two Nexus lookups (concord_lookup); [age, ...] / [review, prepare|local|housecarl|collect, ...]: patch age; " +
+            "[facts|track|plan|next|capture|compare|review|import|stash|order, ...]: patch tracking (new files only; capture " +
+            "reads through houseCARL for minutes: background=true). Nothing changes MO2; --tool and --7z stay the CLI's.",
+            Schema(WorkspaceProp, ("action", "local|pool|fomod", "local | pool | fomod (or none, with args)", false),
+                ("pairs", "string[]", "local only: A.esp|B.esp (pool and fomod leave it out)", false),
+                ("args", "string[]", "The words after 'concord patches' (after the action: its own options).", false)),
             a =>
             {
-                var action = a["action"]!.GetValue<string>();
+                // the parts with many options (search, wham, age, tracking: stewardpatch*1221) as the command line writes them,
+                // so each has an MCP way in without a schema of its own under the 33,000 cap (concordquick2_1221); after an
+                // action, args are its own command-line options (--roots, --downloads, --list ...)
+                var words = (a["args"] as JsonArray ?? []).Select(x => x!.GetValue<string>()).ToArray();
+                if (words.FirstOrDefault(w => w.Equals("--tool", StringComparison.OrdinalIgnoreCase) || w.Equals("--7z", StringComparison.OrdinalIgnoreCase)) is { } exe)
+                    throw new ArgumentException($"patches: {exe} names a program to run, which only the command line sets (the configured one is used here)");
+                if (a["action"]?.GetValue<string>() is not { } action)
+                {
+                    if (words.Length == 0)
+                        throw new ArgumentException("patches: action=local|pool|fomod, or args=[the words after 'concord patches'] (help topic=patches)");
+                    return With(a, ["patches", .. words]);
+                }
                 var l = With(a, "patches", action).ToList();
                 // pairs are local's; pool and fomod take none, so a pair passed along with them is left out instead of
                 // failing the call (AI re-test 21 Dec, B8)
@@ -912,6 +1128,7 @@ public static partial class McpServer
                     var two = p!.GetValue<string>().Split('|', 2, StringSplitOptions.TrimEntries);
                     l.AddRange(["--pair", two[0], two.Length > 1 ? two[1] : ""]);
                 }
+                l.AddRange(words);
                 return l.ToArray();
             }),
         new("concord_crashes",
@@ -927,12 +1144,14 @@ public static partial class McpServer
                 ("number", "string", "The signature's number in crashes.md (or the signature itself).", false),
                 ("mod", "string", "With verdict: the mod at fault.", false),
                 ("note", "string", "With verdict: why.", false),
+                ("share", "string", "Copy for help: a ready text on signature N (the number in crashes.md) for Reddit / Discord, no personal paths.", false),
                 ("diag", "string", "Hang / crash recorder folders to read besides Crash Logger (\"A;B\"): SkyrimDiag's output folder " +
                     "(default: CONCORD_SKYRIMDIAG when set, plus SKSE\\TheWatcher and SKSE\\BlackBox) or copies of their reports. " +
                     "Lean Crash Helper NG's pages are read beside the crash logs; one event several recorders saw is one row.", false)),
             a =>
             {
                 var l = With(a, "crashes").ToList();
+                if (a["share"]?.GetValue<string>() is { Length: > 0 } share) return [.. l, "--share", share];
                 if (a["diag"]?.GetValue<string>() is { Length: > 0 } diag) l.AddRange(["--diag", diag]);
                 if (a["verdict"]?.GetValue<string>() is { Length: > 0 } verdict)
                 {
@@ -1033,6 +1252,33 @@ public static partial class McpServer
             a =>
             {
                 var l = With(a, "logs", "where", "--json").ToList();
+                if (a["my_games"]?.GetValue<string>() is { Length: > 0 } v) l.AddRange(["--my-games", v]);
+                return l.ToArray();
+            }),
+        new("concord_health",
+            "The health check (0.2.1): one plain summary a user reads in a minute - crashes, SKSE plugins, the newest save, " +
+            "plugins, updates, logging, log copies - each fine / worth a look / needs you / not checked, with the next step; " +
+            "from the notes the checks wrote (it keeps the last session's logs and runs the logging check, nothing long). " +
+            "Writes state\\health-check.json + .md.",
+            Schema(WorkspaceProp, ("my_games", "string", "The game's My Games folder, when not the one Concord finds.", false)),
+            a =>
+            {
+                var l = With(a, "health").ToList();
+                if (a["my_games"]?.GetValue<string>() is { Length: > 0 } v) l.AddRange(["--my-games", v]);
+                return l.ToArray();
+            }),
+        new("concord_logging",
+            "The logging check (0.2.1), all code: a crash logger installed and loading (Crash Logger / Trainwreck, its log folder " +
+            "setting), where the game, SKSE and Papyrus logs go, Papyrus logging on only while hunting a script problem (it costs " +
+            "speed), stale or missing logs; each finding says what to do. Writes state\\logging.json. action=fix fix=papyrus-off|" +
+            "papyrus-on gives the Skyrim.ini the game reads and the exact lines to set (Concord writes no INI). action=keep copies the last " +
+            "game session's crash, SKSE and Papyrus logs into the workspace's logs\\<session> (concord_crashes does it too).",
+            Schema(WorkspaceProp, ("action", "check|fix|keep", "check: the logging check; fix: the lines to set; keep: copy the last game session's logs.", true),
+                ("fix", "papyrus-off|papyrus-on", "Papyrus logging off, or on for a hunt.", false),
+                ("my_games", "string", "The game's My Games folder, when not the one Concord finds.", false)),
+            a =>
+            {
+                var l = Text(a["action"]) == "fix" ? With(a, "logs", "fix", Text(a["fix"]) ?? "").ToList() : With(a, "logs", Text(a["action"]) ?? "check").ToList();
                 if (a["my_games"]?.GetValue<string>() is { Length: > 0 } v) l.AddRange(["--my-games", v]);
                 return l.ToArray();
             }),
@@ -1378,9 +1624,9 @@ public static partial class McpServer
                                                "it; detail=full shows up to 20,000. Resources: concord://mod/{name}, plugin/{name}, crash/{id}, " +
                                                "ledger/{date}, session/{id}. Record edits: houseCARL; the running game: DevBench; live stacks and " +
                                                "save cleaning: SkyLink. Which mod wins a file: concord_look action=which. Saved Nexus pages (what is " +
-                                               "kept on this PC, a page's files and history, search them): concord_update action=catalog. " +
+                                               "kept on this PC, a page's files and history, search them): concord_steward action=catalog. " +
                                                "Install history (which archive went into which folder, its version, FOMOD choices; recorded by " +
-                                               "Concord Capture in MO2): concord_logs action=installs. Which Nexus archives hold a file of an " +
+                                               "Concord Capture in MO2): concord_steward action=installs. Which Nexus archives hold a file of an " +
                                                "exact name, which Nexus mods require a mod: concord_scan action=\"lookup find-file\" / " +
                                                "\"lookup dependents\" (Concord asks Nexus itself, keyless). Internet off " +
                                                "(the user's Internet = Never): offline=true on extract, nexus, updates and lookup asks Nexus nowhere and " +

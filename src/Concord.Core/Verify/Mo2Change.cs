@@ -13,19 +13,49 @@ public static class Mo2Lock
     {
         if (!File.Exists(lockFile)) return null;
         string text;
-        try { text = File.ReadAllText(lockFile).Trim(); }
+        try { text = File.ReadAllText(lockFile); }
         catch (IOException) { return "(the lock file is open in another program)"; }
+        return HeldBy(text);
+    }
+
+    private static string? HeldBy(string text)
+    {
+        text = text.Trim();
         if (text.Length == 0 || text.StartsWith("FREE", StringComparison.OrdinalIgnoreCase)) return null;
         return text.Replace('\r', ' ').Replace('\n', ' ');
+    }
+
+    /// <summary>The lock's own name: in the instance folder unless the user keeps theirs elsewhere.</summary>
+    public const string FileName = "MO2_WRITE.lock";
+
+    /// <summary>Is this the MO2 lock and no other program's *.lock (yarn.lock, .install.lock): one of the places Concord is
+    /// told of, a file of the lock's own name, or a file there now that reads FREE or HELD by. Taking a lock replaces the
+    /// file and giving it back may delete it.</summary>
+    public static bool Known(string lockFile, params string?[] places)
+    {
+        try
+        {
+            var full = Path.GetFullPath(lockFile);
+            if (places.Any(p => p is { Length: > 0 } && Path.GetFullPath(p).Equals(full, StringComparison.OrdinalIgnoreCase))) return true;
+            if (!full.EndsWith(".lock", StringComparison.OrdinalIgnoreCase)) return false;
+            if (Path.GetFileName(full).Equals(FileName, StringComparison.OrdinalIgnoreCase)) return true;
+            return File.Exists(full) && System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(full).TrimStart(), @"^(FREE\b|HELD by )", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return false; }
     }
 
     public static string HeldText(string holder, string reason, string id, DateTime when) =>
         $"HELD by {holder} {when:HH:mm} ({when:yyyy-MM-dd}): {reason} [concord mo2 {id}]";
 
+    /// <summary>What to do about a held lock, in words: a run that died leaves one behind.</summary>
+    public static string HeldHelp(string holder, string lockFile) =>
+        $"the MO2 write lock is held: {holder} ({lockFile}). Wait until that is done. If nothing is running any more (Concord was closed or the PC stopped in the middle), " +
+        "run 'concord mo2 status': with a change open there, 'concord mo2 rollback' or 'concord mo2 end' frees it; with none, delete that file";
+
     public static string FreeText(string holder, string reason, DateTime when) => $"FREE ({holder} {when:HH:mm}, {reason} done)";
 
-    /// <summary>Takes the lock: a new file is created exclusively; a FREE file is replaced and read back. Null = taken,
-    /// else who holds it.</summary>
+    /// <summary>Takes the lock: a new file is created exclusively; a FREE file is opened for this taker alone, read again
+    /// and written, so two takers never both get it. Null = taken, else who holds it.</summary>
     public static string? Take(string lockFile, string text)
     {
         if (Holder(lockFile) is { } other) return other;
@@ -40,10 +70,27 @@ public static class Mo2Lock
             }
             catch (IOException) { return Holder(lockFile) ?? "(another writer took it at the same moment)"; }
         }
-        AtomicFile.WriteAllText(lockFile, text + "\n");
-        // two takers of a FREE file at once: the last rename wins; the loser reads someone else's line back
-        var back = Holder(lockFile);
-        return back == text ? null : back ?? "(the lock was freed again at once)";
+        for (var tries = 1; ; tries++)
+        {
+            try
+            {
+                using var fs = new FileStream(lockFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                using var r = new StreamReader(fs, leaveOpen: true);
+                if (HeldBy(r.ReadToEnd()) is { } first) return first;
+                var line = Encoding.UTF8.GetBytes(text + "\n");
+                fs.Position = 0;
+                fs.Write(line);
+                fs.SetLength(line.Length);
+                return null;
+            }
+            catch (IOException)
+            {
+                if (Holder(lockFile) is { } now) return now;
+                // still FREE: another program only reads it at this moment
+                if (tries == 20) return "(the lock file is open in another program)";
+                Thread.Sleep(10);
+            }
+        }
     }
 }
 
@@ -66,6 +113,9 @@ public sealed class Mo2ChangeSession
     public int Floor { get; set; }
     public string? Ended { get; set; }
     public string? Outcome { get; set; }
+    /// <summary>Each list's sha256 when the window ended (null = no such file): 'mo2 undo' takes a change back only while
+    /// the lists still hold this, so it never throws away a later edit.</summary>
+    public Dictionary<string, string?> After { get; set; } = [];
 }
 
 public sealed class Mo2Diff
@@ -91,7 +141,7 @@ public sealed class Mo2Diff
 }
 
 /// <summary>Safe MO2 changes (concord mo2 begin | check | end | rollback): a guard AROUND the writes an agent makes with
-/// mo2-agent / houseCARL / MO2 itself - Concord writes no list of its own here, except a rollback's restore. begin takes the
+/// mo2-agent / houseCARL / MO2 itself, and around Concord's own writes (Mo2Edit: mo2 set / undo). begin takes the
 /// write lock, backs up modlist.txt / plugins.txt / loadorder.txt and counts the ticked plugins; check says what changed
 /// against that backup and warns on a drop; end checks once more, writes a ledger entry (kind mo2) and frees the lock;
 /// rollback puts the three files back (MO2 and the game closed).</summary>
@@ -106,11 +156,11 @@ public static class Mo2Change
 
     /// <summary>Plugin lines of plugins.txt: name and ticked (comments and empty lines left out).</summary>
     public static List<(string Name, bool On)> ReadPlugins(string file) =>
-        !File.Exists(file) ? [] : File.ReadAllLines(file).Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith('#'))
+        !File.Exists(file) ? [] : Util.ListText.ReadLines(file).Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith('#'))
             .Select(l => l.StartsWith('*') ? (l[1..].Trim(), true) : (l, false)).ToList();
 
     private static List<string> ReadOrder(string file) =>
-        !File.Exists(file) ? [] : File.ReadAllLines(file).Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith('#')).ToList();
+        !File.Exists(file) ? [] : Util.ListText.ReadLines(file).Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith('#')).ToList();
 
     private static int ModsOn(string modlist) =>
         File.Exists(modlist) ? File.ReadLines(modlist).Count(l => l.StartsWith('+') && !l.EndsWith("_separator", StringComparison.OrdinalIgnoreCase)) : 0;
@@ -125,6 +175,9 @@ public static class Mo2Change
             throw new InvalidOperationException($"the game is running ({string.Join(", ", g)}): it holds plugins.txt; close it before an MO2 write");
         if (!File.Exists(Path.Combine(profileDir, "modlist.txt")))
             throw new InvalidOperationException($"no modlist.txt in {profileDir}: not an MO2 profile folder");
+        // one id per window: a change and its undo in the same second get the next free second (the backup folder is the id)
+        while (Directory.Exists(Path.Combine(backupsRoot, now.ToString("yyyyMMdd-HHmmss"))) ||
+               File.Exists(Path.Combine(stateDir, "mo2-changes", now.ToString("yyyyMMdd-HHmmss") + ".json"))) now = now.AddSeconds(1);
         var id = now.ToString("yyyyMMdd-HHmmss");
         var s = new Mo2ChangeSession
         {
@@ -132,7 +185,7 @@ public static class Mo2Change
             LockBefore = File.Exists(lockFile) ? File.ReadAllText(lockFile).Trim() : null, BackupDir = Path.Combine(backupsRoot, id),
         };
         if (Mo2Lock.Take(lockFile, Mo2Lock.HeldText(holder, reason, id, now)) is { } other)
-            throw new InvalidOperationException($"the MO2 write lock is held: {other} ({lockFile}) - wait for it to be FREE");
+            throw new InvalidOperationException(Mo2Lock.HeldHelp(other, lockFile));
         try
         {
             Directory.CreateDirectory(s.BackupDir);
@@ -213,7 +266,7 @@ public static class Mo2Change
         if (d.LinesBefore > 20 && d.LinesNow < d.LinesBefore / 2)
             d.Errors.Add($"plugins.txt holds {d.LinesNow} plugin lines, {d.LinesBefore} at begin: CUT SHORT? (rollback restores it)");
         // a cut that keeps more than half: the file stops mid-line, or its last line is no plugin either list knew
-        var (tailError, tailWarning) = TailProblem(Path.Combine(s.ProfileDir, "plugins.txt"), pb, oas, obs, pam);
+        var (tailError, tailWarning) = TailProblem(Path.Combine(s.ProfileDir, "plugins.txt"), pb, oas, obs, pam, EndsInLineBreak(Path.Combine(s.BackupDir, "plugins.txt")));
         if (tailError != null) d.Errors.Add($"plugins.txt {tailError}: CUT SHORT? (rollback restores it)");
         if (tailWarning != null) d.Warnings.Add(tailWarning);
         if (s.Floor > 0 && d.TickedNow < s.Floor)
@@ -232,27 +285,30 @@ public static class Mo2Change
         return d;
     }
 
-    /// <summary>The end of plugins.txt: an error when there is no line break after the last line or the last plugin line
+    /// <summary>The end of plugins.txt: an error when there is no line break after the last line (and begin's had one) or the last plugin line
     /// is not a whole plugin name (.esp / .esm / .esl); a warning when that name is new to begin's plugins.txt and both
     /// loadorder.txt files (a plugin added at the end is a normal write, a cut that ends on a whole name is not).</summary>
     internal static (string? Error, string? Warning) TailProblem(string file, List<(string Name, bool On)> now, ISet<string> orderBefore,
-        ISet<string> orderNow, IDictionary<string, bool> before)
+        ISet<string> orderNow, IDictionary<string, bool> before, bool endedBefore)
     {
         if (!File.Exists(file) || now.Count == 0) return (null, null);
-        using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-        {
-            if (fs.Length > 0)
-            {
-                fs.Seek(-1, SeekOrigin.End);
-                if (fs.ReadByte() != '\n') return ("does not end with a line break", null);
-            }
-        }
+        if (endedBefore && !EndsInLineBreak(file)) return ("does not end with a line break", null);
         var last = now[^1].Name;
         var ext = Path.GetExtension(last).ToLowerInvariant();
         if (ext is not (".esp" or ".esm" or ".esl")) return ($"ends in \"{last}\", not a plugin name", null);
         if (!before.ContainsKey(last) && !orderBefore.Contains(last) && !orderNow.Contains(last))
             return (null, $"plugins.txt ends in \"{last}\", a plugin neither begin's lists nor loadorder.txt name: added on purpose, or a cut?");
         return (null, null);
+    }
+
+    /// <summary>False only for a file with text after its last line break.</summary>
+    private static bool EndsInLineBreak(string file)
+    {
+        if (!File.Exists(file)) return true;
+        using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (fs.Length == 0) return true;
+        fs.Seek(-1, SeekOrigin.End);
+        return fs.ReadByte() == '\n';
     }
 
     public static string Summary(Mo2Diff d)
@@ -298,18 +354,24 @@ public static class Mo2Change
         {
             // an end over errors says so in the ledger, with the errors it was accepted over (Grok p181 1)
             var over = d.Errors.Count > 0 ? $"ACCEPTED OVER {d.Errors.Count} ERROR(S): {string.Join("; ", d.Errors)} | " : "";
-            e = Ledger.Make("mo2", Ledger.Clean($"MO2 write: {s.Reason} - {over}{Summary(d)}", 600), now, Lists.Select(f => Path.Combine(s.ProfileDir, f)).ToList(),
+            e = Ledger.Make("mo2", Ledger.Own($"MO2 write: {s.Reason} - {over}{Summary(d)}", 600), now, Lists.Select(f => Path.Combine(s.ProfileDir, f)).ToList(),
                 Lists.Select(f => s.Sha.GetValueOrDefault(f)).ToList(), $"concord mo2 {s.Id} by {s.Holder}", source, s.BackupDir);
             Ledger.Append(ledgerFile, [e]);
         }
         s.Ended = now.ToString("yyyy-MM-ddTHH:mm:ss");
         s.Outcome = d.Any ? "ended" : "ended (no change)";
+        foreach (var f in Lists) s.After[f] = File.Exists(Path.Combine(s.ProfileDir, f)) ? Ledger.Sha256(Path.Combine(s.ProfileDir, f)) : null;
         Close(stateDir, s, now);
         return (d, e);
     }
 
+    /// <summary>The lists that are not as they were when the change began: a rollback puts the old ones over them.</summary>
+    public static List<string> ChangedSince(Mo2ChangeSession s) => Lists.Where(f => s.Sha.GetValueOrDefault(f) is { } sha &&
+        (File.Exists(Path.Combine(s.ProfileDir, f)) ? Ledger.Sha256(Path.Combine(s.ProfileDir, f)) : null) != sha).ToList();
+
     /// <summary>Puts the three files back from the backup. MO2 must be closed (it rewrites the lists on exit and on a
-    /// refresh) and so must the game. The files as they were go to BACKUP\before-rollback first.</summary>
+    /// refresh) and so must the game. The files as they were go to BACKUP\before-rollback first; a second try after one that
+    /// stopped half way keeps those copies, and what changed in between goes to before-rollback-2.</summary>
     public static (List<string> Restored, LedgerEntry Entry) Rollback(string stateDir, string ledgerFile, Mo2ChangeSession s, ISet<string> running, string source, DateTime now)
     {
         var busy = Game.Append("ModOrganizer").Where(running.Contains).ToList();
@@ -326,7 +388,14 @@ public static class Mo2Change
             var live = Path.Combine(s.ProfileDir, f);
             var saved = Path.Combine(s.BackupDir, f);
             olds.Add(File.Exists(live) ? Ledger.Sha256(live) : null);
-            if (File.Exists(live)) AtomicFile.Copy(live, Path.Combine(before, f));
+            if (File.Exists(live) && !File.Exists(Path.Combine(before, f))) AtomicFile.Copy(live, Path.Combine(before, f));
+            else if (File.Exists(live) && olds[^1] != s.Sha.GetValueOrDefault(f) && olds[^1] != Ledger.Sha256(Path.Combine(before, f)))
+            {
+                var n = 2;
+                while (File.Exists(Path.Combine($"{before}-{n}", f))) n++;
+                Directory.CreateDirectory($"{before}-{n}");
+                AtomicFile.Copy(live, Path.Combine($"{before}-{n}", f));
+            }
             if (s.Sha.GetValueOrDefault(f) == null) continue;   // no such file at begin: left as it is
             if (Ledger.Sha256(saved) != s.Sha[f]) throw new IOException($"the backup {saved} no longer matches what begin saved - nothing more restored ({string.Join(", ", restored)} done)");
             if (Ledger.Sha256(live) == s.Sha[f]) continue;
@@ -334,7 +403,7 @@ public static class Mo2Change
             if (Ledger.Sha256(live) != s.Sha[f]) throw new IOException($"{live} did not read back equal to the backup after the restore");
             restored.Add(f);
         }
-        var e = Ledger.Make("revert", Ledger.Clean($"MO2 rollback of {s.Id} ({s.Reason}): {(restored.Count == 0 ? "nothing differed" : string.Join(", ", restored) + " restored")}", 600),
+        var e = Ledger.Make("revert", Ledger.Own($"MO2 rollback of {s.Id} ({s.Reason}): {(restored.Count == 0 ? "nothing differed" : string.Join(", ", restored) + " restored")}", 600),
             now, Lists.Select(f => Path.Combine(s.ProfileDir, f)).ToList(), olds, $"concord mo2 rollback {s.Id}", source, before);
         Ledger.Append(ledgerFile, [e]);
         s.Ended = now.ToString("yyyy-MM-ddTHH:mm:ss");

@@ -9,7 +9,7 @@ public static class DocsTextTests
 {
     // the private repository ships plugin\part1 as the public plugin; the public tree has it as plugin\ itself (rc020b:
     // these tests run in the public 0.2.0 tree too)
-    private static string Repo()
+    internal static string Repo()
     {
         var d = new DirectoryInfo(AppContext.BaseDirectory);
         while (d != null && !(Directory.Exists(Path.Combine(d.FullName, "plugin", "skills")) && File.Exists(Path.Combine(d.FullName, "CHANGELOG.md"))))
@@ -46,6 +46,20 @@ public static class DocsTextTests
             if (text.Contains("the user, in chat")) bad.Add($"{skill}: confirm phrase");
         }
         Assert.True(bad.Count == 0, "not listed: " + string.Join("; ", bad.Distinct()));
+    }
+
+    /// <summary>Review 22 Dec, M10: the README said Concord never edits a mod or the played list, and left out the commands that
+    /// write there.</summary>
+    [Test]
+    public static void The_readme_names_every_command_that_writes_to_the_list_or_a_mod()
+    {
+        var text = File.ReadAllText(Path.Combine(Repo(), "README.md"));
+        var at = text.IndexOf("## Safety", StringComparison.Ordinal);
+        var safety = text[at..text.IndexOf("\n## ", at + 5, StringComparison.Ordinal)];
+        foreach (var c in new[] { "mo2 set", "mo2 queue", "hotkeys set", "redo apply", "plugin write --in-place", "xfix write", "darkface apply", "itm apply", "fixit links", "recipe apply", "clashes fix" })
+            Assert.Contains("`" + c + "`", safety, "Safety names it");
+        foreach (var old in new[] { "never edits an existing mod", "never writes it", "only reads your list" })
+            Assert.False(text.Contains(old), "no longer true: " + old);
     }
 
     /// <summary>C24 and C35: the shipped notices and changelog hold no control characters, and the CHANGELOG no lane or

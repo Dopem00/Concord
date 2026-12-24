@@ -282,7 +282,7 @@ public static class ToolFinderTests
     public static void Version_comes_from_one_place()
     {
         var program = typeof(Concord.Cli.Program).Assembly.GetName().Version?.ToString(3);
-        Assert.Equal("0.2.0", program, "Concord.csproj <Version>");
+        Assert.Equal("0.2.1", program, "Concord.csproj <Version>");
         var repo = Concord.Core.Live.CompanionPackage.Repo();
         if (repo == null) return;
         var plugin = JsonNode.Parse(File.ReadAllText(Path.Combine(repo, "plugin", ".claude-plugin", "plugin.json")))?["version"]?.GetValue<string>();

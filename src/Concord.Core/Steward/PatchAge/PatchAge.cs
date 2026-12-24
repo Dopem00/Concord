@@ -126,23 +126,23 @@ public static class PatchAge
             if (file == null)
             {
                 incomplete = true;
-                row["gap"] = Str(page["gap"]) ?? $"File {fid} is absent from the held page.";
+                row["gap"] = Str(page["gap"]) ?? $"File {fid} is not on the saved Nexus page.";
             }
             else if (file["paths"] is JsonArray { Count: 0 })
-                row["gap"] = "The complete archive listing lacks this plugin filename.";
+                row["gap"] = "This plugin is not in that download.";
             else if (file["paths"] is null && ids.Count > 1)
             {
                 incomplete = true;
-                row["gap"] = Str(file["contents"]?["sentence"]) ?? "The archive listing of this file is unread.";
+                row["gap"] = Str(file["contents"]?["sentence"]) ?? "Concord has not seen what is inside this download.";
             }
             else possible.Add(With(file, ("modId", mid)));
             row["file"] = file?.DeepClone();
             candidates.Add(row);
         }
         if (incomplete || possible.Count != 1)
-            return With(info, ("gap", "No unique source archive can be established. Check the candidates or supply --file."));
+            return With(info, ("gap", "Concord cannot tell which download this plugin came from."));
         info["release"] = possible[0];
-        if (!Text(possible[0]["uploadedUtc"])) info["gap"] = "The identified Nexus file has no usable upload time.";
+        if (!Text(possible[0]["uploadedUtc"])) info["gap"] = "Nexus gives no upload date for this file.";
         return info;
     }
 
@@ -152,7 +152,7 @@ public static class PatchAge
     {
         if (current == null)
         {
-            var r = new JsonObject { ["gap"] = "The master archive is unresolved." };
+            var r = new JsonObject { ["gap"] = "Concord does not know which download the main mod came from." };
             if (target != null) { r["basis"] = "stated-target"; r["evidence"] = evidence; r["requestedFileId"] = target; }
             return r;
         }
@@ -162,7 +162,7 @@ public static class PatchAge
         {
             result = new JsonObject { ["basis"] = "stated-target", ["evidence"] = evidence, ["requestedFileId"] = t };
             if (!files.TryGetValue(t, out var stated) || stated["paths"] is JsonArray { Count: 0 })
-                return With(result, ("gap", "The stated file is missing on this page or its listing lacks the master."));
+                return With(result, ("gap", "That file is not on the saved Nexus page, or it does not hold this plugin."));
             chosen = stated;
         }
         else
@@ -170,18 +170,18 @@ public static class PatchAge
             result = new JsonObject { ["basis"] = "latest-earlier-same-name", ["cutoffUtc"] = cutoff };
             var lineage = Str(current["lineage"]);
             if (string.IsNullOrEmpty(cutoff) || string.IsNullOrEmpty(lineage))
-                return With(result, ("gap", "No patch upload time or master filename lineage is available."));
+                return With(result, ("gap", "Concord has no upload date for the patch, or no older files of the main mod to compare with."));
             var family = files.Values.Where(f => Str(f["lineage"]) == lineage && f["paths"] is not JsonArray { Count: 0 }).ToList();
             var undated = family.Where(f => !Text(f["uploadedUtc"])).Select(f => Int(f["fileId"])!.Value).ToList();
             if (undated.Count > 0)
-                return With(result, ("gap", "Undated uploads prevent ranking the lineage."), ("unrankedFileIds", Ints(undated)));
+                return With(result, ("gap", "Some uploads have no date, so Concord cannot put them in order."), ("unrankedFileIds", Ints(undated)));
             var earlier = family.Where(f => string.CompareOrdinal(Str(f["uploadedUtc"]), cutoff) < 0).ToList();
             if (earlier.Count == 0)
-                return With(result, ("gap", "No earlier upload in the same file lineage was found on this page."));
+                return With(result, ("gap", "The saved Nexus page shows no earlier version of this file."));
             var latest = earlier.Select(f => Str(f["uploadedUtc"])!).Max(StringComparer.Ordinal);
             var leads = earlier.Where(f => Str(f["uploadedUtc"]) == latest).ToList();
             if (leads.Count != 1)
-                return With(result, ("gap", "Multiple uploads share the latest earlier time."),
+                return With(result, ("gap", "Several earlier versions were uploaded at the same time, so Concord cannot pick one."),
                     ("tiedFileIds", Ints(leads.Select(f => Int(f["fileId"])!.Value))));
             chosen = leads[0];
         }
@@ -260,7 +260,7 @@ public static class PatchAge
             var headers = p["masters"];
             if (headers is null)
             {
-                gaps.Add($"{Str(p["name"])} has no readable master list. Regenerate profile facts and check its header.");
+                gaps.Add($"{Str(p["name"])} could not be read, so Concord does not know which mods it needs. Check again; if it stays, install that mod again.");
                 continue;
             }
             Require(headers is JsonArray h && h.All(Text), "malformed plugin master list");
@@ -268,7 +268,7 @@ public static class PatchAge
                 if (string.IsNullOrEmpty(master) || name.Equals(master, StringComparison.OrdinalIgnoreCase))
                     pairs.Add((Str(p["name"])!, plugins.TryGetValue(name, out var m) ? Str(m["name"])! : name));
         }
-        if (pairs.Count == 0) gaps.Add("No matching declared dependency was established in the supplied active facts.");
+        if (pairs.Count == 0) gaps.Add("None of your plugins is a patch for this mod, so there is nothing to compare.");
         var stated = new Dictionary<string, (int, int)>(StringComparer.OrdinalIgnoreCase);
         foreach (var (name, mid, fid) in args.Files)
         {
@@ -295,7 +295,7 @@ public static class PatchAge
                 winning.TryGetValue(name, out var mod);
                 if (!plugins.TryGetValue(key, out var plugin))
                 {
-                    info[name] = new JsonObject { ["plugin"] = name, ["release"] = null, ["gap"] = "Declared master is absent from the active facts." };
+                    info[name] = new JsonObject { ["plugin"] = name, ["release"] = null, ["gap"] = "This plugin is needed but not switched on in your list." };
                     continue;
                 }
                 var composition = mod != null ? history?.Composition(Str(mod["folder"])!) : null;
@@ -310,6 +310,7 @@ public static class PatchAge
             ["schemaVersion"] = 1, ["kind"] = "patch-age", ["createdUtc"] = DateTimeOffset.UtcNow.ToString("o"),
             ["facts"] = source, ["instance"] = Str(facts["instance"]), ["profile"] = Str(facts["profile"]),
             ["profileComplete"] = Bool(facts["complete"]), ["profileWarnings"] = facts["warnings"]!.DeepClone(),
+            ["asked"] = new JsonObject { ["patch"] = args.Patch, ["master"] = args.Master },
             ["history"] = history?.Evidence.DeepClone(), ["coverageGaps"] = Strings(gaps),
             ["plugins"] = new JsonObject(order.Select(n => KeyValuePair.Create(n, (JsonNode?)info[n]))),
             ["comparisons"] = new JsonArray(checks),

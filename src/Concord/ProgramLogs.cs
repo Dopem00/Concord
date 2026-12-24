@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Concord.Core.Mo2;
 using Concord.Core.Util;
 using Concord.Core.Verify;
+using Concord.Core.Vfs;
 using Concord.Core.Work;
 
 namespace Concord.Cli;
@@ -14,7 +15,10 @@ public static partial class Program
     /// the editions' folders seen, and what is missing. With a workspace it adds the profile's saves folder.</summary>
     private static int RunLogs(List<string> a, Dictionary<string, string> o)
     {
-        if (a is not ["where"]) return Fail("usage: concord logs where [--json] [--my-games DIR]");
+        if (a is ["check"]) return RunLogsCheck(o);
+        if (a is ["fix", var fix]) return RunLogsFix(fix, o);
+        if (a is ["keep"]) return RunLogsKeep(o);
+        if (a is not ["where"]) return Fail("usage: concord logs where | check | keep [--json] [--my-games DIR] | fix papyrus-off|papyrus-on");
         var place = GameFolders.Resolve(o.GetValueOrDefault("my-games"));
         var g = place.MyGames;
         var skse = Path.Combine(g, "SKSE");
@@ -83,6 +87,124 @@ public static partial class Program
         Console.WriteLine(place.Source == "setting"
             ? "concord tools forget logs goes back to the folder Concord finds itself; a run's --my-games / --dir / --skse-logs wins for that run"
             : "concord tools set logs <folder> sets it for every reader; a run's --my-games / --dir / --skse-logs wins for that run");
+        return 0;
+    }
+
+    /// <summary>The [Papyrus] settings as the game resolves its INI files (GameInis, the one resolver), each with the file that
+    /// sets it, and the Skyrim.ini the game reads; without a readable list (no inventory yet) the Skyrim.ini and
+    /// SkyrimCustom.ini of the profile or My Games, in that order.</summary>
+    private static (Dictionary<string, (string Value, string From)> Values, string IniFile) PapyrusSettings(Workspace ws, Instance inst, string myGames)
+    {
+        var d = new Dictionary<string, (string Value, string From)>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var ctx = Concord.Core.Map.MapContext.Load(ws, inst, new RunLog { Quiet = true }, needsRecords: false, lightCatalogs: true);
+            var state = Concord.Core.Map.GameInis.Read(ctx, myGames);
+            foreach (var st in state.Settings.Where(x => x.Section.Equals("Papyrus", StringComparison.OrdinalIgnoreCase) && x.Value != null))
+                d[st.Key] = (st.Value!, st.From ?? "Skyrim.ini");
+            return (d, Path.Combine(state.Folder, "Skyrim.ini"));
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
+        var profile = ws.OpenProfile(inst);
+        var local = File.Exists(Path.Combine(profile.Path, "settings.ini")) && IniFile.Load(Path.Combine(profile.Path, "settings.ini")).Get("General", "LocalSettings") is "true";
+        var folder = local ? profile.Path : myGames;
+        foreach (var name in new[] { "Skyrim.ini", "SkyrimCustom.ini" })
+            if (Path.Combine(folder, name) is var f && File.Exists(f))
+                foreach (var (sec, key, value, dup) in Concord.Core.Map.GameInis.Parse(f))
+                    if (!dup && sec.Equals("Papyrus", StringComparison.OrdinalIgnoreCase)) d[key] = (value, name);
+        return (d, Path.Combine(folder, "Skyrim.ini"));
+    }
+
+    /// <summary>The logging check on this workspace's profile, written to state\logging.json + .md (logs check, health).</summary>
+    private static LoggingReport WriteLogging(Workspace ws, Dictionary<string, string> o)
+    {
+        var inst = new Instance(ws.Config.Instance);
+        var profile = ws.OpenProfile(inst);
+        var place = GameFolders.Resolve(o.GetValueOrDefault("my-games"));
+        var days = int.TryParse(Concord.Core.Setup.ToolFinder.Remembered(LoggingCheck.StaleDaysSetting), out var sd) && sd > 0 ? sd : 30;
+        var (papyrus, iniFile) = PapyrusSettings(ws, inst, place.MyGames);
+        var r = LoggingCheck.Run(VirtualData.Build(profile, new RunLog { Quiet = true }), place, papyrus, iniFile, DateTime.Now, days);
+        Json.Write(Path.Combine(ws.StateDir, "logging.json"), r);
+        AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "logging.md"), LoggingCheck.Render(r));
+        return r;
+    }
+
+    /// <summary>concord logs check [--json] [--my-games DIR]: the logging check (LoggingCheck) -> state\logging.json + .md.</summary>
+    private static int RunLogsCheck(Dictionary<string, string> o)
+    {
+        var ws = OpenWorkspace(o);
+        var r = WriteLogging(ws, o);
+        if (o.ContainsKey("json")) { Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(r, Json.Options)); return 0; }
+        Console.WriteLine($"logging: {r.Level} - game logs in {r.MyGames}; Papyrus logging {(r.PapyrusLogging ? "on" : "off")}");
+        foreach (var f in r.Findings)
+            Console.WriteLine($"  [{f.Level,-5}] {f.Title}: {f.Say}{(f.Do != null ? $" -> {f.Do}" : "")}{(f.Fix != null ? $" (concord logs fix {f.Fix})" : "")}");
+        Console.WriteLine($"-> {Path.Combine(ws.StateDir, "logging.md")}");
+        return 0;
+    }
+
+    /// <summary>concord logs fix papyrus-off|papyrus-on [--my-games DIR]: the guided step, the Skyrim.ini the game reads and
+    /// the exact [Papyrus] lines. Concord writes nothing: MO2 never applies a mod's INI Tweaks (Grok p384), so the 0.2.1
+    /// draft's own MO2 mod would not have reached the game; --apply is refused with that reason.</summary>
+    private static int RunLogsFix(string fix, Dictionary<string, string> o)
+    {
+        if (o.ContainsKey("apply"))
+            return Fail("concord logs fix does not change your INI files: Mod Organizer does not apply a mod's INI Tweaks to the game, " +
+                        "so Concord shows the file and the lines to set instead (run it without --apply)");
+        var ws = OpenWorkspace(o);
+        var (lines, problem) = LoggingCheck.Guide(fix, WriteLogging(ws, o));
+        if (problem != null) return Fail(problem);
+        Console.WriteLine($"what to set (Concord changes nothing): concord logs fix {fix}");
+        foreach (var l in lines) Console.WriteLine("  " + l);
+        return 0;
+    }
+
+    /// <summary>concord logs keep [--json] [--my-games DIR]: the last game session's logs into the workspace's logs\&lt;session&gt;
+    /// (LogCopies; crashes does it too), the cap applied, and the kept sessions.</summary>
+    private static int RunLogsKeep(Dictionary<string, string> o)
+    {
+        var ws = OpenWorkspace(o);
+        var (maxSessions, maxBytes) = LogCopies.Caps();
+        var r = LogCopies.Keep(ws.Root, GameFolders.Resolve(o.GetValueOrDefault("my-games")).MyGames, LogCopies.GameRunning(), maxSessions, maxBytes);
+        var total = r.Sessions.Sum(x => x.Bytes);
+        if (o.ContainsKey("json"))
+        {
+            Console.WriteLine(new JsonObject
+            {
+                ["say"] = r.Say, ["copied"] = r.Copied?.Id, ["removed"] = new JsonArray(r.Removed.Select(x => (JsonNode)x!).ToArray()),
+                ["folder"] = LogCopies.Dir(ws.Root), ["sessions"] = r.Sessions.Count, ["bytes"] = total,
+                ["max_sessions"] = maxSessions, ["max_bytes"] = maxBytes,
+            }.ToJsonString(Json.Options));
+            return 0;
+        }
+        Console.WriteLine("log copies: " + r.Say);
+        if (r.Copied is { Cut.Count: > 0 } c) foreach (var cut in c.Cut) Console.WriteLine("  cut to fit the cap: " + cut);
+        if (r.Removed.Count > 0) Console.WriteLine($"  removed the oldest: {string.Join(", ", r.Removed)} (over {maxSessions} sessions or {LogCopies.Mb(maxBytes)})");
+        Console.WriteLine($"  {r.Sessions.Count} session(s) kept, {LogCopies.Mb(total)} in {LogCopies.Dir(ws.Root)} (cap: {maxSessions} sessions, {LogCopies.Mb(maxBytes)}; " +
+                          $"concord tools set {LogCopies.SessionsSetting} N / {LogCopies.MbSetting} N)");
+        return 0;
+    }
+
+    /// <summary>concord health [--json] [--my-games DIR]: the health check (0.2.1): the last game session's logs kept, the
+    /// logging check, then one plain summary from the notes the checks wrote -> state\health-check.json + .md.</summary>
+    private static int RunHealth(Dictionary<string, string> o)
+    {
+        var ws = OpenWorkspace(o);
+        var myGames = GameFolders.Resolve(o.GetValueOrDefault("my-games")).MyGames;
+        try
+        {
+            var (maxSessions, maxBytes) = LogCopies.Caps();
+            LogCopies.Keep(ws.Root, myGames, LogCopies.GameRunning(), maxSessions, maxBytes);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine("log copies: not made (" + e.Message + ")"); }
+        WriteLogging(ws, o);
+        var h = HealthCheck.Build(ws, DateTime.Now);
+        Json.Write(Path.Combine(ws.StateDir, "health-check.json"), h);
+        AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "health-check.md"), HealthCheck.Render(h));
+        if (o.ContainsKey("json")) { Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(h, Json.Options)); return 0; }
+        Console.WriteLine(h.Headline);
+        foreach (var l in h.Lines.OrderBy(l => HealthCheck.Rank(l.Level)))
+            Console.WriteLine($"  {HealthCheck.Word(l.Level),-15} {l.Area}: {l.Say}{(l.Next != null ? $"  Next: {l.Next}" : "")}{HealthCheck.AsOf(l)}");
+        Console.WriteLine($"-> {Path.Combine(ws.StateDir, "health-check.md")}");
         return 0;
     }
 }

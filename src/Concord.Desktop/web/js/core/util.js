@@ -41,6 +41,47 @@ window.Concord = window.Concord || {};
   // 0.2.0: recommended, not required). The one test for it; Home, the Plugin check, Hotkeys, Patch tracking, Check again,
   // Settings and Get ready all ask this (Grok p369). No row = setup has not run: not known, so not missing.
   const houseCarlGone = (row) => !!row && (row.status === "missing" || row.status === "info");
+  // Copy for help (0.2.1): the same text as the CLI's HelpText (crashes --share N), for a finding of a card and for a crash
+  // report written before 0.2.1 (no "share" in it). No personal paths: a user folder becomes %USERPROFILE%.
+  const anonymize = (t) => String(t ?? "").replace(/\b[A-Za-z]:[\\/]+Users[\\/]+(?:[^\\/"'<>|:*?\r\n]+(?=[\\/])|[^\\/\s"'<>|:*?]+)/gi, "%USERPROFILE%");
+  const versionLine = (v) => [v.game, v.skse ? "SKSE " + v.skse : "", v.logger, v.concord ? "Concord " + v.concord : ""].filter(Boolean).join(", ");
+  const ymd = (iso) => iso ? String(iso).slice(0, 10) : "?";
+  const share = {
+    anonymize,
+    crash(g, v) {
+      if (g.share) return g.share;
+      const files = g.files || [];
+      const cause = g.verdict === "understood" && g.mod ? `marked as caused by the mod ${g.mod}` : g.verdict === "harmless" ? "marked harmless"
+        : g.mod ? `it happened in the mod ${g.mod}'s own SKSE plugin` : g.family_label || "";
+      const lines = [`**Skyrim crash: ${g.exception || "a crash"} in ${g.where}**`,
+        `- Where: \`${g.location}\`${g.address_id ? ` (Address Library id ${g.address_id})` : ""}`,
+        `- Seen: ${files.length === 1 ? `once, ${ymd(g.last)}` : `${files.length} times, ${ymd(g.first)} to ${ymd(g.last)}`}${g.sessions_kept ? `; in ${g.sessions_with} of the last ${g.sessions_kept} game sessions` : ""}`,
+        `- Named cause: ${cause || "none named yet (the lines below are what sat near the crash: leads, not a verdict)"}`];
+      if (g.reopened) lines.push("- It came back after it was marked fixed.");
+      for (const f of g.known_fixes || []) lines.push(`- Known fix: ${f.name}${f.url ? ` (${f.url})` : ""}: ${f.installed_in ? "installed" : "not installed"}`);
+      if (!(g.known_fixes || []).length) lines.push("- Known fix: none known for this crash");
+      if ((g.dlls || []).length) lines.push(`- SKSE plugins near it: ${g.dlls.slice(0, 4).join("; ")}`);
+      if ((g.plugins || []).length) lines.push(`- Plugins near it: ${g.plugins.slice(0, 5).join("; ")}`);
+      const vl = versionLine(Object.assign({}, v, { game: g.game || v.game, logger: g.logger || v.logger }));
+      if (vl) lines.push(`- Versions: ${vl}`);
+      if (files.length) lines.push(`- Newest log: ${files[files.length - 1].split(/[\\/]/).pop()} (attach it, or paste it to a paste site)`);
+      lines.push("(Summary by Concord's crash check: the cause and fix lines are what the log matches, not a final verdict.)");
+      return anonymize(lines.join("\n"));
+    },
+    finding(f, v) {
+      const lines = [`**Skyrim modlist problem: ${f.title}**`, `- Named cause: ${f.cause || "none named yet"}`, `- Known fix: ${f.fix || "none known yet"}`];
+      for (const d of (f.details || []).filter(Boolean).slice(0, 6)) lines.push(`- ${d}`);
+      const vl = versionLine(v || {});
+      if (vl) lines.push(`- Versions: ${vl}`);
+      lines.push("(Summary by Concord's check.)");
+      return anonymize(lines.join("\n"));
+    },
+    // the versions the status knows: game, SKSE (the DLL check), Concord
+    versions(ctx) {
+      const st = (ctx && ctx.status) || {};
+      return { game: st.runtime ? "Skyrim " + st.runtime : "", skse: st.skse || "", concord: st.concord_version || st.concord || "" };
+    },
+  };
 
   // ---------- a running step's count and its time estimate ----------
   // The owner's 0.2.0 test (22 Dec): a bar near full said "about 1 s left" for minutes while the step went on with its
@@ -88,5 +129,14 @@ window.Concord = window.Concord || {};
     if (since > est + STALL_SLACK_S) return { stalled: true };
     return { left: Math.max(1, est - since) };
   }
-  C.util = { esc, n, day, when, toDate, plural, badge, cmd, ext, $, $$, joinPath, stamp, secs, about, houseCarlGone, noteProgress, partTime };
+  // a page's listener for job events, from its mount to the off() this gives back. A job can end while the page is still
+  // being read (render in main.js keeps the last event of each in ctx.missed): the page hears those right after its mount
+  function onJob(ctx, fn) {
+    const missed = Object.values(ctx.missed || {});
+    let on = true;
+    const off = ctx.adapter.on("job", fn);
+    if (missed.length) Promise.resolve().then(() => missed.forEach((d) => { if (on) fn(d); }));
+    return () => { on = false; off(); };
+  }
+  C.util = { onJob, esc, n, day, when, toDate, plural, badge, cmd, ext, $, $$, joinPath, stamp, secs, about, houseCarlGone, share, noteProgress, partTime };
 })(window.Concord);

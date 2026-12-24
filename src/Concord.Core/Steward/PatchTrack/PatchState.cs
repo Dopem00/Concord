@@ -114,7 +114,7 @@ public static class PatchState
                 }
                 catch (TrackRefusal)
                 {
-                    gaps.Add($"{label} has unreadable inner JSON. Its original payload is retained.");
+                    gaps.Add($"{label} could not be read. Concord keeps the original.");
                     return body;
                 }
             }
@@ -124,7 +124,7 @@ public static class PatchState
                 return body;
             }
         }
-        gaps.Add($"{label} lacks a known serializer, version or payload. Contents are incomparable.");
+        gaps.Add($"{label} is in a form Concord does not know, so it cannot be compared.");
         return body;
     }
 
@@ -139,7 +139,7 @@ public static class PatchState
         Require(saved["SnapshotsByType"] is JsonArray, "expected a HappyCRappy snapshot list");
         var gaps = new List<string> { "HappyCRappy recorded patch contexts only. Plugin hashes, full inventories, profile and actual winners " +
                                       "were not verified. The instance and profile are caller-supplied." };
-        if (Bool(meta["offsetKnown"]) != true) gaps.Add("DateTaken has no UTC offset. The original local time is retained.");
+        if (Bool(meta["offsetKnown"]) != true) gaps.Add("The time zone of this snapshot is not known. Its own time is kept.");
         var forms = new JsonObject();
         var plugins = new JsonObject { [patch] = new JsonObject { ["name"] = crKey, ["sha256"] = null } };
         var version = Str(meta["version"]);
@@ -178,7 +178,7 @@ public static class PatchState
             };
         }
         if (forms.Any(r => r.Value!["bodies"]!.AsObject().Any(b => Str(b.Value!["format"]) == "YAML")))
-            gaps.Add("YAML is preserved verbatim. Only exact text differences within one serializer version are shown.");
+            gaps.Add("Only plain text differences are shown for this one.");
         return new JsonObject
         {
             ["schemaVersion"] = 1, ["kind"] = "patch-snapshot", ["origin"] = "HappyCRappy", ["createdUtc"] = Now(),
@@ -186,26 +186,6 @@ public static class PatchState
             ["plugins"] = plugins, ["source"] = source, ["records"] = forms, ["inventories"] = new JsonArray(),
             ["participants"] = new JsonArray(), ["gaps"] = new JsonArray(gaps.Select(g => (JsonNode?)g).ToArray()),
         };
-    }
-
-    /// <summary>load: a saved patch-snapshot whose contents still match its contentSha256.</summary>
-    public static (JsonObject Snap, JsonObject Source) Load(string path)
-    {
-        var (snap, source) = Read(path, "patch-snapshot");
-        var digest = Str(snap["contentSha256"]);
-        snap.Remove("contentSha256");
-        Require(digest == Fingerprint(snap), "snapshot contents changed");
-        var plugins = snap["plugins"] as JsonObject;
-        Require(Str(snap["origin"]) is "HappyCRappy" or "houseCARL" && plugins != null && Str(snap["patch"]) is { } p && plugins.ContainsKey(p)
-                && snap["gaps"] is JsonArray && snap["records"] is JsonObject, "invalid snapshot");
-        Identity(snap);
-        foreach (var (key, r) in snap["records"]!.AsObject())
-        {
-            var row = r as JsonObject;
-            Require(row != null && FormKey(Str(row["formid"])) == key && row["bodies"] is JsonObject b && b.All(x => plugins!.ContainsKey(x.Key))
-                    && (!Truthy(row["winner"]) || plugins!.ContainsKey(Str(row["winner"]) ?? "")), $"invalid saved record {key}");
-        }
-        return (snap, source);
     }
 
     /// <summary>The decisions file to add a review to (a new version is written; the old file is never changed).</summary>
@@ -229,14 +209,22 @@ public static class PatchState
     }
 
     /// <summary>The snapshot a review accepted (or its relocated copy), checked against the review's hash.</summary>
-    public static (JsonObject Snap, JsonObject Evidence) ReviewedSnapshot(JsonObject decision, string? overridePath = null)
+    public static SavedSnapshot ReviewedSnapshot(JsonObject decision, string? overridePath = null)
     {
         var reference = decision["patchReview"]!["snapshot"]!;
-        var (snap, evidence) = Load(overridePath ?? Str(reference["path"])!);
-        Require(Str(evidence["sha256"]) == Str(reference["sha256"]) && Str(snap["patch"]) == Plugin(Str(decision["patchReview"]!["patch"])),
-            "the snapshot does not match the review");
-        SameProfile(snap, (JsonObject)decision["patchReview"]!);
-        return (snap, evidence);
+        var snap = new SavedSnapshot(overridePath ?? Str(reference["path"])!);
+        try
+        {
+            Require(Str(snap.Source["sha256"]) == Str(reference["sha256"]) && Str(snap.Head["patch"]) == Plugin(Str(decision["patchReview"]!["patch"])),
+                "the snapshot does not match the review");
+            SameProfile(snap.Head, (JsonObject)decision["patchReview"]!);
+            return snap;
+        }
+        catch
+        {
+            snap.Dispose();
+            throw;
+        }
     }
 
     public sealed record ReviewArgs(string Snapshot, string? Reviews, string Id, string Scope, string Decision, string Reason, string By,
@@ -247,12 +235,12 @@ public static class PatchState
     public static JsonObject Review(ReviewArgs a)
     {
         Require(a.Basis is "user-preference" or "assistant-judgement" or "test-result", "--basis is user-preference, assistant-judgement or test-result");
-        var (snap, source) = Load(a.Snapshot);
+        using var saved = new SavedSnapshot(a.Snapshot);
+        var (snap, source) = (saved.Head, saved.Source);
         var doc = ReviewLog(a.Reviews);
         var previous = LastReview(doc, snap);
         var dismissed = a.Dismiss.Select(FormKey).Distinct().Order(StringComparer.Ordinal).ToList();
-        var records = snap["records"]!.AsObject();
-        Require(records.Count > 0 && dismissed.All(records.ContainsKey), "review needs observed records and any dismissed IDs must be among them");
+        Require(saved.Keys.Count > 0 && dismissed.All(saved.Has), "review needs observed records and any dismissed IDs must be among them");
         var who = Str(snap["plugins"]![Str(snap["patch"])!]!["name"]);
         var info = Identity(snap);
         var now = Now();

@@ -63,6 +63,15 @@ docs/INSTALLATION-HISTORY.md in its repository); SkySteward's `records.py` reads
 - Inside MO2, in a test instance (never your real one): the "Live validation" steps of SkySteward's
   docs/MO2-CAPTURE.md, with "SkySteward Capture" read as "Concord Capture".
 
+## Concord Install (a second, separate plugin)
+
+`concord_install` lets `concord mo2 queue` hand an archive you already downloaded to MO2's own installer, through
+the MO2 Agent Control plugin's `call` (it registers as `ConcordInstall`). It has no window and no
+settings, never goes online, and does nothing until the queue asks. It accepts only an archive inside MO2's downloads
+folder and a mod name that does not exist yet. Install: copy the `concord_install` folder into MO2's `plugins` folder
+beside MO2 Agent Control and restart MO2. Its tests: `python -m unittest discover -s companion-mo2/tests -p
+"test_install_handler.py"` (no MO2 needed).
+
 ## Credits
 
 Concord Capture is SkySteward's MO2 capture companion and engine by A Piranha (Piranha91),

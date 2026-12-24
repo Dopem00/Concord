@@ -154,7 +154,11 @@ public sealed class VirtualData
 
     /// <summary>Active plugins in load order: implicit masters first, then loadorder.txt order filtered to active ones
     /// (checked in plugins.txt, or implicit with a file present).</summary>
-    public static List<string> ActivePluginsInOrder(Profile profile, VirtualData? v = null)
+    public static List<string> ActivePluginsInOrder(Profile profile, VirtualData? v = null) =>
+        ActivePluginsInOrder(profile, v == null ? null : p => v.Winner(p) != null);
+
+    /// <summary>The same, with "is there a file for this plugin" answered by the caller.</summary>
+    public static List<string> ActivePluginsInOrder(Profile profile, Func<string, bool>? present)
     {
         var ignored = profile.IgnoredPlugins();
         var active = new HashSet<string>(profile.Plugins().Where(p => p.Active && !ignored.Contains(p.Name)).Select(p => p.Name),
@@ -166,7 +170,7 @@ public sealed class VirtualData
         foreach (var p in profile.LoadOrder())
         {
             if (result.Contains(p, StringComparer.OrdinalIgnoreCase)) continue;
-            if (active.Contains(p) || (implicitSet.Contains(p) && v != null && v.Winner(p) != null)) result.Add(p);
+            if (active.Contains(p) || (implicitSet.Contains(p) && present != null && present(p))) result.Add(p);
         }
         foreach (var p in active)
             if (!result.Contains(p, StringComparer.OrdinalIgnoreCase)) result.Add(p);

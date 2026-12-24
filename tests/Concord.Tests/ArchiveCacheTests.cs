@@ -119,6 +119,32 @@ public static class ArchiveCacheTests
     }
 
     [Test]
+    public static void Archive_cache_survives_damage_anywhere_in_the_file()
+    {
+        var (sb, bsa) = WithArchive("textures/a/one.dds");
+        using var _ = sb;
+        var cacheDir = Path.Combine(sb.Ws, "cache");
+        var c = ArchiveIndexCache.Load(cacheDir);
+        c.Paths(bsa);
+        c.Save();
+        var file = Path.Combine(cacheDir, ArchiveIndexCache.FileName);
+        var good = File.ReadAllBytes(file);
+        for (var at = 0; at + 5 <= good.Length; at++) // a string length or a count that cannot be, at every place
+            foreach (var fill in new byte[] { 0xFF, 0x7F })
+            {
+                var bad = (byte[])good.Clone();
+                bad.AsSpan(at, 5).Fill(fill);
+                File.WriteAllBytes(file, bad);
+                ArchiveIndexCache.Load(cacheDir); // throws nothing
+            }
+        var length = new byte[] { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+        File.WriteAllBytes(file, [.. good.AsSpan(0, 12), .. length, .. good.AsSpan(17)]); // the first archive's name
+        var damaged = ArchiveIndexCache.Load(cacheDir);
+        Assert.Equal(0, damaged.Known, "a damaged string length starts it empty");
+        Assert.Equal("textures/a/one.dds", string.Join("|", damaged.Paths(bsa)), "and is rebuilt from the archive");
+    }
+
+    [Test]
     public static void Hash_cache_drops_files_that_are_gone()
     {
         using var sb = new Sandbox();

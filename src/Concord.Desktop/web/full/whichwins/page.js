@@ -27,10 +27,12 @@ window.Concord = window.Concord || {};
     };
   }
 
-  async function load(a) {
-    const [sum, rows] = await Promise.all([a.read(SUMMARY), a.readText(ROWS).then(lines)]);
+  // the rows are a big file (56 MB on 2,400 mods): read only when the page is asked for them, or when there is no summary
+  let open = false;
+  async function load(a, withRows) {
+    const sum = await a.read(SUMMARY), rows = withRows || !sum ? await a.readText(ROWS).then(lines) : null;
     if (!sum && !rows) return null;
-    return { sum: F.read.conflicts(sum) || summarise(rows || []), rows: rows || [] };
+    return { sum: F.read.conflicts(sum) || summarise(rows || []), rows };
   }
 
   const chain = (list, winIdx) => `<div class="chain">${list.map((x, k) => `${k ? "<i>&#x25B8;</i>" : ""}<span class="${k === winIdx ? "win" : ""}">${esc(x)}</span>`).join("")}</div>`;
@@ -73,14 +75,13 @@ window.Concord = window.Concord || {};
   }
 
   async function view(ctx, parts) {
-    const a = ctx.adapter, d = await load(a);
+    const a = ctx.adapter, filter = decodeURIComponent(parts[3] || ""), d = await load(a, open || !!filter);
     const q = decodeURIComponent(parts[2] || "");
     const w = q ? await lookup(a, q) : null;
     if (!d) return F.detail({ title: "Which mod wins", args: ["which", "--conflicts"], what: "<p>Where two or more mods ship the same file, the one lower in MO2's left pane wins.</p>",
       why: "<p>When the wrong copy wins, a patch or a fix does nothing.</p>", todo: "<p>Press Check again to compare your mods' files. It takes about a minute on a big list.</p>",
       body: `${lookupForm(q)}${lookupResult(w)}<div class="panel"><h3>Not compared yet</h3><p class="muted">Concord has no comparison for this list yet. The lookup above still works.</p></div>` });
-    const s = d.sum, real = d.rows.filter((r) => r.real);
-    const filter = decodeURIComponent(parts[3] || "");
+    const s = d.sum, real = (d.rows || []).filter((r) => r.real);
     const shown = (filter ? real.filter((r) => r.path.includes(filter.toLowerCase()) || r.copies.some((c) => c.layer.toLowerCase().includes(filter.toLowerCase()))) : real).slice(0, 25);
     const copy = `Which mod wins (Concord): ${s.paths} files with 2+ copies, ${s.real} really differ, ${s.identical} identical, ${s.unknown} not compared.\n`
       + s.pairs.slice(0, 5).map((p) => `- ${p.winner} over ${p.loser}: ${p.n} files`).join("\n");
@@ -94,7 +95,8 @@ window.Concord = window.Concord || {};
         ${s.counted_here ? `<p class="small muted">Counted by this window from the rows file: this Concord writes no summary yet.</p>` : ""}</div></div>
       <div class="panel"><div class="row" data-fs="jc-space-between"><h3>Files where mods differ</h3>
         <form class="row" data-filter role="search"><label class="small muted" for="wwf">Filter by file or mod</label><input id="wwf" type="text" value="${esc(filter)}" data-fs="width-220px"><button class="btn ghost">Filter</button></form></div>
-        ${shown.length ? shown.map((r) => `<p class="mono small" data-fs="m-10px-0-4px">${esc(r.path)}</p>${chain(r.copies.slice().reverse().map(label), 0)}`).join('<hr data-fs="hr-line">')
+        ${!d.rows ? `<p class="small muted">${n(s.real)} files. The full list can be big, so Concord opens it only when you ask. That can take a few seconds.</p><button class="btn" data-ww-rows>Show the files</button>`
+          : shown.length ? shown.map((r) => `<p class="mono small" data-fs="m-10px-0-4px">${esc(r.path)}</p>${chain(r.copies.slice().reverse().map(label), 0)}`).join('<hr data-fs="hr-line">')
           : `<p class="muted">${filter ? "No file or mod matches this filter." : "None."}</p>`}
         ${real.length > shown.length && !filter ? `<p class="small muted">${n(real.length - shown.length)} more in the full report.</p>` : ""}</div>` });
   }
@@ -107,8 +109,11 @@ window.Concord = window.Concord || {};
     bind(root, ctx, parts) {
       const f = $("form[data-which-lookup]", root);
       if (f) f.addEventListener("submit", (e) => { e.preventDefault(); const v = $("#q2", root).value.trim(); if (!v) return F.toast("&#x2716; Type a file path first, for example scripts/ski_configbase.pex."); location.hash = "#card/conflicts/" + encodeURIComponent(v); });
+      const all = $("[data-ww-rows]", root);
+      if (all) all.addEventListener("click", () => { all.disabled = true; all.textContent = "Reading the list\u2026"; open = true; ctx.rerender(); });
       const g = $("form[data-filter]", root);
-      if (g) g.addEventListener("submit", (e) => { e.preventDefault(); location.hash = `#card/conflicts/${parts[2] || ""}/${encodeURIComponent($("#wwf", root).value.trim())}`; });
+      if (g) g.addEventListener("submit", (e) => { e.preventDefault(); open = true; location.hash = `#card/conflicts/${parts[2] || ""}/${encodeURIComponent($("#wwf", root).value.trim())}`; });
+      return () => { if (!location.hash.startsWith("#card/conflicts")) open = false; };
     }
   });
   F.whichwins = { summarise, winnerOf, lookup };

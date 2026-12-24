@@ -33,9 +33,9 @@ ROWS_FULL = [
      "`concord_ship action=\"perf next game\"` after the user's yes, then launch the game the usual way; `\"perf off\"` ends it"),
     ("Live call stacks of a hang; a live save check (stack_report, check_save)", "SkyLink"),
     ("Saved Nexus pages: which are kept on this PC, a page's files and history, a search over them",
-     "`concord_update action=catalog` (args [status] | [search, NAME] | [page, ID] | [history, ID]; only add / refresh ask Nexus)"),
+     "`concord_steward action=catalog` (args [status] | [search, NAME] | [page, ID] | [history, ID]; only add / refresh ask Nexus)"),
     ("How a mod was installed: which archive went into which folder, its version, the FOMOD choices",
-     "`concord_logs action=installs` (args [show] | [show, MOD] | [gaps] | [choices, MOD]; recorded by Concord Capture in MO2)"),
+     "`concord_steward action=installs` (args [show] | [show, MOD] | [gaps] | [choices, MOD]; recorded by Concord Capture in MO2)"),
     ("Offline analysis of the list and its logs, what changed and when (ledger), decisions and their memory", "Concord"),
 ]
 

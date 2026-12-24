@@ -11,6 +11,8 @@ public sealed class CrashLog
     public string File { get; set; } = "";
     public DateTime? Time { get; set; }
     public string? Game { get; set; }
+    /// <summary>The crash logger and its version from the header ("CrashLoggerSSE v1-29-3-0", "Trainwreck v1.3.0").</summary>
+    public string? Logger { get; set; }
     public string Exception { get; set; } = "";
     /// <summary>Where it crashed: module+offset (SkyrimSE.exe+148EF80).</summary>
     public string Location { get; set; } = "";
@@ -78,6 +80,14 @@ public sealed class CrashGroup
     /// <summary>The published fixes made for this signature (rules\knownfixes.json; M4): the same ones crashes.md names
     /// under "Known fixes first".</summary>
     public List<KnownFixRef> KnownFixes { get; set; } = [];
+    /// <summary>The game and crash logger of the newest crash of the group (its log's header), for Copy for help.</summary>
+    public string? Game { get; set; }
+    public string? Logger { get; set; }
+    /// <summary>The game sessions Concord kept logs of (LogCopies) and how many of them had this crash; 0 kept = none yet.</summary>
+    public int SessionsWith { get; set; }
+    public int SessionsKept { get; set; }
+    /// <summary>Copy for help (0.2.1): the ready text for a Reddit / Discord post about this crash (HelpText.ForCrash).</summary>
+    public string? Share { get; set; }
 }
 
 /// <summary>A verdict on a crash signature, written once by the user or Claude after looking at it. Matched by the
@@ -109,6 +119,10 @@ public sealed class CrashReport
     /// <summary>Lean Crash Helper NG's explanation of an unparsed log (a null call names no module: "at 0x0"), "crash-X.html: ...".</summary>
     public List<string> UnparsedExplained { get; set; } = [];
     public List<CrashGroup> Groups { get; set; } = [];
+    /// <summary>Log copies (0.2.1): where Concord keeps the game sessions' logs, how many sessions and how big.</summary>
+    public string? KeptFolder { get; set; }
+    public int KeptSessions { get; set; }
+    public long KeptBytes { get; set; }
 }
 
 /// <summary>Crash Logger SSE logs (crash-&lt;time&gt;.log in the SKSE log folder) and Trainwreck logs (&lt;time&gt;.log in its
@@ -129,13 +143,15 @@ public static class CrashLogs
     private static readonly Regex FileTime = new(@"^(?:crash-)?(?<t>\d{4}-\d\d-\d\d-\d\d-\d\d-\d\d)\.log$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     /// <summary>Trainwreck writes its logs into this subfolder of the SKSE log folder.</summary>
     public const string TrainwreckFolder = "Crashlogs";
-    private static readonly Regex Frame = new(@"^\s*\[\s*\d+\]\[(?<k>[PS])\]\s+0x[0-9A-F]+\s+(?<mod>\S+?)\+(?<off>[0-9A-F]+)(?:\s+->\s+(?<id>\d+)\+0x[0-9A-F]+)?", RegexOptions.Compiled);
+    /// <summary>A Crash Logger frame: module+offset, then anywhere on the line the Address Library id "-> 13663+0x1F", right
+    /// after the offset or after the instruction / "| Symbol" Crash Logger writes between them.</summary>
+    private static readonly Regex Frame = new(@"^\s*\[\s*\d+\]\[(?<k>[PS])\]\s+0x[0-9A-F]+\s+(?<mod>\S+?)\+(?<off>[0-9A-F]+)(?:.*?\s->\s*(?<id>\d+)\+0x[0-9A-F]+\b)?", RegexOptions.Compiled);
     private static readonly Regex Obj = new(@"^\s*\S+:\s+\((?<type>[^)]*?)\*?(?:\s+0x[0-9A-F]+)?\)(?<rest>.*)$", RegexOptions.Compiled);
     private static readonly Regex Plugin = new(@"\(""(?<p>[^""]+\.(?:esp|esm|esl))""\)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex Uptime = new(@"Process Uptime: (?<t>\d+:\d\d:\d\d)", RegexOptions.Compiled);
 
     /// <summary>Windows, DirectX, audio and driver modules: on many stacks, never a mod's fault by themselves.</summary>
-    private static readonly HashSet<string> SystemModules = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly HashSet<string> SystemModules = new(StringComparer.OrdinalIgnoreCase)
     {
         "ntdll.dll", "KERNELBASE.dll", "KERNEL32.DLL", "ucrtbase.dll", "MSVCP140.dll", "VCRUNTIME140.dll", "VCRUNTIME140_1.dll",
         "USER32.dll", "win32u.dll", "GDI32.dll", "gdi32full.dll", "combase.dll", "ole32.dll", "RPCRT4.dll", "d3d11.dll",
@@ -147,7 +163,7 @@ public static class CrashLogs
 
     /// <summary>DLLs that crash for other mods' faults: Engine Fixes' memory manager and tbbmalloc (corrupted memory
     /// surfaces in the allocator), Crash Logger itself.</summary>
-    private static readonly HashSet<string> Hosts = new(StringComparer.OrdinalIgnoreCase) { "EngineFixes.dll", "tbbmalloc.dll", "CrashLogger.dll" };
+    internal static readonly HashSet<string> Hosts = new(StringComparer.OrdinalIgnoreCase) { "EngineFixes.dll", "tbbmalloc.dll", "CrashLogger.dll" };
 
     public static string VerdictFile(Work.Workspace ws) => Path.Combine(ws.DecisionsDir, "crash-verdicts.json");
 
@@ -204,6 +220,7 @@ public static class CrashLogs
             // Crash Logger: "Skyrim SSE v1.7.104"; Trainwreck: "SkyrimSE v1.6.1170" (VR: "SkyrimVR v...")
             else if (log.Game == null && (line.StartsWith("Skyrim ", StringComparison.Ordinal) || line.StartsWith("SkyrimSE v", StringComparison.Ordinal) ||
                                           line.StartsWith("SkyrimVR v", StringComparison.Ordinal))) log.Game = line;
+            else if (log.Logger == null && HelpText.LoggerOf(line) is { } logger) log.Logger = logger;
             else if (Exception.Match(line) is { Success: true } e)
             {
                 log.Exception = e.Groups["exc"].Value;
@@ -273,7 +290,7 @@ public static class CrashLogs
     }
 
     /// <summary>Groups the logs by signature, names each DLL's mod (the virtual Data folder's winner of
-    /// SKSE\Plugins\&lt;dll&gt;), most frequent group first.</summary>
+    /// SKSE\Plugins\&lt;dll&gt;), the group seen last first.</summary>
     /// <param name="profileOf">the MO2 profile of the session a crash log came from (null = unknown); with
     /// <paramref name="profile"/> (the workspace's), a group whose crashes all came from another profile does not count.</param>
     public static CrashReport Triage(string folder, IReadOnlyList<CrashLog> logs, VirtualData? data, IReadOnlyList<CrashVerdict>? verdicts = null,
@@ -292,7 +309,8 @@ public static class CrashLogs
             SystemModules.Contains(dll) ? "Windows / DirectX / driver" :
             data?.Winner($"skse/plugins/{dll}") is { } w ? $"mod '{w.Layer}'" : "a DLL this list does not have (not in its SKSE\\Plugins)";
         // the player record and the script VM sit near most crashes: shown, but not as a lead
-        foreach (var g in parsed.GroupBy(l => $"{l.Exception} at {l.Location}").OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
+        // newest first: a crash of two years ago on another game version must not stand above yesterday's
+        foreach (var g in parsed.GroupBy(l => $"{l.Exception} at {l.Location}").OrderByDescending(g => g.Max(l => l.Time)).ThenByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
         {
             var list = g.OrderBy(l => l.Time).ToList();
             var first = list[0];
@@ -316,6 +334,7 @@ public static class CrashLogs
                 ShortestUptime = list.Min(l => l.Uptime), LongestUptime = list.Max(l => l.Uptime),
                 Dlls = dlls, Plugins = plugins, ObjectTypes = types, Number = report.Groups.Count + 1,
                 Explained = list.Where(l => l.Explained != null).Reverse().Take(3).Select(l => $"{Path.ChangeExtension(l.File, ".html")}: {l.Explained}").ToList(),
+                Game = list.LastOrDefault(l => l.Game != null)?.Game, Logger = list.LastOrDefault(l => l.Logger != null)?.Logger,
             };
             // code puts a crash on a mod only when it happened in that mod's own DLL
             var codeMod = !Hosts.Contains(module) && data?.Winner($"skse/plugins/{module}") is { } owner && owner.Layer != VirtualData.GameLayer

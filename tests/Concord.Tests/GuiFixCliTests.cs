@@ -118,6 +118,18 @@ public static class GuiFixCliTests
         Assert.Equal(2, row.Open["dangling"], "a missing 0A1B2C and another plugin's 000028 stay open");
         Assert.True(HcCheck.EngineForm("0007FF:Skyrim.esm"), "the whole engine range");
         Assert.False(HcCheck.EngineForm("000800:Skyrim.esm"), "not above it");
+        // the same id in a plugin whose first master is another one, or that has none (23 Dec 2026: 000014, the player)
+        var masters = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase) { ["PG_1.esp"] = ["Other.esp", "Skyrim.esm"], ["Bars.esp"] = [] };
+        row = HcCheck.Read([Row("000028:Other.esp"), Row("000028:Third.esp"), Row("0A1B2C:Other.esp")],
+            new Dictionary<string, string> { ["PG_1.esp"] = "PG" }, null, null, true, masters: masters).Rows.Single();
+        Assert.Equal((1, 2), (row.Settled, row.Open["dangling"]), "the first master's name on an engine id; a third plugin's id and a real one stay open");
+        Assert.True(HcCheck.EngineForm("000014:Bars.esp", "bars.esp", masters), "no masters: its own name");
+        Assert.False(HcCheck.EngineForm("000014:Bars.esp", "PG_1.esp", masters), "not through another plugin");
+        // a link into something houseCARL could not read is not known to be broken
+        var unread = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string?> { ["family"] = "errors", ["class"] = "unreadable", ["plugin"] = "Third.esp" });
+        row = HcCheck.Read([Row("0A1B2C:Third.esp"), unread], new Dictionary<string, string> { ["PG_1.esp"] = "PG" }, null, null, true)
+            .Rows.Single(x => x.Plugin == "PG_1.esp");
+        Assert.Equal(1, row.Settled, "a plugin it could not open");
     }
 
     /// <summary>AI 4 / no-AI 9: setup (the window's Settings, Get ready, Your tools) waited for the workspace lock while

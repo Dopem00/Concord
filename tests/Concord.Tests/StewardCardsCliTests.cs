@@ -39,4 +39,26 @@ public static class StewardCardsCliTests
         foreach (var c in new[] { "steward-patches", "steward-catalog", "steward-search", "steward-age", "installs-json", "steward-author", "steward-tracking" })
             Assert.True(text.Contains($"\"{c}\""), "capability " + c);
     }
+
+    /// <summary>The Wave 1-2 cards of Concord Desktop (since it last worked, plugin slots, dark faces, ITM copies) show only
+    /// when the concord.exe beside the window names them (lane concord_desktop_wave2_ui).</summary>
+    [Test]
+    public static void Capabilities_name_the_wave2_cards()
+    {
+        using var s = new Sandbox();
+        var text = s.Run("capabilities", "--json").Text;
+        foreach (var c in new[] { "ledger-since-good", "eslifier-slots", "darkface", "itm-json" })
+            Assert.True(text.Contains($"\"{c}\""), "capability " + c);
+    }
+
+    /// <summary>The Wave 3-4 additions (the Navmesh page, the crash loop, health fix plan and cell bisect cards) show only
+    /// when the concord.exe beside the window names them (lane concord_desktop_wave3_ui).</summary>
+    [Test]
+    public static void Capabilities_name_the_wave3_cards()
+    {
+        using var s = new Sandbox();
+        var text = s.Run("capabilities", "--json").Text;
+        foreach (var c in new[] { "navmesh", "crash-loop-json", "health-plan-json", "bisect-cell-json" })
+            Assert.True(text.Contains($"\"{c}\""), "capability " + c);
+    }
 }

@@ -20,12 +20,53 @@
 
   // the full pages' sample lists (web/full/*/sample.js, from disk only) added to web A's fake list
   async function clicksSample() {
-    for (const f of ["whichwins", "hotkeys", "history", "tips", "install", "codex", "devbench", "perf", "steward"])
+    for (const f of ["whichwins", "hotkeys", "history", "tips", "install", "codex", "devbench", "perf", "steward", "fixit", "maintain", "navmesh", "recordclashes"])
       await new Promise((res, rej) => { const s = document.createElement("script"); s.src = `full/${f}/sample.js`; s.onload = res; s.onerror = () => rej(new Error("no " + s.src)); document.head.appendChild(s); });
     const S = C.fullSample, fake = a();
     for (const [k, v] of Object.entries(S.files)) if (!(k in fake.files)) fake.files[k] = JSON.parse(JSON.stringify(v));
     const call = fake.call.bind(fake);
     fake.call = async (args, o) => { const h = S.calls.find((x) => x.match(args, fake)); return h ? h.answer(args, fake) : call(args, o); };
+    // a run one of the sample lists knows: its own output, and a write only with its dialog's token (as the host)
+    const token = fake.token.bind(fake);
+    fake.token = async (args) => {
+      if (!S.writes.some((w) => w.write && w.match(args, fake))) return token(args);
+      const t = "sample-" + Math.random().toString(36).slice(2);
+      fake.tokens.set(t, args.join("\u0000"));
+      return { token: t, argv: args };
+    };
+    const run = fake.run.bind(fake);
+    fake.run = async (plan, o) => {
+      const known = plan.steps.map((s) => S.writes.find((w) => w.match(s.args, fake)));
+      if (!known.length || !known.every(Boolean)) return run(plan, o);
+      for (const [i, s] of plan.steps.entries()) {
+        if (!known[i].write) continue;
+        const t = o && o.tokens && o.tokens[s.id];
+        if (!t || fake.tokens.get(t) !== s.args.join("\u0000")) return Promise.reject({ code: "needs-confirm", message: `'concord ${s.args[0]}' runs only from its confirm dialog` });
+        fake.tokens.delete(t);
+      }
+      const speed = fake.speed;
+      fake.speed = 0; // no made-up progress: the job ends below
+      const job = fake.startJob(plan, { offline: !(o && o.online) });
+      fake.speed = speed;
+      setTimeout(() => {
+        if (job.state !== "running") return;
+        let bad = null;
+        plan.steps.forEach((s, i) => {
+          if (bad) { job.steps[i].state = "skipped"; return; }
+          const r = known[i].apply(s.args, fake);
+          job.steps[i].state = r.exit_code === 0 ? "done" : "failed";
+          job.stdout.push(...(r.stdout || []));
+          if (r.exit_code !== 0) bad = r;
+        });
+        if (bad) job.error = { exit_code: bad.exit_code, first_line: (bad.stdout || [""])[0], tail: bad.stdout || [] };
+        fake.finish(job, bad ? "failed" : "done");
+        fake.emit("changed", { paths: ["state\\", "ledger\\"] });
+      }, 30);
+      return { job_id: job.id };
+    };
+    // the file dialog: fake.pick[kind] when set (null: closed without a file), else a made-up file of the kind
+    const down = "C:\\Users\\you\\Downloads\\", picks = { recipe: down + "bandit recipes.json", plugin: down + "Snowy Paths.esp", map: down + "Snowy Paths map.csv" };
+    fake.pickFile = async ({ kind }) => { const p = fake.pick && kind in fake.pick ? fake.pick[kind] : picks[kind]; return p ? { path: p } : null; };
   }
 
   const SUITES = {
@@ -67,6 +108,18 @@
       ok(!/mod ids only|both lookups|Two Concord lookups/.test(netText), "and no longer says there are two, or mod ids only");
       ok(/numbers of the files you installed/.test(netText) && /checksum \(MD5\)/.test(netText) && /patches search/.test(netText), "the installed files' numbers, the checksum and patches search are named (review S6)");
       ok(/The command line and your AI app ask Nexus by themselves, unless you choose Never/.test(netText), "and who asks without a question");
+      await H.go("home");
+
+      const statusWas = C.app.status;
+      C.app.status = Object.assign({}, statusWas, { mods: 1, paths: 1 });
+      await H.go("home");
+      ok($$(".stat .l").some((x) => x.textContent === "mods read, 1 file"), "one file is 1 file, not 1 files");
+      C.app.status = statusWas;
+      await H.go("home");
+
+      await H.go("setup/welcome");
+      const safe = await H.waitFor(() => $(".b-promises"), 3000);
+      ok(safe && /Checks only read\. A fix that changes your list or a mod shows you the change first/.test(safe.textContent) && !/It only reads|instead of touching/.test(safe.textContent), "Welcome promises only what is true");
       await H.go("home");
 
       current = "Codex row on How will you use Concord (review C21 (c), P15)";
@@ -178,6 +231,14 @@
       eq(x({ exit_code: 1, error_key: "unknown-command", first_line: "unknown command 'tools'" }), "older-concord", "older concord.exe");
       eq(x({ exit_code: 1, error_key: "no-saves", first_line: "no save (.ess) in C:\\Users\\you\\Documents\\My Games\\Skyrim Special Edition\\Saves" }), "no-saves", "no saves (the CLI's key)");
       eq(x({ exit_code: 1, first_line: "no save (.ess) in C:\\Saves" }), "other", "no saves by its text only: not matched (Grok p338 note 2)");
+      // quick win 5 (concordquick2_1221): .NET missing or damaged, or Windows would not start concord.exe
+      const dn = C.errors.explain({ exit_code: -2147450730, error_key: "dotnet", first_line: "https://aka.ms/dotnet-core-applaunch?framework=Microsoft.NETCore.App" });
+      eq(dn.id, "dotnet", ".NET host status: its own key");
+      ok(dn.html && /Unzip the whole Concord download/.test(dn.body) && /dotnet\.microsoft\.com\/download\/dotnet\/10\.0/.test(dn.body), ".NET is inside the download: unzip it again; Microsoft's page for a self-built one");
+      const sf = C.errors.explain({ exit_code: null, error_key: "start-failed", first_line: "concord.exe could not be started: Operation did not complete successfully because the file contains a virus or potentially unwanted software." });
+      eq(sf.id, "start-failed", "a start Windows refused");
+      ok(/antivirus/.test(sf.body), "blocked: says an antivirus or Windows blocked it");
+      ok(/unzip/i.test(C.errors.explain({ code: "start-failed", first_line: "concord.exe could not be started: The system cannot find the file specified." }).body), "missing: unzip again");
       eq(x({ state: "stopped", exit_code: 130 }), "stopped", "stopped by the user");
       eq(x({ outcome: "killed" }), "stopped", "stopped and the tree ended");
       eq(x({ code: "damaged", message: "x is damaged" }), "damaged", "damaged notes file");
@@ -207,9 +268,9 @@
       current = "home";
       await H.go("home");
       // the five slim cards, then the full version's three (web/full: Which mod wins, Hotkeys, What changed) and the seven
-      // SkySteward cards (lane guistewardcards1221)
-      eq($$("#root .cards .card").filter((c) => !/#card\/(conflicts|hotkeys|changes|patches|pages|search|age|installs|author|tracking)$/.test(c.getAttribute("href") || "")).length, 5, "five cards");
-      eq($$("#root .cards .card").length, 15, "and the full version's three + the seven SkySteward cards");
+      // SkySteward cards (lane guistewardcards1221), Record clashes (w022-clash-page), and Fix it (lanes concordwrite1221 + concordwrite2_1221)
+      eq($$("#root .cards .card").filter((c) => !/#(card\/(conflicts|recordclashes|hotkeys|changes|patches|pages|search|age|installs|author|tracking)|full\/fixit)$/.test(c.getAttribute("href") || "")).length, 5, "five cards");
+      eq($$("#root .cards .card").length, 17, "and the full version's three + Record clashes + the seven SkySteward cards + Fix it");
       eq(level("crashes"), "needs", "Crashes level");
       eq(level("dlls"), "needs", "SKSE plugins level");
       eq(level("plugins"), "needs", "Plugin check level (a missing master)");
@@ -223,6 +284,24 @@
       ok(document.body.classList.contains("cmds-off"), "commands hidden by default");
       noStyle("home");
 
+      current = "health check (0.2.1)";
+      await clickAndWait('[data-action="health-check"]', () => C.ui.modalOpen());
+      const hl = $$('#modal [data-part="health-lines"] li');
+      ok(hl.length >= 6, "one line per card, logging and log copies: " + hl.length);
+      eq(hl[0].dataset.level, "needs", "worst first");
+      ok(/need you now/.test($('#modal [data-part="health-headline"]').textContent), "the headline: " + $('#modal [data-part="health-headline"]').textContent);
+      ok(hl.some((li) => li.dataset.area === "Logging" && /Papyrus logging is on/.test(li.textContent)), "the logging check's line");
+      ok(hl.some((li) => li.dataset.area === "Log copies" && /12 game sessions/.test(li.textContent)), "the log copies line");
+      ok(hl.some((li) => li.dataset.area === "Crashes" && /Next:/.test(li.textContent)), "a line with its next step");
+      ok(!/<b>|&amp;/.test($('#modal [data-part="health-lines"]').textContent), "plain words, no markup in the text");
+      $('#modal [data-action="copy-health"]').click();
+      await H.sleep(50);
+      ok(/^Health check: /.test(a().clipboard || "") && /- Needs you, /.test(a().clipboard || ""), "Copy as text");
+      ok(!/\\Users\\you/i.test(a().clipboard || ""), "no user folder in the copied text");
+      noStyle("health check");
+      $('#modal [data-action="close-modal"]').click();
+      await H.sleep(30);
+
       current = "crashes detail";
       await H.go("card/crashes");
       eq($$('[data-part="known-fixes"] tbody tr').length, 3, "three known fixes");
@@ -233,6 +312,63 @@
       $('[data-action="copy-card"]').click();
       await H.sleep(50);
       ok(/Crash 1/.test(a().clipboard || "") && /Door Path Null Cell Fix/.test(a().clipboard || ""), "Copy as text");
+
+      current = "copy for help (0.2.1)";
+      eq($$('[data-action="copy-help"][data-card="crashes"]').length, 4, "one Copy for help per crash");
+      $('[data-crash="1"] [data-action="copy-help"]').click();
+      await H.sleep(50);
+      const help = a().clipboard || "";
+      ok(/^\*\*Skyrim crash: EXCEPTION_ACCESS_VIOLATION in The game \(path search\)\*\*/.test(help), "a crash's headline: " + help.split("\n")[0]);
+      ok(/Named cause: NPC pathing/.test(help) && /Known fix: Door Path Null Cell Fix \(https:\/\/www\.nexusmods\.com\/skyrimspecialedition\/mods\/203747\): not installed/.test(help), "the cause and the known fix");
+      ok(/Versions: Skyrim 1\.6\.1170, SKSE 2\.2\.6/.test(help), "the versions the status knows: " + (help.match(/Versions:.*/) || [""])[0]);
+      ok(/Newest log: crash-2026-12-16-20-05-31\.log/.test(help) || /Newest log: crash-/.test(help), "the newest log's name");
+      ok(!/\\Users\\you/i.test(help), "no user folder in the text");
+      eq(C.util.share.anonymize("C:\\Users\\you\\Documents\\x.log and D:/Users/Bob/y"), "%USERPROFILE%\\Documents\\x.log and %USERPROFILE%/y", "user folders become %USERPROFILE%");
+      eq(C.util.share.anonymize("C:\\Users\\Jane Smith\\x.log"), "%USERPROFILE%\\x.log", "a user name with a space goes as a whole");
+      ok(/^Nothing found in what was checked\. 1 part is not checked yet/.test(C.health.headline([{ level: "ok" }, { level: "ref" }])), "a part half checked is not All good: " + C.health.headline([{ level: "ok" }, { level: "ref" }]));
+      // a report from 0.2.1 carries the CLI's own text: copied as it is
+      eq(C.util.share.crash({ share: "THE CLI TEXT", files: [] }, {}), "THE CLI TEXT", "the CLI's share text wins");
+      ok($('[data-crash="1"] [data-part="copy-help"] .copied') && /Copied/.test($('[data-crash="1"] [data-part="copy-help"] .copied').textContent), "it says Copied");
+      await H.go("card/dlls");
+      $('[data-dll="QuietCamp.dll"] [data-action="copy-help"]').click();
+      await H.sleep(50);
+      const dll = a().clipboard || "";
+      ok(/Skyrim modlist problem: the SKSE plugin QuietCamp\.dll \(mod Quiet Camp Followers\) does not load/.test(dll), "a finding's headline: " + dll.split("\n")[0]);
+      ok(/Known fix: Address Library for SKSE Plugins \(https:\/\/www\.nexusmods\.com\/skyrimspecialedition\/mods\/32444\)/.test(dll), "the finding's known fix");
+      ok(/Versions: Skyrim 1\.6\.1170, SKSE 2\.2\.6/.test(dll), "with the versions");
+      noStyle("copy for help");
+      await H.go("card/crashes");
+
+      current = "log copies (0.2.1)";
+      ok(/12 game sessions kept so far \(46 MB\)/.test($('[data-part="log-copies"]').textContent), "how many sessions Concord kept, and how big: " + $('[data-part="log-copies"]').textContent.trim().slice(0, 120));
+      ok(/In 3 of the last 12 game sessions/.test($('[data-crash="1"] [data-part="sessions"]').textContent), "did it come back, per crash");
+      ok(!$('[data-crash="2"] [data-part="sessions"]'), "a crash without the counts says nothing made up");
+      $('[data-part="log-copies"] [data-action="open-folder"]').click();
+      await H.sleep(50);
+      ok(a().opened.some(([k, p]) => k === "folder" && p === "logs"), "Open folder opens the kept logs (the list's logs folder)");
+      $('[data-crash="1"] [data-action="copy-help"]').click();
+      await H.sleep(50);
+      ok(/in 3 of the last 12 game sessions/.test(a().clipboard || ""), "copy for help says it too");
+
+      current = "logging check (0.2.1)";
+      ok(/Your logs/.test($('[data-part="logging"]').textContent) && /Papyrus logging is on/.test($('[data-part="logging"]').textContent), "Your logs on the Crashes page");
+      eq($$('[data-part="logging"] [data-logging]')[0].dataset.logging, "papyrus-logging", "worth a look first, fine after");
+      ok(C.cards.byId.crashes.plan({}).steps.some((s) => s.args.join(" ") === "logs check"), "Check again runs the logging check too");
+      await clickAndWait('[data-logging="papyrus-logging"] [data-action="logs-fix"]', () => C.ui.modalOpen());
+      ok(/How to turn Papyrus logging off/.test($("#modal").textContent), "the Papyrus step opens a box");
+      ok(/open .*Skyrim\.ini and set these lines/.test($('#modal [data-part="fix-preview"]').textContent), "naming the Skyrim.ini the game reads, from the CLI's guide");
+      ok(/does not change your INI files/.test($('#modal [data-part="fix-preview"]').textContent), "Concord writes no INI");
+      ok(!/Concord - Logging|INI Tweaks/.test($("#modal").textContent), "no MO2 INI tweak mod (MO2 does not apply them, Grok p384)");
+      ok(!$('#modal [data-action="logs-fix-go"]'), "no Yes, do it: nothing for Concord to run");
+      eq($('#modal [data-part="fix-lines"]').textContent.trim().split(/\r?\n/)[0], "[Papyrus]", "the lines, section first");
+      ok(/bEnableLogging=0/.test($('#modal [data-part="fix-lines"]').textContent), "logging off");
+      $('#modal [data-action="copy-fix-lines"]').click();
+      await H.sleep(50);
+      ok(/^\[Papyrus\]\r\nbEnableLogging=0\r\nbEnableTrace=0/.test(a().clipboard || ""), "Copy the lines copies them ready to paste: " + JSON.stringify((a().clipboard || "").slice(0, 60)));
+      C.ui.closeModal();
+      ok(/When the hunt is done, set the \[Papyrus\] lines to 0/.test($('[data-logging="papyrus-logging"]').textContent), "the finding says what to do by hand");
+      noStyle("logging");
+      await H.go("card/crashes");
       $('[data-action="report"]').click();
       await H.sleep(50);
       ok(a().opened.some(([k, p]) => k === "file" && p === "state\\crashes.md"), "Full report opens state\\crashes.md");
@@ -266,6 +402,10 @@
       current = "plugin check detail";
       await H.go("card/plugins");
       eq($$("details.item[data-plugin]").length, 4, "four plugins with problems");
+      await H.go("card/plugins/lightid");
+      eq($$("details.item[data-light]").length, 1, "one plugin with IDs too high for a light master");
+      ok(/WoodFence/.test($("#content").textContent) && /newer version/.test($("#content").textContent), "what it lands on and what to do");
+      ok(/1 more with nothing to fix by hand/.test($("#content").textContent), "the quiet one is folded away");
       await H.go("card/plugins/loot");
       eq($$("#content table tbody tr").length, 2, "two LOOT notes");
       await H.go("card/plugins/masters");
@@ -379,7 +519,10 @@
       await H.go("home");
       eq(level("crashes"), "gone", "Crashes needs Crash Logger");
       eq(level("dlls"), "gone", "SKSE plugins needs SKSE");
-      eq(level("plugins"), "gone", "Plugin check needs houseCARL");
+      eq(level("plugins"), "needs", "Plugin check: a missing master needs you with or without houseCARL");
+      ok(/1 missing master: the game crashes/.test($('[data-card="plugins"]').textContent), "the missing master leads the tile");
+      ok(!/Needs houseCARL$/.test($('[data-card="plugins"] .badge').textContent), "and the badge does not say Needs houseCARL");
+      eq(C.cards.byId.plugins.tile({ state: "gone", level: "gone", noHouseCarl: true, masters: [], lootPlugins: [], loot: null, health: null, light: null }).badgeText, "Needs houseCARL", "without one it needs houseCARL");
       eq(level("updates"), "gone", "Updates with Internet = Never and no answers");
       eq(level("saves"), "look", "Saves stays a normal card");
       ok(!!$('[data-part="nohc-line"]'), "the houseCARL line");
@@ -404,9 +547,9 @@
       // rctest1221: no masterlist on the PC (LOOT never ran) read as "LOOT's 0 notes", like an all-clear
       const noMl = C.cards.byId.plugins.tile({ state: "gone", level: "gone", noHouseCarl: true, masters: [], lootPlugins: [], loot: { masterlist: "x", entries: 0, plugins_checked: 0, general: [], plugins: [] } });
       ok(/once LOOT has run once/.test(noMl.small) && !/LOOT's 0 notes/.test(noMl.small), "no masterlist: says LOOT has not run, never 0 notes: " + noMl.small);
-      eq($('[data-card="plugins"]').getAttribute("href"), "#card/plugins/loot", "and opens what works");
-      await H.go("card/plugins");
-      ok(/LOOT's masterlist/.test($("#content").textContent), "Plugin check opens on LOOT's notes");
+      eq($('[data-card="plugins"]').getAttribute("href"), "#card/plugins/masters", "and opens the missing master");
+      await H.go("card/plugins/loot");
+      ok(/LOOT's masterlist/.test($("#content").textContent), "LOOT's notes without houseCARL");
       await H.go("card/updates");
       ok(/Never/.test($('[data-part="online"]').textContent), "Updates says Internet is Never");
       await H.go("card/crashes");
@@ -589,7 +732,7 @@
       Object.assign(g9, { counts: false, verdict: undefined, reopened: false, files: Array.from({ length: 9 }, (_, i) => `crash-2024-06-17-0${i}.log`), first: "2024-06-17T10:00:00", last: "2024-06-18T11:00:00" });
       await H.go("card/crashes");
       const d9 = $(`[data-crash="${g9.number}"]`).textContent;
-      ok(!/Seen once/.test(d9) && /Not tied to a mod/.test(d9), "9 logs: not Seen once");
+      ok(!/Seen once/.test(d9) && /Cause not known/.test(d9), "9 logs: not Seen once");
       ok(/2024/.test(d9), "a date of another year shows its year");
 
       current = "5 (CLI NEEDS): a generator's plugin says run the tool again";
@@ -601,8 +744,35 @@
       current = "11: the overall percentage weighs each step by its time";
       const pj = { steps: [{ id: "extract", args: ["extract"], state: "done" }, { id: "records", args: ["records"], state: "done" }, { id: "hccheck", args: ["hccheck"], state: "running", done: 11, total: 12 },
         { id: "crashes", args: ["crashes"], state: "wait" }, { id: "dlls", args: ["dlls"], state: "wait" }, { id: "saves", args: ["saves"], state: "wait" }, { id: "loot", args: ["loot"], state: "wait" }, { id: "conflicts", args: ["which"], state: "wait" }] };
+      // by the typical times: on a busy PC a check from further up has ended by now, and its times would count instead
+      const jobsWas = C.app.jobs;
+      C.app.jobs = [];
       const pct = C.ui.jobPct(pj);
+      C.app.jobs = jobsWas;
       ok(pct >= 85, `hccheck nearly done on a full check reads ${pct}% (by step count it was 37%)`);
+
+      current = "Copy as text: no character name, and Copied only when it was";
+      await H.go("card/saves");
+      const copyBtn = $('[data-action="copy-card"][data-card="saves"]');
+      const said = () => copyBtn.closest(".row").querySelector(".copied").textContent;
+      copyBtn.click();
+      await H.sleep(50);
+      ok(/^Newest save: Save81 \(/.test(a().clipboard) && !/0123456789ABCDEF|Hero/.test(a().clipboard), "the save's number, not its file name: " + String(a().clipboard).slice(0, 80));
+      eq(said(), "Copied.", "it says so");
+      const copyText = a().copyText;
+      a().copyText = async () => ({ ok: false });
+      copyBtn.click();
+      await H.sleep(50);
+      ok(/^Not copied\./.test(said()), "a copy that failed is not called Copied: " + said());
+      a().copyText = copyText;
+      const err = document.createElement("div");
+      err.className = "err";
+      err.innerHTML = '<div class="detail">cannot read C:\\Users\\Jane Smith\\x.ini</div><button data-action="copy-detail">Copy</button>';
+      $("#content").append(err);
+      err.querySelector("button").click();
+      await H.sleep(50);
+      eq(a().clipboard, "cannot read %USERPROFILE%\\x.ini", "Copy detail has no user name");
+      err.remove();
 
       current = "14 + 10: the bridge keeps finished checks over a restart, and a step's own clock";
       const sentB = [];
@@ -886,6 +1056,14 @@
         // houseCARL here, its check not run (MO2 was closed): not a green Fine
         const noHc = await model("plugins", { "state\\health.json": { missing_masters: [] }, "state\\loot.json": { entries: 900, plugins: [] } }, hcOk);
         ok(noHc.level !== "ok" && /has not run yet/.test(P.tile(noHc).big), `houseCARL check not run: not Fine (${noHc.level})`);
+        // IDs too high for a light master: worth a look with everything else clean, and the card opens on them
+        const clean = { "state\\hccheck.json": { plugins: 5, rows: [] }, "state\\health.json": { missing_masters: [] } };
+        const lid = await model("plugins", Object.assign({ "state\\lightid.json": { look: 1, rows: [{ plugin: "A.esp", mod: "A", cause: "c", todo: "t", items: [{ kind: "replaces", look: true, id: "001800:B.esp", what: "placed object X", say: "It replaces a real object: Y." }] }] } }, clean), hcOk);
+        eq(lid.level, "look", "light IDs: worth a look");
+        ok(/1 plugin has IDs too high/.test(P.tile(lid).small) && /data-light="A\.esp"/.test(P.page(lid, { parts: [] })), "tile and default tab name them");
+        const lidNone = await model("plugins", Object.assign({ "state\\lightid.json": { look: 0, rows: [] } }, clean), hcOk);
+        eq(lidNone.level, "ok", "no high IDs: still Fine");
+        ok(/No ID is too high/.test(P.page(lidNone, { parts: [] }, "lightid")), "says so on its tab");
         // no houseCARL, nothing read yet: no "0 notes and 0 missing masters"
         const fresh = await model("plugins", {}, hcGone);
         ok(!/0 notes|0 missing/.test(P.tile(fresh).small) && /Check again/.test(P.tile(fresh).small), `nothing read: says to press Check again (${P.tile(fresh).small})`);
@@ -902,7 +1080,7 @@
         ok(/good news/.test(CR.tile(none).big), "really no crash logs: the good news stays");
         // Installs: the gap check failed (gaps null + gaps_error): not Up to date
         const inst = await C.full.homeCards.find((c) => c.id === "steward-installs").render({ adapter: filesA({ "state\\installs.json": { capture_folder: "C:\\cap", folders: [{ mod: "A" }], events: 1, gaps: null, gaps_error: "the profile's modlist.txt could not be read" } }) });
-        ok(!/Up to date/.test(inst) && /Gaps not checked/.test(inst) && /modlist\.txt could not be read/.test(inst), "Installs: gap check failed, says so");
+        ok(!/Up to date/.test(inst) && /Not compared yet/.test(inst) && /modlist\.txt could not be read/.test(inst), "Installs: gap check failed, says so");
         // Patches: a part that could not read every place (complete false): not a green None found
         const pat = await C.full.homeCards.find((c) => c.id === "steward-patches").render({ adapter: filesA({ "state\\patches\\patchfind.json": { complete: false, hits: [], sourcesNotSearched: [{ kind: "root", path: "D:\\MO2", why: "the search root does not exist" }] } }) });
         ok(/None found so far/.test(pat) && /search root does not exist/.test(pat) && !/is waiting on this PC/.test(pat), "Patches: partly read, says what was not read");
@@ -941,6 +1119,33 @@
         await H.go("home");
       }
 
+      // lane w021-winwrite: a write's result dialog in the real window - Concord's lines, the undo, and the History link
+      // closes the dialog and opens the line it names, marked
+      current = "w021-winwrite: the result dialog's History link";
+      {
+        const f2 = a().files;
+        f2["ledger\\changes.jsonl"] = (typeof f2["ledger\\changes.jsonl"] === "string" ? f2["ledger\\changes.jsonl"] : "") +
+          JSON.stringify({ id: "a1b2c3d4e5f6", when: "2026-12-22T12:10:00", kind: "patch", what: "xEdit check patch Concord - Z-Range Patch.esp (Z-Range) in a new mod folder", why: "test", source: "user", files: [] }) + "\n";
+        await H.go("full/maintain");
+        const ctx = { adapter: a(), openModal: C.full.shell.openModal, closeModal: C.full.shell.closeModal };
+        const shown = C.full.result(ctx, "Write the Z-Range patch", { state: "done", stdout: ["Done (xfix 20261222-121001-ab01): written", "ledger entry a1b2c3d4e5f6; undo: concord xfix undo 20261222-121001-ab01 --apply"] },
+          { undo: "Patches written, on this card: Undo moves its folder into Concord's backups." });
+        await H.waitFor(() => $("#modal [data-result]"), 2000);
+        const m = $("#modal");
+        ok(m && /Write the Z-Range patch/.test(m.textContent) && /To take it back/.test(m.textContent), "the dialog: what was done and how to undo it");
+        const link = $('#modal a[data-ledger-link="a1b2c3d4e5f6"]');
+        ok(link && link.getAttribute("href") === "#history/entry/a1b2c3d4e5f6", "the dialog links the ledger entry");
+        if (link) link.click();
+        await shown;
+        await H.waitFor(() => $('#root .ev[aria-current="true"]'), 3000);
+        ok(location.hash === "#history/entry/a1b2c3d4e5f6", "the link opens History at the entry");
+        ok(!C.ui.modalOpen(), "and closes the dialog");
+        const mark = $('#root .ev[aria-current="true"]');
+        ok(mark && mark.dataset.ledgerId === "a1b2c3d4e5f6" && /This change/.test(mark.textContent), "History marks the line");
+        noStyle("w021-winwrite result");
+        await H.go("home");
+      }
+
       // review C22: the wizard opened from Settings (Change..., Open the checklist) has a way back on every step
       current = "windowtools020: the wizard opened from Settings has a way back";
       {
@@ -955,6 +1160,86 @@
         if (b2) b2.click();
         await H.waitFor(() => location.hash === "#settings", 3000);
         ok(location.hash === "#settings" && !sessionStorage.getItem("concord.setup.from"), "Back to Settings goes there and forgets the origin");
+        await H.go("home");
+      }
+
+      // lane w022-hotkeychange: pick a key by pressing it, in the real dialog; preview, yes, result, undo
+      current = "w022-hotkeychange: Change key";
+      {
+        const NRO = "config:skse/plugins/nro.ini#Keys.iShowMap", HOOD = "mcmhelper:FrostArmour|iHoodKey:Controls", ZOOM = "config:skse/plugins/riverwoodview.ini#Main.iZoomButton";
+        const btn = (id) => $$("#root [data-hk-change]").find((x) => x.dataset.hkChange === id);
+        const picked = () => ($("#modal [data-picked]") || document.body).textContent;
+        const open = async (id) => { btn(id).click(); await H.waitFor(() => $("#modal [data-keypress]"), 3000); return $("#modal [data-keypress]"); };
+        const press = (el, code, key) => { const e = new KeyboardEvent("keydown", { code, key, bubbles: true, cancelable: true }); el.dispatchEvent(e); return e; };
+        const shut = async () => { $("#modal #no").click(); await H.waitFor(() => !C.ui.modalOpen(), 2000); };
+        // the full pages' own fake has the hotkey answers: it stands in for this block
+        for (const f of ["full/_local/fake-adapter.js", "full/hotkeys/sample.js"]) await new Promise((res, rej) => { const t = document.createElement("script"); t.src = f; t.onload = res; t.onerror = rej; document.head.appendChild(t); });
+        const appA = C.app.a;
+        C.app.a = new C.FullFakeAdapter({});
+        await H.go("card/hotkeys");
+        await H.waitFor(() => btn(NRO), 3000);
+        ok(btn(NRO) && btn(HOOD) && btn(ZOOM) && !$$("#root [data-hk-change]").some((x) => x.dataset.hkChange === "iCommandKey"), "a button on each proven key only");
+
+        let area = await open(HOOD);
+        ok(document.activeElement === area, "the press area has the focus");
+        ok($("#modal [data-next]").disabled, "nothing picked yet: no next step");
+        ok(press(area, "ShiftLeft", "Shift").defaultPrevented && /LShift/.test(picked()), "left Shift");
+        press(area, "ShiftRight", "Shift");
+        ok(/RShift/.test(picked()) && $("#modal [data-keylist]").value === "54", "right Shift is another key; the list follows");
+        ok(!press(area, "Tab", "Tab").defaultPrevented && /RShift/.test(picked()), "Tab still moves on in the dialog");
+        press(area, "F13", "F13");
+        ok(/does not know this key/.test(picked()), "a key Skyrim does not know");
+        area.dispatchEvent(new MouseEvent("mousedown", { button: 1, bubbles: true, cancelable: true }));
+        ok(/Mouse Middle/.test(picked()), "the middle mouse button");
+        area.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true }));
+        ok(/Wheel Down/.test(picked()), "the wheel");
+        press(area, "KeyN", "n");
+        ok(/the key it has now/.test(picked()) && $("#modal [data-next]").disabled, "its own key is no change");
+        press(area, "Escape", "Escape");
+        await H.waitFor(() => !C.ui.modalOpen(), 2000);
+        ok(!C.ui.modalOpen(), "Esc closes the dialog");
+
+        area = await open(ZOOM);
+        press(area, "F7", "F7");
+        ok(/takes a mouse button only/.test(picked()) && $("#modal [data-next]").disabled, "a mouse setting takes no keyboard key");
+        area.dispatchEvent(new MouseEvent("mousedown", { button: 3, bubbles: true, cancelable: true }));
+        ok(/Mouse 4/.test(picked()) && !$("#modal [data-next]").disabled, "but its side buttons");
+        await shut();
+
+        area = await open(NRO);
+        area.dispatchEvent(new MouseEvent("mousedown", { button: 1, bubbles: true, cancelable: true }));
+        ok(/a key on the keyboard only/.test(picked()), "a plain keyboard setting takes no mouse button");
+        press(area, "KeyN", "n");
+        ok(/In use/.test(picked()) && /Frost Armour Pack/.test(picked()), "a key in use names the mod");
+        $('#modal [data-key="66"]').click();
+        ok(/F8/.test(picked()) && /Free/.test(picked()), "a free key by a click");
+        press(area, "F7", "F7");
+        ok(/F7/.test(picked()), "F7 pressed");
+        $("#modal [data-next]").click();
+        await H.waitFor(() => $("#modal [data-preview]"), 3000);
+        const pv = $("#modal [data-preview]");
+        ok(pv && /nro\.ini/.test(pv.textContent) && /34 \(G\)/.test(pv.textContent) && /65 \(F7\)/.test(pv.textContent), "the preview: file, old and new value");
+        noStyle("w022-hotkeychange preview");
+        $('#modal [data-close="ok"]').click();
+        await H.waitFor(() => $("#modal [data-result]"), 6000);
+        ok(/Show map is on F7, was G/.test(($("#modal") || document.body).textContent), "the result");
+        ok($('#modal a[data-ledger-link="b1b2c3d4e501"]'), "and its ledger entry");
+        C.full.shell.closeModal();
+        await H.go("card/hotkeys");
+        await H.waitFor(() => $("#root [data-hk-undo]"), 3000);
+        ok(/Not on yet/.test(($('#root [data-part="hk-changes"]') || document.body).textContent), "the change is listed, and that the mod is not on yet");
+        noStyle("w022-hotkeychange page");
+        $("#root [data-hk-undo]").click();
+        await H.waitFor(() => $('#modal [data-close="ok"]'), 3000);
+        ok(/goes back from F7 to G/.test($("#modal").textContent), "the undo's preview");
+        $('#modal [data-close="ok"]').click();
+        await H.waitFor(() => $("#modal [data-result]"), 6000);
+        ok($('#modal a[data-ledger-link="c1b2c3d4e5f6"]'), "the undo's result");
+        C.full.shell.closeModal();
+        await H.go("card/hotkeys");
+        await H.waitFor(() => btn(NRO), 3000);
+        ok(!$("#root [data-hk-undo]"), "and the list is empty again");
+        C.app.a = appA;
         await H.go("home");
       }
 
@@ -1228,6 +1513,7 @@
         if (C.ui.modalOpen()) C.ui.closeModal();
         for (const j of await a().jobs()) if (j.state === "running") await a().stop(j.id);
         a().files = JSON.parse(keep.files); a().prefs = JSON.parse(keep.prefs);
+        Object.assign(C.full.writers.state(a()), { recipe: null, ours: "", files: {}, res: null });
         C.app.settings = await a().settings();
         for (const t of $$(".toast")) t.remove();
       };
@@ -1260,7 +1546,7 @@
 
       const ROUTES = ["home", "jobs", "settings", "setup/mode", "setup/mo2", "setup/profile", "setup/ready", "setup/first", "tools", "card/crashes", "card/dlls", "card/saves", "card/plugins", "card/updates", "card/conflicts", "card/conflicts/scripts%2Fski_configbase.pex",
         "card/hotkeys", "card/changes", "history", "history/decisions", "history/edits", "full/tips", "install", "full/codex", "full/devbench", "full/perf", "card/patches", "card/pages", "card/pages/9200",
-        "card/search", "card/age", "card/installs", "card/author", "card/tracking"];
+        "card/search", "card/age", "card/installs", "card/author", "card/tracking", "full/fixit", "full/maintain", "full/navmesh", "card/recordclashes"];
       const dialogs = new Set();
       await clean();
       for (const route of ROUTES) {
@@ -1292,6 +1578,113 @@
       }
       await clean();
       ok(used > 150 && dialogs.size > 5, `the pages were really used: ${used} controls, ${dialogs.size} dialogs`);
+
+      // the two write cards of Maintenance: every button in every state, and the command each one sends
+      {
+        const met = new Set(), pressed = new Set(), calls = [], call = a().call, REC = '[data-part="recipes"]', PLU = '[data-part="plugin-update"]';
+        a().call = (args, o) => { calls.push(args.join(" ")); return call(args, o); };
+        const name = (el) => { const u = [...el.attributes].find((x) => /-undo$/.test(x.name)); return u ? u.name : [...el.attributes].filter((x) => /^data-(recipe|plugin)/.test(x.name)).map((x) => `${x.name}=${x.value}`).join(" "); };
+        const look = () => $$(`#root ${REC} button, #root ${PLU} button`).forEach((b) => met.add(name(b)));
+        const press = async (sel, pred, what) => {
+          look();
+          const el = await H.waitFor(() => $(sel), 3000);
+          ok(!!el, `there is ${sel}`);
+          if (!el) return;
+          if (el.closest("#root")) pressed.add(name(el));
+          await use(el, "full/maintain");
+          ok(await H.waitFor(pred, 4000), what);
+          look();
+        };
+        const last = () => { const p = plans[plans.length - 1]; return p ? p.map((x) => x.join(" ")).join(" + ") : ""; };
+        const title = () => C.ui.modalOpen() ? ($("#modal h2") || { textContent: "" }).textContent : "";
+        const shut = () => !C.ui.modalOpen(), OK = '#modal [data-close="ok"]', NO = "#modal #no";
+        const idle = async (sel, says) => { const n = plans.length; await press(sel, () => says.test($$(".toast").map((t) => t.textContent).join(" ")), `${sel} says ${says}`); ok(plans.length === n && shut(), `${sel}: nothing started`); };
+        // the result dialog of a write: close it
+        const done = async (what) => { ok(await H.waitFor(() => title() && !$(OK), 4000), `${what}: a result dialog`); ok(!$("#modal .err"), `${what}: no failure in it`); C.ui.closeModal(); await H.waitFor(shut, 1000); };
+
+        current = "Maintenance > Recipes: every button";
+        const F = "C:\\Users\\you\\Downloads\\", RF = F + "bandit recipes.json";
+        await H.go("full/maintain");
+        await H.waitFor(() => $(REC) && $(PLU), 3000);
+        const n2 = plans.length;
+        a().pick = { recipe: null };
+        await press('[data-recipe="pick"]', shut, "the file dialog closed without a file: no question");
+        ok(plans.length === n2 && !$('[data-recipe="plan"]'), "and nothing started");
+        a().pick = {};
+        await press('[data-recipe="pick"]', () => /Write the recipes for Bandit Camps/.test(title()), "a picked file: its preview");
+        ok(last() === `recipe plan --file ${RF} --json`, "sent: " + last());
+        await press(NO, shut, "Cancel closes it");
+        await H.sleep(60);
+        ok(plans.length === n2 + 1, "Cancel writes nothing");
+        await press('[data-recipe="plan"]', () => /Write the recipes for Bandit Camps/.test(title()), "Preview again: the same question");
+        ok(last() === `recipe plan --file ${RF} --json`, "sent: " + last());
+        await press(OK, () => last() === "recipe apply --json", "yes: recipe apply --json");
+        await done("the recipes");
+        const RU = '[data-recipe-undo][data-mod="Bandit Camps"]';
+        await press(RU, () => /Undo the recipes for Bandit Camps/.test(title()), "Undo asks first");
+        const rid = calls.filter((x) => /^recipe undo /.test(x)).pop() || "";
+        ok(/^recipe undo \S+$/.test(rid), "previewed with: " + rid);
+        const n3 = plans.length;
+        await press(NO, shut, "Cancel closes it");
+        ok(plans.length === n3 && !!$(RU), "Cancel undoes nothing");
+        await press(RU, () => /Undo the recipes/.test(title()), "Undo asks again");
+        await press(OK, () => last() === rid + " --apply", "yes: the same undo with --apply");
+        await done("the undo");
+        ok(await H.waitFor(() => $(REC) && !$(RU), 3000), "undone: no Undo for it any more");
+
+        current = "Maintenance > Plugin update: every button";
+        await clean();
+        await H.go("full/maintain");
+        await H.waitFor(() => $(PLU), 3000);
+        await idle('[data-plugin-act="compare"]', /Name your copy/);
+        a().pick = { plugin: null };
+        await press('[data-plugin-pick="new"]', shut, "the file dialog closed without a file");
+        ok(!$('[data-plugin-clear="new"]'), "nothing is picked");
+        a().pick = {};
+        for (const k of ["new", "old", "map"]) await press(`[data-plugin-pick="${k}"]`, () => $(`[data-plugin-clear="${k}"]`), `${k}: the file is named, with a button to forget it`);
+        for (const k of ["map", "old", "new"]) await press(`[data-plugin-clear="${k}"]`, () => $(PLU) && !$(`[data-plugin-clear="${k}"]`), `${k}: forgotten`);
+        ok(!$('[data-plugin-act="write"]'), "no Write without the files");
+        await idle('[data-plugin-act="compare"]', /Pick the update/);
+        const ours = $("#pu-ours");
+        ours.value = "My Paths.esp"; ours.dispatchEvent(new Event("input", { bubbles: true }));
+        await press('[data-plugin-pick="new"]', () => $('[data-plugin-clear="new"]'), "the update again");
+        ok($("#pu-ours").value === "My Paths.esp", "the typed name is kept");
+        await press('[data-plugin-act="compare"]', () => $("[data-plugin-rows]"), "Compare with two files: the rows");
+        ok(last() === `plugin update My Paths.esp ${F}Snowy Paths.esp --json`, "sent: " + last());
+        await press('[data-plugin-pick="old"]', () => $('[data-plugin-act="write"]'), "with the old version there is Write the patch");
+        ok(!$("[data-plugin-rows]"), "another file: the old comparison is gone");
+        await press('[data-plugin-pick="map"]', () => $('[data-plugin-clear="map"]'), "the map again");
+        const files = `My Paths.esp ${F}Snowy Paths.esp --old ${F}Snowy Paths.esp --map ${F}Snowy Paths map.csv`;
+        await press('[data-plugin-act="compare"]', () => $("[data-plugin-rows]"), "Compare with all files");
+        ok(last() === `plugin update ${files} --json`, "sent: " + last());
+        const ask = () => /Write the update patch for My Paths/.test(title());
+        await press('[data-plugin-act="write"]', ask, "Write the patch: the preview first");
+        ok(last() === `plugin write ${files} --json`, "sent, without --yes: " + last());
+        const n4 = plans.length;
+        await press(NO, shut, "Cancel closes it");
+        await H.sleep(60);
+        ok(plans.length === n4, "Cancel writes nothing");
+        await press('[data-plugin-act="write"]', ask, "asked again");
+        await press(OK, () => last() === `plugin write ${files} --yes --json`, "yes: the same command with --yes");
+        await done("the patch");
+        const PU = '[data-plugin-undo][data-plugin="My Paths.esp"]';
+        await press(PU, () => /Undo the update of My Paths/.test(title()), "Undo asks first");
+        const pid = calls.filter((x) => /^plugin undo /.test(x)).pop() || "";
+        ok(/^plugin undo \S+ --dry-run$/.test(pid), "previewed with: " + pid);
+        const n5 = plans.length;
+        await press(NO, shut, "Cancel closes it");
+        ok(plans.length === n5 && !!$(PU), "Cancel undoes nothing");
+        await press(PU, () => /Undo the update/.test(title()), "Undo asks again");
+        await press(OK, () => last() === pid.replace(" --dry-run", ""), "yes: the same undo without --dry-run");
+        await done("the undo");
+        ok(await H.waitFor(() => $(PLU) && !$(PU), 3000), "undone: no Undo for it any more");
+
+        const left = [...met].filter((x) => !pressed.has(x));
+        ok(met.size >= 12 && !left.length, `every button of both cards was used (${met.size}); left: ${left.join(", ") || "none"}`);
+        a().call = call;
+        delete a().pick;
+        await clean();
+      }
 
       current = "B4: Which mod wins, as a person uses it";
       await H.go("card/conflicts");
@@ -1412,6 +1805,295 @@
       await H.go("home");
       noStyle("tools020");
     }
+  };
+
+  // first021 (the first-user test of the packed 0.2.1, 23 Dec): what a new user met on the way in
+  // the pages the owner could not use (23 Dec 2026), in the real window: main.js, the bridge's job events, the page's own code
+  SUITES.fixit021 = async function () {
+    await clicksSample();
+    const fake = a(), PLAN = "state\\health-plan.json", plan = JSON.parse(JSON.stringify(C.fullSample.files[PLAN]));
+    plan.actions.push({ id: "fixit-masters", severity: "Critical", title: "1 plugin misses a file", why: "x", source: "masters", tier: "Manual", command: "concord fixit", runs: [], undo: "",
+      steps: ["Lantern Patch.esp (Lantern Patch) needs Old Lanterns.esm: install it or turn the plugin off"], stale: false });
+    const text = (s) => (($(s) || {}).textContent || "").replace(/\s+/g, " ").trim();
+    const panel = '#root [data-part="health-plan"]';
+
+    current = "Fix it: the plan stands on the page when it is made";
+    delete fake.files[PLAN];
+    await H.go("full/fixit");
+    ok(/Not made yet/.test(text(panel)), "before: Not made yet");
+    // Concord writes the note, then the window hears that the job is done
+    fake.on("job", (d) => { if (d.job.state === "done" && d.job.steps.some((s) => s.args[0] === "health")) fake.files[PLAN] = JSON.parse(JSON.stringify(plan)); });
+    let shown = "";
+    const was = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function () { shown = this.dataset.part || shown; };
+    $(panel + " [data-plan]").click();
+    ok(await H.waitFor(() => { const b = $$(panel + " button").find((x) => /Making the plan/.test(x.textContent)); return b && b.disabled; }, 3000), "the button says so while it runs, and cannot be pressed again");
+    ok(await H.waitFor(() => /5 things to fix/.test(text(panel)), 8000), "the plan is on the page without a reload: " + text(panel).slice(0, 120));
+    ok(!/Not made yet/.test(text(panel)), "Not made yet is gone");
+    ok(await H.waitFor(() => shown === "health-plan", 2000), "the page scrolls to the plan");
+    ok($$(panel + " [data-plan]").every((b) => !b.disabled), "the button can be pressed again");
+
+    current = "Fix it: a plan that fails says so";
+    const run = fake.run.bind(fake);
+    fake.run = async (p) => { const j = fake.startJob(p, { offline: true }); j.error = { exit_code: 1, first_line: "The disk is full.", tail: [] }; setTimeout(() => fake.finish(j, "failed"), 60); return { job_id: j.id }; };
+    $(panel + " [data-plan]").click();
+    ok(await H.waitFor(() => /The plan was not made: The disk is full/.test(text('[data-part="plan-error"]')), 5000), "the reason stands on the page: " + text('[data-part="plan-error"]'));
+    fake.run = run;
+
+    // the real window (23 Dec): the page is drawn again because the job began, that reads for a moment, and the job ends meanwhile
+    current = "Fix it: a plan made while the page is still being read";
+    delete fake.files[PLAN];
+    await H.go("home"); await H.go("full/fixit");
+    const read0 = fake.read;
+    fake.read = async (p) => { const v = await read0.call(fake, p); await H.sleep(150); return v; };
+    fake.run = async (p) => { const j = fake.startJob(p, { offline: true }); clearTimeout(j.timer); fake.emit("job", { job: fake.view(j) }); setTimeout(() => fake.finish(j, "done"), 60); return { job_id: j.id }; };
+    $(panel + " [data-plan]").click();
+    ok(await H.waitFor(() => /5 things to fix/.test(text(panel)), 6000), "the plan is on the page: " + text(panel).slice(0, 120));
+    ok($$(panel + " [data-plan]").every((b) => !b.disabled && !/Making the plan/.test(b.textContent)), "the button does not say Making the plan any more");
+    fake.run = run; fake.read = read0;
+
+    current = "every page that draws itself again when its job ends";
+    for (const [route, id, args] of [["full/fixit", "hccheck", ["hccheck"]], ["full/navmesh", "navmesh", ["navmesh", "status"]], ["full/perf", "perf", ["perf", "on"]], ["card/recordclashes", "clashes", ["clashes", "read"]]]) {
+      await H.go(route);
+      await H.sleep(300);
+      const at = C.app.seq;
+      C.app.ctx.rerender();
+      fake.emit("job", { job: { id: "gap-" + id, title: id, state: "done", steps: [{ id, label: id, args, state: "done" }], log: [], stdout: [] } });
+      ok(await H.waitFor(() => C.app.seq >= at + 2, 3000), route + ": a job that ended while the page was being read draws it again");
+      await H.sleep(300);
+      ok(C.app.seq === at + 2, route + ": once, not over and over: " + (C.app.seq - at));
+    }
+    fake.run = async (p) => { const j = fake.startJob(p, { offline: true }); clearTimeout(j.timer); fake.finish(j, "done"); return { job_id: j.id }; };
+    for (const route of ["full/maintain", "full/devbench", "history", "install"]) {
+      await H.go(route);
+      await H.sleep(300);
+      const b = document.createElement("button"), at = C.app.seq;
+      Object.assign(b.dataset, { act: "check", title: "Check", args: '["hccheck"]' });
+      $("#content").append(b);
+      b.click();
+      ok(await H.waitFor(() => C.app.seq > at, 3000), route + ": a check started here fills the page in when it ends");
+    }
+    fake.run = run;
+    const lone = fake.startJob({ title: "Full check", steps: [{ id: "extract", label: "x", args: ["extract"] }] }, { offline: true });
+    clearTimeout(lone.timer);
+    await H.go("setup/checking/" + lone.id);
+    C.app.ctx.rerender();
+    fake.emit("job", { job: Object.assign(fake.view(lone), { state: "done" }) });
+    ok(await H.waitFor(() => /Your list is checked|1 of 1 steps/.test(text("#b-head")), 3000), "setup/checking: a check that ended meanwhile is shown as ended: " + text("#b-head").slice(0, 120));
+    lone.state = "done";
+    const heard = [];
+    C.B.watchJob(fake, lone.id, (j) => heard.push(j.state));
+    ok(await H.waitFor(() => heard.length, 2000), "setup: a job that is over before the page listens for it is heard");
+    fake.emit("job", { job: fake.view(lone) });
+    eq(heard.join(), "done", "and once");
+    await H.go("full/fixit");
+
+    current = "Fix it: turn this mod off, from the finding";
+    const off = $('#root [data-off="Lantern Patch.esp"]');
+    ok(off && off.dataset.kind === "plugin" && /Turn .* off/.test(off.textContent), "the finding has its own button: " + (off && off.textContent));
+    ok(!$('#root [data-part="by-hand"]').open, "Do it by hand is closed at first");
+
+    current = "Fix it: pick a mod by any part of its name";
+    $('#root [data-part="by-hand"]').open = true;
+    const q = $("#fx-q");
+    q.value = "housecarl"; q.dispatchEvent(new Event("input", { bubbles: true }));
+    eq($$("#fx-hits [data-pick]").map((b) => b.dataset.pick).join("|"), "houseCARL - Skyrim Tools", "housecarl finds houseCARL - ...");
+    ok(/\bon\b/.test(text("#fx-hits li")), "on or off is shown");
+    q.value = "lantern old"; q.dispatchEvent(new Event("input", { bubbles: true }));
+    eq($$("#fx-hits [data-pick]").map((b) => b.dataset.pick).join("|"), "Old Lanterns", "the words in any order");
+    $("#fx-hits [data-pick]").click();
+    ok(/Old Lanterns is on now/.test(text('[data-part="chosen"]')), "the picked mod and its state");
+    $('[data-part="chosen"] [data-fx="off"]').click();
+    ok(await H.waitFor(() => /Make this change/.test(text("#modal")), 3000), "a preview first");
+    ok(/Undo works only until you open MO2 again/.test(text("#modal")), "the preview says how long Undo works");
+    $('#modal [data-close="ok"]').click();
+    ok(await H.waitFor(() => /Press Undo now, before you open MO2/.test(text("#modal")), 5000), "done, with the way back");
+    const x = $("#modal [data-close]"); if (x) x.click();
+    ok(await H.waitFor(() => $('#root [data-part="mo2-set"] [data-part="recent"] [data-undo]'), 5000), "Recent changes with Undo stand in the same panel, under the button");
+    const sel = $("#fx-kind");
+    sel.value = "plugin"; sel.dispatchEvent(new Event("change", { bubbles: true }));
+    ok($$("#fx-hits [data-pick]").length === 0 || $$("#fx-hits [data-pick]").every((b) => /\.es[pml]$/i.test(b.dataset.pick)), "plugins have their own list");
+    Element.prototype.scrollIntoView = was;
+
+    current = "Crashes: newest first, in plain words";
+    const cr = fake.files["state\\crashes.json"], old = cr.groups[0];
+    cr.groups = [Object.assign({}, old, { number: 1, game: "SkyrimSE v1.6.1170", first: "2024-06-02T10:00:00", last: "2024-06-02T10:00:00", known_fixes: [], sessions_kept: 1, sessions_with: 0 }),
+      Object.assign({}, old, { number: 2, game: "SkyrimSE v1.7.104", first: "2026-12-22T10:00:00", last: "2026-12-22T10:00:00", known_fixes: [], sessions_kept: 1, sessions_with: 0 })];
+    const read = C.app.status;
+    await H.go("home"); C.app.status = Object.assign({}, read, { runtime: "1.7.104.0" });
+    await H.go("card/crashes");
+    eq($$("details.item[data-crash]").map((e) => e.dataset.crash).join(), "2,1", "yesterday's crash stands above the one of 2024");
+    ok(/Not seen since June 2024, on game version 1\.6\.1170\. You play 1\.7\.104 now\./.test(text('details[data-crash="1"]')), "the old one: since when, on which version: " + text('details[data-crash="1"] [data-part="sessions"]'));
+    ok(!/0 of the last/.test(text("#root")), "never: in 0 of the last 1 game sessions");
+
+    current = "Patch age: nothing to compare is no fault";
+    const af = Object.keys(fake.files).find((k) => /age-[0-9-]+\.json$/.test(k)), note = fake.files[af];
+    for (const [g, asked] of [["No matching declared dependency was established in the supplied active facts.", null], ["None of your plugins is a patch for this mod, so there is nothing to compare.", { patch: null, master: "Harbor Lights.esp" }]]) {
+      fake.files[af] = Object.assign({}, note, { comparisons: [], coverageGaps: [g] });
+      if (asked) fake.files[af].asked = asked;
+      await H.go("home"); await H.go("card/age");
+      const t = text("#content");
+      ok(/None of your plugins is a patch for/.test(t) && /Nothing to compare/.test(t) && !/\bgap\b|declared dependency/i.test(t), "plain words, no gap" + (asked ? "" : " (a note of an older Concord)"));
+      if (asked) ok(/patch for Harbor Lights\.esp/.test(t), "it names the mod asked for");
+    }
+    fake.files[af] = note;
+  };
+
+  SUITES.first021 = async function () {
+    const A = C.app.a, fakeCall = A.call.bind(A), fakeRead = A.read.bind(A);
+    // the setup answer with some rows changed; null: as the fake gives it
+    let change = null;
+    A.call = async (args, o) => {
+      const r = await fakeCall(args, o);
+      if (!change || args[0] !== "setup" || !args.includes("--json") || args.includes("--apps-only")) return r;
+      const d = JSON.parse(r.stdout);
+      d.rows.forEach((x) => { if (change[x.id]) Object.assign(x, change[x.id]); });
+      return Object.assign({}, r, { stdout: JSON.stringify(d) });
+    };
+    const ready = async (rows) => { change = rows; C.B.forgetSetup(); await H.go("home"); location.hash = "#setup/ready"; return H.waitFor(() => $('#root tr[data-row="mo2"]') && $('#root tr[data-row="skse"]'), 5000); };
+    const text = (e) => ((e || {}).textContent || "").replace(/\s+/g, " ").trim();
+    const next = () => $$("#root a.btn.primary").find((e) => e.getAttribute("href") === "#setup/first");
+    const NOTE = { mo2: { status: "warn", detail: "Test, 2 mods; MO2 has the profile 'Default' selected right now", fix: "you can go on: Concord reads 'Test' either way. Only the full check needs 'Test' selected in Mod Organizer 2" } };
+    const NOSKSE = { skse: { status: "missing", detail: "no skse64_loader.exe for game version 1.6.1170", fix: "install the SKSE build" } };
+
+    current = "B1: another profile selected in MO2 is a note, and Next works";
+    ok(!!await ready(NOTE), "the checklist is there");
+    const mo2 = $('#root tr[data-row="mo2"]');
+    ok(!!next() && !$$("#root button.btn.primary[disabled]").length, "Next is a link that works");
+    ok(!mo2.classList.contains("need") && !!$(".doit.note", mo2) && /Check/.test(text($(".badge", mo2))), "the row is a note, not a red blocker");
+    if (next()) next().click(); else location.hash = "#setup/first";
+    await H.waitFor(() => $('input[name="depth"]'), 5000);
+    ok(($('input[name="depth"]:checked') || {}).value === "quick" && !$('input[name="depth"][value="full"]').disabled, "First check: the quick look is ticked, the full check can be picked");
+    ok(/Another profile is selected there right now/.test(text($("#root"))), "it says what the full check needs");
+
+    current = "B2: SKSE not found is a clear note with Go on anyway";
+    await ready(NOSKSE);
+    const go = $('#root [data-part="go-anyway"]');
+    ok(!!go && go.getAttribute("href") === "#setup/first" && /Go on anyway/.test(text(go)), "Go on anyway leads on");
+    ok(/mod put SKSE into the game folder/.test(text($("#leftnote"))) && !!$("#leftnote [data-b-recheck]"), "it asks about a mod that brings SKSE, and offers Check again");
+    if (go) { go.click(); ok(!!await H.waitFor(() => $("[data-b-start]"), 5000), "the first check opens"); }
+    await ready(Object.assign({}, NOTE, NOSKSE));
+    ok(!!$('#root [data-part="go-anyway"]'), "both at once: still a way on");
+    await ready(Object.assign({ game: { status: "missing", detail: "no SkyrimSE.exe", fix: "pick the game folder" } }, NOSKSE));
+    ok(!next() && !!$("#root button.btn.primary[disabled]"), "no game: Next stays locked");
+    await ready(null);
+    ok(!!next() && !$('#root [data-part="go-anyway"]'), "all found: the plain Next");
+
+    current = "S7: a list that was checked before has a way to Home";
+    A.read = async (p) => p === "state\\crashes.json" ? { logs: 0, groups: [] } : fakeRead(p);
+    await H.go("home"); location.hash = "#setup/first";
+    await H.waitFor(() => $("[data-b-start]"), 5000);
+    ok(!!$('#root [data-part="had-results"]') && $$("#root a.btn").some((e) => e.getAttribute("href") === "#home" && /Go to Home/.test(text(e))), "results from before: Go to Home");
+    A.read = async (p) => p === "state\\crashes.json" ? null : fakeRead(p);
+    await H.go("home"); location.hash = "#setup/first";
+    await H.waitFor(() => $("[data-b-start]"), 5000);
+    ok(!$('#root [data-part="had-results"]'), "a new list: no such note");
+    A.read = fakeRead; A.call = fakeCall; C.B.forgetSetup();
+
+    current = "S5: no crash logs is good news only with a crash logger";
+    {
+      const CR = C.cards.byId.crashes, files = { read: async (p) => p === "state\\crashes.json" ? { logs: 0, groups: [], folder: "C:\\SKSE" } : null, readText: async () => null, info: async () => ({}), jobs: async () => [], list: async () => [], call: async () => ({ exit_code: 1, stdout: "", stderr: "" }) };
+      const m = await CR.load({ a: files, adapter: files, setup: null, parts: [] }), t = CR.tile(m);
+      ok(t.level !== "ok" && !/good news|No crashes/.test(t.big + t.badgeText + CR.page(m, { parts: [] })), `not green, no good news (${t.level}, ${t.badgeText})`);
+      ok(/crash logger/.test(t.small || ""), "says that only a crash logger writes them");
+    }
+
+    // the full pages' own fake has these pages' answers
+    for (const f of ["full/_local/fake-adapter.js", "full/whichwins/sample.js", "full/recordclashes/sample.js"]) await new Promise((res, rej) => { const t = document.createElement("script"); t.src = f; t.onload = res; t.onerror = rej; document.head.appendChild(t); });
+
+    current = "S4: Which mod wins reads the big file only when asked";
+    {
+      const F2 = C.app.a = new C.FullFakeAdapter({}), rt = F2.readText.bind(F2);
+      let big = 0;
+      F2.readText = (p) => { if (/conflicts\.jsonl$/.test(p)) big++; return rt(p); };
+      const card = C.full.homeCards.find((x) => x.id === "conflicts");
+      ok(/files where mods really differ/.test(await card.render({ adapter: F2 })) && big === 0, `the Home card reads the summary alone (${big})`);
+      big = 0;
+      await H.go("card/conflicts");
+      const b = await H.waitFor(() => $("#root [data-ww-rows]"), 3000);
+      ok(!!b && big === 0 && /Counts/.test(text($("#root"))), `the page too, with its counts (${big})`);
+      if (b) b.click();
+      await H.waitFor(() => !$("#root [data-ww-rows]") && $("#root .chain"), 3000);
+      ok(big === 1 && !!$("#root .chain"), `Show the files reads it once and lists them (${big})`);
+      await H.go("home"); big = 0;
+      await H.go("card/conflicts//riverwood");
+      await H.waitFor(() => $("#root .chain"), 3000);
+      ok(big === 1 && !!$("#root .chain"), `a filter reads it too (${big})`);
+      await H.go("home");
+    }
+
+    current = "S2: Put it back beside a running check, and a preview that is not lost";
+    {
+      const F2 = C.app.a = new C.FullFakeAdapter({}), jobs0 = F2.jobs.bind(F2);
+      const check = { id: "chk-1", title: "First check", state: "running", steps: [{ id: "extract", label: "Reading the list", args: ["extract"], state: "running" }] };
+      F2.jobs = async () => (await jobs0()).concat([check]);
+      C.full.recordclashes.reset();
+      await H.go("card/recordclashes/AI%20Overhaul%20SSE");
+      const waits = () => $('#root [data-part="waits"]'), mine = () => $('#root [data-rc="answer"][data-value="mine"]:not([disabled])');
+      await H.waitFor(waits, 3000);
+      ok(!!waits() && /waits for the running check/.test(text(waits())) && !!$('a[href="#jobs"]', waits()), "says that it waits, with the way to stop the check");
+      F2.jobs = jobs0;
+      F2.emit("job", { job: Object.assign({}, check, { state: "done" }) });
+      await H.waitFor(() => !waits(), 2000);
+      ok(!waits(), "the note goes when the check ends");
+      await H.waitFor(mine, 3000);
+      // the page is left while the preview is made
+      let hold;
+      const gate = new Promise((r) => { hold = r; }), ended = C.full.ended;
+      C.full.ended = async (c, id) => { const r = await ended(c, id); await gate; return r; };
+      if (mine()) mine().click();
+      await H.sleep(200);
+      await H.go("home");
+      hold();
+      ok(!!await H.waitFor(() => /preview is ready/.test($$(".toast").map(text).join(" ")), 5000), "elsewhere: it says that the preview is ready");
+      ok(!C.ui.modalOpen(), "and opens nothing over another page");
+      if (C.ui.modalOpen()) { C.ui.closeModal(); await H.sleep(200); }
+      await H.go("card/recordclashes/AI%20Overhaul%20SSE");
+      ok(!!await H.waitFor(() => C.ui.modalOpen() && /Write the patch/.test(text($("#modal"))), 5000), "back on the page: the preview opens");
+      // left with the preview open: not taken as Cancel
+      await H.go("home");
+      await H.waitFor(() => !C.ui.modalOpen(), 3000);
+      await H.go("card/recordclashes/AI%20Overhaul%20SSE");
+      ok(!!await H.waitFor(() => C.ui.modalOpen() && /Write the patch/.test(text($("#modal"))), 5000), "left with the preview open: it is there again");
+      if ($("#modal #no")) $("#modal #no").click();
+      await H.waitFor(() => !C.ui.modalOpen(), 2000);
+      await H.sleep(300);
+      ok(!C.ui.modalOpen() && !!mine(), "Cancel is Cancel, and the buttons work again");
+      C.full.ended = ended;
+    }
+
+    current = "another list is picked in the open window: nothing kept of the one before is shown";
+    {
+      const F3 = C.app.a = new C.FullFakeAdapter({}), call0 = F3.call.bind(F3), json = (d) => ({ exit_code: 0, stdout: JSON.stringify(d), stderr: "" });
+      const bridge = new C.BridgeAdapter({ on: () => {}, inWindow: true, call: async (type) => (type === "workspace.use" ? { workspace: { root: "C:\\ws" }, running: { runs: [] } } : type === "runs.history" ? { jobs: [], unwatched: [] } : {}) });
+      let list = ["Old Lanterns", "Old Roads"], hold = null;
+      F3.call = async (args, ...more) => { if (args[0] !== "clashes" || args[1] !== "mods") return call0(args, ...more); const said = json({ mods: list.map((m) => ({ mod: m, plugins: [m + ".esp"] })) }); if (hold) await hold; return said; };
+      const shown = () => text($("#root #rc-list")), open = async (want) => { await H.go("card/recordclashes"); if (!$("#root #rc-list")) $('#root [data-rc="picker"]').click(); await H.waitFor(() => want.test(shown()), 3000); };
+      C.full.forgetCall(); C.full.recordclashes.reset();
+      await open(/Old Lanterns/);
+      ok(/Old Lanterns/.test(shown()), "the first list's mods can be picked");
+      await H.go("home");
+      list = ["New Boats", "New Ships"];
+      await bridge.useWorkspace({ instance: "C:\\MO2", profile: "Other" });
+      await open(/New Boats/);
+      ok(/New Boats/.test(shown()) && !/Old/.test(shown()), `then only the new list's: ${shown().slice(0, 80)}`);
+      // an answer of the old list that is still on its way when the new one is picked
+      let go;
+      hold = new Promise((r) => { go = r; });
+      C.full.forgetCall();
+      const late = C.full.cachedCall(F3, ["clashes", "mods", "--json"]), setup = { call: async () => { const said = json({ rows: [], checks: [], step: list[0] }); if (hold) await hold; return said; } }, lateSetup = C.B.setup(setup, "solo");
+      await bridge.useWorkspace({ instance: "C:\\MO2", profile: "Third" });
+      go(); hold = null; await late; await lateSetup;
+      list = ["Third Boats"];
+      ok(/Third Boats/.test((await C.full.cachedCall(F3, ["clashes", "mods", "--json"])).stdout), "an answer still on its way is not kept either");
+      ok(C.B.setupCached(setup, "solo") === null, "nor a set-up answer");
+      C.full.forgetCall(); C.full.recordclashes.reset(); F3.call = call0;
+      await H.go("home");
+      await H.go("home");
+    }
+    C.app.a = A;
+    await H.go("home");
+    noStyle("first021");
   };
 
   // progress020 (the owner's 0.2.0 test, 22 Dec): a step's count per part, an honest estimate, time that ticks
@@ -1605,6 +2287,139 @@
     const n = seen.length;
     await H.sleep(1500);
     eq(seen.length, n, "the ticking stops when the check ends");
+  };
+
+  // F14 (23 Dec 2026): a dialog taller than the window had no scroll, so its button could not be pressed on a laptop screen.
+  // Every page and every dialog at two small window sizes (run_tests.py SIZE), larger text on, with the long lists a real
+  // mod list has: each control can be scrolled to where a click lands on it.
+  SUITES.small = SUITES.laptop = async function () {
+    await clicksSample();
+    a().kind = "test";
+    const keep = { files: JSON.stringify(a().files), prefs: JSON.stringify(Object.assign({}, a().prefs, { larger_text: true })) };
+    const CONTROLS = "button, a[href], input, select, textarea, summary, [data-action], [data-act]";
+    const shown = (el) => el.checkVisibility() && el.getClientRects().length > 0;
+    const page = document.scrollingElement;
+    // a click lands on it: scrolled to by the page's own scrolling, whole inside the window, nothing on top
+    function hit(el) {
+      for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) if (p.scrollTop && getComputedStyle(p).overflowY === "hidden") { p.scrollTop = 0; return false; }
+      if (page.scrollTop && getComputedStyle(document.body).overflowY === "hidden") { page.scrollTop = 0; return false; }
+      const r = el.getClientRects()[0];
+      if (r.top < -1 || r.bottom > innerHeight + 1 || r.left < -1 || r.left + r.width / 2 > innerWidth) return false;
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return !!at && (el.contains(at) || at.contains(el) && !!at.closest("label"));
+    }
+    const reach = (el) => ["center", "end", "start", "nearest"].some((block) => { el.scrollIntoView({ block, inline: "nearest" }); return hit(el); });
+    const name = (el) => `${el.tagName.toLowerCase()} "${(el.textContent || el.id || el.name || el.type || "").replace(/\s+/g, " ").trim().slice(0, 50)}"`;
+    const lost = (root) => $$(CONTROLS, root).filter((el) => shown(el) && !reach(el)).map(name);
+    const clean = async () => {
+      if (C.ui.modalOpen()) C.ui.closeModal();
+      for (const j of await a().jobs()) if (j.state === "running") await a().stop(j.id);
+      a().files = JSON.parse(keep.files); a().prefs = JSON.parse(keep.prefs);
+      C.app.settings = await a().settings();
+      document.body.classList.add("larger-text");
+      for (const t of $$(".toast")) t.remove();
+    };
+    // a dialog as a big mod list makes it: Details open, its list or its text 25 times as long
+    const grow = (m) => {
+      for (const d of $$("details", m)) d.open = true;
+      const x = $("li, .logtail, p", m);
+      if (x) for (let i = 0; i < 25; i++) x.after(x.cloneNode(true));
+    };
+    const dialogs = new Map();
+    const look = (where) => {
+      const m = $("#modal"), h = $("h2", m), head = (h ? h.textContent : "no title").replace(/\d+/g, "#").trim();
+      if (dialogs.has(head)) return;
+      dialogs.set(head, where);
+      const top = () => !h || h.getBoundingClientRect().top >= 0;
+      ok(top(), `${where}: "${head}" opens at its title`);
+      for (const long of [false, true]) {
+        if (long) grow(m);
+        const no = lost(m);
+        ok(!no.length, `${where}: "${head}"${long ? ", long" : ""}: every control can be reached: ${no.join(", ")}`);
+        m.scrollTop = 0;
+        ok(top(), `${where}: "${head}"${long ? ", long" : ""}: its title can be seen`);
+      }
+    };
+
+    await clean();
+    current = "the window is as small as it says";
+    ok(innerWidth <= 1280 && innerHeight <= 650, `${innerWidth} x ${innerHeight}`);
+    const ROUTES = ["home", "jobs", "settings", "setup/mode", "setup/mo2", "setup/profile", "setup/ready", "setup/first", "tools", "card/crashes", "card/dlls", "card/saves", "card/plugins", "card/updates", "card/conflicts",
+      "card/hotkeys", "card/changes", "history", "history/decisions", "history/edits", "full/tips", "install", "full/codex", "full/devbench", "full/perf", "card/patches", "card/pages", "card/pages/9200",
+      "card/search", "card/age", "card/installs", "card/author", "card/tracking", "full/fixit", "full/maintain", "full/navmesh", "card/recordclashes",
+      // the states of Install a tool that open their own dialog, and Record clashes with answers given and a patch written
+      ...Object.keys(C.fullSample.installStates).map((x) => "install/" + x), ...["rc-changed", "rc-big", "rc-decided", "rc-patch", "rc-running"].map((x) => "card/recordclashes?" + x)];
+    const OPENS = "button, [data-action], [data-act]", sign = (el) => el.tagName + el.id + [...el.attributes].filter((x) => x.name.startsWith("data-")).map((x) => x.name + x.value.slice(0, 60)).join() + el.textContent.trim().slice(0, 30);
+    const openers = () => { const m = new Map(); for (const el of $$(OPENS, $("#root"))) if (!el.disabled && shown(el) && !m.has(sign(el))) m.set(sign(el), el); return m; };
+    const open = async (route) => {
+      const [hash, scenario] = route.split("?");
+      await clean();
+      a().scenario = scenario || "normal";
+      for (const f of (scenario && C.fullSample.scenarios[scenario]) || []) f(a().files);
+      await H.go(hash);
+      await H.sleep(30);
+      if (scenario) await C.app.render();
+      for (const d of $$("#root details")) d.open = true;
+    };
+    for (const route of ROUTES) {
+      current = "small window: #" + route;
+      await open(route);
+      if (C.ui.modalOpen()) { look(route); C.ui.closeModal(); }
+      let no = lost($("#root"));
+      ok(!no.length, `every control of the page can be reached: ${no.join(", ")}`);
+      const wide = $(".main") || page;
+      ok(wide.scrollWidth <= wide.clientWidth + 1, `the page is not wider than the window: ${wide.scrollWidth} in ${wide.clientWidth}`);
+      a().speed = 0;
+      a().startJob({ title: "Full check", steps: [{ id: "records", label: "Plugin records through houseCARL", args: ["records"] }] }, {});
+      await C.app.render(); await H.sleep(30);
+      if (C.ui.modalOpen()) { C.ui.closeModal(); await H.sleep(600); }
+      no = lost($("#root"));
+      ok(!no.length, `and while a check runs (${$$(".toast").length} note in the corner): ${no.join(", ")}`);
+      a().speed = 20;
+      await open(route);
+      if (C.ui.modalOpen()) C.ui.closeModal();
+      for (const k of [...openers().keys()]) {
+        await open(route);
+        if (C.ui.modalOpen()) C.ui.closeModal();
+        const el = openers().get(k);
+        if (!el) continue;
+        el.click();
+        await H.waitFor(() => C.ui.modalOpen(), 300);
+        // the dialog, and the ones its own buttons lead to
+        for (let deep = 0; deep < 3 && C.ui.modalOpen(); deep++) {
+          await H.sleep(150);
+          if (!C.ui.modalOpen()) break;
+          look(route + (deep ? ", next dialog" : ""));
+          const was = $("#modal").innerHTML, go = $$("#modal button").filter((b) => !b.disabled && !b.matches("#no, [data-safe]")).pop();
+          if (!go) break;
+          go.click();
+          await H.waitFor(() => C.ui.modalOpen() && $("#modal").innerHTML !== was, 400);
+          if ($("#modal").innerHTML === was) break;
+        }
+      }
+    }
+    current = "small window: the first check of the setup";
+    await clean();
+    a().speed = 0;
+    const job = await a().startJob({ title: "Full check", steps: [{ id: "records", label: "Plugin records through houseCARL", args: ["records"] }] }, {});
+    await H.go("setup/checking/" + encodeURIComponent((job || (await a().jobs()).pop()).id));
+    await H.sleep(200);
+    ok(!!$("#b-head") && !lost($("#root")).length, `every control of the page can be reached: ${lost($("#root")).join(", ")}`);
+    a().speed = 20;
+
+    await clean();
+    current = "small window: the dialogs";
+    ok(dialogs.size > 40, `${dialogs.size} dialogs were opened: ${[...dialogs.keys()].join(" | ")}`);
+    if (new URLSearchParams(location.search).get("list")) results.push({ test: "list", ok: false, what: [...dialogs].map(([h, w]) => `${w}: ${h}`).join("\n") });
+
+    current = "one dialog after the other in the same moment";
+    const tall = (t) => `<h2 id="modal-title">${t}</h2>${"<p>x</p>".repeat(80)}<button class="btn" data-safe>Close</button>`;
+    C.ui.openModal(tall("One"));
+    $("#modal").scrollTop = 9999;
+    C.ui.closeModal();
+    C.ui.openModal(tall("Two"));
+    ok($("#modal").scrollTop === 0, `the next dialog opens at its top, not where the last one was left (${$("#modal").scrollTop})`);
+    C.ui.closeModal();
   };
 
   (async () => {

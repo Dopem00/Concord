@@ -91,6 +91,8 @@ body:not(:has(.app)) { overflow-y: auto; }
 table.ck td:nth-child(3) { min-width: 180px; }
 /* a tool's name column keeps its word whole at 1280 px ("ReSaver++" broke into Re / Sa / ver; test_ai 8) */
 .content td.tname, .wizard td.tname { overflow-wrap: normal; white-space: nowrap; }
+/* a record's ID keeps a column of its own: beside long texts it broke into one letter per line */
+.content td.recid { min-width: 22ch; }
 /* the plugin check: one row per plugin, closed; kinds and a pager on top (17) */
 .pc-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
 .pc-kinds .btn.on { border-color: var(--blue); }

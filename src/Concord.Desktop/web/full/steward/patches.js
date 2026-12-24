@@ -97,7 +97,7 @@ window.Concord = window.Concord || {};
     const asked = p && p.mode === "pair" ? ((p.detail || {}).pairsAsked || []).map((x) => x.join(" + ")).join("; ") : "";
     const title = key === "local" && p && p.mode !== "pair" ? "In your other lists" : title0;
     const what = key !== "local" || !p ? what0 : p.mode === "pair"
-      ? `plugins that master both mods of the pairs asked (${asked}): switched off here, or in another Mod Organizer list on this PC`
+      ? `patches for both mods you asked about (${asked}): switched off here, or in another Mod Organizer list on this PC`
       : "what your other Mod Organizer lists on this PC ship that would apply to this list (ask your AI app for a pair to also see switched-off mods here)";
     const needsZip = key !== "local" && s.sevenZip === false;
     const btn = ST().runButton(title, [args], p ? "&#x21BB; Look again" : "Look now", { disabled: needsZip });
@@ -106,14 +106,14 @@ window.Concord = window.Concord || {};
       ${needsZip ? `<p class="small">${badge("grey", "Needs 7-Zip")} Concord opens archives with 7-Zip and never runs anything inside them. <a href="#tools">Your tools</a></p>` : `<p class="small muted">Not looked yet.</p>`}</div>`;
     const all = hits(p), list = all.filter((h) => !short(h)), apart = all.filter(short), w = waiting(p).length, c = p.counts || {};
     const row = (h) => `<tr><td><b>${esc(h.file)}</b></td><td class="small">${pair(h)}</td><td class="small">${where(h)}</td><td>${state(h)}</td></tr>`;
-    return `<div class="panel" data-part="${key}"><div class="row" data-fs="jc-space-between"><h3>${esc(title)} ${w ? badge("amber", plural(w, "candidate")) : list.length ? badge("grey", "Already active") : badge("green", "None found")}</h3>${btn}</div>
+    return `<div class="panel" data-part="${key}"><div class="row" data-fs="jc-space-between"><h3>${esc(title)} ${w ? badge("amber", plural(w, "patch", "patches") + " to look at") : list.length ? badge("grey", "Already active") : badge("green", "None found")}</h3>${btn}</div>
       ${ST().refusedNote(title)}
-      <p class="small muted">${esc(what[0].toUpperCase() + what.slice(1))}. ${n(c.judged || 0)} looked at${c.unjudgeable ? `, ${n(c.unjudgeable)} could not be judged` : ""}; ${p.complete === false ? "<b>not complete</b>" : "complete"}, ${esc(C.util.when ? C.util.when(p.generatedUtc) : p.generatedUtc)}.</p>
+      <p class="small muted">${esc(what[0].toUpperCase() + what.slice(1))}. ${n(c.judged || 0)} looked at${c.unjudgeable ? `, ${n(c.unjudgeable)} could not be read` : ""}${p.complete === false ? "; <b>not everything was searched</b>" : ""}, ${esc(C.util.when ? C.util.when(p.generatedUtc) : p.generatedUtc)}.</p>
       ${list.length ? `<table><thead><tr><th>Patch</th><th>For</th><th>Where</th><th>State</th></tr></thead><tbody>${list.map(row).join("")}</tbody></table>` : `<p class="muted">${apart.length ? "No patch here for mods you have." : "Nothing found here."}</p>`}
       ${apart.length ? `<details class="item" data-part="not-yours"><summary><span class="t">${plural(apart.length, "patch", "patches")} for mods you do not have</span></summary><div class="body small">
         <p class="muted">These downloads need a plugin that is not in this list, most often the very mod they patch. They are of no use here unless you install that mod.</p>
         <table><thead><tr><th>Patch</th><th>For</th><th>Where</th><th>Needs</th></tr></thead><tbody>${apart.map(row).join("")}</tbody></table></div></details>` : ""}
-      ${(p.unjudgeableItems || []).length ? `<details class="item"><summary><span class="t">${plural(p.unjudgeableItems.length, "thing it could not judge", "things it could not judge")}</span></summary><div class="body small"><ul>${p.unjudgeableItems.map((u) => `<li>${esc(u.what)}: ${esc(u.why)}</li>`).join("")}</ul></div></details>` : ""}
+      ${(p.unjudgeableItems || []).length ? `<details class="item"><summary><span class="t">${plural(p.unjudgeableItems.length, "file Concord could not read", "files Concord could not read")}</span></summary><div class="body small"><ul>${p.unjudgeableItems.map((u) => `<li>${esc(u.what)}: ${esc(u.why)}</li>`).join("")}</ul></div></details>` : ""}
       ${(p.sourcesNotSearched || []).length ? `<p class="small">${badge("amber", "Not searched")} ${p.sourcesNotSearched.map((x) => esc(x.path || x.name || x.why || JSON.stringify(x))).join("; ")}</p>` : ""}</div>`;
   }
 

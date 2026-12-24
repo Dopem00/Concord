@@ -7,7 +7,7 @@ window.Concord = window.Concord || {};
   const F = (C.full = C.full || { pages: [], homeCards: [], dialogs: {} });
   const { esc, $, $$ } = C.util;
 
-  const NAV = [["home", "&#x2302;", "Home"], ["card/conflicts", "&#x21C4;", "Which mod wins"], ["card/hotkeys", "&#x2328;", "Hotkeys"],
+  const NAV = [["home", "&#x2302;", "Home"], ["card/conflicts", "&#x21C4;", "Which mod wins"], ["card/recordclashes", "&#x1F500;", "Record clashes"], ["card/hotkeys", "&#x2328;", "Hotkeys"],
     ["card/changes", "&#x2195;", "What changed"], ["history", "&#x1F4D6;", "History"], ["full/tips", "&#x1F4A1;", "Tool tips"],
     ["install", "&#x1F4E6;", "Installing a zip"], ["full/codex", "&#x1F4AC;", "Codex"]];
 
@@ -26,8 +26,9 @@ window.Concord = window.Concord || {};
     const scrim = $("#scrim"), m = $("#modal");
     m.innerHTML = html;
     scrim.classList.add("on");
+    m.scrollTop = 0; // not where the dialog before it was left
     const first = $("#no", m) || $("button, a, input", m);
-    if (first) first.focus();
+    if (first) first.focus({ preventScroll: true });
     return new Promise((resolve) => {
       F._closeModal = (v) => { scrim.classList.remove("on"); m.innerHTML = ""; F._closeModal = null; resolve(v); };
       $$("[data-close]", m).forEach((b) => b.addEventListener("click", () => F._closeModal && F._closeModal(b.dataset.close || null)));
@@ -44,7 +45,7 @@ window.Concord = window.Concord || {};
   }
 
   let unbind = null;   // what the last page's bind returned (a job listener's end)
-  async function render(ctx) {
+  async function render(ctx, keep) { // keep: a dialog that opened while this drawing was on its way stays
     const h = location.hash.replace(/^#/, "").replace(/~cmds$/, "") || "home";
     const settings = await ctx.adapter.settings();
     document.body.classList.toggle("cmds-off", !(settings.show_commands || location.hash.endsWith("~cmds")));
@@ -53,7 +54,7 @@ window.Concord = window.Concord || {};
     try { html = page ? await page.render(ctx, h.split("/")) : await home(ctx); }
     catch (e) { html = `<div class="err" role="alert"><h3>&#x2716; This page could not be drawn</h3><p class="mono small">${esc(e && (e.message || e.code) || e)}</p></div>`; document.body.dataset.error = String(e && (e.stack || e.message) || e); }
     $("#root").innerHTML = frame(h, html, ctx);
-    if (closeModal) closeModal();
+    if (!keep) closeModal();
     if (typeof unbind === "function") unbind();
     unbind = page && page.bind ? await page.bind($("#root"), ctx, h.split("/")) : null;
     F.homeCards.forEach((c) => c.bind && c.bind($("#root"), ctx));
@@ -69,7 +70,7 @@ window.Concord = window.Concord || {};
       if (a) { e.preventDefault(); adapter.openExternal(a.getAttribute("href")); }
     });
     document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
-    adapter.on("changed", () => { if (!F._closeModal) render(ctx); });
+    adapter.on("changed", () => { if (!F._closeModal) render(ctx, true); });
     window.addEventListener("hashchange", () => render(ctx));
     F.ctx = ctx;
     return render(ctx);

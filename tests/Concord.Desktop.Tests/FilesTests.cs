@@ -71,6 +71,20 @@ public static class FilesTests
     }
 
     [Test]
+    public static void AFileTooBigForTheWindowIsRefusedUnread()
+    {
+        // the comparison of a big tracked patch was 420 MB; the page makes its own sentence out of "too-big"
+        var ws = Workspace();
+        using (var fs = File.Create(Path.Combine(ws, "state", "big.json"))) fs.SetLength(420L << 20);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var e = Assert.Throws<BridgeError>(() => new WorkspaceReader(ws).Read(@"state\big.json"), "420 MB");
+        Assert.Equal("too-big", e.Code, "code");
+        Assert.True(e.Message.Contains(" is 420 MB"), "the size is named: " + e.Message);
+        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 1 << 20, "nothing of it is read");
+        File.Delete(Path.Combine(ws, "state", "big.json"));
+    }
+
+    [Test]
     public static async Task WatcherReportsTogetherAndSkipsNoise()
     {
         var ws = Workspace();
@@ -120,6 +134,32 @@ public static class FilesTests
         Assert.True(WindowSettings.Load(path + ".none").LoadNote == null, "no file: no note");
     }
 
+    /// <summary>22 Dec review S1: two windows are open. What one saved is not put back by a save of the other.</summary>
+    [Test]
+    public static void ASecondWindowKeepsWhatTheFirstOneSaved()
+    {
+        var path = Path.Combine(Temp.Dir("settings-two"), "settings.json");
+        File.WriteAllText(path, """{"version":1,"internet":"ask","workspace":{"instance":"C:\\MO2","profile":"Main","root":"C:\\MO2\\Concord\\Main"}}""");
+        var (a, b) = (WindowSettings.Load(path), WindowSettings.Load(path));
+        a.Apply(Json.Parse("""{"internet":"never"}"""));
+        a.Workspace = WorkspaceChoice.For(@"C:\MO2", "Second");
+        a.HouseCarl = @"D:\hc\housecarl-mcp.exe";
+        a.Save(path);
+        b.Apply(Json.Parse("""{"largerText":true}"""));
+        b.Save(path);
+        var now = WindowSettings.Load(path);
+        Assert.Equal("never|True|Second", $"{now.Internet}|{now.LargerText}|{now.Workspace!.Profile}", "both windows' changes are kept");
+        Assert.Equal(@"D:\hc\housecarl-mcp.exe", now.HouseCarl, "the picked tool too");
+        Assert.Equal("never|Main", $"{b.Internet}|{b.Workspace!.Profile}", "the second window goes by Never now, and still shows its own list");
+        b.Apply(Json.Parse("""{"internet":"ask"}"""));
+        b.HouseCarl = null;
+        b.Save(path);
+        now = WindowSettings.Load(path);
+        Assert.Equal("ask||Second", $"{now.Internet}|{now.HouseCarl}|{now.Workspace!.Profile}", "what the user changes here counts");
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.Contains(path, Assert.Throws<BridgeError>(() => b.Save(path), "locked").Message, "a locked file is named");
+    }
+
     /// <summary>Review S8: a change made after a start that could not read settings.json keeps what the file holds.</summary>
     [Test]
     public static void SettingsHeldAtStartAreNotReplacedByTheDefaults()
@@ -146,6 +186,19 @@ public static class FilesTests
         s.Apply(new System.Text.Json.Nodes.JsonObject { ["internet"] = "ask" });
         s.Save(path);
         Assert.Equal("ask", WindowSettings.Load(path).Internet, "after that a change is a change");
+
+        // a value put back to its default before the first save counts too, and a damaged file that is held is said, not thrown raw
+        File.WriteAllText(path, mine);
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) s = WindowSettings.Load(path);
+        s.Apply(new System.Text.Json.Nodes.JsonObject { ["internet"] = "ask" });
+        s.Save(path);
+        back = WindowSettings.Load(path);
+        Assert.Equal("ask|solo", $"{back.Internet}|{back.Mode}", "Ask, chosen in the open window, is kept; the rest comes from the file");
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) s = WindowSettings.Load(path);
+        File.WriteAllText(path, "{ not json");
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            try { s.Save(path); Assert.True(false, "damaged and held: the save says so"); }
+            catch (BridgeError e) { Assert.Contains("not saved", e.Message, "in words"); }
 
         // held for a moment only: the start waits for it
         File.WriteAllText(path, mine);
@@ -231,6 +284,20 @@ public static class FilesTests
         Assert.Equal(bad, d.Claim(b.DropId), "an unreadable shortcut stays the .lnk (checked as not-a-folder)");
     }
 
+    /// <summary>0.2.1: another program holds the .lnk open (a sharing violation, an IOException): the drop is a shortcut that
+    /// did not resolve, never an error nobody catches.</summary>
+    [Test]
+    public static void ALockedShortcutIsABrokenOne()
+    {
+        var lnk = Path.Combine(Temp.Dir("lnk"), "locked.lnk");
+        File.WriteAllText(lnk, "held by another program");
+        using var held = new FileStream(lnk, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var d = new Drops();
+        var got = d.Take([lnk])!;
+        Assert.True(got.Shortcut && got.ShortcutBroken, "a shortcut that did not resolve");
+        Assert.Equal(lnk, d.Claim(got.DropId), "it stays the .lnk");
+    }
+
     [Test]
     public static void LinkAllowList()
     {
@@ -292,6 +359,22 @@ public static class FilesTests
         foreach (var t in System.Text.Json.Nodes.JsonNode.Parse(tr.ReadToEnd())!["tools"]!.AsArray())
             foreach (var field in new[] { "name", "what", "why" })
                 Assert.False(Regex.IsMatch(t![field]?.GetValue<string>() ?? "", @"\bM[0-9]{1,2}\b"), $"{t["id"]}.{field} names an M-number");
+    }
+
+    /// <summary>Lane 021_rc_verify (22 Dec 2026): the page ships inside ConcordDesktop.exe, so no file it serves names the
+    /// folders it was built in (tips-data.js's header named the generator's build folder).</summary>
+    [Test]
+    public static void NoBuildFoldersInTheServedPage()
+    {
+        var asm = typeof(EmbeddedSite).Assembly;
+        var names = asm.GetManifestResourceNames().Where(n => n.Replace('\\', '/').StartsWith("web/", StringComparison.Ordinal)).ToList();
+        Assert.True(names.Count > 20, "the page's files are embedded: " + names.Count);
+        foreach (var n in names)
+        {
+            using var r = new StreamReader(asm.GetManifestResourceStream(n)!);
+            var m = Regex.Match(r.ReadToEnd(), @"[A-Z]:[\\/]+Modding\b|[b]erkay", RegexOptions.IgnoreCase);
+            Assert.False(m.Success, $"{n} names a build folder: {m.Value}");
+        }
     }
 
     [Test]

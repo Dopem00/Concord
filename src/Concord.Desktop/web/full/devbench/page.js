@@ -6,11 +6,64 @@
 // Stop ends Concord's waiting (the cancel file); DevBench has no scenario stop, so the run may go on in the game. One
 // run at a time (Grok p326): Run test is off while one runs. Concord never records a result for you (test record).
 // Without plans the page makes them (`test export`); the overlays mods keep open beside the HUD are listed, not blocking.
+// The cell bisect (lane concord_desktop_wave3_ui): `bisect cell status --json` (state\bisect\cell.json) shows which
+// place crashes, how far the plugin search is, what to switch on and off this round, and which plugins are cleared or
+// to blame. A read only; each round's switching and verdict stay on the command line (bisect cell next / record).
 window.Concord = window.Concord || {};
 (function (C) {
   const F = (C.full = C.full || { pages: [], homeCards: [], dialogs: {} });
-  const { esc, badge, cmd, plural, day, $$ } = C.util;
+  const { esc, n, badge, cmd, plural, day, $$ } = C.util;
   const DIR = "state\\tests";
+  const can = (cap) => !F.shell || !F.shell.allowed || F.shell.allowed([cap]);
+
+  // ---------- the cell bisect: one place crashes, several plugins touch it ----------
+  const BISECT = { Initialized: ["amber", "Just started"], InProgress: ["amber", "In progress"], Isolated: ["red", "Found the plugin"],
+    Inconclusive: ["grey", "No single plugin found"], Aborted: ["grey", "Stopped"] };
+  const PHASE = { Baseline: "every plugin on, to see the crash happens", Floor: "every plugin off, to see the crash goes", Search: "half of the suspects on",
+    Confirm: "only the suspect on, to confirm it", Done: "finished" };
+  const VERDICT = { Clean: ["green", "no crash"], Crash: ["red", "crashed"], Timeout: ["amber", "timed out"], Aborted: ["grey", "stopped"] };
+
+  async function cellBisect(a) {
+    const r = await a.call(["bisect", "cell", "status", "--json"]).catch((e) => ({ exit_code: 1, stderr: (e && e.message) || "" }));
+    const j = r.exit_code === 0 ? F.lastJson(r.stdout) : null;
+    if (j) return { state: j };
+    const line = F.firstLine(r);
+    return /no cell bisect/i.test(line) ? { none: true } : { error: line || "Concord could not read the cell bisect." };
+  }
+
+  const place = (t) => !t ? "?" : t.name ? t.name + (t.interior ? "" : t.x != null ? ` (${t.worldspace || "Tamriel"} ${t.x},${t.y})` : "")
+    : t.interior ? t.interior : `${t.worldspace || "Tamriel"} ${t.x},${t.y}`;
+  const names = (xs, max) => (xs || []).slice(0, max).map(esc).join(", ") + ((xs || []).length > max ? ` and ${n(xs.length - max)} more` : "");
+
+  function bisectPanel(b) {
+    const head = `<h3>Cell bisect: which plugin crashes this place?</h3><p class="small">When one place crashes the game and several plugins touch it, Concord halves the suspects round by round: you switch the plugins it names on or off, go to the place, and say whether it crashed.</p>`;
+    const start = `<p class="small muted">This page shows such a search while it runs. It cannot start one.</p>${cmd('bisect cell init --cell Tamriel:5,-1 --candidates "A.esp,B.esp,..." · each round: bisect cell next, play, then bisect cell record --verdict clean|crash')}`;
+    const again = `<div class="row"><button class="btn ghost" data-act="check" data-title="Cell bisect" data-args='["bisect","cell","status","--json"]'>&#x21BB; Read it again</button></div>${cmd("bisect cell status --json")}`;
+    if (b.none) return `<div class="panel" data-part="cell-bisect">${head}<p>${badge("grey", "No cell bisect")} None is running for this list.</p>${start}${cmd("bisect cell status --json")}</div>`;
+    if (b.error) return `<div class="panel" data-part="cell-bisect">${head}<p>${badge("grey", "Not read")} ${F.lineHtml(b.error)}</p>${start}${again}</div>`;
+    const s = b.state, done = (s.history || []).length, left = s.rounds_left || 0, total = done + left, pct = total ? Math.round(100 * done / total) : 100;
+    const [t, word] = BISECT[s.status] || ["grey", s.status];
+    const p = s.pending, finished = ["Isolated", "Inconclusive", "Aborted"].includes(s.status);
+    const culprits = (s.result && s.result.culprits && s.result.culprits.length ? s.result.culprits : s.found) || [];
+    const cleared = [...new Set((s.innocent || []).concat(s.eliminated || [], s.cleared || []))];
+    const hist = (s.history || []).slice(-6).map((h) => `<tr><td>${n(h.number)}</td><td class="small">${esc(PHASE[h.phase] || h.phase)}</td><td>${n((h.active || []).length)} on</td>
+      <td>${h.verdict ? badge(...(VERDICT[h.verdict] || ["grey", h.verdict])) : ""}${h.note ? ` <span class="small muted">${esc(h.note)}</span>` : ""}</td></tr>`).join("");
+    return `<div class="panel" data-part="cell-bisect">${head}
+      <p>${badge(t, word)} <b>${esc(place(s.target))}</b> <span class="small muted">${plural((s.candidates || []).length, "plugin")} touch it${(s.pinned || []).length ? `; ${n(s.pinned.length)} always on` : ""}. Started ${esc(day(s.created))}.</span></p>
+      <div class="small"><b>${finished ? `Finished after ${plural(done, "round")}` : `Round ${n(done + 1)} of about ${n(total)}`}</b></div>
+      <div class="bar" data-fs="m-8px-0" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Cell bisect rounds"><i data-pct="${pct}"></i></div>
+      ${s.say ? `<p class="small">${esc(s.say)}</p>` : ""}
+      ${culprits.length ? `<p>${badge("red", culprits.length === 1 ? "To blame" : "To blame together")} <b>${names(culprits, 6)}</b></p>` : ""}
+      ${!finished && p ? `<div class="panel small"><b>This round</b> (${esc(PHASE[p.phase] || p.phase)}):
+          <div>On: ${(p.active || []).length ? names(p.active, 10) : "none"}</div><div>Off: ${(p.disabled || []).length ? names(p.disabled, 10) : "none"}</div>
+          <div class="muted">Then go to the place and stay ${n((s.target || {}).soak_seconds || 60)} seconds.</div></div>` : ""}
+      ${(s.search || []).length && !finished ? `<p class="small"><b>Still suspected (${n(s.search.length)}):</b> ${names(s.search, 10)}</p>` : ""}
+      ${cleared.length ? `<p class="small"><b>Cleared (${n(cleared.length)}):</b> ${names(cleared, 10)}</p>` : ""}
+      ${hist ? `<table class="small"><thead><tr><th>#</th><th>Round</th><th>Plugins</th><th>Result</th></tr></thead><tbody>${hist}</tbody></table>` : ""}
+      ${(s.notes || []).slice(0, 3).map((x) => `<p class="small muted">${esc(x)}</p>`).join("")}
+      ${finished ? "" : `<p class="small muted">This page only shows the search. It does not switch plugins or write down how a round went.</p>${cmd("bisect cell record --verdict clean|crash|timeout|aborted")}`}
+      ${again}</div>`;
+  }
 
   async function status(a) {
     const r = await a.call(["devbench", "status", "--json"]);
@@ -82,8 +135,6 @@ window.Concord = window.Concord || {};
         (Mod Organizer must have this list's profile selected) and writes only Concord's own files. It takes a few minutes on a large list.</p>
       <div class="row"><button class="btn primary" data-plans="${extract ? "extract" : "records"}">Run the full check, then make test plans</button></div></div>`;
   }
-  const copyRow = (c) => `<div class="row b-mt4"><span class="pathbox mono small" data-fs="ws-pre">concord ${esc(c)}</span>
-      <button class="btn ghost" data-act="copy" data-text="${esc("concord " + c)}">&#x2398; Copy</button></div>`;
   function noPlans(noHouseCarl) {
     const working = exporting();
     return `<div class="panel" data-part="no-plans"><h3>No test plans yet</h3>
@@ -91,14 +142,13 @@ window.Concord = window.Concord || {};
       <div class="row"><button class="btn primary" data-plans="make"${working ? " disabled" : ""}>${working ? "&#x23F3; Making test plans&hellip;" : "Make test plans"}</button></div>
       ${made && made.needs ? needsPanel(made.needs, noHouseCarl) : ""}
       ${made && made.error ? `<p class="small" role="alert">&#x2716; ${F.lineHtml(made.error)}</p>` : ""}
-      ${made && made.none ? `<div class="panel small" role="status"><p><b>Nothing to test yet:</b> no bridge or Chronicle entry is chosen for this list. A test plan checks one of them, so choose one first. Your AI app can do it, or the command line (a terminal in Concord's folder, the one with concord.exe):</p>
-        <ol><li>See the bridges Concord has for your mods:${copyRow("bridge status")}</li><li>Choose one by its id:${copyRow("bridge use ID")}</li><li>Then press Make test plans again.</li></ol></div>` : ""}
+      ${made && made.none ? `<div class="panel small" role="status"><p><b>Nothing to test yet:</b> no bridge or Chronicle entry is chosen for this list. A test plan checks one of them, so choose one first. Your AI app can do it.</p>${cmd("bridge status · then bridge use ID")}</div>` : ""}
       ${cmd("test export")}</div>`;
   }
 
   async function view(ctx) {
     const a = ctx.adapter;
-    const [st, list, setup] = await Promise.all([status(a), plans(a), a.read("state\\setup.json").catch(() => null)]);
+    const [st, list, setup, cb] = await Promise.all([status(a), plans(a), a.read("state\\setup.json").catch(() => null), can("bisect-cell-json") ? cellBisect(a) : null]);
     const noHouseCarl = C.util.houseCarlGone(setup && (setup.checks || []).find((c) => c.id === "housecarl"));
     const busy = busyNow();
     // the menus mods keep open beside the HUD (BTPS Menu, TrueHUD ...): said, never in the way
@@ -116,13 +166,13 @@ window.Concord = window.Concord || {};
           <div class="row" data-fs="mt-8px"><button class="btn${st.ready ? " primary" : ""}" data-run="${esc(p.id)}"${busy || !st.ready ? " disabled" : ""}>&#x25B6; Run test&hellip;</button>
             ${r ? `<button class="btn ghost" data-act="report" data-path="${esc(`${DIR}\\${p.id}.run.json`)}">Full result</button>` : ""}
             ${busy ? `<span class="small muted">A test is running; one at a time.</span>` : !st.ready ? `<span class="small muted">DevBench is not ready: see the line above.</span>` : ""}</div>
-          <p class="small muted">Concord does not write down whether it passed: that is your call (command line: <span class="mono">concord test record ${esc(p.id)} passed|failed</span>).</p></div></details>`;
+          <p class="small muted">Concord does not write down whether it passed: that is your call.</p>${cmd(`test record ${p.id} passed|failed`)}</div></details>`;
     }).join("");
     return F.detail({ title: "Run a test in the game", args: ["devbench", "status"],
       what: `<p>Test plans Concord wrote for your list, run step by step in the game you have open, through DevBench. No AI app is needed.</p><p class="small muted">Opening this page asks DevBench whether the game is running (a read only; nothing in the game changes until you press Run test).</p>`,
       why: `<p>A plan checks that a fix or a patch does what it should, the same way every time.</p>`,
       todo: `<p>Start the game through Mod Organizer, load a save you can lose, then press Run test. Watch the game while it runs.</p>`,
-      body: `${stLine}${list.length ? `<div class="panel">${rows}</div>` : noPlans(noHouseCarl)}` });
+      body: `${stLine}${list.length ? `<div class="panel">${rows}</div>` : noPlans(noHouseCarl)}${cb ? bisectPanel(cb) : ""}` });
   }
 
   async function run(ctx, id) {
@@ -160,5 +210,5 @@ window.Concord = window.Concord || {};
       }));
     }
   });
-  F.devbench = { status, plans, holes, run, makePlans };
+  F.devbench = { status, plans, holes, run, makePlans, cellBisect, bisectPanel };
 })(window.Concord);

@@ -369,7 +369,7 @@
       "author": "Asciim0v",
       "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
       "installed_by": ["ChickenSoup.dll"],
-      "fixes": "a script enables an NPC that just put away a weapon, shield or torch",
+      "fixes": "a mod brings a person back into the game who just put away a weapon, shield or torch",
       "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*26FDD3$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*275513$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*21FFE3$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*2318D3$", "runtime": "vr"}]},
       "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
     },
@@ -399,7 +399,7 @@
       "author": "Asciim0v",
       "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198862",
       "installed_by": ["ChickenSoup.dll"],
-      "fixes": "a compressed sound or music file (xWMA) whose packet table is missing or too short",
+      "fixes": "a sound or music file that is damaged",
       "match": {"crash": ["^XAudio2_7\\.dll\\+0*2CD25$", "^XAudio2_7\\.dll\\+0*2CD36$"]},
       "source": "Chicken Soup's Nexus page (nexusmods.com/skyrimspecialedition/mods/198862, 1.0.5): the crash address per game version"
     },

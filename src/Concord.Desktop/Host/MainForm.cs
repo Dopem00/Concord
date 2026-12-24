@@ -168,12 +168,16 @@ public sealed class MainForm : Form, IHostUi
         Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") is { Length: > 0 } la ? la : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Concord", "WebView2");
 
+    /// <summary>What Microsoft documents to keep WebView2 quiet: crash dumps are not sent (they stay in the user data
+    /// folder). SmartScreen goes off in InitWebAsync. No browser flags: Microsoft says not to use them in a finished app.</summary>
+    internal static CoreWebView2EnvironmentOptions WebOptions() => new() { IsCustomCrashReportingEnabled = true };
+
     private async Task InitWebAsync()
     {
         CoreWebView2Environment env;
         try
         {
-            env = await CoreWebView2Environment.CreateAsync(null, UserDataFolder);
+            env = await CoreWebView2Environment.CreateAsync(null, UserDataFolder, WebOptions());
             await _web.EnsureCoreWebView2Async(env);
         }
         catch (Exception e) when (e is WebView2RuntimeNotFoundException or System.Runtime.InteropServices.COMException or InvalidOperationException)
@@ -200,6 +204,9 @@ public sealed class MainForm : Form, IHostUi
         core.Settings.IsGeneralAutofillEnabled = false;
         core.Settings.IsPasswordAutosaveEnabled = false;
         core.Settings.IsWebMessageEnabled = true;
+        // SmartScreen would ask Microsoft about pages: only Concord's own embedded page is ever shown here
+        try { core.Settings.IsReputationCheckingRequired = false; }
+        catch (Exception e) when (e is NotImplementedException or InvalidCastException or COMException) { /* an older WebView2 without this setting */ }
 
         core.AddWebResourceRequestedFilter(EmbeddedSite.Origin + "/*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += (_, e) =>

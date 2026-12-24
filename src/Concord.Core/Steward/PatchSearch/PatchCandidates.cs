@@ -388,11 +388,11 @@ public static class PatchCandidates
     {
         var unread = searches.Sum(s => AsLong(Get(s, "unreadSources")) ?? 1);
         if (searches.Count == 0)
-            return new JsonObject { ["claimable"] = false, ["why"] = "no search was recorded for this pair, so nothing may be said to be absent" };
+            return new JsonObject { ["claimable"] = false, ["why"] = "Concord has not searched for a patch for these two mods yet" };
         if (unread > 0)
-            return new JsonObject { ["claimable"] = false, ["why"] = $"{unread} source(s) across the searches were not read, so nothing may be said to be absent" };
+            return new JsonObject { ["claimable"] = false, ["why"] = $"{unread} place(s) could not be searched, so a patch may still exist" };
         if (catalogue is null)
-            return new JsonObject { ["claimable"] = false, ["why"] = "no Nexus catalogue search was recorded for this pair; only the local places were searched" };
+            return new JsonObject { ["claimable"] = false, ["why"] = "only your own PC was searched, not the saved Nexus pages" };
         if (Get(catalogue, "claimable") is not JsonValue cv || cv.GetValueKind() != JsonValueKind.True)
             return new JsonObject { ["claimable"] = false, ["why"] = "the Nexus catalogue search did not allow it: " + Str(Get(catalogue, "why")) };
         var kinds = string.Join(", ", searches.Select(s => Str(Get(s, "kind"))).Distinct());

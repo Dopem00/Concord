@@ -4,7 +4,7 @@ using Concord.Cli;
 namespace Concord.Tests;
 
 /// <summary>stewardauthor1221 WIRING: concord author in the command table, its help, the workspace lock, and the MCP
-/// action author (in concord_map, args = the CLI words). No network: author reading never asks Nexus.</summary>
+/// action author (in concord_steward, args = the CLI words). No network: author reading never asks Nexus.</summary>
 public static class StewardAuthorWiringTests
 {
     [Test]
@@ -23,7 +23,7 @@ public static class StewardAuthorWiringTests
     [Test]
     public static void TheMcpActionPassesTheCliWords()
     {
-        var (call, problem) = McpServer.Prepare("concord_map", new JsonObject
+        var (call, problem) = McpServer.Prepare("concord_steward", new JsonObject
             { ["action"] = "author", ["args"] = new JsonArray("verify", "--pages", "p.json", "--claims", "c.json", "--out", "v") });
         Assert.True(problem == null, "author verify: " + problem);
         Assert.Equal("author verify --pages p.json --claims c.json --out v", string.Join(" ", call!.Cmd!.Where(x => x != "--workspace")).Trim(),

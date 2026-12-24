@@ -387,7 +387,8 @@ public static class NexusLookupTests
         Assert.True(action != null, "to an action");
         var (_, _, missing) = McpServer.Resolve("concord_scan", new JsonObject { ["action"] = "lookup dependents" });
         Assert.Contains("target", missing ?? "", "dependents needs target=");
-        // 0.2.0's concord_patches has no args= (that came with 0.2.0): the MCP way is concord_scan action="lookup ..." (rc020b)
+        Assert.Equal("patches|wham|dependents|12604",
+            string.Join("|", McpServer.Tools.First(t => t.Name == "concord_patches").Args(new JsonObject { ["args"] = new JsonArray("wham", "dependents", "12604") })), "patches args=[wham, ...] still works");
     }
 
     [Test]

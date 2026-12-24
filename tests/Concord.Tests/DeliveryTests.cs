@@ -102,4 +102,28 @@ public static class DeliveryTests
         }
         finally { try { Directory.Delete(staging, true); } catch (IOException) { } }
     }
+
+    /// <summary>Review 22 Dec, M4: the delivered copy stays in the encoding of the file it is made from.</summary>
+    [Test]
+    public static void Config_copies_keep_an_old_code_page_or_are_refused()
+    {
+        var dir = Directory.CreateTempSubdirectory("concord-enc-").FullName;
+        try
+        {
+            var cfg = Path.Combine(dir, "some.ini");
+            byte[] Bytes(string v) => [.. "; Ba"u8, 0xFE, .. System.Text.Encoding.ASCII.GetBytes($"ka\n[General]\nfChance={v}\n")];
+            File.WriteAllBytes(cfg, Bytes("25"));
+            var v = new Concord.Core.Vfs.VirtualData();
+            v.Files["skse/plugins/some.ini"] = [new Concord.Core.Vfs.Provider("Some Mod", true, cfg, null)];
+            var opt = new DeliveryOptions { ConfigModName = "Concord - Test", ProfileName = "Concord Test", RecordingName = "Concord Test" };
+            var row = Row("x", "config", "number", "skse/plugins/some.ini", "General.fChance");
+            var res = Builders.Configs(v, [Item(row, "50", "config")], Path.Combine(dir, "out"), opt);
+            Assert.Equal(1, res.Files.Count, "one copy: " + string.Join("; ", res.Failed.Select(x => x.Item2)));
+            Assert.Equal(Convert.ToHexString(Bytes("50")), Convert.ToHexString(File.ReadAllBytes(Path.Combine(dir, "out", res.Files[0]))), "only the value changed");
+            res = Builders.Configs(v, [Item(row, "ş", "config")], Path.Combine(dir, "out2"), opt);
+            Assert.Equal("0 1", $"{res.Files.Count} {res.Failed.Count}", "a letter with no known byte is refused");
+            Assert.Contains("old Windows encoding", res.Failed[0].Item2, "says why");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 }

@@ -1,5 +1,6 @@
 """Web A's page tests: loads web/index.html from disk once per suite in headless Edge (fake adapter, ?test=<suite>) and
 reads the results tests.js writes into the page. usage: python -I run_tests.py [suite ...]
+CONCORD_CHROME = the path of another Chromium browser, when headless Edge prints nothing.
 Edge runs with a throwaway profile folder; only the process this script started is waited on (never killed by name).
 Exit code 0 = every test passed."""
 import html
@@ -11,7 +12,7 @@ import sys
 import tempfile
 import urllib.parse
 
-EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+EDGE = os.environ.get("CONCORD_CHROME") or r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = "file:///" + os.path.join(HERE, "..", "web", "index.html").replace("\\", "/")
 SUITES = {
@@ -28,17 +29,24 @@ SUITES = {
     "upd": "scenario=normal&speed=20",
     "tooldrop": "scenario=normal&speed=20",
     "tools020": "scenario=normal&speed=20",
+    "first021": "scenario=normal&speed=20",
     "progress": "scenario=normal&speed=20",
+    "fixit021": "scenario=normal&speed=20",
     "clicks": "scenario=normal&speed=20",
+    "small": "scenario=normal&speed=20&set=resaver:C:\\Users\\you\\Tools\\ReSaver++",
+    "laptop": "scenario=normal&speed=20&set=resaver:C:\\Users\\you\\Tools\\ReSaver++",
 }
 # milliseconds of page time a suite may take (the others: 30000)
-BUDGET = {"clicks": 900000}
+BUDGET = {"clicks": 900000, "small": 900000, "laptop": 900000}
+# the window of a suite (the others: 1400,1000): a page of 900x560 (the smallest window) and of 1280x650 (a 1080p
+# screen at 150 percent); a headless window has 22 and 98 more
+SIZE = {"small": "922,658", "laptop": "1302,748"}
 
 
 def run(suite, prof):
     url = PAGE + "?" + urllib.parse.quote(SUITES[suite] + "&test=" + suite, safe="=&:\\") + "#home"
     p = subprocess.run([EDGE, "--headless=new", "--disable-gpu", f"--user-data-dir={prof}", "--allow-file-access-from-files",
-                        "--window-size=1400,1000", f"--virtual-time-budget={BUDGET.get(suite, 30000)}", "--dump-dom", url],
+                        "--window-size=" + SIZE.get(suite, "1400,1000"), f"--virtual-time-budget={BUDGET.get(suite, 30000)}", "--dump-dom", url],
                        capture_output=True, text=True, encoding="utf-8", timeout=600)
     m = re.search(r'<pre id="test-results">(.*?)</pre>', p.stdout, re.S)
     if not m:

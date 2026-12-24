@@ -17,13 +17,20 @@ window.Concord = window.Concord || {};
       const file = await ST().newest(a, DIR, re);
       if (!file) continue;
       const r = await ST().read(a, file);
-      if (r.error) out.errors.push(r.error); else if (r.data) out[k] = Object.assign({ file }, r.data);
+      // the comparison of a big patch can be hundreds of MB; the window does not read files that big
+      if (r.code === "too-big" && k === "compare") out.big = { file, mb: (/ is (\d+) MB/.exec(r.error) || [])[1] };
+      else if (r.error) out.errors.push(r.error); else if (r.data) out[k] = Object.assign({ file }, r.data);
     }
+    // a first reading that was refused or stopped leaves a tracking record without a snapshot
+    out.reading = false;
+    if (out.tracking) for (const f of (await ST().folders(a, DIR)).filter((n) => /^capture-/i.test(n)))
+      if ((await ST().files(a, `${DIR}\\${f}`, /^snapshot\.json$/i)).length) { out.reading = true; break; }
     const setup = await a.read("state\\setup.json").catch(() => null);
     const hc = setup && (setup.checks || []).find((c) => c.id === "housecarl");
     out.noHouseCarl = C.util.houseCarlGone(hc);
     return out;
   }
+  const NO_READING = "The first reading is not saved yet, so there is nothing to compare with. Type the patch's name below and press Track it.";
   const lost = (r) => (r.changes || []).some((c) => /changed|deleted/.test(c)) && (r.patchFields || []).length > 0;
   const winner = (r) => r.winnerBefore && r.winnerNow && r.winnerBefore !== r.winnerNow;
   const outside = (r) => r.outsidePatch === "new disagreement";
@@ -37,52 +44,57 @@ window.Concord = window.Concord || {};
     async render(ctx) {
       const s = await load(ctx.adapter);
       const base = { href: "card/tracking", icon: "&#x1F4CC;", title: "Patch tracking" };
+      if (s.big) return ST().card(Object.assign(base, { kind: "warn", tag: badge("amber", "Too big to show"), big: "The last comparison is saved, but it is too big to show here.", small: "Open the card to see where it is and what you can do." }));
       if (s.errors.length && !s.tracking && !s.compare) return ST().failed(base, s.errors[0]);
       if (!s.tracking && !s.compare) {
-        if (s.noHouseCarl) return ST().card(Object.assign(base, { kind: "gone", tag: badge("grey", "Needs houseCARL"), big: "Needs houseCARL to read a patch's records.", small: "Patch tracking keeps what a patch changes and tells you when an update undoes it.", foot: "houseCARL: Settings &gt; Tools" }));
+        if (s.noHouseCarl) return ST().card(Object.assign(base, { kind: "gone", tag: badge("grey", "Needs houseCARL"), big: "Needs houseCARL to read what a patch changes.", small: "Patch tracking keeps what a patch changes and tells you when an update undoes it.", foot: "houseCARL: Settings &gt; Tools" }));
         return ST().notYet(Object.assign(base, { tag: badge("grey", "No patch tracked"), big: "No patch is tracked for this list yet.", small: "Open the card and name a patch you care about (or ask your AI app). After each update, this card says what changed for it." }));
       }
       const k = counts(s.compare), tracked = ((s.tracking && s.tracking.patches) || []).length;
-      if (!s.compare) return ST().card(Object.assign(base, { tag: badge("grey", "Not compared yet"), big: `${plural(tracked, "patch", "patches")} tracked, not compared yet.`, small: "A comparison needs a saved reading of the patch's records (houseCARL).", foot: "Tracked patches" }));
+      if (!s.compare) return ST().card(Object.assign(base, { tag: badge("grey", "Not compared yet"), big: `${plural(tracked, "patch", "patches")} tracked, not compared yet.`, small: !s.reading ? "The first reading is not saved yet. Open the card and press Track it." : "After the next update, Concord compares what the patch does now with what it did before.", foot: "Tracked patches" }));
       const issues = k.all, other = k.all - k.lost - k.outside - k.winner;
       return ST().card(Object.assign(base, {
-        kind: issues ? "warn" : "good", tag: issues ? badge("amber", plural(issues, "record") + " to look at") : badge("green", "Nothing changed"),
-        big: issues ? `${esc(s.compare.patch || "A patch")}: ${[k.lost ? plural(k.lost, "lost patch change") : "", k.outside ? plural(k.outside, "new disagreement") : "", k.winner ? plural(k.winner, "winner change") : "", other > 0 ? plural(other, "other changed record") : ""].filter(Boolean).join(", ")}.` : `${esc(s.compare.patch || "The patch")} still does what it did at your last review.`,
-        small: `${plural(tracked || 1, "patch", "patches")} tracked. ${s.compare.review ? "Compared with your last review." : "No review recorded yet."}`,
-        foot: "Since your last review",
+        kind: issues ? "warn" : "good", tag: issues ? badge("amber", plural(issues, "thing") + " to look at") : badge("green", "Nothing changed"),
+        big: issues ? `${esc(s.compare.patch || "A patch")}: ${[k.lost ? plural(k.lost, "lost patch change") : "", k.outside ? plural(k.outside, "new clash", "new clashes") : "", k.winner ? plural(k.winner, "place") + " where another mod wins now" : "", other > 0 ? plural(other, "other change") : ""].filter(Boolean).join(", ")}.` : `${esc(s.compare.patch || "The patch")} still does what it did when you last checked it.`,
+        small: `${plural(tracked || 1, "patch", "patches")} tracked. ${s.compare.review ? "Compared with the last time you checked it." : "You have not checked it yet."}`,
+        foot: "Since you last checked it",
       }));
     }
   });
 
   function rec(r) {
-    const tags = [lost(r) ? badge("amber", "Patch change lost") : "", outside(r) ? badge("amber", "New disagreement") : "", winner(r) ? badge("amber", "Winner changed") : "",
+    const tags = [lost(r) ? badge("amber", "Patch change lost") : "", outside(r) ? badge("amber", "New clash") : "", winner(r) ? badge("amber", "Another mod wins now") : "",
       !lost(r) && !outside(r) && !winner(r) && (r.changes || []).length ? badge("amber", "Changed") : "", (r.gaps || []).length ? badge("grey", "Not fully known") : ""].filter(Boolean).join(" ");
-    return `<tr><td class="mono">${esc(r.formid)}</td><td class="small">${esc(r.typeNow || r.typeBefore || "")}</td><td>${tags}<div class="small muted">${(r.changes || []).map(esc).join("; ")}</div>${(r.gaps || []).length ? `<div class="small muted">${r.gaps.map(esc).join("; ")}</div>` : ""}</td>
+    return `<tr><td class="mono recid">${esc(r.formid)}</td><td class="small">${esc(r.typeNow || r.typeBefore || "")}</td><td>${tags}<div class="small muted">${(r.changes || []).map(esc).join("; ")}</div>${(r.gaps || []).length ? `<div class="small muted">${r.gaps.map(esc).join("; ")}</div>` : ""}</td>
       <td class="small">${winner(r) ? `${esc(r.winnerBefore)} &#x2192; <b>${esc(r.winnerNow)}</b>` : esc(r.winnerNow || r.winnerBefore || "")}</td></tr>`;
   }
 
   async function view(ctx) {
     const s = await load(ctx.adapter);
     const what = `<p>For each patch you track: what it changes, and whether an update or a new order took any of that away.</p>`;
-    const why = `<p>After a master updates, a patch can quietly stop winning, or a new mod can start disagreeing with it. This card says which records to look at.</p>`;
-    const todo = `<p>Look at the records below in your record viewer. When you are satisfied, record your review: the next comparison starts from it. Only your review moves that starting point.</p>`;
+    const why = `<p>When a mod updates, its patch can stop working without a word, or a new mod can undo it. This page tells you.</p>`;
+    const todo = `<p>Is something listed below? Look on the patch's Nexus page for a newer version. All fine? Press I checked it: next time Concord shows only what is new since then.</p>`;
     const c = s.compare, k = counts(c);
-    const head = s.noHouseCarl ? `<div class="panel small" role="status">${badge("amber", "houseCARL not installed")} Reading a patch's records again needs houseCARL; what is here was saved earlier. ${F.needsHouseCarl()}</div>` : "";
+    const head = s.noHouseCarl ? `<div class="panel small" role="status">${badge("amber", "houseCARL not installed")} Without it Concord cannot look at the patch again; what you see here was saved earlier. ${F.needsHouseCarl()}</div>` : "";
+    if (s.big) return F.detail({ title: "Patch tracking", what, why, todo: `<p>Ask your AI app: "Compare my tracked patch again with Concord." It answers with the numbers.</p>`,
+      body: `${head}${s.errors.map(ST().errorPanel).join("")}<div class="panel" role="status"><h3>The last comparison is too big to show here</h3>
+        <p>${s.big.mb ? `It is ${esc(s.big.mb)} MB. ` : ""}Concord's window does not open files that big. Nothing is lost: the whole result is saved as <span class="mono">${esc(s.big.file)}</span> in Concord's workspace for this profile.</p></div>
+        ${trackForm(s)}${ST().CREDIT}` });
     if (!c) return F.detail({ title: "Patch tracking", what, why, todo,
       body: `${head}${s.errors.map(ST().errorPanel).join("")}<div class="panel"><h3>${s.tracking ? plural((s.tracking.patches || []).length, "patch", "patches") + " tracked" : "No patch tracked yet"}</h3>
-        ${s.tracking ? `<p>${(s.tracking.patches || []).map(esc).join(", ")}</p><p class="muted">No comparison yet: one needs a saved reading of the patch's records, taken through houseCARL.</p>` : `<p class="muted">Name a patch below, or ask your AI app to track one.</p>`}</div>
+        ${s.tracking ? `<p>${(s.tracking.patches || []).map(esc).join(", ")}</p><p class="muted">${s.reading ? "Nothing to compare yet. Concord compares after the next update." : NO_READING}</p>` : `<p class="muted">Name a patch below, or ask your AI app to track one.</p>`}</div>
         ${trackForm(s)}${ST().CREDIT}` });
     const recs = c.records || [];
     const files = (c.files || []).filter((f) => f.changed);
     return F.detail({ title: "Patch tracking", what, why, todo, report: c.file,
       copy: `Patch tracking (Concord): ${c.patch}: ${k.lost} lost patch change(s), ${k.outside} new disagreement(s), ${k.winner} winner change(s).\n` + recs.map((r) => `- ${r.formid} ${r.typeNow || ""}: ${(r.changes || []).join("; ")}`).join("\n"),
       body: `${head}${s.errors.map(ST().errorPanel).join("")}
-        <div class="panel"><div class="row" data-fs="jc-space-between"><h3>${esc(c.patch || "")}</h3><button class="btn primary" data-track-review>Record your review</button></div>
-          <p class="small muted">${c.review ? `Compared with your review of ${esc(C.util.when ? C.util.when(c.review.date || c.review.recordedUtc || c.priorSavedUtc) : "")}.` : "No review recorded yet: everything present now counts as new."} Saved reading of ${esc(C.util.when ? C.util.when(c.savedUtc) : c.savedUtc || "")}.</p>
-          ${recs.length ? `<table><thead><tr><th>Record</th><th>Type</th><th>What changed</th><th>Winner</th></tr></thead><tbody>${recs.map(rec).join("")}</tbody></table>` : `<p class="muted">Nothing changed for this patch's records.</p>`}
-          <p class="small muted">${plural(c.unchangedCount || 0, "record")} unchanged. ${esc(c.scope || "")}</p></div>
+        <div class="panel"><div class="row" data-fs="jc-space-between"><h3>${esc(c.patch || "")}</h3><button class="btn primary" data-track-review>I checked it</button></div>
+          <p class="small muted">${c.review ? `Compared with your review of ${esc(C.util.when ? C.util.when(c.review.date || c.review.recordedUtc || c.priorSavedUtc) : "")}.` : "You have not checked this patch yet, so everything counts as new."} Last looked at: ${esc(C.util.when ? C.util.when(c.savedUtc) : c.savedUtc || "")}.</p>
+          ${recs.length ? `<table><thead><tr><th>ID</th><th>Kind</th><th>What changed</th><th>Which mod wins</th></tr></thead><tbody>${recs.map(rec).join("")}</tbody></table>` : `<p class="muted">Nothing changed for this patch.</p>`}
+          <p class="small muted">${plural(c.unchangedCount || 0, "thing")} the patch changes stayed the same. ${esc(c.scope || "")}</p></div>
         ${files.length ? `<div class="panel small"><b>Files that changed:</b> ${files.map((f) => esc(f.plugin)).join(", ")}</div>` : ""}
-        ${(c.gaps || []).length ? `<details class="item"><summary><span class="t">${plural(c.gaps.length, "thing", "things")} the comparison could not know</span></summary><div class="body small"><ul>${c.gaps.map((g) => `<li>${esc(g)}</li>`).join("")}</ul></div></details>` : ""}
+        ${(c.gaps || []).length ? `<details class="item"><summary><span class="t">What Concord could not read (${c.gaps.length})</span></summary><div class="body small"><ul>${c.gaps.map((g) => `<li>${esc(g)}</li>`).join("")}</ul></div></details>` : ""}
         ${ST().CREDIT}` });
   }
 
@@ -91,7 +103,7 @@ window.Concord = window.Concord || {};
   const trackForm = (s) => `<div class="panel" data-part="track-form"><h3>Track a patch</h3>
       <p class="small">The plugin file of a patch you care about, as it is in your list (for example <span class="mono">My Patch.esp</span>). Concord saves what it changes now${s.noHouseCarl ? "; the reading needs houseCARL, which is not installed" : ", through houseCARL (read only, a few minutes on a big patch)"}.</p>
       <div class="row"><input id="trk-patch" type="text" data-fs="width-100" placeholder="My Patch.esp" aria-label="Patch plugin file"><button class="btn primary" data-track-add>Track it</button></div></div>
-    ${ST().noAi({ window: "After a master of the patch updates, or you change the order, save a new reading and compare it with the last one:",
+    ${ST().noAi({ window: "After an update, your AI app can compare the patch with the last time.",
       steps: [{ say: "a new reading of the patch's records:", cmd: `patches capture --patch "My Patch.esp"` },
         { say: "compare it (SNAPSHOT: the snapshot.json the line above names, in this list's decisions\\patch-tracking\\capture-&lt;patch&gt;-&lt;time&gt; folder); the comparison shows on this card:", cmd: "patches compare --current SNAPSHOT" }] })}`;
 
@@ -105,6 +117,7 @@ window.Concord = window.Concord || {};
         <p>Concord writes two new things into this list's notes, in the folder <span class="mono">${esc(DIR)}</span> of Concord's workspace for this profile:</p>
         <ul><li>a tracking record for ${esc(patch)} (<span class="mono">tracking-&lt;time&gt;.json</span>);</li>
           <li>a first reading of the patch's records, which houseCARL reads from your list (a <span class="mono">capture-&lt;patch&gt;-&lt;time&gt;</span> folder).</li></ul>
+        <p>The first reading takes a few minutes. For a patch that touches many large mods it can take over 10 minutes, about 4 GB of memory and 2 GB on your drive.</p>
         <p class="small muted">Nothing in your list, your mods or Mod Organizer changes; houseCARL only reads. Earlier files are never overwritten. ${cmd(`patches track --patch "${patch}"`)}${cmd(`patches capture --patch "${patch}"`)}</p>
         <div class="row end"><button class="btn ghost" id="no" data-close="">Cancel</button><button class="btn primary" data-close="ok">Track it</button></div>`);
       if (yes !== "ok") return;

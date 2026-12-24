@@ -239,6 +239,7 @@ public static class SetupLaneTests
             Directory.CreateDirectory(ToolFinder.ToolsDir);
             foreach (var tool in ToolFinder.Known) ToolFinder.Forget(tool.Name);
             ToolInstall.Recycle = p => { recycled.Add(p); Directory.Delete(p, true); };
+            ToolInstall.NoBin = _ => null;
             ToolInstall.ProbeOverride = (_, exe) => (File.Exists(exe), "it answered (test)");
             string Zip(string name)
             {
@@ -272,6 +273,7 @@ public static class SetupLaneTests
             foreach (var tool in ToolFinder.Known) ToolFinder.Forget(tool.Name);
             ToolFinder.ConcordDirOverride = null;
             ToolInstall.Recycle = recycle;
+            ToolInstall.NoBin = Concord.Core.Util.RecycleBin.WhyNone;
             ToolInstall.ProbeOverride = null;
             Environment.SetEnvironmentVariable("CONCORD_HOUSECARL", hc);
             Clean(root);

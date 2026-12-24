@@ -42,18 +42,21 @@ public sealed class Profile
     public IReadOnlyCollection<string> Problems => problems;
     private readonly SortedSet<string> problems = new(StringComparer.Ordinal);
 
-    // trimmed, without blank and comment lines; a file that is not UTF-8 (a hand editor's ANSI) is read as Latin-1
+    // trimmed, without blank and comment lines; plugins.txt is in the code page of this Windows (as MO2 and the game keep
+    // it), the other two in UTF-8: one that is not (a hand editor's ANSI) is read in the code page too
     private IEnumerable<(string Text, int Line)> Lines(string file)
     {
         var p = System.IO.Path.Combine(Path, file);
         if (!File.Exists(p)) return [];
+        if (file == "plugins.txt")
+            return Util.ListText.ReadLines(p).Select((l, i) => (Text: l.Trim(), Line: i + 1)).Where(l => l.Text.Length > 0 && !l.Text.StartsWith('#')).ToList();
         var bytes = Util.LiveFile.ReadAllBytes(p); // MO2 may rewrite it now: read with sharing
         string text;
         try { text = new System.Text.UTF8Encoding(false, true).GetString(bytes); }
         catch (System.Text.DecoderFallbackException)
         {
-            lock (problems) problems.Add($"{file} is not UTF-8 (MO2 writes UTF-8): read as Latin-1 - check names with accents");
-            text = System.Text.Encoding.Latin1.GetString(bytes);
+            lock (problems) problems.Add($"{file} is not UTF-8 (MO2 writes UTF-8): read in the code page of this Windows - check names with accents");
+            text = Util.ListText.Ansi.GetString(bytes);
         }
         return text.TrimStart('﻿').Split('\n').Select((l, i) => (Text: l.Trim(), Line: i + 1))
             .Where(l => l.Text.Length > 0 && !l.Text.StartsWith('#')).ToList();

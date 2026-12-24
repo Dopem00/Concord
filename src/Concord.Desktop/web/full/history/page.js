@@ -1,9 +1,12 @@
 // History (DESIGN 4.4): three real views behind tabs, as the MVP plan's "Later" column asks.
 //   #history            Changes: the ledger, newest first; "+ Write down a change" (ledger record) and "Import from MO2
 //                       backups" (ledger import --mo2, a dry run shown first); the decisions as a panel beside it;
-//                       "Something broke since last week?" (bisect)
+//                       "Something broke since last week?" (bisect); "Since it last worked" (ledger since-good --json,
+//                       mark the current state as good: ledger mark-good, a write)
 //   #history/decisions  Decisions: crash verdicts, pins (values a tool keeps rewriting, with drift), settings decisions
-//   #history/edits      Hand edits in other mods (redo records): still applied / lost / gone / changed
+//   #history/edits      Hand edits in other mods (redo records): still applied / lost / gone / changed;
+//                       "Redo lost edits" (lane w021-redo): redo apply --dry-run --json is the preview (a diff per file, the
+//                       manual steps), redo apply --yes writes exactly it (confirm dialog, one-time token)
 // Decisions and states come from state\decisions.json (M11, NEEDS_FROM_CLI D1); without it the page reads Concord's own
 // stores (decisions\crash-verdicts.json, pins.json, redo.json) and says the states are not checked. Every write opens a
 // confirm dialog and runs only with its one-time token.
@@ -24,8 +27,8 @@ window.Concord = window.Concord || {};
       ...((redo && redo.edits) || []).map((r) => ({ kind: "redo", id: r.id, mod: r.mod, file: r.file, what: r.mod + "\\" + r.file, value: r.change, why: r.why, how: r.how, at: r.added }))] };
   }
 
-  const KINDS = { "crash-verdict": "Crash verdicts", pin: "Pinned values", setting: "Settings you decided", job: "Jobs you decided", upstream: "Findings sent upstream", ignore: "Things you told Concord to ignore", redo: "Hand edits in other mods" };
-  const SHORT = { "crash-verdict": "crash", pin: "pinned value", setting: "setting", job: "job", upstream: "upstream", ignore: "ignored", redo: "hand edit" };
+  const KINDS = { "crash-verdict": "Crash verdicts", pin: "Pinned values", setting: "Settings you decided", job: "Jobs you decided", upstream: "Findings sent upstream", ignore: "Things you told Concord to ignore", redo: "Hand edits in other mods", "record-conflict": "Record clashes" };
+  const SHORT = { "crash-verdict": "crash", pin: "pinned value", setting: "setting", job: "job", upstream: "upstream", ignore: "ignored", redo: "hand edit", "record-conflict": "record clash" };
   // whose word a ledger line is: the user's, an import's, or the named source
   const whose = (src) => src === "user" ? "your word" : /^import/.test(src || "") ? "imported" : src ? "by " + src : "";
   const VERDICT = { fixed: ["green", "fixed"], harmless: ["grey", "harmless"], understood: ["grey", "understood"], open: ["amber", "open"] };
@@ -49,12 +52,70 @@ window.Concord = window.Concord || {};
       <p class="small"><a href="#history/decisions">All decisions</a> &middot; <a href="#history/edits">Hand edits</a></p>${cmd("decide show --json")}</div>`;
   }
 
+  // ---------- Since it last worked (ledger since-good --json; lane concord_desktop_wave2_ui) ----------
+  // the newer of the last good mark and the last crash-free session, and the net change since: a change undone again is
+  // left out. A window whose concord.exe does not name ledger-since-good leaves the card out.
+  const canSinceGood = () => !F.shell || !F.shell.allowed || F.shell.allowed(["ledger-since-good"]);
+
+  async function sinceGood(a) {
+    const r = await a.call(["ledger", "since-good", "--json"]).catch((e) => ({ exit_code: 1, stderr: (e && e.message) || "" }));
+    return r.exit_code === 0 && F.lastJson(r.stdout) ? { report: F.lastJson(r.stdout) } : { error: F.firstLine(r) || "Concord could not read its notes." };
+  }
+
+  const LIST_WORD = { added: ["+", "added"], removed: ["-", "removed"], enabled: ["on", "switched on"], disabled: ["off", "switched off"], reordered: ["~", "moved"] };
+  function sinceGoodPanel(s) {
+    const buttons = `<div class="row" data-fs="mt-10px"><button class="btn" data-since="refresh">&#x21BB; Refresh</button><button class="btn ghost" data-since="mark">Mark current state as good&hellip;</button></div>
+      ${cmd("ledger since-good --json · ledger mark-good --note <note>")}`;
+    const frame = (body) => `<div class="panel" data-part="since-good"><h3>Since it last worked</h3>${body}${buttons}</div>`;
+    if (!s.report) return frame(`<p class="small muted">${badge("grey", "Not read")} ${F.lineHtml(s.error)}</p>`);
+    const r = s.report, lists = (r.mods || []).map((x) => Object.assign({ what: "mod" }, x)).concat((r.plugins || []).map((x) => Object.assign({ what: "plugin" }, x)));
+    const count = (c) => lists.filter((x) => x.change === c).length;
+    const crashes = r.crashes || [], fresh = crashes.filter((c) => c.new);
+    const installs = (r.installs || []).concat(r.settings || [], r.reverts || [], r.saves || []);
+    const anchor = r.anchor
+      ? `<p>${badge("gold", r.anchor.kind === "mark" ? "Marked good" : r.anchor.kind === "session" ? "Last crash-free session" : "Starting point")} ${esc(r.anchor.label)} <span class="small muted">(${esc(day(r.anchor.when))})</span></p>`
+      : `<p class="muted">No good point yet: Concord found no crash-free play session and no good mark. When the game plays well, mark it as good.</p>`;
+    const tally = [["added", "+", "green"], ["removed", "-", "red"], ["reordered", "~", "grey"], ["enabled", "on", "grey"], ["disabled", "off", "grey"]]
+      .filter(([c]) => count(c)).map(([c, , tone]) => badge(tone, `${n(count(c))} ${LIST_WORD[c][1]}`));
+    if (installs.length) tally.push(badge("amber", plural(installs.length, "install or setting", "installs and settings")));
+    tally.push(crashes.length ? badge(fresh.length ? "red" : "amber", plural(crashes.reduce((k, c) => k + (c.count || 0), 0), "crash", "crashes")) : badge("green", "No crashes"));
+    const rows = lists.slice(0, 10).map((x) => `<li><span class="mono small">${esc(LIST_WORD[x.change] ? LIST_WORD[x.change][0] : x.change)}</span> ${esc(x.name)} <span class="small muted">(${esc(x.what)} ${esc(LIST_WORD[x.change] ? LIST_WORD[x.change][1] : x.change)}${x.off ? ", came in switched off" : ""})</span></li>`).join("");
+    const inst = installs.slice(0, 6).map((c) => `<li>${badge(...(F.ledger.KIND[c.kind] || ["grey", c.kind]))} ${esc(c.what)}${c.times > 1 ? ` <span class="small muted">(${n(c.times)} times)</span>` : ""}</li>`).join("");
+    const cr = crashes.slice(0, 5).map((c) => `<li>${c.new ? badge("red", "new") : badge("grey", `seen ${plural(c.before, "time")} before`)} <span class="mono small">${esc(c.signature)}</span> <span class="small muted">${plural(c.count, "time")}${c.last ? ", last " + esc(day(c.last)) : ""}</span></li>`).join("");
+    return frame(`${anchor}<p>${tally.join(" ")}</p>
+      ${r.summary ? `<p class="small">${esc(r.summary)}</p>` : ""}
+      ${rows ? `<h4>Mods and plugins</h4><ul class="small">${rows}</ul>${lists.length > 10 ? `<p class="small muted">${plural(lists.length - 10, "more change")}: Refresh after you undo some.</p>` : ""}` : r.anchor ? `<p class="small muted">No mod or plugin changed since then.</p>` : ""}
+      ${r.list_source === "ledger" ? `<p class="small muted">Read from Concord's notes, not from a copy of MO2's lists: it may miss a change made outside Concord. Marking a good state keeps that copy.</p>` : ""}
+      ${inst ? `<h4>Installs and settings</h4><ul class="small">${inst}</ul>` : ""}
+      ${cr ? `<h4>Crashes since</h4><ul class="small">${cr}</ul>` : ""}
+      ${(r.back_as_before || []).length ? `<p class="small muted">Changed and put back as before (left out): ${esc(r.back_as_before.join(", "))}.</p>` : ""}
+      ${(r.notes || []).filter((x) => r.anchor || !/^no anchor: /.test(x)).map((x) => `<p class="small muted">${esc(x)}</p>`).join("")}`);
+  }
+
+  async function markGood(ctx) {
+    const v = { note: "" };
+    const r = await ctx.openModal(`<h2 id="modal-title">Mark the current state as good?</h2>
+      <p class="small">Concord writes a good mark into its notes for this list and keeps a copy of MO2's mod and plugin lists beside it. "Since it last worked" then counts from here. Nothing in MO2 or the game changes.</p>
+      <label class="small" for="gn">A few words (optional)</label><input id="gn" type="text" data-fs="width-100" maxlength="300" placeholder="for example: before the lighting swap">
+      <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn ghost" id="no" data-close>Cancel</button><button class="btn primary" data-close="ok">Mark as good</button></div>
+      ${cmd('ledger mark-good --note "<note>"')}`,
+      (m) => { m.querySelector("#gn").addEventListener("input", (e) => { v.note = e.target.value.replace(/[\r\n]+/g, " ").trim(); }); });
+    if (r !== "ok") return;
+    const j = await F.write(ctx, "Mark as good", ["ledger", "mark-good"].concat(v.note ? ["--note", v.note] : []), { id: "mark-good" });
+    if (j && j.state === "done") F.toast("&#x2714; Marked as good. Changes count from here.");
+    else if (j) F.toast(`&#x2716; Not marked: ${esc((j.error && j.error.first_line) || "the step did not finish")}`);
+    if (F.ctx && F.ctx.rerender) F.ctx.rerender();
+  }
+
   // ---------- Changes ----------
-  async function changesView(ctx) {
-    const a = ctx.adapter, [ledger, d, bis] = await Promise.all([F.ledger.read(a), decisions(a), a.read("state\\bisect.json")]);
+  // on: a ledger entry id to show marked (#history/entry/<id>: the result dialog of a write links its entry here)
+  async function changesView(ctx, on) {
+    const a = ctx.adapter, [ledger, d, bis, since] = await Promise.all([F.ledger.read(a), decisions(a), a.read("state\\bisect.json"), canSinceGood() ? sinceGood(a) : null]);
     return `${head()}${tabs("")}
+      ${since ? sinceGoodPanel(since) : ""}
       <div class="grid2"><div class="panel timeline"><h3>Changes</h3>
-        ${ledger && ledger.length ? ledger.map((e) => `<div class="ev"><span class="small muted">${esc(day(e.when))}${e.approx ? " (about)" : ""}</span><span>${badge(...(F.ledger.KIND[e.kind] || ["grey", e.kind]))}</span><span>${esc(e.what)}${e.corrected ? ` ${badge("grey", "corrected")}` : ""}<br><span class="small muted">${e.why ? "Why: " + esc(e.why) : "No reason written down"}${e.backup ? " &middot; backup " + esc(e.backup) : ""} ${whose(e.source) ? " &middot; " + esc(whose(e.source)) : ""}</span></span></div>`).join("")
+        ${on && !(ledger || []).some((e) => e.id === on) ? `<p class="small" role="status">${badge("grey", "Not found")} No line ${esc(on)} in Concord's notes for this list.</p>` : ""}
+        ${ledger && ledger.length ? ledger.map((e) => `<div class="ev${e.id === on ? " on" : ""}" data-ledger-id="${esc(e.id)}"${e.id === on ? ` aria-current="true"` : ""}><span class="small muted">${e.id === on ? `${badge("gold", "This change")} ` : ""}${esc(day(e.when))}${e.approx ? " (about)" : ""}</span><span>${badge(...(F.ledger.KIND[e.kind] || ["grey", e.kind]))}</span><span>${esc(e.what)}${e.corrected ? ` ${badge("grey", "corrected")}` : ""}<br><span class="small muted">${e.why ? "Why: " + esc(e.why) : "No reason written down"}${e.backup ? " &middot; backup " + esc(e.backup) : ""} ${whose(e.source) ? " &middot; " + esc(whose(e.source)) : ""}</span></span></div>`).join("")
           : `<p class="muted">Nothing written down yet. Concord adds a line for every change it makes; you can add your own, or bring in MO2's backups.</p>`}
         <div class="row" data-fs="mt-10px"><button class="btn" data-record>+ Write down a change</button><button class="btn ghost" data-import>Import from MO2 backups</button></div>${cmd("ledger show")}</div>
       <div>${decisionsPanel(d)}
@@ -78,7 +139,7 @@ window.Concord = window.Concord || {};
       : Object.keys(KINDS).filter((k) => k !== "redo").map((k) => {
         const items = d.items.filter((x) => x.kind === k);
         if (!items.length) return "";
-        return `<div class="panel"><h3>${KINDS[k]} <span class="small muted">(${n(items.length)})</span></h3><p class="small muted">${{ "crash-verdict": "What you said about each crash. A crash you marked fixed that comes back is shown as came back.", pin: "Values you decided in files that the game or a tool rewrites on its own. Concord checks them after each launch.", setting: "Mod settings you chose, with your reason.", job: "Work you decided on for a mod, with your reason.", upstream: "Problems you or Concord reported to a mod's author.", ignore: "Findings you told Concord not to show again." }[k] || ""}</p>
+        return `<div class="panel"><h3>${KINDS[k]} <span class="small muted">(${n(items.length)})</span></h3><p class="small muted">${{ "crash-verdict": "What you said about each crash. A crash you marked fixed that comes back is shown as came back.", pin: "Values you decided in files that the game or a tool rewrites on its own. Concord checks them after each launch.", setting: "Mod settings you chose, with your reason.", job: "Work you decided on for a mod, with your reason.", upstream: "Problems you or Concord reported to a mod's author.", ignore: "Findings you told Concord not to show again.", "record-conflict": "Your answers on the page Record clashes." }[k] || ""}</p>
           <table><thead><tr><th>What</th><th>Your decision</th><th>Now</th><th>When</th></tr></thead><tbody>${items.map((x) => `<tr><td class="small">${esc(x.what)}${x.mod ? `<br><span class="muted">${esc(x.mod)}</span>` : ""}</td><td class="small">${esc(x.value)}${x.why ? `<br><span class="muted">Why: ${esc(x.why)}</span>` : ""}</td><td>${stateBadge(x)}${x.now && x.state !== "same" ? `<div class="small muted">now: ${esc(x.now)}</div>` : ""}</td><td class="small muted nowrap">${esc(String(x.at || "").slice(0, 10))}</td></tr>`).join("")}</tbody></table></div>`;
       }).join("");
     return `${head()}${tabs("decisions")}
@@ -90,13 +151,37 @@ window.Concord = window.Concord || {};
   async function editsView(ctx) {
     const d = await decisions(ctx.adapter), items = d ? d.items.filter((x) => x.kind === "redo") : [];
     const lost = items.filter((x) => x.state === "lost");
+    const owed = items.filter((x) => x.state === "lost" || x.state === "changed");
     return `${head()}${tabs("edits")}
       <p class="muted">Changes you made inside other authors' mods: an ini value, a record, a file. An update or a reinstall of that mod quietly puts the original back. Concord remembers each one and checks whether it is still there.</p>
       ${lost.length ? `<div class="err" role="alert"><h3>&#x26A0; ${plural(lost.length, "hand edit is", "hand edits are")} lost</h3><p>An update or a reinstall put the original file back. Each row below says how to do it again.</p></div>` : ""}
       ${items.length ? `<div class="panel"><table><thead><tr><th>Mod and file</th><th>What you changed</th><th>Now</th><th>How to do it again</th></tr></thead><tbody>${items.map((x) => `<tr><td class="small"><b>${esc(x.mod)}</b><br><span class="mono">${esc(x.file || "(no file named)")}</span></td><td class="small">${esc(x.value)}${x.why ? `<br><span class="muted">Why: ${esc(x.why)}</span>` : ""}</td><td>${stateBadge(x)}</td><td class="small">${esc(x.how || "")}</td></tr>`).join("")}</tbody></table>
-        <div class="row" data-fs="mt-10px"><button class="btn" data-act="check" data-title="Check hand edits" data-args='["redo","check"]'>&#x21BB; Check them now</button><button class="btn ghost" data-act="report" data-path="state\\redo.md">Full report</button></div></div>`
-        : `<div class="panel"><p class="muted">No hand edits written down. When you change a file inside someone else's mod, tell Concord (command line: <span class="mono">concord redo add</span>), and it warns you when an update undoes it.</p></div>`}
-      ${cmd("redo check")}`;
+        <div class="row" data-fs="mt-10px">${owed.length ? `<button class="btn primary" data-redo>Redo lost edits</button>` : ""}<button class="btn" data-act="check" data-title="Check hand edits" data-args='["redo","check"]'>&#x21BB; Check them now</button><button class="btn ghost" data-act="report" data-path="state\\redo.md">Full report</button></div></div>`
+        : `<div class="panel"><p class="muted">No hand edits written down. When you change a file inside someone else's mod, Concord can warn you when an update undoes it. Your AI app can write the edit down for you.</p>${cmd("redo add")}</div>`}
+      ${cmd("redo check · redo apply --dry-run · then redo apply --yes")}`;
+  }
+
+  // ---------- Redo lost edits: the preview, then the write of exactly it ----------
+  const REDO_ACTION = { write: ["gold", "Write again"], patch: ["gold", "New patch plugin"], same: ["green", "In place already"], manual: ["amber", "By hand"] };
+  async function redoLost(ctx) {
+    const r = await ctx.adapter.call(["redo", "apply", "--dry-run", "--json"]).catch((e) => ({ exit_code: 1, stderr: (e && e.message) || "" }));
+    const p = r.exit_code === 0 ? F.lastJson(r.stdout) : null;
+    if (!p || !p.plan) { F.toast(`&#x2716; ${F.lineHtml(F.firstLine(r) || "Concord could not make the preview.")}`); return; }
+    const items = p.plan.items || [], write = items.filter((i) => i.action === "write" || i.action === "patch");
+    const ok = await ctx.openModal(`<h2 id="modal-title">${write.length ? "Redo your lost edits?" : "Nothing Concord can write"}</h2>
+      ${write.length ? `<p>Concord writes ${plural(write.length, "edit")} again, exactly as shown. Each file is backed up first and read back after; game settings and globals go into one new patch plugin (the mod's own plugin is not touched).</p>`
+        : `<p>None of the lost edits is a plain value Concord can set again. Each one says what to do by hand.</p>`}
+      ${items.map((i) => `<div class="panel small"><p>${badge(...(REDO_ACTION[i.action] || ["grey", i.action]))} <b>${esc(i.mod)}</b> <span class="mono">${esc(i.file || "(no file named)")}</span></p>
+        ${i.winner ? `<p class="muted">The game reads ${esc(i.winner)}'s copy of this file.</p>` : ""}${i.why ? `<p class="muted">${esc(i.why)}</p>` : ""}
+        ${(i.diff || []).length ? `<div class="logtail" data-fs="ws-pre">${i.diff.map(esc).join("\n")}</div>` : ""}</div>`).join("")}
+      ${write.length ? `<ul class="small"><li>Close Mod Organizer and the game first: Concord refuses while they run.</li><li>A new patch plugin stays off until you turn it on in MO2.</li><li>Undo puts each file back from its backup. If anything changed since this preview, Concord writes nothing and asks for a new one.</li></ul>` : ""}
+      <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn ghost" id="no" data-close>${write.length ? "Cancel" : "Close"}</button>${write.length ? `<button class="btn primary" data-close="ok">Write them</button>` : ""}</div>
+      ${cmd("redo apply --dry-run · then redo apply --yes")}`);
+    if (ok !== "ok") return;
+    const j = await F.write(ctx, "Redo lost edits", ["redo", "apply", "--yes"], { id: "redo" });
+    if (j && j.state === "done") F.toast("&#x2714; Written again and read back. A new patch plugin: turn it on in MO2.");
+    else if (j) F.toast(`&#x2716; ${F.lineHtml((j.error && j.error.first_line) || "Nothing written.")}`);
+    if (F.ctx && F.ctx.rerender) F.ctx.rerender();
   }
 
   // ---------- dialogs (writes: token first) ----------
@@ -153,18 +238,24 @@ window.Concord = window.Concord || {};
       (m) => { const g = (id) => m.querySelector(id); if (g("#bg")) { g("#bg").addEventListener("change", (e) => { v.good = e.target.value; }); g("#bb").addEventListener("change", (e) => { v.bad = e.target.value; }); g("#bs").addEventListener("input", (e) => { v.symptom = e.target.value.trim(); }); } });
     if (r !== "ok") return;
     if (v.good === v.bad) { F.toast("Pick two different sessions."); return; }
-    await F.runRead(ctx, "Compare two sessions", ["bisect", "--good", v.good, "--bad", v.bad].concat(v.symptom ? ["--symptom", v.symptom] : []));
+    await F.redraw(ctx, await F.runRead(ctx, "Compare two sessions", ["bisect", "--good", v.good, "--bad", v.bad].concat(v.symptom ? ["--symptom", v.symptom] : [])));
   }
 
   F.pages.push({
     route: /^history(\/|$)/,
-    render: (ctx, parts) => parts[1] === "decisions" ? decisionsView(ctx) : parts[1] === "edits" ? editsView(ctx) : changesView(ctx),
+    render: (ctx, parts) => parts[1] === "decisions" ? decisionsView(ctx) : parts[1] === "edits" ? editsView(ctx)
+      : changesView(ctx, parts[1] === "entry" && parts[2] ? decodeURIComponent(parts[2]) : null),
     bind(root, ctx, parts) {
       const on = (sel, fn) => root.querySelectorAll(sel).forEach((b) => b.addEventListener("click", () => fn(ctx)));
-      on("[data-record]", record); on("[data-import]", importMo2); on("[data-bisect]", bisect);
+      on("[data-record]", record); on("[data-import]", importMo2); on("[data-bisect]", bisect); on("[data-redo]", redoLost);
+      on('[data-since="mark"]', markGood);
+      on('[data-since="refresh"]', () => { if (F.ctx && F.ctx.rerender) F.ctx.rerender(); });
       // review routes: #history/record, #history/import, #history/bisect open their dialog at once
       if (parts[1] === "record") record(ctx); else if (parts[1] === "import") importMo2(ctx); else if (parts[1] === "bisect") bisect(ctx);
+      // #history/entry/<id>: the marked line in view
+      const mark = root.querySelector && root.querySelector('.ev[aria-current="true"]');
+      if (mark && mark.scrollIntoView) mark.scrollIntoView({ block: "center" });
     }
   });
-  F.history = { decisions, record, importMo2, bisect };
+  F.history = { changesView, decisions, record, importMo2, bisect, sinceGood, sinceGoodPanel, markGood, redoLost };
 })(window.Concord);

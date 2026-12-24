@@ -554,7 +554,7 @@ public static class StewardPatchAgeTests
         r.Export();
         var (exit, _, e) = r.Cli("age", "--facts", r.Facts, "--store", r.Store, "--out", r.AgeFile, "--master", MASTER, "--history", r.Root);
         Assert.Equal(2, exit, "no capture.json: refused");
-        Assert.Contains("capture.json", e, "says why");
+        Assert.Contains("installation ledger", e, "says why");
         var capture = CaptureFolder(r.Root, r.Inst, ("install", 8, Path.Combine(r.Root, "a.zip"), new string('a', 64)),
             ("install", 10, Path.Combine(r.Root, "b.zip"), new string('b', 64)));
         (exit, _, e) = r.Cli("age", "--facts", r.Facts, "--store", r.Store, "--out", r.AgeFile, "--master", MASTER, "--history", capture);
@@ -607,7 +607,7 @@ public static class StewardPatchAgeTests
         r.Catalog();
         var doc = r.Screen()!;
         Assert.Null(doc["comparisons"]![0]!["needsReview"], "unknown review");
-        Assert.Contains("upload time", S(doc["plugins"]![MASTER]!["gap"]) ?? "", "gap");
+        Assert.Contains("no upload date", S(doc["plugins"]![MASTER]!["gap"]) ?? "", "gap");
     }
 
     [Test]
@@ -675,6 +675,18 @@ public static class StewardPatchAgeTests
     }
 
     [Test]
+    public static void NoPatchForTheModIsSaidInPlainWordsWithTheModAskedFor()
+    {
+        using var r = new Rig(patchBytes: Plugin(["Other.esm"]));
+        r.Export();
+        r.Catalog();
+        var doc = r.Screen()!;
+        Assert.Equal(0, ((JsonArray)doc["comparisons"]!).Count, "nothing to compare");
+        Assert.Equal("None of your plugins is a patch for this mod, so there is nothing to compare.", S(doc["coverageGaps"]![0]), "the sentence");
+        Assert.Equal(MASTER.ToUpperInvariant(), S(doc["asked"]!["master"]), "the mod asked for");
+    }
+
+    [Test]
     public static void UnavailableHistoryDoesNotPreventLivePlan()
     {
         using var r = new Rig();
@@ -683,7 +695,7 @@ public static class StewardPatchAgeTests
         r.Catalog();
         r.Screen();
         var plan = r.Prepare("--download");
-        Assert.Contains("No earlier upload", S(plan["gaps"]![0]) ?? "", "gap");
+        Assert.Contains("shows no earlier version", S(plan["gaps"]![0]) ?? "", "gap");
         Assert.Equal("patchCurrent", string.Join(",", ((JsonObject)plan["housecarl_records"]!).Select(kv => kv.Key)), "calls");
         Assert.Equal(PATCH, S(plan["liveCheck"]!["plugins"]![0]), "live check");
     }

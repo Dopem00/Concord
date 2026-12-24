@@ -75,6 +75,8 @@ public static class HcCheck
     {
         ["dangling"] = ["broken reference", "broken references"],
         ["missing_masters"] = ["missing master", "missing masters"],
+        // houseCARL's row class is singular (missing_master); missing_masters is its findings= token (21 Dec, a real sweep)
+        ["missing_master"] = ["missing master", "missing masters"],
         ["unreadable"] = ["unreadable record", "unreadable records"],
         ["unbound_object"] = ["unfilled script property", "unfilled script properties"],
         ["unbound_scalar"] = ["unfilled script setting", "unfilled script settings"],
@@ -101,10 +103,12 @@ public static class HcCheck
     /// <param name="inputs">What the facegen and dialogue families read beside the plugins (HcInputs); null = those
     /// families are swept whole every time the load order key changes.</param>
     /// <param name="force">Ask houseCARL again for everything (no reuse), then store the answers for the next run.</param>
+    /// <param name="masters">MastersOf: which low ids are the exe's own forms (EngineForm).</param>
     public static HcCheckReport Run(IReadOnlyList<(string Plugin, string Mod)> plugins, ScriptStore scripts,
         Func<string, IEnumerable<string>> usersOf, Func<string, string, int>? carriers, string workDir, string? loadOrderKey,
         bool withScripts, RunLog log, bool withFaces = false, IReadOnlyList<string>? seeds = null, Func<string, long>? weight = null,
-        Func<string, int>? loadIndex = null, Func<string, string?>? pluginKey = null, HcInputs? inputs = null, bool force = false)
+        Func<string, int>? loadIndex = null, Func<string, string?>? pluginKey = null, HcInputs? inputs = null, bool force = false,
+        IReadOnlyDictionary<string, List<string>>? masters = null)
     {
         Directory.CreateDirectory(workDir);
         HouseCarlClient.Retried = log.Warn;
@@ -167,7 +171,7 @@ public static class HcCheck
             vanilla = Parse(File.ReadLines(baseFile)).Findings.Where(f => f.Class.StartsWith("unbound", StringComparison.Ordinal))
                 .Select(VanillaKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var r = Read(File.ReadLines(file), plugins.ToDictionary(p => p.Plugin, p => p.Mod, StringComparer.OrdinalIgnoreCase),
-            scripts, usersOf, withScripts, vanilla, carriers);
+            scripts, usersOf, withScripts, vanilla, carriers, masters);
         return r with { Taken = File.GetLastWriteTime(file).ToString("s"), Faces = withFaces, Seeds = seeds.Count };
     }
 
@@ -807,6 +811,8 @@ public static class HcCheck
     {
         null when partsDone == 0 => $"houseCARL answers in {parts} part{(parts == 1 ? "" : "s")}, a minute or more each",
         null => $"{partsDone} of {parts} parts answered",
+        // the first parts say little about the rest ("about 1577 min left", then 221; first-user test 23 Dec): no time before a third is in
+        > 0 when partsDone * 3 < parts => $"{partsDone} of {parts} parts answered, the time left shows later",
         <= 0 when open == 1 => $"the last part is a big one: working {RunLog.Took(longestMs)}",
         <= 0 => $"the last {open} parts are big ones: working {RunLog.Took(longestMs)}",
         < 90 => $"about {Math.Max(10, Math.Round(left.Value / 10) * 10):0} s left",
@@ -1019,11 +1025,46 @@ public static class HcCheck
     /// "broken references" pointed at 000028:Skyrim.esm, the engine's own texture set (xEdit lists TXST 00000028 among
     /// the exe's hardcoded forms), named by alternate textures (Model.AlternateTextures[].NewTexture) - PGPatcher's
     /// PG_1.esp and others; Skyrim.esm defines no 000028 and nothing overrides it.</summary>
-    public static bool EngineForm(string? target) =>
-        target is { } t && t.Split(':') is [var id, var plugin] && plugin.Equals("Skyrim.esm", StringComparison.OrdinalIgnoreCase) &&
-        int.TryParse(id, System.Globalization.NumberStyles.HexNumber, null, out var n) && n < 0x800;
+    /// <param name="plugin">The plugin that holds the link. Its file says 00000014 for the player whatever its masters are, and
+    /// houseCARL gives the 00 the name of its first master, or its own name when it has none ("000014:iWant Status
+    /// Bars.esp": 23 Dec 2026, a real list, nearly all a quest alias on the player). So below 0x800 that owner is the exe
+    /// too.</param>
+    /// <param name="masters">Each plugin's masters in the file's order (MastersOf); null, or a plugin not in it: only
+    /// Skyrim.esm's own ids are known to be the exe's.</param>
+    public static bool EngineForm(string? target, string? plugin = null, IReadOnlyDictionary<string, List<string>>? masters = null) =>
+        target is { } t && LowId(t) &&
+        (OwnerOf(t).Equals("Skyrim.esm", StringComparison.OrdinalIgnoreCase) ||
+         plugin != null && masters != null && masters.TryGetValue(plugin, out var m) &&
+         OwnerOf(t).Equals(m.Count > 0 ? m[0] : plugin, StringComparison.OrdinalIgnoreCase));
 
-    public const string EngineFormWhy = "the game's exe makes this form itself (a Skyrim.esm id below 0x800, e.g. its texture set 000028): the link is not broken";
+    /// <summary>An id below 0x800, the range the exe keeps for its own forms, whatever plugin it is filed under.</summary>
+    public static bool LowId(string formId) =>
+        formId.Split(':', 2) is [var id, _] && int.TryParse(id, System.Globalization.NumberStyles.HexNumber, null, out var n) && n < 0x800;
+
+    private static string OwnerOf(string formId) => formId.Split(':', 2)[^1];
+
+    public const string EngineFormWhy = "the game's exe makes this form itself (an id below 0x800 that no plugin holds, e.g. the player 000014 or its texture set 000028): the link is not broken";
+
+    /// <summary>Each plugin's masters, from the extract step's list (state\plugins.json).</summary>
+    public static Dictionary<string, List<string>> MastersOf(IEnumerable<Deps.PluginSummary> plugins) =>
+        plugins.GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().Masters, StringComparer.OrdinalIgnoreCase);
+
+    public static Dictionary<string, List<string>> MastersOf(string stateDir) =>
+        MastersOf(Json.Read<List<Deps.PluginSummary>>(Path.Combine(stateDir, "plugins.json")) ?? []);
+
+    /// <summary>What houseCARL could not read: record ids, and plugins it could not open at all. A link into them points at
+    /// something that may well be there.</summary>
+    public static HashSet<string> Unread(IEnumerable<HcFinding> findings) =>
+        findings.Where(f => f.IsError && f.Class is not ("dangling" or "missing_masters" or "missing_master")).Select(f => f.FormId ?? f.Plugin)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The one rule for a dangling row that is no broken link, or not for certain: why, or null = broken. The plugin
+    /// check's numbers, the broken-link repair, Fix it and the AI tools all count by it.</summary>
+    public static string? NotBroken(HcFinding f, IReadOnlyDictionary<string, List<string>>? masters, IReadOnlySet<string> unread) =>
+        f.Class != "dangling" ? null
+        : EngineForm(f.Target, f.Plugin, masters) ? EngineFormWhy
+        : f.Target is { } t && (unread.Contains(t) || unread.Contains(OwnerOf(t)))
+            ? "houseCARL could not read the record or plugin it points at, so nobody can say the link is broken" : null;
 
     /// <summary>A script property as the base game's own unbound set keys it.</summary>
     private static string VanillaKey(HcFinding f) => $"{f.Script}.{f.Property}";
@@ -1036,7 +1077,7 @@ public static class HcCheck
     /// own records leave unbound (VanillaKey).</summary>
     public static HcCheckReport Read(IEnumerable<string> lines, IReadOnlyDictionary<string, string> modOf, ScriptStore? scripts,
         Func<string, IEnumerable<string>>? usersOf, bool withScripts, IReadOnlySet<string>? vanilla = null,
-        Func<string, string, int>? carriers = null)
+        Func<string, string, int>? carriers = null, IReadOnlyDictionary<string, List<string>>? masters = null)
     {
         var (manifest, findings) = Parse(lines);
         // houseCARL names a declaring script in the spelling it met first in its process ("declared in wbptlightswitchscript"
@@ -1060,7 +1101,8 @@ public static class HcCheck
                 ? $"unbound on all {n} records of the plugin that carry the script (the author's design)" : null;
         }
         var settle = new Settler(scripts, usersOf);
-        findings = findings.Select(f => f.Class == "dangling" && EngineForm(f.Target) ? f with { Settled = EngineFormWhy } : f).ToList();
+        var unread = Unread(findings);
+        findings = findings.Select(f => NotBroken(f, masters, unread) is { } fine ? f with { Settled = fine } : f).ToList();
         findings = findings.Select(f => f.Family != "scripts" || !f.Class.StartsWith("unbound") ? f
             : vanilla != null && vanilla.Contains(VanillaKey(f)) ? f with { Settled = "the base game leaves it unbound too" }
             : settle.Why(f) is { } why ? f with { Settled = why }
@@ -1077,7 +1119,7 @@ public static class HcCheck
                 g.Where(f => f.Open).OrderBy(f => f.IsError ? 0 : 1).Take(PerPlugin).ToList()))
             .OrderByDescending(r => r.Open.Where(c => IsErrorClass(c.Key)).Sum(c => c.Value)).ThenByDescending(r => r.Open.Values.Sum())
             .ThenBy(r => r.Plugin, StringComparer.OrdinalIgnoreCase).ToList();
-        var unreadable = findings.Where(f => f.IsError && f.Class is not ("dangling" or "missing_masters")).ToList();
+        var unreadable = findings.Where(f => f.IsError && f.Class is not ("dangling" or "missing_masters" or "missing_master")).ToList();
         return new HcCheckReport("", manifest?["epoch"]?.GetValue<string>() ?? "", withScripts, modOf.Count, total, findings.Count,
             rows, unreadable, notes);
     }

@@ -5,7 +5,7 @@ using Microsoft.Web.WebView2.Core;
 namespace Concord.Desktop;
 
 /// <summary>ConcordDesktop.exe: checks what it needs before any window (concord.exe beside it, WebView2), then opens the
-/// window. .NET 10 itself is checked by the .NET host before this code runs (its own dialog with the download link).</summary>
+/// window. .NET comes in the download; a self-built one uses the PC's .NET 10, which the .NET host checks before this code.</summary>
 public static class Program
 {
     public const string ConcordPage = "https://www.nexusmods.com/skyrimspecialedition/mods/204041";

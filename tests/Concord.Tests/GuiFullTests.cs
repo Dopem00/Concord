@@ -69,6 +69,10 @@ public static class GuiFullTests
         Assert.Equal(0, code, text);
         var ledger = Ledger.Read(Ledger.FileFor(s.Ws));
         Assert.True(ledger.Any(e => e.Kind == "update" && e.Why == "plays well for three sessions" && e.Source == "user"), "the reason is one ledger line");
+        // the window counts from the accept at once, not only after the next `update status` (final021 F7)
+        var accepted = JsonNode.Parse(File.ReadAllText(s.State("update-status.json")))!["baseline"]?["when"]?.ToString();
+        Assert.True(accepted != null, "accept writes the new baseline into update-status.json");
+        Assert.Equal(19, accepted!.Length, "to the second: " + accepted);
         (code, text) = s.Run("update", "status", "--no-extract");
         Assert.Equal(0, code, text);
         st = JsonNode.Parse(File.ReadAllText(s.State("update-status.json")))!;

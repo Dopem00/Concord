@@ -16,27 +16,29 @@ tokens and answers with a short summary, plus the report files it wrote in the w
 JSON next to them). Read the files you need; never ask a tool to print bulk data into the chat.
 
 Concord's checks only read the modlist. Writes are separate actions that ask the user first: `deliver install`,
-`bridge install`, `chronicle install` and `chronicle compact put` (into a profile Concord made), `perf on` /
+`bridge install`, `chronicle install` and `chronicle compact put` (into a profile Concord made), `mo2 set` and
+`mo2 queue` (your mod and plugin lists), `clashes fix`, `recipe apply` and `plugin write` (their own mod folder), `redo apply`, `perf on` /
 `perf next game` / `perf off`, `mo2 rollback`, `saves clean` (a copy), `live apply write=true` and
 `update renames apply=true`. Never act on its findings yourself without the user's yes.
 
-## MCP tools: ten groups, one `action` each
+## MCP tools: eleven groups, one `action` each
 
-The MCP server lists ten tools; each takes `action=` written as the CLI writes the command. Old per-command names
+The MCP server lists eleven tools; each takes `action=` written as the CLI writes the command. Old per-command names
 are not listed any more: do not use them. `action=help topic=X` gives that command's whole description and arguments.
 
 | Tool | Actions |
 |---|---|
 | concord_workspace | init, status, setup, ignore, profile; jobs / cancel (this server's background jobs) |
-| concord_scan | extract, records, hccheck (background jobs by default), menus, inventory, deps, loot, dlls, audio, nexus |
-| concord_look | which, dossier, refs, pex, keys, strings, controls, facts, sheet, hotkeys, deadkeys, report, papyrus lint, assets |
-| concord_logs | session, crashes, papyrus, saves, cosave, hooks, bisect, ledger, verify |
+| concord_scan | extract, records, hccheck (background jobs by default), menus, inventory, deps, loot, dlls, audio, nexus, lookup, eslifier (check only), navmesh, lightid |
+| concord_look | which, clashes (which records of a mod another plugin changes), dossier, refs, pex, keys, strings, controls, facts, sheet, hotkeys, deadkeys, report, papyrus lint, assets |
+| concord_logs | session, crashes, papyrus, saves, cosave, hooks, bisect, ledger, verify, logging, fixit (what to install or do for the problems found) |
 | concord_skyrimnet | the skyrimnet actions (layers ... audit), budget |
 | concord_decisions | ask, settings, decide, rules, live; ask user (asks the user directly) |
 | concord_map | map (bare: status, auto ...), library, jobs (job scan), rank |
-| concord_ship | deliver, bridge, chronicle, test, perf (Performance mode) |
-| concord_update | update (bare: status, renames, accept), updates (Nexus plan), redo (hand edits an update undoes) |
-| concord_release | release, upstream, deploy (checks only), mo2 (the MO2 change window: begin, check, end, rollback, status) |
+| concord_ship | deliver, bridge, chronicle, test, perf (Performance mode), recipe (SPID / KID / SkyPatcher lines) |
+| concord_update | update (bare: status, renames, accept), updates (Nexus plan), redo (hand edits an update undoes), plugin (your patch against its update), clashes fix (a mod's lost values back, in a new patch) |
+| concord_release | release, upstream, deploy (checks only), mo2 (the MO2 change window: begin, check, end, rollback, status; set: a mod or plugin on, off, moved; queue: install downloaded archives) |
+| concord_steward | patches (patches you already have, patch search), catalog (saved Nexus pages), author, installs (install history) |
 
 An action with a sub-command is written whole, the way the CLI writes it: `action="report configs"`,
 `action="redo show"`, `action="mo2 begin"` (not `action=report kind=configs`).
@@ -85,8 +87,8 @@ the slow cores. Everything is put back when the game exits. Concord does not lau
 | Fixed-view benchmarks: frame time, a mod or setting A/B | skill skyrim-benchmarking |
 | Play or test in Performance mode (a CPU with fast and slow cores) | `concord_ship action="perf next game"` after the user's yes, then launch the game the usual way; `"perf off"` ends it |
 | Live call stacks of a hang; a live save check (stack_report, check_save) | SkyLink |
-| Saved Nexus pages: which are kept on this PC, a page's files and history, a search over them | `concord_update action=catalog` (args [status] | [search, NAME] | [page, ID] | [history, ID]; only add / refresh ask Nexus) |
-| How a mod was installed: which archive went into which folder, its version, the FOMOD choices | `concord_logs action=installs` (args [show] | [show, MOD] | [gaps] | [choices, MOD]; recorded by Concord Capture in MO2) |
+| Saved Nexus pages: which are kept on this PC, a page's files and history, a search over them | `concord_steward action=catalog` (args [status] | [search, NAME] | [page, ID] | [history, ID]; only add / refresh ask Nexus) |
+| How a mod was installed: which archive went into which folder, its version, the FOMOD choices | `concord_steward action=installs` (args [show] | [show, MOD] | [gaps] | [choices, MOD]; recorded by Concord Capture in MO2) |
 | Offline analysis of the list and its logs | Concord |
 
 The DevBench Companion skills (devbench-*, skyrim-*) may carry a "Local overrides for this machine" section: it wins over the rest of that skill - read it first. Concord reads, reports and stages; a fix goes through the tool in this table.

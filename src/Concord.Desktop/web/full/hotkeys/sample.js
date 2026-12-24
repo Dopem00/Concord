@@ -27,8 +27,91 @@ window.Concord = window.Concord || {};
         { mod: "Quiet Camp Followers", label: "Wait here", where: "MCM: Quiet Camp Followers > Keys", setting: "iWaitKey", user_set: false, context: "always", proven: true, why: null, help: null, stored: "MCM" },
         { mod: "Better Hearth Lighting", label: "Lantern brightness", where: "MCM: Better Hearth Lighting > Lantern", setting: "iLanternKey", user_set: false, context: "menu", proven: true, why: "only while its menu is open", help: null, stored: "MCM" }] }
     ],
-    free_keys: ["F7", "F8", "H", "J", "K", "L", "U", "Y", "Z", "Num 0", "Num 1", "Num 2", "Num 3", "Num 4", "Num 5", "Num 6", "Num 7", "Num 8", "Num 9"].map((k, i) => ({ code: 100 + i, name: k }))
+    free_keys: []
   };
+  // where each key lives (lane w022-hotkeychange): the four proven kinds, a menu whose value sits in the save, a file
+  // nothing proves, one with a copy in MO2's Overwrite
+  const A = (code, key_name, mod, label, where, setting, kind, extra) => Object.assign({ mod, label, where, setting, code, key_name, kind, file: null, key: null, can_change: true,
+    why: "The mod reads this file when the game starts.", how: "Change it in the game: " + where.replace("MCM: ", "MCM > "), blocked: null, pending: null, codes: "dx", mouse_and_pad: false }, extra || {});
+  Object.assign(S.files["state\\hotkeys-summary.json"], {
+    all: [
+      A(34, "G", "Quiet Camp Followers", "Command menu", "MCM: Quiet Camp Followers > Keys", "iCommandKey", "save", { can_change: false, mouse_and_pad: true, why: "This menu keeps its value in your save game. A file cannot change it." }),
+      A(34, "G", "Northern Roads Overhaul", "Show map", "NRO.ini [Keys] iShowMap", "config:skse/plugins/nro.ini#Keys.iShowMap", "skse-config", { file: "skse/plugins/nro.ini", key: "Keys.iShowMap", why: "NRO.dll reads this file when the game starts." }),
+      A(49, "N", "Frost Armour Pack", "Toggle hood", "MCM: Frost Armour > Controls", "mcmhelper:FrostArmour|iHoodKey:Controls", "mcm-helper-ini", { file: "mcm/settings/frostarmour.ini", key: "Controls.iHoodKey", mouse_and_pad: true, why: "The script FAP_Main reads this setting again at every load and registers the key." }),
+      A(64, "F6", "Frost Armour Pack", "Quick equip", "MCM: Frost Armour > Controls", "mcmhelper:FrostArmour|iEquipKey:Controls", "unproven", { can_change: false, why: "The file is known, but nothing proves the mod reads the key again after you load a save." }),
+      A(48, "B", "Quiet Camp Followers", "Wait here", "MCM: Quiet Camp Followers > Keys", "iWaitKey", "save", { can_change: false, mouse_and_pad: true, why: "This menu keeps its value in your save game. A file cannot change it." }),
+      A(48, "B", "Better Hearth Lighting", "Lantern brightness", "MCM: Better Hearth Lighting > Lantern", "mcmhelper:HearthLighting|iLanternKey:Main", "mcm-helper-ini", { file: "mcm/settings/hearthlighting.ini", key: "Main.iLanternKey",
+        blocked: "MO2's Overwrite folder has its own copy of mcm/settings/hearthlighting.ini. It wins over every mod, so a change would do nothing. In MO2, right-click Overwrite and choose Create Mod, then try again." }),
+      A(257, "Mouse Right", "Riverwood Expanded", "Look closer", "RiverwoodView.ini [Main] iZoomButton", "config:skse/plugins/riverwoodview.ini#Main.iZoomButton", "skse-config", { file: "skse/plugins/riverwoodview.ini", key: "Main.iZoomButton", codes: "mouse" })
+    ],
+    mod: { name: "Concord - Hotkeys", there: false, on: false }, stale: []
+  });
+  const SUM = "state\\hotkeys-summary.json", HK = "state\\hotkey-changes\\";
+  Object.assign(S.files[SUM].clashes[0].bindings[1], { setting: "config:skse/plugins/nro.ini#Keys.iShowMap" });
+  Object.assign(S.files[SUM].clashes[1].bindings[0], { setting: "mcmhelper:FrostArmour|iHoodKey:Controls" });
+  Object.assign(S.files[SUM].clashes[2].bindings[1], { setting: "mcmhelper:HearthLighting|iLanternKey:Main" });
+  const FREE = [[65, "F7"], [66, "F8", null], [35, "H"], [36, "J", "the journal"], [37, "K"], [38, "L"], [22, "U"], [21, "Y"], [44, "Z", "shouts and powers"], [82, "Num0"], [79, "Num1"], [80, "Num2"], [81, "Num3"], [75, "Num4"], [76, "Num5"], [77, "Num6"], [71, "Num7"], [72, "Num8"], [73, "Num9"]];
+  S.files[SUM].free_keys = FREE.map(([code, name, game]) => ({ code, name, game: game || null }));
+
+  // `hotkeys set SETTING --code N --json` (HotkeyPreview under "preview"), --apply (HotkeyChange under "change"; a write),
+  // changes, undo, reapply. "busy": MO2 runs; "taken": another mod took the key after the preview
+  const opt = (a, k) => { const i = a.indexOf(k); return i > 0 ? a[i + 1] : null; };
+  const J = (o) => ({ exit_code: 0, stderr: "", stdout: JSON.stringify(o, null, 2) });
+  const sessions = (ad) => Object.keys(ad.files).filter((k) => k.startsWith(HK)).sort().reverse().map((k) => ad.files[k]);
+  const hkPreview = (a, ad) => {
+    const s = ad.files[SUM], b = s.all.find((x) => x.setting === a[2]), to = Number(opt(a, "--code")), name = C.full.hotkeys.nameOf(to);
+    const users = s.all.filter((x) => x !== b && (x.pending ? x.pending === name : x.code === to)).map((x) => `${x.mod}: ${x.label}`);
+    const value = (c) => String(b.codes === "mouse" ? c - 256 : c);
+    return { setting: b.setting, mod: b.mod, label: b.label, where: b.where, taken: "2026-12-22T12:00:00", file: b.file, key: b.key, old_value: value(b.code), new_value: value(to), from: b.code,
+      from_name: b.pending || b.key_name, to, to_name: name, target_mod: "Concord - Hotkeys", mod_on: s.mod.on, base: b.mod, in_use: users, game_use: to === 63 ? "quicksave" : null, notes: [], sha: "ab12",
+      refusal: to === 1 ? "Esc belongs to Skyrim's own menus. Pick another key." : null };
+  };
+  const ledgerLine = (ad, id, kind, what) => { ad.files["ledger\\changes.jsonl"] = (ad.files["ledger\\changes.jsonl"] || "") + JSON.stringify({ id, when: "2026-12-22T12:10:00", kind, what, why: null, source: "user", files: [] }) + "\n"; };
+  S.calls.push({ match: (a) => a[0] === "hotkeys" && a[1] === "set" && !a.includes("--apply"), answer: (a, ad) => {
+    if (!ad.files[SUM].all.some((x) => x.setting === a[2])) return { exit_code: 1, stdout: "", stderr: `error: no key setting '${a[2]}' in this list` };
+    const p = hkPreview(a, ad);
+    ad.files["state\\hotkey-set\\sample.json"] = p;
+    return J({ applied: false, preview: p });
+  } });
+  S.writes.push({ write: true, match: (a) => a[0] === "hotkeys" && a[1] === "set" && a.includes("--apply"), apply: (a, ad) => {
+    if (ad.scenario === "busy") return { exit_code: 1, stdout: ["error: nothing written: ModOrganizer is running. Close MO2 and the game first."] };
+    if (ad.scenario === "taken") return { exit_code: 1, stdout: ["error: nothing written: F7 got taken since the preview by Riverwood Expanded: Look around. Look at the new preview and apply again"] };
+    const p = ad.files["state\\hotkey-set\\sample.json"];
+    if (!p || p.setting !== a[2] || String(p.to) !== opt(a, "--code")) return { exit_code: 1, stdout: ["error: no preview yet of this key: run it without --apply first and look at it"] };
+    const k = String(sessions(ad).length + 1).padStart(2, "0"), id = `20261222-1210${k}-cd${k}`, ledger = "b1b2c3d4e5" + k;
+    const c = { id, when: "2026-12-22T12:10:00", setting: p.setting, mod: p.mod, label: p.label, file: p.file, key: p.key, old_value: p.old_value, new_value: p.new_value, from: p.from, from_name: p.from_name,
+      to: p.to, to_name: p.to_name, outcome: null, kept: null, ledger_id: ledger };
+    ad.files[HK + id + ".json"] = c;
+    delete ad.files["state\\hotkey-set\\sample.json"];
+    const s = ad.files[SUM], b = s.all.find((x) => x.setting === p.setting);
+    s.mod.there = true;
+    if (s.mod.on) Object.assign(b, { code: p.to, key_name: p.to_name }); else b.pending = p.to_name;
+    ledgerLine(ad, ledger, "setting", `hotkey ${c.mod}: ${c.label} from ${c.from_name} to ${c.to_name} (${c.file}, ${c.key}: ${c.old_value} -> ${c.new_value}) in the mod 'Concord - Hotkeys'`);
+    return { exit_code: 0, stdout: JSON.stringify({ applied: true, id, change: c, mod: s.mod.name, mod_on: s.mod.on,
+      read_back: [`${c.key} = ${c.new_value} in C:\\Users\\you\\Games\\Frostfall Odyssey\\mods\\Concord - Hotkeys\\${c.file.replace(/\//g, "\\")}`, "every other setting in the file is as it was"] }, null, 2).split("\n") };
+  } });
+  S.calls.push({ match: (a) => a[0] === "hotkeys" && a[1] === "changes", answer: (a, ad) => J({ mod: ad.files[SUM].mod.name, mod_on: ad.files[SUM].mod.on, stale: ad.files[SUM].stale,
+    changes: sessions(ad).map((c) => Object.assign({}, c, { can_undo: !c.outcome, why: c.outcome ? `it was ${c.outcome} already` : "the old key comes back" })) }) });
+  S.calls.push({ match: (a) => a[0] === "hotkeys" && a[1] === "undo" && !a.includes("--apply"), answer: (a, ad) => {
+    const c = ad.files[HK + a[2] + ".json"];
+    if (!c) return { exit_code: 1, stdout: "", stderr: `error: no hotkey change ${a[2]} in this workspace ('concord hotkeys changes' lists them)` };
+    return { exit_code: 0, stderr: "", stdout: `Preview: nothing has changed yet. Undo ${c.id}: ${c.mod}: ${c.label} goes back from ${c.to_name} to ${c.from_name}.\n  run it: concord hotkeys undo ${c.id} --apply  (MO2 and the game closed)\n` };
+  } });
+  S.writes.push({ write: true, match: (a) => a[0] === "hotkeys" && a[1] === "undo" && a.includes("--apply"), apply: (a, ad) => {
+    const c = ad.files[HK + a[2] + ".json"], s = ad.files[SUM], b = c && s.all.find((x) => x.setting === c.setting);
+    if (!c) return { exit_code: 1, stdout: [`error: no hotkey change ${a[2]} in this workspace`] };
+    c.outcome = "undone 2026-12-22T12:20:00";
+    Object.assign(b, { code: c.from, key_name: c.from_name, pending: null });
+    s.mod.there = sessions(ad).some((x) => !x.outcome);
+    ledgerLine(ad, "c1b2c3d4e5f6", "revert", `undo hotkey change ${c.id}: ${c.mod}: ${c.label} back from ${c.to_name} to ${c.from_name}`);
+    return { exit_code: 0, stdout: [`Undone ${c.id}: ${c.mod}: ${c.label} is back on ${c.from_name}. What was there is kept in backups\\hotkeys\\${c.id}.`, "  ledger entry c1b2c3d4e5f6"] };
+  } });
+  S.writes.push({ write: true, match: (a) => a[0] === "hotkeys" && a[1] === "reapply" && a.includes("--apply"), apply: (a, ad) => {
+    const s = ad.files[SUM], done = s.stale.filter((x) => x.can_reapply);
+    s.stale = s.stale.filter((x) => !x.can_reapply);
+    ledgerLine(ad, "d1b2c3d4e5f6", "setting", `hotkey changes put into the new version of ${done.map((x) => x.mod).join(", ")}`);
+    return { exit_code: 0, stdout: JSON.stringify({ applied: true, files: done.map((x) => x.file), ledger_id: "d1b2c3d4e5f6", stale: s.stale }).split("\n") };
+  } });
   S.files["state\\hotkeys.md"] = "# Hotkeys\n";
   // no houseCARL: only the config-file keys (12 bindings), one clash among them
   S.scenarios.nohc = (S.scenarios.nohc || []).concat((files) => {

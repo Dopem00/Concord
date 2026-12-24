@@ -40,6 +40,7 @@ DESIGN 4.7); `message` is the technical detail.
 | `openExternal` | `url` | `{opened}` | https only, hosts: www.nexusmods.com, nexusmods.com, github.com, loot.github.io, dotnet.microsoft.com |
 | `openPath` | `path` (workspace-relative) | `{opened}` | a folder in Explorer, or a report (.md .txt .log .json .jsonl .csv) in its program; nothing else |
 | `pickFolder` | `target: setup\|settings` | folder result, or `{cancelled}` | native folder picker, then the folder check |
+| `pickFile` | `kind: recipe\|plugin\|map` | `{path}`, or `{cancelled}` | native file picker (.json / .esp .esm .esl / .csv; `wrong-file` otherwise). `recipe` and `plugin` lines run only with files picked here |
 | `drop.route` | `dropId, target: setup\|settings\|none` | folder result, or `{ignored}` | the page says which drop zone was under the pointer |
 | `mo2.selectedProfile` | `instance?` | `{instance, profile, workspaceProfile, matches}` | read by Concord.Core.dll's `Instance` beside concord.exe (the pre-check before records / hccheck) |
 | `logs.where` | - | `concord logs where --json` (+ `--workspace` when a list is set): `{my_games, source: setting\|detected\|default, why, setting, notes[], readers[], editions[], missing[], saves?}` | where every log reader looks (capability `logs-folder`; older CLI: `cli-too-old`) |
@@ -76,7 +77,9 @@ Folder result: `{target, how: picked|dropped, path, verdict{path, verdict, use, 
 | `drop` | `dropId, count, more, shortcut, x, y` (page pixels; answer with `drop.route`) |
 
 `errorKey` (from the `error:` line): `busy`, `no-instance`, `profile-not-selected`, `housecarl-other-instance`,
-`housecarl-missing`, `no-workspace`, `profile-gone`, `unknown-command` (`Bridge/Progress.cs`, `Outcome.Known`).
+`housecarl-missing`, `no-workspace`, `profile-gone`, `unknown-command` (`Bridge/Progress.cs`, `Outcome.Known`);
+`dotnet` from the exit code alone (a .NET host status 0x80008081-0x800080FF: concord.exe could not start .NET,
+`Outcome.HostFailure`). A run that cannot start at all rejects with code `start-failed` (the Windows reason in the message).
 A key the CLI names itself wins over the text: the jsonl end event's `"error"` (capability `error-keys`), today
 `no-saves` (`saves` / `saves list` found no .ess: the page counts it as a done step, "No saves yet"), `refused` (the
 command did not do what it was given: exit 2, outcome `failed`), `offline-no-answer` (`nexus find-file` / `dependents`

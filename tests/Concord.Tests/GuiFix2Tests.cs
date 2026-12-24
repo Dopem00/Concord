@@ -93,12 +93,17 @@ public static class GuiFix2Tests
         var t = Temp();
         var calls = new List<string>();
         var real = Connect.RunProgram;
+        var pinned = Environment.GetEnvironmentVariable("CONCORD_HOUSECARL");
         Connect.RunProgram = (exe, args) => { calls.Add(string.Join(" ", args)); return (0, ""); };
         try
         {
             var env = Env(t, new() { ["PATH"] = Path.Combine(t, "bin") });
             Touch(Path.Combine(t, "bin", "claude.exe"));
             var ours = Path.Combine(t, "Concord", "tools", "houseCARL", "server", "housecarl-mcp.exe");
+            // houseCARL "installed" on any PC: the checklist finds this dummy file, never one on the machine (so a missing
+            // Action below is the user's entry, not a houseCARL that is not there)
+            Touch(ours);
+            Environment.SetEnvironmentVariable("CONCORD_HOUSECARL", ours);
             ConnectResult Hc(bool undo = false) =>
                 Connect.Run("claude-code", "housecarl", undo, false, true, false, false, env, @"C:\Concord\concord.exe", Path.Combine(t, "plugin"), ours, false);
             var json = Path.Combine(env.Home, ".claude.json");
@@ -139,6 +144,7 @@ public static class GuiFix2Tests
         finally
         {
             Connect.RunProgram = real;
+            Environment.SetEnvironmentVariable("CONCORD_HOUSECARL", pinned);
             Clean(t);
         }
     }
@@ -171,23 +177,21 @@ public static class GuiFix2Tests
     }
 
     /// <summary>AI re-test B10: the AI did not find the saved Nexus pages or the install history. The server's instructions
-    /// name both, and the install history has a read-only action (show / gaps / choices; the writes stay on the CLI).</summary>
+    /// name both, and the install history has an action (show / gaps / choices; join and import-ric since concordquick2_1221).</summary>
     [Test]
     public static void The_saved_pages_and_the_install_history_are_reachable_over_mcp()
     {
         var tool = McpServer.Tools.First(x => x.Name == "concord_installs");
         Assert.Equal("installs|gaps", string.Join("|", tool.Args(new JsonObject { ["args"] = new JsonArray("gaps") })), "gaps passes through");
         Assert.Equal("installs|choices|Some Mod", string.Join("|", tool.Args(new JsonObject { ["args"] = new JsonArray("choices", "Some Mod") })), "choices MOD");
-        var refused = false;
-        try { tool.Args(new JsonObject { ["args"] = new JsonArray("join") }); }
-        catch (ArgumentException) { refused = true; }
-        Assert.True(refused, "join (a write) is not an MCP action");
-        var (action, _, problem) = McpServer.Resolve("concord_logs", new JsonObject { ["action"] = "installs" });
-        Assert.Equal(null, problem, "concord_logs action=installs resolves");
+        // join and import-ric write only the workspace: MCP actions too since concordquick2_1221 (Concord021bTests)
+        Assert.Equal("installs|join|--dry-run", string.Join("|", tool.Args(new JsonObject { ["args"] = new JsonArray("join", "--dry-run") })), "join passes through");
+        var (action, _, problem) = McpServer.Resolve("concord_steward", new JsonObject { ["action"] = "installs" });
+        Assert.Equal(null, problem, "concord_steward action=installs resolves");
         Assert.True(action != null, "and names the action");
         var src = File.ReadAllText(Path.Combine(Repo(), "src", "Concord", "McpServer.cs"));
         Assert.Contains("Saved Nexus pages", src, "the instructions name the saved pages");
-        Assert.Contains("concord_logs action=installs", src, "and the install history");
+        Assert.Contains("concord_steward action=installs", src, "and the install history");
         // pairs belong to patches local; pool and fomod drop them instead of failing the call (AI re-test B8)
         var patches = McpServer.Tools.First(x => x.Name == "concord_patches");
         var pool = patches.Args(new JsonObject { ["action"] = "pool", ["pairs"] = new JsonArray("A.esp|B.esp") });

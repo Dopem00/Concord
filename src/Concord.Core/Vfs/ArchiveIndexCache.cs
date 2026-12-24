@@ -40,7 +40,9 @@ public sealed class ArchiveIndexCache
             {
                 var archive = br.ReadString();
                 var (size, mtime) = (br.ReadInt64(), br.ReadInt64());
-                var paths = new string[br.ReadInt32()];
+                var n = br.ReadInt32();
+                if (n < 0 || n > br.BaseStream.Length) throw new InvalidDataException("path count larger than the file");
+                var paths = new string[n];
                 var k = 0;
                 for (int folders = br.ReadInt32(), f = 0; f < folders; f++)
                 {
@@ -52,7 +54,7 @@ public sealed class ArchiveIndexCache
             }
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or OverflowException
-                                      or IndexOutOfRangeException or ArgumentException)
+                                      or IndexOutOfRangeException or ArgumentException or FormatException)
         {
             c._map.Clear(); // a damaged cache is rebuilt from the archives
             c._dirty = true;

@@ -33,6 +33,13 @@ HappyCRappy's tracked list with `--settings Settings.json`. `capture` then does 
 4. the observation, `snapshot.json`, checked against the facts: same instance and profile, same epoch on every answer,
    counts equal, nothing paged, the order of each override tree equal to the profile's.
 
+The answers are read line by line and the observation is written record by record, so a big patch does not need its
+records in memory all at once. Measured on a list of 151 mods: a small patch 2 minutes, 0.6 GB in Concord and 1.4 GB
+in houseCARL; a patch that shares records with many large mods 11 minutes, 1.7 GB in Concord and 2.1 GB in houseCARL,
+and a capture folder of 2 GB; comparing two of those readings took one minute and 1.2 GB. Nearly all of the time is
+houseCARL reading. When memory runs out the capture says so and removes its unfinished folder (a folder named with
+`--out` stays); run it again when more memory is free.
+
 houseCARL is only read. Before the first call Concord checks that houseCARL reads the instance and profile the facts
 describe (its usual binding check). Add any other updated plugin with `--include` on every capture, even one with no
 record in common with the patch; this is also how an inherited master joins the outside search. Large masters make

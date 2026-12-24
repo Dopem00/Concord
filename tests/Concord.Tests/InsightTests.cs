@@ -476,4 +476,42 @@ public static class InsightTests
         }
         finally { Environment.SetEnvironmentVariable("CONCORD_HOUSECARL", before); }
     }
+
+    /// <summary>Writer audit 22 Dec: the staged copy keeps the encoding of the live file, also on a second change; new letters an
+    /// old code page file cannot take are refused.</summary>
+    [Test]
+    public static void Set_keeps_the_encoding_of_the_file()
+    {
+        using var s = Box();
+        var live = Path.Combine(s.Root, "mods", "Zed Patch", "SKSE", "Plugins", "ConfigMod.ini");
+        var staged = Path.Combine(s.Ws, "staging", "settings-set", SettingsStage.DefaultFolder, "skse", "plugins", "configmod.ini");
+        var old = System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(live)) + "; café\n";
+        File.WriteAllBytes(live, System.Text.Encoding.Latin1.GetBytes(old));
+        foreach (var value in new[] { "75.0", "80.0" })
+        {
+            var (code, text) = s.Run("settings", "set", "General.fChance", value, "--source", "config");
+            Assert.Equal(0, code, text);
+            Assert.Equal(old.Replace("fChance=50.0", "fChance=" + value), System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(staged)), "only the value differs: " + value);
+        }
+        var (no, why) = s.Run("settings", "set", "General.fChance", "ł", "--source", "config");
+        Assert.True(no != 0, "refused: " + why);
+        Assert.Contains("old code page", why, "says why");
+    }
+
+    /// <summary>Writer audit 22 Dec: patch-test never writes its input, and its copy keeps the encoding.</summary>
+    [Test]
+    public static void Patch_test_never_writes_the_original()
+    {
+        using var s = Box();
+        s.Write("lab/a.ini", "");
+        var (file, copy) = (Path.Combine(s.Root, "lab", "a.ini"), Path.Combine(s.Root, "lab", "b.ini"));
+        byte[] before = [.. "[A]\r\n; caf"u8, 0xE9, .. "\r\nk=1\r\n"u8];
+        File.WriteAllBytes(file, before);
+        var (code, text) = s.Run("patch-test", file, "A.k=2", "--out", Path.Combine(s.Root, "lab", ".", "A.INI"));
+        Assert.True(code != 0, "refused: " + text);
+        Assert.Equal(Convert.ToHexString(before), Convert.ToHexString(File.ReadAllBytes(file)), "the original as it was");
+        (code, text) = s.Run("patch-test", file, "A.k=2", "--out", copy);
+        Assert.Equal(0, code, text);
+        Assert.Equal(Convert.ToHexString([.. "[A]\r\n; caf"u8, 0xE9, .. "\r\nk=2\r\n"u8]), Convert.ToHexString(File.ReadAllBytes(copy)), "the copy: only the value differs");
+    }
 }

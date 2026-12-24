@@ -528,7 +528,7 @@ public static class StewardPatchTrackTests
         File.WriteAllText(path, string.Join("\n", lines.Select(r => r.ToJsonString())));
         var report = f.Compare(f.Collect(), "--before", before);
         Assert.True(Find(report)["gaps"]!.AsArray().Count > 0, "record gap");
-        Assert.True(Strings(report["gaps"]).Any(g => g.Contains("paged")), "paged");
+        Assert.True(Strings(report["gaps"]).Any(g => g.Contains("is not complete, so something may be missing")), "paged");
         File.Delete(path);
         report = f.Compare(f.Collect(), "--before", before);
         Assert.True(Find(report)["gaps"]!.AsArray().Count > 0, "gap without the file");
@@ -571,7 +571,7 @@ public static class StewardPatchTrackTests
         var yaml = f.Imported(Legacy("YAML"));
         Assert.False(Read(yaml)["legacy"]!["offsetKnown"]!.GetValue<bool>(), "no offset");
         Assert.Null(Read(yaml)["records"]![DOOR.ToLowerInvariant()]!["winner"], "no winner");
-        Assert.True(Strings(Find(f.Compare(yaml, "--before", old))["gaps"]).Any(s => s.Contains("incomparable")), "mixed formats");
+        Assert.True(Strings(Find(f.Compare(yaml, "--before", old))["gaps"]).Any(s => s.Contains("cannot be compared")), "mixed formats");
         foreach (var (fmt, value) in new[] { ("JSON", "bad"), ("YAML", "changed"), ("unknown", "preserved") })
         {
             var doc = Legacy(fmt);
@@ -585,7 +585,7 @@ public static class StewardPatchTrackTests
         var current = f.Capture();
         var result = f.Compare(current, "--before", old);
         Assert.Null(result["review"], "no review");
-        Assert.True(Strings(Find(result)["gaps"]).Any(g => g.Contains("incomparable")), "legacy vs houseCARL");
+        Assert.True(Strings(Find(result)["gaps"]).Any(g => g.Contains("cannot be compared")), "legacy vs houseCARL");
         Assert.False(Strings(Find(result)["changes"]).Contains("record type changed"), "no type claim across origins");
         var reordered = Legacy();
         var orderArr = reordered["SnapshotsByType"]![0]!["OverrideOrder"]!.AsArray();

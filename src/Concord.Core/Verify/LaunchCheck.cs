@@ -65,7 +65,13 @@ public static class LaunchCheck
 
         if (saveFile != null)
         {
-            var s = SaveList.Read(saveFile, plugins: true);
+            SaveRow s;
+            try { s = SaveList.Read(saveFile, plugins: true); }
+            catch (Exception e) when (e is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException or SaveHealth.ParseException)
+            {
+                r.Items.Add(new LaunchItem("save's plugins", false, $"{Path.GetFileName(saveFile)} cannot be read, it is not whole ({e.Message}): load another save"));
+                return r;
+            }
             r.Save = s;
             var have = new HashSet<string>(active, StringComparer.OrdinalIgnoreCase);
             r.SaveMissing.AddRange((s.Plugins ?? []).Concat(s.LightPlugins ?? []).Where(p => !have.Contains(p)));

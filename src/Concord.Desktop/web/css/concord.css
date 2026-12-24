@@ -117,7 +117,7 @@ body { overflow: hidden; }
 
 .lookup { display: flex; gap: 10px; margin: 6px 0 22px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; align-items: center; }
 .lookup input { flex: 1; }
-input[type=text], select, textarea { background: #0a1121; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 14px; }
+input[type=text], input[type=search], select, textarea { background: #0a1121; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 14px; }
 label { font-size: 13px; color: var(--muted); }
 
 /* detail view */
@@ -175,7 +175,7 @@ tr:last-child td { border-bottom: 0; }
 /* modal */
 .scrim { position: fixed; inset: 0; background: rgba(3, 7, 15, .72); display: none; align-items: center; justify-content: center; z-index: 50; }
 .scrim.on { display: flex; }
-.modal { width: 560px; max-width: 92vw; background: var(--panel); border: 1px solid #4a5f8e; border-radius: 14px; padding: 22px 24px; box-shadow: 0 30px 80px rgba(0, 0, 0, .6); }
+.modal { width: 560px; max-width: 92vw; max-height: 92vh; overflow-y: auto; background: var(--panel); border: 1px solid #4a5f8e; border-radius: 14px; padding: 22px 24px; box-shadow: 0 30px 80px rgba(0, 0, 0, .6); }
 .modal ul { padding-left: 20px; margin: 6px 0 14px; }
 
 .toast { position: fixed; right: 22px; bottom: 22px; width: 360px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); z-index: 20; font-size: 13px; }
@@ -229,6 +229,7 @@ table.ck td:nth-child(3) { width: 30%; }
 table.ck tr.need td { background: rgba(58, 22, 32, .45); }
 table.ck tr.skipped td { opacity: .5; }
 .doit { margin-top: 6px; padding: 6px 10px; border-left: 3px solid var(--red); background: #241019; border-radius: 4px; font-size: 13px; }
+.doit.note { border-left-color: var(--gold); background: #221c10; }
 .card.gone { background: #111a2e; border-style: dashed; box-shadow: none; color: #c3cde0; }
 .card.gone .big { color: #dfe7f5; font-weight: 500; }
 .wizard:has(table.ck) { max-width: 1180px; }
@@ -245,4 +246,7 @@ details.tips li { margin: 4px 0; }
 .dropzone.tooldrop { margin-top: 8px; }
 ul.checks { list-style: none; margin: 8px 0; padding: 0; }
 ul.checks li { margin: 5px 0; }
+/* the health check (0.2.1): one line per area, its badge first */
+.modal ul.health { list-style: none; padding: 0; }
+ul.health li { margin: 7px 0; line-height: 1.45; }
 td .mono { overflow-wrap: anywhere; }

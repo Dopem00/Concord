@@ -75,6 +75,18 @@ public static class Installer
         }
         Blockers(checkBlockers);
         Directory.CreateDirectory(dir);
+        try { FillProfile(source, name, dir, globalIniFolder, log); }
+        catch
+        {
+            // half a profile without its marker would be refused as a stranger's on the next try
+            try { Directory.Delete(dir, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log.Warn($"delete the unfinished profile {dir} before the next try"); }
+            throw;
+        }
+        return inst.Profile(name);
+    }
+
+    private static void FillProfile(Profile source, string name, string dir, string globalIniFolder, RunLog log)
+    {
         var copied = new List<string>();
         foreach (var f in Directory.Exists(source.Path) ? Directory.GetFiles(source.Path) : [])
             if (ProfileFiles.Contains(Path.GetFileName(f).ToLowerInvariant()))
@@ -109,7 +121,6 @@ public static class Installer
         }
         Json.Write(Path.Combine(dir, Marker), new { MadeBy = "Concord", From = source.Name, At = DateTime.Now.ToString("s"), Copied = copied });
         log.Info($"made profile '{name}' from '{source.Name}': {string.Join(", ", copied)} (no saves: a new game)");
-        return inst.Profile(name);
     }
 
     /// <summary>A new backup folder &lt;time&gt;-&lt;what&gt; (with -2, -3 ... when a run in the same second made one).</summary>
@@ -184,10 +195,47 @@ public static class Installer
         var ownActive = target.Plugins().Where(p => p.Active && ownMods.Any(m => File.Exists(Path.Combine(target.Instance.ModsDir, m, p.Name))))
             .Select(p => p.Name).ToList();
         foreach (var f in ListFiles)
+            if (File.Exists(Path.Combine(target.Path, f))) Concord.Core.Util.AtomicFile.Copy(Path.Combine(target.Path, f), Path.Combine(backup, f));
+        try { CopyLists(source, target, ownOn, ownActive, backup, lines); }
+        catch (Exception e)
+        {
+            var left = PutBack(backup, target.Path, ListFiles);
+            throw new InvalidOperationException($"'{target.Name}' was not matched to '{source.Name}': {e.Message.TrimEnd('.')}. " + (left.Count == 0 ? "Its lists are as they were"
+                : $"Not put back: {string.Join(", ", left)}; the lists from before are in {backup}"), e);
+        }
+        Concord.Core.Util.AtomicFile.WriteAllLines(Path.Combine(backup, "resync.log"), lines);
+        foreach (var l in lines) log.Info(l);
+        return lines;
+    }
+
+    /// <summary>Puts these files of a folder back as they are in the backup (one that is not there did not exist: removed).
+    /// Returns those that could not be put back.</summary>
+    internal static List<string> PutBack(string backup, string dir, IEnumerable<string> files)
+    {
+        var left = new List<string>();
+        foreach (var f in files)
+        {
+            var (kept, live) = (Path.Combine(backup, f), Path.Combine(dir, f));
+            try
+            {
+                if (!File.Exists(kept)) { if (File.Exists(live)) File.Delete(live); }
+                else if (!File.Exists(live) || !Concord.Core.Util.LiveFile.ReadAllBytes(live).AsSpan().SequenceEqual(File.ReadAllBytes(kept)))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(live)!);
+                    Concord.Core.Util.AtomicFile.Copy(kept, live);
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add(live); }
+        }
+        return left;
+    }
+
+    private static void CopyLists(Profile source, Profile target, List<string> ownOn, List<string> ownActive, string backup, List<string> lines)
+    {
+        foreach (var f in ListFiles)
         {
             var from = Path.Combine(source.Path, f);
             var to = Path.Combine(target.Path, f);
-            if (File.Exists(to)) Concord.Core.Util.AtomicFile.Copy(to, Path.Combine(backup, f));
             if (File.Exists(from)) Concord.Core.Util.AtomicFile.Copy(from, to);
             else if (File.Exists(to)) File.Delete(to);
         }
@@ -203,15 +251,13 @@ public static class Installer
             ModPackageInstaller.Activate(Path.Combine(target.Path, "plugins.txt"), "*" + p, lines);
             ModPackageInstaller.Activate(Path.Combine(target.Path, "loadorder.txt"), p, lines);
         }
-        Concord.Core.Util.AtomicFile.WriteAllLines(Path.Combine(backup, "resync.log"), lines);
-        foreach (var l in lines) log.Info(l);
-        return lines;
     }
 
     /// <summary>LocalSettings=true under [General] of a profile's settings.ini, the rest of the file as it was.</summary>
     private static void SetLocalSettings(string settings)
     {
-        var lines = File.Exists(settings) ? File.ReadAllLines(settings).ToList() : [];
+        Encoding encoding = new UTF8Encoding(false);
+        var lines = File.Exists(settings) ? Concord.Core.Util.LiveFile.ReadLines(settings, out encoding) : [];
         var at = lines.FindIndex(l => l.Trim().StartsWith("LocalSettings=", StringComparison.OrdinalIgnoreCase));
         if (at >= 0) lines[at] = "LocalSettings=true";
         else
@@ -220,7 +266,7 @@ public static class Installer
             if (general < 0) { lines.Insert(0, "[General]"); general = 0; }
             lines.Insert(general + 1, "LocalSettings=true");
         }
-        Concord.Core.Util.AtomicFile.WriteAllLines(settings, lines, new UTF8Encoding(false));
+        Concord.Core.Util.LiveFile.WriteLines(settings, lines, encoding);
     }
 
     public static InstallResult Install(Profile target, string stagingMod, string? stagingInis, string modName, string backupsDir, RunLog log) =>
@@ -265,6 +311,7 @@ public static class Installer
         // an earlier delivery, and a user file in overwrite that a delivered file collides with
         Directory.CreateDirectory(Path.Combine(box, "mods", modName, "old"));
         Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(box, "mods", modName, "old", "stale.txt"), "from an earlier run");
+        Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(box, "mods", modName, "meta.ini"), $"[General]\nmodid=0\ncomments={MadeComment} 'Concord Play'.\n");
         var firstFile = Directory.EnumerateFiles(stagingCopy, "*", SearchOption.AllDirectories).First();
         var rel = Path.GetRelativePath(stagingCopy, firstFile);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(box, "overwrite", rel))!);
@@ -364,6 +411,15 @@ public static class Installer
         if (!File.Exists(Path.Combine(target.Path, Marker)))
             throw new InvalidOperationException($"'{target.Name}' was not made by Concord - Concord installs only into a profile it made");
         var inst = target.Instance;
+        var mod = Path.Combine(inst.ModsDir, modName);
+        var (building, old) = (mod + ".concord-new", mod + ".concord-old");
+        foreach (var dir in new[] { mod, building, old })
+            if (Directory.Exists(dir) && !IsDelivery(dir))
+                throw new InvalidOperationException($"the mod folder {dir} was not made by Concord, so nothing was installed - rename that mod in MO2 and run the install again");
+        // an install stopped half way: between the two renames the earlier delivery is only in .concord-old
+        if (Directory.Exists(old) && !Directory.Exists(mod)) Directory.Move(old, mod);
+        foreach (var dir in new[] { building, old })
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
         var backup = BackupDir(backupsDir, "deliver");
         var lines = new List<string> { $"target profile '{target.Name}'" };
 
@@ -373,19 +429,38 @@ public static class Installer
         lines.Add($"backed up {modlist}");
 
         // 2. an earlier delivery of the same name
-        var mod = Path.Combine(inst.ModsDir, modName);
-        if (Directory.Exists(mod))
-        {
-            CopyDir(mod, Path.Combine(backup, "previous mod", modName));
-            Directory.Delete(mod, true);
-            lines.Add($"previous '{modName}' backed up and replaced");
-        }
+        var replaces = Directory.Exists(mod);
+        if (replaces) CopyDir(mod, Path.Combine(backup, "previous mod", modName));
 
-        // 3. the new mod
-        CopyDir(stagingMod, mod);
-        Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(mod, "meta.ini"),
-            $"[General]\nmodid=0\nversion={DateTime.Now:yyyy.MM.dd}\ninstalled=true\ncomments=Built by Concord: decided settings for profile '{target.Name}'. Keep at TOP priority. Rebuild with 'concord deliver build'.\n",
-            new UTF8Encoding(false));
+        // 3. the new mod, built beside the old one and then swapped in: a copy that stops half way leaves the old one whole.
+        // meta.ini first, so a half-built folder is known as Concord's
+        try
+        {
+            Directory.CreateDirectory(building);
+            var meta = $"[General]\nmodid=0\nversion={DateTime.Now:yyyy.MM.dd}\ninstalled=true\ncomments={MadeComment} '{target.Name}'. Keep at TOP priority. Rebuild with 'concord deliver build'.\n" +
+                       $"\n[Concord]\ndelivery={(modName.StartsWith("Concord - ", StringComparison.Ordinal) ? modName[10..] : modName)}\n";
+            Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(building, "meta.ini"), meta, new UTF8Encoding(false));
+            CopyDir(stagingMod, building);
+            Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(building, "meta.ini"), meta, new UTF8Encoding(false));
+            if (replaces) Directory.Move(mod, old);
+            try { Directory.Move(building, mod); }
+            catch when (replaces) { Directory.Move(old, mod); throw; }
+        }
+        catch
+        {
+            try { if (Directory.Exists(building)) Directory.Delete(building, true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
+        if (replaces)
+        {
+            lines.Add($"previous '{modName}' backed up and replaced");
+            try { Directory.Delete(old, true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                lines.Add($"the old copy {old} could not be removed ({e.Message.Trim()}): delete that folder by hand");
+            }
+        }
         lines.Add($"installed {mod}");
 
         // 4. MO2's overwrite folder is every profile's: a file there beats the delivery - reported, never moved
@@ -436,6 +511,18 @@ public static class Installer
         Concord.Core.Util.AtomicFile.WriteAllLines(Path.Combine(backup, "install.log"), lines);
         foreach (var l in lines) log.Info(l);
         return new InstallResult(backup, lines, collisions);
+    }
+
+    private const string MadeComment = "Built by Concord: decided settings for profile";
+
+    /// <summary>A delivery mod Concord made: [Concord] delivery= in its meta.ini (MO2 keeps keys it does not know), or, from
+    /// 0.2.0 and before, Concord's comment there.</summary>
+    internal static bool IsDelivery(string dir)
+    {
+        var file = Path.Combine(dir, "meta.ini");
+        if (!File.Exists(file)) return false;
+        var meta = IniFile.Load(file);
+        return meta.Get("Concord", "delivery") is { Length: > 0 } || (meta.Get("General", "comments") ?? "").Trim('"').StartsWith(MadeComment, StringComparison.Ordinal);
     }
 
     private static void CopyDir(string from, string to)

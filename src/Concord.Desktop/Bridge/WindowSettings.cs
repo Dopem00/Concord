@@ -62,6 +62,12 @@ public sealed class WindowSettings
     /// <summary>The file was there and could not be read: these are defaults, and Save reads the file before it writes.</summary>
     private bool _unread;
 
+    /// <summary>What the page set since that start: these count even when they are the default (Internet put back to Ask).</summary>
+    private readonly HashSet<string> _set = [];
+
+    /// <summary>The values as this window last read or wrote them: what differs from these was changed here.</summary>
+    private WindowSettings? _base;
+
     /// <summary>How long a held file is tried again: at the start (the window waits for it) and before a save.</summary>
     private const int LoadTries = 3, SaveTries = 10, TryGapMs = 200;
 
@@ -85,6 +91,7 @@ public sealed class WindowSettings
         {
             var s = JsonSerializer.Deserialize<WindowSettings>(ReadHeld(path, LoadTries), Options) ?? new WindowSettings();
             s.Normalise();
+            s._base = s.Copy();
             return s;
         }
         catch (JsonException)
@@ -98,41 +105,52 @@ public sealed class WindowSettings
         }
     }
 
-    /// <summary>Writes the file. When the start could not read it, it is read first and only what was changed since is put
-    /// over it: the defaults must never take the place of the user's choices (Internet = Never became Ask; review S8). Still
-    /// held: nothing is written, and the answer says so.</summary>
+    /// <summary>Writes the file. It is read first and only what was changed in this window is put over it: another open
+    /// window may have saved in between (22 Dec review S1), or the start could not read it (review S8), and Internet = Never
+    /// must not become Ask again. Held: nothing is written, and the answer says so.</summary>
     public void Save(string? path = null)
     {
         path ??= DefaultPath;
-        if (_unread && File.Exists(path))
+        var ours = Workspace;
+        if (File.Exists(path))
         {
             try { TakeUnchangedFrom(JsonSerializer.Deserialize<WindowSettings>(ReadHeld(path, SaveTries), Options) ?? new WindowSettings()); }
-            catch (JsonException) { File.Move(path, path + ".broken", overwrite: true); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (JsonException)
             {
-                throw new BridgeError("settings-held", $"The change was not saved: another program holds the settings file ({path}). It counts until you close the window.");
+                try { File.Move(path, path + ".broken", overwrite: true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Held(path); }
             }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Held(path); }
         }
+        try { FileUtil.WriteAtomic(path, JsonSerializer.Serialize(this, Options)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Held(path); }
+        finally { if (!_unread) Workspace = ours; } // the list this window shows stays its own
         _unread = false;
-        FileUtil.WriteAtomic(path, JsonSerializer.Serialize(this, Options));
+        _set.Clear();
+        _base = Copy();
     }
 
-    /// <summary>Every value still at its default comes from the file.</summary>
+    private WindowSettings Copy() => JsonSerializer.Deserialize<WindowSettings>(JsonSerializer.Serialize(this, Options), Options)!;
+
+    private static BridgeError Held(string path) =>
+        new("settings-held", $"The change was not saved: another program holds the settings file ({path}). It counts until you close the window.");
+
+    /// <summary>Every value this window did not change since it last read or wrote the file comes from the file.</summary>
     private void TakeUnchangedFrom(WindowSettings file)
     {
         file.Normalise();
-        var d = new WindowSettings();
-        Mode ??= file.Mode;
-        if (Internet == d.Internet) Internet = file.Internet;
-        HouseCarl ??= file.HouseCarl;
-        ReSaver ??= file.ReSaver;
-        if (ShowCommands == d.ShowCommands) ShowCommands = file.ShowCommands;
-        if (LargerText == d.LargerText) LargerText = file.LargerText;
-        if (ReduceMotion == d.ReduceMotion) ReduceMotion = file.ReduceMotion;
-        if (CheckOnStart == d.CheckOnStart) CheckOnStart = file.CheckOnStart;
-        Workspace ??= file.Workspace;
+        var d = _base ?? new WindowSettings();
+        if (Mode == d.Mode && !_set.Contains("mode")) Mode = file.Mode;
+        if (Internet == d.Internet && !_set.Contains("internet")) Internet = file.Internet;
+        if (HouseCarl == d.HouseCarl) HouseCarl = file.HouseCarl;
+        if (ReSaver == d.ReSaver) ReSaver = file.ReSaver;
+        if (ShowCommands == d.ShowCommands && !_set.Contains("showCommands")) ShowCommands = file.ShowCommands;
+        if (LargerText == d.LargerText && !_set.Contains("largerText")) LargerText = file.LargerText;
+        if (ReduceMotion == d.ReduceMotion && !_set.Contains("reduceMotion")) ReduceMotion = file.ReduceMotion;
+        if (CheckOnStart == d.CheckOnStart && !_set.Contains("checkOnStart")) CheckOnStart = file.CheckOnStart;
+        if (Workspace == d.Workspace) Workspace = file.Workspace;
         PickedFolders = file.PickedFolders.Concat(PickedFolders).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (AiApps.Count == 0) AiApps = file.AiApps;
+        if (AiApps.SequenceEqual(d.AiApps) && !_set.Contains("aiApps")) AiApps = file.AiApps;
         Version = file.Version;
         Unknown = file.Unknown;
     }
@@ -174,6 +192,7 @@ public sealed class WindowSettings
                     break;
                 default: throw new BridgeError("bad-field", $"'{key}' is not a setting the page can change");
             }
+            _set.Add(key);
         }
     }
 

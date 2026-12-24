@@ -31,7 +31,34 @@ public static partial class Program
          "session-list-json", "update-status-json", "update-accept-why",
          // the SkySteward port's cards (lane guistewardcards1221): patches local/pool/fomod, catalog --format json, patch
          // search records, patches age, installs show --json, author reading, patch tracking
-         "steward-patches", "steward-catalog", "steward-search", "steward-age", "installs-json", "steward-author", "steward-tracking"];
+         "steward-patches", "steward-catalog", "steward-search", "steward-age", "installs-json", "steward-author", "steward-tracking",
+         // the write side's first steps (lane concordwrite1221): fixit --json; mo2 set / changes / undo with a preview
+         "fixit", "mo2-set",
+         // the Fix it page's list to pick a mod or plugin from: mo2 list --json
+         "mo2-list",
+         // the Wave 1-2 cards (lane concord_desktop_wave2_ui): ledger since-good --json / mark-good, eslifier slots / check
+         // (state\eslifier-*.json), darkface status / plan --json, itm status --json
+         "ledger-since-good", "eslifier-slots", "darkface", "itm-json",
+         // the Wave 3-4 cards (lane concord_desktop_wave3_ui): the Navmesh page (navmesh check / show / preflight / plan nvpp:
+         // state\navmesh\*.json), crash loop status / verify --json, health plan --json, bisect cell status --json
+         "navmesh", "crash-loop-json", "health-plan-json", "bisect-cell-json",
+         // the xEdit Checks card (lane concord_xfix_ui): xfix assets | stacked | keywords | gear | zrange | udr [--plan] --json
+         "xfix-json",
+         // the Maintenance card's navmesh patch part (lane w021-navstamp): navmesh status -> state\navmesh\patch-status.json
+         "navmesh-stamps",
+         // the window's Apply buttons (lane w021-winwrite): xfix write PORT [--apply] / changes / undo ID [--all] [--apply], the patch in
+         // its own new mod folder with a ledger entry and an undo
+         "xfix-write",
+         // the Maintenance page's Recipes and Plugin update parts: recipe plan --file / apply / list --json / undo ID [--apply];
+         // plugin update / write / changes --json / undo ID [--dry-run]
+         "recipes", "plugin-update",
+         // the Hotkeys page's Change key (lane w022-hotkeychange): hotkeys set / changes / undo / reapply
+         "hotkeys-set",
+         // the Record clashes page (lane w022-clash-page): clashes read / mods / status / decide -> state\record-clashes*,
+         // decisions\record-clashes.json
+         "record-clashes",
+         // its "Put mine back" (lane w022-clash-join): clashes fix [--yes | --drop], undone with xfix undo
+         "record-clashes-fix"];
 
     /// <summary>concord status --json (M2): the same facts as one JSON object on stdout, for a window's top bar and its
     /// "Check again": each step's and each card file's last time, the game and SKSE versions of the last DLL check, the
@@ -84,7 +111,7 @@ public static partial class Program
         var cards = new System.Text.Json.Nodes.JsonObject();
         var inputs = CardInputs(ws);
         foreach (var (card, file) in new[] { ("crashes", "crashes.json"), ("skse_dlls", "skse-dlls.json"), ("saves", Path.Combine("saves", "list.json")),
-                     ("hccheck", "hccheck.json"), ("health", "health.json"), ("loot", "loot.json"), ("updates", "updates-plan.json"), ("nexus", "nexus.json") })
+                     ("hccheck", "hccheck.json"), ("health", "health.json"), ("loot", "loot.json"), ("lightid", "lightid.json"), ("updates", "updates-plan.json"), ("nexus", "nexus.json") })
         {
             var path = Path.Combine(ws.StateDir, file);
             var c = new System.Text.Json.Nodes.JsonObject { ["file"] = path, ["last"] = When(path) };
@@ -147,6 +174,7 @@ public static partial class Program
             ["saves"] = With("a newer save", () => saves != null && Directory.Exists(saves) ? Newest(Directory.EnumerateFiles(saves, "*.ess")) : null),
             ["skse_dlls"] = [.. list],
             ["health"] = [.. list],
+            ["lightid"] = [.. list],
             ["hccheck"] = [.. list],
         };
     }

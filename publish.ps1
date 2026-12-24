@@ -2,28 +2,62 @@
 # A running exe/dll cannot be overwritten on Windows, but it can be renamed: locked files are moved aside to
 # *.old-<time> (the running server keeps its handle), the new build is copied in, and old copies that are no longer
 # in use go to the Recycle Bin. New server starts use the new build.
-# -Package also writes release\Concord-<version>.zip, the one download (the user, 21 Dec): the published files
-# (framework-dependent - users install the .NET 10 runtime themselves; the MCP server is concord.exe mcp), the Claude Code
-# plugin and skills, the window (ConcordDesktop.exe and its readme), README, LICENSE, CHANGELOG and THIRD-PARTY-NOTICES,
-# and companion\ with release\ConcordCompanion-<version>.zip. No .pdb files. Everything sits in one Concord\ folder at the
-# top of the zip.
+# -Package also writes release\Concord-<version>.zip, the one download, with .NET inside (the user, 23 Dec: nothing to
+# install first): concord.exe (the MCP server is concord.exe mcp) and ConcordDesktop.exe, both published --self-contained
+# for -Runtime (win-x64 by default; another one is in the zip's name) into ONE folder, so the .NET files are there once
+# (about 50 MB zipped; with a copy for each it was 86), the licences of .NET in licenses\dotnet\, the Claude Code plugin
+# and skills, the window's readme, README, LICENSE, CHANGELOG and THIRD-PARTY-NOTICES, and companion\ with
+# release\ConcordCompanion-<version>.zip. No .pdb files. Everything sits in one Concord\ folder at the top of the zip.
+# The .NET inside is the runtime pack of the SDK that builds it: a .NET security fix reaches users with a new build.
+# -Package -NoRuntime writes the small package instead (5 MB; it needs the .NET 10 Desktop Runtime on the PC) to
+# release\small\Concord-<version>.zip. It is not a second download for people to choose from.
+# dist\ is the framework-dependent build either way: the MCP server there runs on this PC's own .NET.
 # The companion: when its build root is there (-BuildRoot, else CONCORD_BUILD_ROOT, else a "Build" folder beside this
 # repository, holding build_plugin.ps1), -Package builds release\ConcordCompanion-<version>.zip first with
 # tools\package-companion.ps1 (as 0.1.x did), and a failed build stops the package. Without a build root it says so and the
 # package goes without it; -RequireCompanion makes that an error (the release pages name the companion zip: Grok p369).
 # Concord Capture (companion-mo2) is not in it: it has not run in a real Mod Organizer yet (guifix2_1221).
 # -Desktop is kept for old command lines: the window is in the one download now, so it only says so.
-param([string]$Configuration = "Release", [switch]$Package, [switch]$Desktop, [switch]$RequireCompanion, [string]$BuildRoot = $env:CONCORD_BUILD_ROOT)
+# -SelfContained is kept for old command lines: -Package has .NET inside now.
+# -DryRun prints the dotnet publish command lines and the zip path and stops: nothing is built, copied or removed.
+param([string]$Configuration = "Release", [switch]$Package, [switch]$Desktop, [switch]$RequireCompanion, [string]$BuildRoot = $env:CONCORD_BUILD_ROOT,
+    [switch]$SelfContained, [switch]$NoRuntime, [ValidateSet("win-x64", "win-x86", "win-arm64")][string]$Runtime = "win-x64", [switch]$DryRun)
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 $dist = Join-Path $root "dist"
 $stage = Join-Path $root "obj\publish-stage"
+if (($SelfContained -or $NoRuntime) -and -not $Package) { throw "-SelfContained and -NoRuntime are about the package: pass them with -Package" }
+if ($SelfContained -and $NoRuntime) { throw "-SelfContained (.NET inside) and -NoRuntime (without it) are opposites" }
+$mainArgs = @("publish", (Join-Path $root "src\Concord\Concord.csproj"), "-c", $Configuration, "-o", $stage, "-v", "q", "-nologo")
+# the package's two publishes: .NET inside, loose files (no single file) and English only, so one copy of .NET serves both
+$scArgs = @("-p:SatelliteResourceLanguages=en", "--self-contained", "true", "-r", $Runtime)
+$cstage = Join-Path $root "obj\concord-stage"
+$packArgs = @("publish", (Join-Path $root "src\Concord\Concord.csproj"), "-c", $Configuration, "-o", $cstage, "-v", "q", "-nologo") + $scArgs
+$dstage = Join-Path $root "obj\desktop-stage"
+$desktopArgs = @("publish", (Join-Path $root "src\Concord.Desktop\Concord.Desktop.csproj"), "-c", $Configuration, "-o", $dstage, "-v", "q", "-nologo")
+if (-not $NoRuntime) { $desktopArgs += @("-p:PublishSingleFile=false") + $scArgs }
+$version = ([xml](Get-Content (Join-Path $root "src\Concord\Concord.csproj"))).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+$release = Join-Path $root "release"
+$zip = if ($NoRuntime) { Join-Path $release "small\Concord-$version.zip" }
+    elseif ($Runtime -eq "win-x64") { Join-Path $release "Concord-$version.zip" }
+    else { Join-Path $release "Concord-$version-$Runtime.zip" }
+if ($DryRun) {
+    Write-Output "dry run: nothing is built, copied or removed"
+    Write-Output ("publish: dotnet " + ($mainArgs -join " "))
+    Write-Output "copy: $stage -> $dist"
+    if ($Package) {
+        if (-not $NoRuntime) { Write-Output ("publish: dotnet " + ($packArgs -join " ")) }
+        Write-Output ("publish: dotnet " + ($desktopArgs -join " "))
+        Write-Output "zip: $zip"
+    }
+    return
+}
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-dotnet publish (Join-Path $root "src\Concord\Concord.csproj") -c $Configuration -o $stage -v q -nologo
+dotnet @mainArgs
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
+$moved = 0; $copied = 0; $cleaned = 0
 New-Item -ItemType Directory -Force $dist | Out-Null
 $stamp = Get-Date -Format "yyyyMMddHHmmss"
-$moved = 0; $copied = 0
 foreach ($file in Get-ChildItem $stage -Recurse -File) {
     # (inside catch, $_ is the error record - so the source path is held in $src)
     $src = $file.FullName
@@ -38,7 +72,6 @@ foreach ($file in Get-ChildItem $stage -Recurse -File) {
 # old copies whose server has exited go to the Recycle Bin (never a permanent delete). A copy still in use is skipped
 # before the shell sees it: the shell would show an error dialog for it and stop the script.
 Add-Type -AssemblyName Microsoft.VisualBasic
-$cleaned = 0
 foreach ($old in Get-ChildItem $dist -Recurse -File -Filter "*.old-*") {
     try { [System.IO.File]::Open($old.FullName, "Open", "ReadWrite", "None").Dispose() } catch { continue }
     try {
@@ -48,30 +81,54 @@ foreach ($old in Get-ChildItem $dist -Recurse -File -Filter "*.old-*") {
     } catch { }
 }
 if ($Package) {
-    $version = ([xml](Get-Content (Join-Path $root "src\Concord\Concord.csproj"))).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-    $release = Join-Path $root "release"
     $pack = Join-Path $root "obj\package-stage"
     if (Test-Path $pack) { Remove-Item -Recurse -Force $pack }
-    New-Item -ItemType Directory -Force $pack, $release | Out-Null
-    Copy-Item (Join-Path $stage "*") $pack -Recurse
+    New-Item -ItemType Directory -Force $pack, (Split-Path $zip) | Out-Null
+    if ($NoRuntime) { Copy-Item (Join-Path $stage "*") $pack -Recurse }
+    else {
+        if (Test-Path $cstage) { Remove-Item -Recurse -Force $cstage }
+        dotnet @packArgs
+        if ($LASTEXITCODE -ne 0) { throw "dotnet publish with .NET inside failed" }
+        Copy-Item (Join-Path $cstage "*") $pack -Recurse
+        Remove-Item -Recurse -Force $cstage
+    }
     Get-ChildItem $pack -Recurse -File -Filter "*.pdb" | Remove-Item -Force
     Copy-Item (Join-Path $root "plugin") (Join-Path $pack "plugin") -Recurse
     foreach ($f in "README.md", "LICENSE", "NOTICE", "CHANGELOG.md", "THIRD-PARTY-NOTICES.md") { Copy-Item (Join-Path $root $f) $pack }
-    # the window: ConcordDesktop.exe as one file (the web UI and WebView2Loader.dll inside; needs the .NET 10 Desktop
-    # Runtime and the WebView2 Runtime, WebView2 checked on start) beside concord.exe, and its readme. Its licence is
-    # the same GPL-3.0-or-later and its other parts are in THIRD-PARTY-NOTICES.md at the top.
-    $dstage = Join-Path $root "obj\desktop-stage"
+    # the window: ConcordDesktop.exe beside concord.exe, and its readme (it needs the WebView2 Runtime, checked on start).
+    # Its licence is the same GPL-3.0-or-later and its other parts are in THIRD-PARTY-NOTICES.md at the top.
     if (Test-Path $dstage) { Remove-Item -Recurse -Force $dstage }
-    dotnet publish (Join-Path $root "src\Concord.Desktop\Concord.Desktop.csproj") -c $Configuration -o $dstage -v q -nologo
+    dotnet @desktopArgs
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish of Concord Desktop failed" }
     Get-ChildItem $dstage -Recurse -File -Filter "*.pdb" | Remove-Item -Force
+    # both bring .NET, the same files once. These two are small stand-ins in plain .NET and the real ones in its Desktop
+    # part, with a higher version: the window's are kept
+    $desktopWins = @("Microsoft.VisualBasic.dll", "System.Drawing.dll")
     foreach ($f in Get-ChildItem $dstage -Recurse -File) {
         $rel = $f.FullName.Substring($dstage.Length + 1)
-        if (Test-Path (Join-Path $pack $rel)) { throw "the window's $rel would replace a file of the main files" }
+        $there = Join-Path $pack $rel
+        if (Test-Path $there) {
+            if ((Get-FileHash $there).Hash -eq (Get-FileHash $f.FullName).Hash) { continue }
+            if ($NoRuntime -or $rel -notin $desktopWins) { throw "the window's $rel would replace a file of the main files" }
+        }
         New-Item -ItemType Directory -Force (Split-Path (Join-Path $pack $rel)) | Out-Null
         Copy-Item $f.FullName (Join-Path $pack $rel)
     }
     Copy-Item (Join-Path $root "src\Concord.Desktop\README-Desktop.txt") $pack
+    if (-not $NoRuntime) {
+        # .NET's own licence and notices, from the runtime packs just published (the deps file names their version)
+        $packs = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:USERPROFILE ".nuget\packages" }
+        $deps = Get-Content -Raw (Join-Path $dstage "ConcordDesktop.deps.json")
+        foreach ($name in "Microsoft.NETCore.App", "Microsoft.WindowsDesktop.App") {
+            if ($deps -notmatch ("runtimepack\." + [regex]::Escape("$name.Runtime.$Runtime") + "/([0-9][^""]*)")) { throw "ConcordDesktop.deps.json names no $name runtime pack" }
+            $from = Join-Path $packs ("$name.Runtime.$Runtime".ToLowerInvariant() + "\" + $Matches[1])
+            $texts = @(Get-ChildItem $from -File | Where-Object { $_.Name -match "^(LICENSE|THIRD-PARTY-NOTICES)(\.txt)?$" })
+            if (-not ($texts | Where-Object { $_.Name -like "LICENSE*" })) { throw "no licence text in $from" }
+            $to = Join-Path $pack "licenses\dotnet\$name"
+            New-Item -ItemType Directory -Force $to | Out-Null
+            foreach ($x in $texts) { Copy-Item $x.FullName (Join-Path $to ([System.IO.Path]::GetFileNameWithoutExtension($x.Name) + ".txt")) }
+        }
+    }
     Remove-Item -Recurse -Force $dstage
     # Concord Companion's MO2 archive: built here when the build root is there (a failed build throws), else only with
     # -RequireCompanion an error; it rides along as companion\, checked again, and stays in release\ as its own download
@@ -91,7 +148,6 @@ if ($Package) {
         New-Item -ItemType Directory -Force (Join-Path $pack "companion") | Out-Null
         Copy-Item $companion (Join-Path $pack "companion")
     } else { Write-Output "no $companion - the package goes without the companion" }
-    $zip = Join-Path $release "Concord-$version.zip"
     if (Test-Path $zip) { Remove-Item -Force $zip }
     # entry by entry with "/" separators: Windows PowerShell 5 (Compress-Archive, ZipFile) writes "\" into entry names,
     # which the zip format does not allow

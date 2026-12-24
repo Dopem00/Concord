@@ -119,8 +119,11 @@ public static class GameInis
         if (local && In(state.Folder, "Skyrim.ini") == null && prefsFile == null)
             state.Findings.Add("the profile uses its own INIs (LocalSettings=true) but has none yet - start the game once from MO2 " +
                                "with this profile (MO2 copies them in), or turn LocalSettings off in the profile's settings");
-        // MO2 merges the enabled mods' INI Tweaks into the profile's initweaks.ini; they win over every other file
-        if (In(profile.Path, "initweaks.ini") is { } tweaks) layers.Add(("initweaks.ini (MO2 INI Tweaks)", tweaks, "tweaks"));
+        // MO2 merges the enabled mods' INI Tweaks into the profile's initweaks.ini but never applies that file to the game
+        // (MO2 issue #215, a leftover of MO1; Grok p384): not a layer, only said when it sets something
+        if (In(profile.Path, "initweaks.ini") is { } tweaks && Parse(tweaks).Count(e => !e.Duplicate) is var tweaked and > 0)
+            state.Findings.Add($"initweaks.ini (MO2 INI Tweaks) sets {tweaked} setting(s), but MO2 does not apply INI Tweaks to the game - " +
+                               "they are not in effect; set them in Skyrim.ini / SkyrimPrefs.ini instead");
         state.Files = layers.Select(l => $"{l.Label}: {l.Path}").ToList();
         if (prefsFile != null) foreach (var (s, k, _, _) in Parse(prefsFile)) prefsOwned.Add($"{s}.{k}");
 

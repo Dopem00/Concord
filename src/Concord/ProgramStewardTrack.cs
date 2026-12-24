@@ -79,7 +79,8 @@ public static partial class Program
         bool S(string k) => o.ContainsKey(k);
         Concord.Core.Work.Workspace? ws = null;
         Concord.Core.Work.Workspace Ws() => ws ??= OpenWorkspace(O("workspace") is { } w ? new Dictionary<string, string> { ["workspace"] = w } : []);
-        var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
+        // to the millisecond: the window runs track and capture right after each other, and each writes its own facts
+        var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff");
         string Dir() => Path.Combine(Ws().DecisionsDir, "patch-tracking");
         string Out(string defaultName, bool folder = false) => PatchTrack.NewOutput(O("out") ?? Path.Combine(Dir(), defaultName), folder);
 
@@ -148,8 +149,7 @@ public static partial class Program
                     var path = PatchTrack.NewOutput(O("out") ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(planPath))!, "snapshot.json"));
                     var c = new PatchCapture.Collection(planPath);
                     c.Collect();
-                    var snap = c.Snapshot(status);
-                    return Done(stdout, PatchTrack.Write(path, snap), snap);
+                    return Done(stdout, path, c.Snapshot(status, path));
                 }
                 case "capture":
                 {
@@ -167,6 +167,12 @@ public static partial class Program
                         using var hc = PatchReaderOverride == null ? new HouseCarlReader() : null;
                         var reader = PatchReaderOverride?.Invoke() ?? hc!;
                         result = PatchTrack.RunCapture(args, facts, source, reader, line => stderr.WriteLine(line));
+                    }
+                    catch (OutOfMemoryException)
+                    {
+                        // without its end this reading is of no use, and it can be over 1 GB; a folder the user named stays
+                        if (O("out") == null) try { Directory.Delete(args.Out, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                        return TrackFail(stderr, "there is not enough memory to read this patch. No reading was saved. Close other programs and try again.");
                     }
                     finally { Concord.Core.HouseCarl.HouseCarlClient.Expected = expected; }
                     if (result.Snapshot == null)
@@ -232,7 +238,7 @@ public static partial class Program
         PatchCapture.PlanArgs PlanArgs(string track, string outDir, JsonObject facts)
         {
             Require(M("patch").Count == 1, "name one --patch");
-            return new PatchCapture.PlanArgs(track, M("patch")[0], M("include"), O("previous"), S("patch-only"), O("age"), O("history"), outDir);
+            return new PatchCapture.PlanArgs(track, M("patch")[0], M("include"), O("previous"), S("patch-only"), O("age"), O("history"), outDir, O("out") == null ? Dir() : null);
         }
     }
 

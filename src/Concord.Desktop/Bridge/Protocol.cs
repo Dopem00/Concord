@@ -20,7 +20,7 @@ public static class Protocol
         "hello", "settings.get", "settings.set", "settings.pickTool", "settings.clearTool", "workspace.use",
         "run", "run.preview", "stop", "runs.current", "runs.history", "runs.remember", "confirm.request",
         "read", "list", "openExternal", "openPath", "pickFolder", "drop.route", "mo2.selectedProfile", "tools.open",
-        "logs.where", "logs.pick", "logs.reset",
+        "logs.where", "logs.pick", "logs.reset", "pickFile",
     };
 
     /// <summary>Every event the host sends without being asked.</summary>

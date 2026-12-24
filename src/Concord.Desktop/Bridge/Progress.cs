@@ -115,6 +115,10 @@ public static class Outcome
     public static string? Match(string? line) =>
         line == null ? null : Known.FirstOrDefault(k => Has(line, k.Text)).Key;
 
+    /// <summary>"dotnet" when concord.exe ended with a .NET host status code (0x80008081-0x800080FF: the runtime missing,
+    /// too old or damaged), so Concord's own code never ran (quick win 5: one clear line + link, not a bare exit code).</summary>
+    public static string? HostFailure(int code) => (uint)code is >= 0x80008081 and <= 0x800080FF ? "dotnet" : null;
+
     /// <summary>The text in the line; a '*' in it stands for any run of characters on that line.</summary>
     private static bool Has(string line, string text)
     {

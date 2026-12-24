@@ -54,6 +54,24 @@ public static class ToolInstall
     /// <summary>How a folder goes to the Recycle Bin (tests record instead of filling the real one).</summary>
     public static Action<string> Recycle { get; set; } = Util.RecycleBin.Send;
 
+    /// <summary>Why a folder cannot go to the Recycle Bin, null when it can (tests stand in for a drive without one).</summary>
+    public static Func<string, string?> NoBin { get; set; } = Util.RecycleBin.WhyNone;
+
+    /// <summary>No Recycle Bin for a folder (a USB stick, a network share, the bin turned off): it stays beside the tool's
+    /// folder as tools\&lt;Label&gt;.kept-&lt;time&gt;, never deleted for good. Returns where.</summary>
+    private static string KeepBeside(ToolFinder.Tool tool, string dir)
+    {
+        var kept = Path.Combine(ToolFinder.ToolsDir, tool.Label + ToolFinder.KeptMark + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+        for (var n = 2; Directory.Exists(kept); n++) kept = $"{(n == 2 ? kept : kept[..kept.LastIndexOf('-')])}-{n}";
+        Util.SafeMove.Folder(dir, kept);
+        return kept;
+    }
+
+    /// <summary>Where the old folder goes after an update, said before it happens.</summary>
+    private static string OldGoesWords(Result r) => r.Destination != null && NoBin(r.Destination) != null
+        ? $"then the whole old folder stays beside it as tools\\{r.Label}{ToolFinder.KeptMark}<time> (there is no Recycle Bin for it)"
+        : "then the whole old folder goes to the Recycle Bin";
+
     /// <summary>Tests replace houseCARL's Nexus identify (md5 -> its text answer).</summary>
     public static Func<string, string>? IdentifyOverride { get; set; }
 
@@ -142,7 +160,8 @@ public static class ToolInstall
         /// file the user put there): they go to the Recycle Bin with the old copy (C28). The first 20; OldOnlyCount: all.</summary>
         public List<string> OldOnly { get; set; } = [];
         public int OldOnlyCount { get; set; }
-        /// <summary>Update: where the old copy was kept during the start, and whether it went to the Recycle Bin.</summary>
+        /// <summary>Update: where the old copy was kept during the start (or stays, on a drive with no Recycle Bin), and
+        /// whether it went to the Recycle Bin.</summary>
         public string? OldKept { get; set; }
         public bool OldRecycled { get; set; }
         public string? Remembered { get; set; }
@@ -334,7 +353,7 @@ public static class ToolInstall
         r.Message = r.State switch
         {
             "update" => $"{r.Label} is in tools\\{r.Label} already{(r.Installed != null ? "" : " (without its program)")}. Installing this replaces it: " +
-                        "the old copy is kept until the new one answers its start, then the whole old folder goes to the Recycle Bin (--update)" +
+                        $"the old copy is kept until the new one answers its start, {OldGoesWords(r)} (--update)" +
                         OldOnlyWords(r) + ". " + StartWords(r),
             _ => $"Ready: {r.Archive.Files:N0} files ({r.Archive.UnpackedBytes / 1024.0 / 1024:0.#} MB) go into tools\\{r.Label}; {r.Expected} is inside; nothing is run while unpacking. " +
                  StartWords(r),
@@ -368,7 +387,7 @@ public static class ToolInstall
         {
             r.State = "needs-update";
             r.Message = $"{tool.Label} is in tools\\{tool.Label} already; nothing was changed. Run this again with --update to replace it " +
-                        "(the old copy is kept until the new one answers its start, then the whole old folder goes to the Recycle Bin" + OldOnlyWords(r) + ")";
+                        $"(the old copy is kept until the new one answers its start, {OldGoesWords(r)}" + OldOnlyWords(r) + ")";
             return r;
         }
         var dest = r.Destination!;
@@ -424,9 +443,14 @@ public static class ToolInstall
             // the remembered path changes only now that the new copy answered; the old copy goes only after that
             Step("remember");
             r.Remembered = ToolFinder.Remember(tool.Name, r.ProgramAfter!);
+            string? noBin = null;
             if (r.OldKept != null)
             {
-                try { Recycle(r.OldKept); r.OldRecycled = true; }
+                try
+                {
+                    if ((noBin = NoBin(r.OldKept)) != null) r.OldKept = KeepBeside(tool, r.OldKept);
+                    else { Recycle(r.OldKept); r.OldRecycled = true; }
+                }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
                 {
                     r.Notes.Add($"the old copy stays in {r.OldKept}: {e.Message} - delete it yourself when you like");
@@ -434,7 +458,8 @@ public static class ToolInstall
             }
             r.State = "done";
             r.Message = $"{tool.Label} is installed in tools\\{tool.Label}. Concord started it once: {start.Line}" +
-                        (r.OldRecycled ? $". The old folder is in the Recycle Bin{(r.OldOnlyCount > 0 ? $", with {r.OldOnlyCount} file{(r.OldOnlyCount == 1 ? "" : "s")} the new copy does not have" : "")}" : "");
+                        (r.OldRecycled ? $". The old folder is in the Recycle Bin{(r.OldOnlyCount > 0 ? $", with {r.OldOnlyCount} file{(r.OldOnlyCount == 1 ? "" : "s")} the new copy does not have" : "")}"
+                         : noBin != null ? $". The old folder was not deleted: it is {r.OldKept} ({noBin}). Delete it yourself when you no longer want it" : "");
             return r;
         }
         catch (Exception e) when (e is not (OutOfMemoryException or StackOverflowException))
@@ -635,7 +660,16 @@ public static class ToolInstall
         var probe = $"{dir}.busy-check-{Environment.ProcessId}";
         try { Directory.Move(dir, probe); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return e.Message.Split('\n')[0]; }
-        try { FailAt?.Invoke("busy-back"); Directory.Move(probe, dir); }
+        try
+        {
+            FailAt?.Invoke("busy-back");
+            // a virus scanner can hold a just-renamed folder for a moment: a few short tries before giving up
+            for (var left = 10; ; left--)
+            {
+                try { Directory.Move(probe, dir); break; }
+                catch (Exception e) when (left > 0 && e is (IOException or UnauthorizedAccessException)) { Thread.Sleep(200); }
+            }
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             throw new IOException($"the check renamed {Path.GetFileName(dir)} to {Path.GetFileName(probe)} and could not rename it back ({e.Message.Split('\n')[0]})", e);
@@ -775,9 +809,10 @@ public static class ToolInstall
         }
     }
 
-    /// <summary>`concord tools remove NAME`: tools\&lt;Label&gt;\ to the Recycle Bin, and the remembered path forgotten when it
-    /// pointed into it. A program picked elsewhere is only forgotten, never deleted.</summary>
-    public static (string State, string Message, string? Recycled, bool Forgot) Remove(string name)
+    /// <summary>`concord tools remove NAME`: tools\&lt;Label&gt;\ to the Recycle Bin (Kept: where it stays when there is no
+    /// bin for it), and the remembered path forgotten when it pointed into it. A program picked elsewhere is only forgotten,
+    /// never deleted.</summary>
+    public static (string State, string Message, string? Recycled, bool Forgot, string? Kept) Remove(string name)
     {
         var tool = ToolFinder.Get(name);
         var dir = FolderFor(tool);
@@ -788,15 +823,26 @@ public static class ToolInstall
             var forgot = set != null && ToolFinder.Forget(tool.Name);
             return ("not-installed", forgot
                 ? $"{tool.Label}: nothing in tools\\{tool.Label}; the path you set ({set}) is forgotten, its files are not touched"
-                : $"{tool.Label}: nothing in tools\\{tool.Label} to remove", null, forgot);
+                : $"{tool.Label}: nothing in tools\\{tool.Label} to remove", null, forgot, null);
         }
-        try { Recycle(dir); }
+        string? noBin = null, kept = null;
+        try
+        {
+            if ((noBin = NoBin(dir)) != null) kept = KeepBeside(tool, dir);
+            else Recycle(dir);
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
         {
-            return ("busy", $"{tool.Label} in tools\\{tool.Label} could not go to the Recycle Bin: {e.Message}", null, false);
+            return ("busy", $"{tool.Label} in tools\\{tool.Label} could not {(noBin != null ? "be moved aside" : "go to the Recycle Bin")}: {e.Message}", null, false, null);
         }
-        var f = inside && ToolFinder.Forget(tool.Name);
-        return ("removed", $"{tool.Label}: tools\\{tool.Label} is in the Recycle Bin{(f ? "; its remembered path is forgotten" : "")}" +
-                           (set != null && !inside ? $"; the path you set ({set}) stays" : ""), dir, f);
+        bool f = false;
+        string? notForgotten = null;
+        try { f = inside && ToolFinder.Forget(tool.Name); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { notForgotten = e.Message; }
+        return ("removed", $"{tool.Label}: " +
+                           (kept != null ? $"Concord no longer uses it, but its files are not deleted ({noBin}). The folder is now {kept}; delete it yourself when you no longer want it"
+                                         : $"tools\\{tool.Label} is in the Recycle Bin") +
+                           (f ? "; its remembered path is forgotten" : notForgotten != null ? $"; its remembered path stays ({notForgotten})" : "") +
+                           (set != null && !inside ? $"; the path you set ({set}) stays" : ""), kept == null ? dir : null, f, kept);
     }
 }

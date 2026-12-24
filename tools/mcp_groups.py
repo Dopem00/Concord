@@ -68,14 +68,20 @@ class Server:
 
 s = Server()
 tools = {t["name"]: t for t in s.request("tools/list")["result"]["tools"]}
-check("tools/list: the 10 groups", sorted(tools) == sorted(["concord_workspace", "concord_scan", "concord_look", "concord_logs", "concord_skyrimnet",
-                                                          "concord_decisions", "concord_map", "concord_ship", "concord_update", "concord_release"]), str(sorted(tools)))
+check("tools/list: the 11 groups", sorted(tools) == sorted(["concord_workspace", "concord_scan", "concord_look", "concord_logs", "concord_skyrimnet",
+                                                          "concord_decisions", "concord_map", "concord_ship", "concord_update", "concord_release",
+                                                          "concord_steward"]), str(sorted(tools)))
 size = len(json.dumps(list(tools.values()), separators=(",", ":")))
 # 33,000 since the SkySteward merge (stewardmerge1221): catalog, author and the patches actions add ~515 characters to
 # main's 31,819. Provisional: Grok p336/p337/p341 asked for one decision for all Steward lanes (raise, or a group of their own)
 # 34,000 for 0.2.0 (lead 21 Dec): the 0.2.0 fixes + the Performance-mode actions put tools/list at ~33,400; in 0.2.1 the
 # SkySteward actions move into their own group and the cap goes back down (ROADMAP).
-check("tools/list under 34,000 characters", size < 34_000, str(size))
+# 33,000 again in 0.2.1 (concord021): concord_steward holds patches / catalog / author / installs, and the texts every
+# group repeats (detail, background, confirm, the help line) are shorter: 32,945 with the health check in.
+# concord-next (concord_next_merge): with the write side (fixit, mo2 set/undo/changes) and ESLifier in, 34,254; a group's
+# description names another command without its sub-actions (the action enum lists them), ESLifier's options are one
+# args, and a few repeated texts are shorter: 32,825. McpGroupsTests.Tools_list_stays_under_33000_characters checks it too.
+check("tools/list under 33,000 characters", size < 33_000, str(size))
 check("capabilities: tools, resources, logging", all(k in s.init.get("capabilities", {}) for k in ("tools", "resources", "logging")), json.dumps(s.init))
 for name, t in tools.items():
     acts = t["inputSchema"]["properties"]["action"]["enum"]

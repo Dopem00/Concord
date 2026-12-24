@@ -39,9 +39,26 @@ public static class Json
             }
             catch (JsonException e)
             {
-                throw new InvalidDataException($"{path} is damaged ({e.Message}) - delete it and run the step that writes it again", e);
+                throw new InvalidDataException(DamagedText(path, "", e), e);
             }
         }
+    }
+
+    /// <summary>What is said about a damaged file. Never "delete it": an undo may need what is left of it.</summary>
+    private static string DamagedText(string path, string where, JsonException e) => $"{path}{where} is damaged ({e.Message})" +
+        (Path.GetFileName(Path.GetDirectoryName(path))?.EndsWith("-changes", StringComparison.OrdinalIgnoreCase) == true
+            ? ", so Concord cannot take that change back by itself. Keep the file. Your other changes can still be undone"
+            : ". Move it to another folder (do not delete it, an undo may need it), then run the step that writes it again");
+
+    /// <summary>The records of a folder that cannot be read (empty or cut off after a power cut), each with what to say.</summary>
+    public static List<string> Damaged<T>(string dir)
+    {
+        var l = new List<string>();
+        foreach (var f in Directory.Exists(dir) ? Directory.GetFiles(dir, "*.json") : [])
+            try { Read<T>(f); }
+            catch (InvalidDataException e) { l.Add(e.Message); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return l;
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, JsonSerializerOptions> OnlyOptions = new();
@@ -105,7 +122,7 @@ public static class Json
             }
             catch (JsonException e)
             {
-                throw new InvalidDataException($"{path} line {n} is damaged ({e.Message}) - delete it and run the step that writes it again", e);
+                throw new InvalidDataException(DamagedText(path, $" line {n}", e), e);
             }
         }
     }

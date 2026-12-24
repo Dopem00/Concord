@@ -43,7 +43,7 @@ public static partial class Program
             case "record":
             {
                 if (!o.TryGetValue("kind", out var kind) || !o.TryGetValue("what", out var what))
-                    return Fail("usage: concord ledger record --kind deploy|update|setting|mo2|revert|save-clean|tool --what TEXT [--files \"A;B\"] [--old \"SHA;SHA\"] [--why TEXT] [--source user|reviewer|lead] [--backup PATH] [--when TIME]");
+                    return Fail("usage: concord ledger record --kind deploy|update|setting|mo2|revert|save-clean|tool|patch --what TEXT [--files \"A;B\"] [--old \"SHA;SHA\"] [--why TEXT] [--source user|reviewer|lead] [--backup PATH] [--when TIME]");
                 var when = o.TryGetValue("when", out var w) ? SessionReport.When(w, DateTime.Now) : DateTime.Now;
                 if (when == null) return Fail($"--when '{w}': use HH:mm, yyyy-MM-dd HH:mm or yyyy-MM-dd");
                 var e = Ledger.Make(kind, what, when.Value, Split(o.GetValueOrDefault("files")), Split(o.GetValueOrDefault("old")).Cast<string?>().ToList(),
@@ -156,8 +156,43 @@ public static partial class Program
                 Console.WriteLine($"-> {md}");
                 return 0;
             }
+            case "mark-good":
+            {
+                // the lists as they are now, kept beside the mark, so since-good compares exactly from here
+                string? profileDir = null;
+                try { profileDir = ws.OpenProfile(new Instance(ws.Config.Instance)).Path; }
+                catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or ArgumentException) { }
+                var newest = SessionReport.Sessions(MyGames(o)).LastOrDefault();
+                var m = SinceGood.Mark(ws.Root, o.GetValueOrDefault("note"), DateTime.Now, profileDir, newest?.Id, o.GetValueOrDefault("source") ?? "user");
+                Console.WriteLine($"marked good: {m.Id} at {m.When.Replace('T', ' ')}{(m.Note != null ? $" ({m.Note})" : "")}");
+                Console.WriteLine(m.Snapshot != null ? $"  the profile's lists kept in {m.Snapshot}" : "  no MO2 profile found: no copy of the lists kept (since-good then reads the ledger only)");
+                Console.WriteLine($"-> {SinceGood.MarksFile(ws.Root)}");
+                return 0;
+            }
+            case "since-good":
+            {
+                // reads only: the ledger, the good marks, the game's session and crash logs and the profile's lists
+                var problems = new List<string>();
+                string? profileDir = null;
+                try { profileDir = ws.OpenProfile(new Instance(ws.Config.Instance)).Path; }
+                catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or ArgumentException) { }
+                var myGames = MyGames(o);
+                var input = new SinceGoodInput
+                {
+                    Entries = Ledger.Read(file, problems), Marks = SinceGood.ReadMarks(SinceGood.MarksFile(ws.Root), problems),
+                    Sessions = SessionReport.Sessions(myGames), Crashes = CrashLogs.Read(o.GetValueOrDefault("dir") ?? Path.Combine(myGames, "SKSE")),
+                    ProfileDir = profileDir, Since = o.GetValueOrDefault("since"), Now = DateTime.Now,
+                };
+                SinceGoodReport r;
+                try { r = SinceGood.Analyze(input); }
+                catch (InvalidOperationException e) { return Fail("--since: " + e.Message); }
+                r.Notes.AddRange(problems);
+                if (o.ContainsKey("json")) Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(r, Json.Options));
+                else Console.Write(SinceGood.Render(r));
+                return 0;
+            }
             default:
-                return Fail($"unknown: concord ledger {sub} - use record | import [--dry-run] | repair --notes FILE | show | since TIME | between TIME TIME");
+                return Fail($"unknown: concord ledger {sub} - use record | import [--dry-run] | repair --notes FILE | show | since TIME | between TIME TIME | since-good [--since REF] [--json] | mark-good [--note TEXT]");
         }
     }
 
@@ -451,7 +486,12 @@ public static partial class Program
         var checkedRows = rows.Take(check).AsParallel().AsOrdered().Select(r =>
         {
             try { return r with { LongStrings = SaveHealth.Check(Path.Combine(folder, r.File), th).LongStrings.Count > 0 }; }
-            catch (Exception e) when (e is IOException or InvalidDataException or ArgumentException) { return r; }
+            // a save cut short (a crash or a full disk while saving) keeps its row
+            catch (Exception e) when (e is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException or SaveHealth.ParseException)
+            {
+                lock (problems) problems.Add($"{r.File}: not whole ({e.Message})");
+                return r;
+            }
         }).ToList();
         rows = checkedRows.Concat(rows.Skip(check)).ToList();
         var dir = Path.Combine(ws.StateDir, "saves");
@@ -479,9 +519,18 @@ public static partial class Program
     }
 
     /// <summary>concord saves clean SAVE [--actions "remove-undefined;clear-floods;..."] --yes: ReSaver++ cleans a COPY into
-    /// staging\saves-clean\&lt;save&gt;-&lt;time&gt;\ (Cleaned_&lt;save&gt;.ess + its co-save copy), read back with a new report. The
+    /// staging\saves-clean\&lt;save's short name&gt;-&lt;time&gt;\ (Cleaned_&lt;save&gt;.ess + its co-save copy), read back with a new report. The
     /// save in the game's folder is never opened for writing; putting the cleaned copy in its place is the user's step.</summary>
-    private static int CleanSave(Workspace ws, List<string> files, Dictionary<string, string> o, string? resaver, TimeSpan timeout)
+    /// <summary>A cleaned copy's folder name: the save's file name up to its first '_' (the game's own names: Save78_8742BE44_...),
+    /// the whole name when it has none, at most 60 characters.</summary>
+    internal static string CleanFolderName(string ess)
+    {
+        var stem = Path.GetFileNameWithoutExtension(ess);
+        var name = stem.Split('_')[0] is { Length: > 0 } head ? head : stem;
+        return name.Length > 60 ? name[..60].TrimEnd() : name;
+    }
+
+        private static int CleanSave(Workspace ws, List<string> files, Dictionary<string, string> o, string? resaver, TimeSpan timeout)
     {
         if (resaver == null) return Fail($"cleaning needs ReSaver++ (resaverpp-cli.exe). {ReSaver.Where}");
         if (files.Count != 1) return Fail("usage: concord saves clean SAVE [--actions \"a;b\"] --yes (one save, named)");
@@ -494,7 +543,10 @@ public static partial class Program
                               "staging\\saves-clean (the original is never touched). Ask the user; with their yes run it again with --yes.");
             return 2;
         }
-        var outDir = Path.Combine(ws.StagingDir, "saves-clean", $"{Path.GetFileNameWithoutExtension(ess)}-{DateTime.Now:yyyyMMdd-HHmmss}");
+        // the folder takes the save's short name (Save78, Quicksave0): with the whole file name twice in one path (the folder
+        // and Cleaned_<name>.ess in its check folder) a cleaned copy's read-back reached 260 characters, the length
+        // ReSaver++ cannot open (lane concordwrite2_1221, a real save copy on a scratch workspace)
+        var outDir = Path.Combine(ws.StagingDir, "saves-clean", $"{CleanFolderName(ess)}-{DateTime.Now:yyyyMMdd-HHmmss}");
         var version = ReSaver.Version(resaver) ?? "?";
         var before = ReSaver.Report(resaver, ess, Path.Combine(outDir, "before"), timeout);
         var (cleaned, log, after) = ReSaver.Clean(resaver, ess, outDir, actions, timeout);

@@ -16,26 +16,30 @@ public static partial class McpServer
     internal static readonly Group[] Groups =
     [
         new("concord_workspace", "The workspace and this server's background jobs.",
-            ["init", "status", "setup", "ignore", "profile"]),
+            ["init", "status", "setup", "ignore", "profile", "health"]),
         new("concord_scan", "Read the profile into the workspace. extract, records and hccheck run as a background job unless " +
                             "background=false.",
-            ["extract", "records", "hccheck", "menus", "inventory", "deps", "loot", "dlls", "audio", "nexus", "patches", "lookup"]),
+            ["extract", "records", "hccheck", "menus", "inventory", "deps", "loot", "dlls", "audio", "nexus", "lookup", "eslifier", "navmesh", "lightid"]),
         new("concord_look", "Look things up in the workspace data.",
-            ["which", "dossier", "refs", "pex", "keys", "strings", "controls", "facts", "sheet", "hotkeys", "deadkeys", "report",
+            ["which", "clashes", "dossier", "refs", "pex", "keys", "strings", "controls", "facts", "sheet", "hotkeys", "deadkeys", "report",
              "papyrus_lint", "assets"]),
         new("concord_logs", "The last game sessions: logs, crashes, saves, hooks, the change ledger.",
-            ["session", "crashes", "papyrus", "saves", "cosave", "hooks", "bisect", "ledger", "installs", "verify", "logs_where"]),
+            ["session", "crashes", "papyrus", "saves", "cosave", "hooks", "bisect", "ledger", "verify", "logs_where", "logging", "fixit"]),
         new("concord_skyrimnet", "The SkyrimNet layer (S8).", ["skyrimnet", "skyrimnet_budget"]),
-        new("concord_decisions", "The user's answers, settings (find, stage, decide), rules and the running game's MCM menus.",
+        // the purposes of decisions and release are their titles (and the guard note): the action lines say the rest (concord_next_merge)
+        new("concord_decisions", "The user's decisions.",
             ["ask", "settings", "decide", "rules", "live"]),
         new("concord_map", "Feature maps, the map and decision library, the job scan and rankings.",
-            ["map", "library", "jobs", "rank", "author"]),
+            ["map", "library", "jobs", "rank"]),
         new("concord_ship", "Delivery, bridges, the Chronicle, in-game tests and Performance mode.",
-            ["deliver", "bridge", "chronicle", "test", "perf"]),
-        new("concord_update", "Update runs (S12), the Nexus update plan, hand edits to redo.", ["update", "updates", "redo", "catalog"]),
-        new("concord_release", "Before a release or a deploy: privacy / licence / build check, the upstream findings tracker, " +
-                               "deploy lists, MO2-write guards (they only check) and the safe MO2 change window (begin / check / end / rollback).",
+            ["deliver", "bridge", "chronicle", "test", "perf", "recipe"]),
+        new("concord_update", "Update runs (S12), the Nexus update plan, hand edits to redo.", ["update", "updates", "redo", "plugin", "clashes_fix"]),
+        new("concord_release", "Before a release or a deploy. The MO2-write guards only check.",
             ["release", "upstream", "deploy", "mo2"]),
+        // the SkySteward port (0.2.1): its actions in a group of their own instead of spread over scan, logs, map, update
+        // the purpose is the title alone: the action list says the rest (room under the cap for patches args, concordquick2_1221)
+        new("concord_steward", "SkySteward's parts by Piranha91.",
+            ["patches", "catalog", "author", "installs"]),
     ];
 
     /// <summary>One line per command in a group's listing: what it does in a few words (the long text: action=help).</summary>
@@ -43,6 +47,7 @@ public static partial class McpServer
     {
         ["init"] = "make or reopen the workspace of one MO2 profile (instance=, profile=)",
         ["status"] = "workspace summary and what to run next",
+        ["health"] = "one plain summary: crashes, plugins, saves, updates, logging",
         ["setup"] = "S0 preflight: required and optional tools",
         ["ignore"] = "mods every analysis leaves out (mods=)",
         ["profile"] = "what every mod is and whether it needs a map",
@@ -53,47 +58,55 @@ public static partial class McpServer
         ["inventory"] = "virtual Data folder and what changed",
         ["deps"] = "dependency graph and health",
         ["loot"] = "LOOT masterlist messages and dirty edits",
+        ["lightid"] = "IDs too high for a light master",
         ["dlls"] = "SKSE plugin runtime check",
         ["audio"] = "sound files the game may not play",
         ["nexus"] = "Nexus page facts per mod (refresh=)",
-        ["patches"] = "your patches",
+        ["patches"] = "your patches; patches args=[...]: search, wham, age, tracking",
         ["lookup"] = "Nexus: who has a file, who needs a mod",
+        ["eslifier"] = "plugin slots, ESL picks; ESLifier's output",
+        ["navmesh"] = "stamps for the navmesh generator; is its patch out of date",
         ["which"] = "which layer wins Data paths (paths= or under=)",
-        ["dossier"] = "the page to read before mapping a mod (mods=, dialogue=, quest=)",
+        ["clashes"] = "who overwrites a mod's records (mods=)",
+        ["dossier"] = "what to read before mapping a mod (mods=, dialogue=, quest=)",
         ["pex"] = "read compiled scripts (scripts=)",
         ["keys"] = "a config file's keys and comments (file=)",
         ["strings"] = "UI strings in a mod's SKSE DLLs (mod=)",
-        ["controls"] = "a mod's control table from its code (mods= or all=)",
+        ["controls"] = "a mod's control table (mods= or all=)",
         ["facts"] = "ranking facts per mod (mods=)",
         ["sheet"] = "the settings sheet (mods=)",
         ["hotkeys"] = "hotkey table and clashes",
         ["report"] = "early, in-game, config-role and game-INI reports",
-        ["session"] = "one play session from BlackBox, Papyrus, crash and DLL logs (session=, list=)",
+        ["session"] = "one play session from all its logs (session=, list=)",
         ["crashes"] = "Crash Logger / Trainwreck triage; verdict= number= stores a verdict",
         ["papyrus"] = "Papyrus log triage (log=)",
         ["saves"] = "save health: long strings, stacks, StorageUtil (saves=, compare=)",
         ["cosave"] = "a save's SKSE co-save (save=)",
         ["hooks"] = "Address Library hook map and clashes (id=, dll=)",
-        ["bisect"] = "ledger changes between a good and a bad session, ranked (good=, bad=)",
+        ["bisect"] = "what changed between a good and a bad session (good=, bad=)",
         ["ledger"] = "the change ledger",
-        ["installs"] = "install history Concord Capture recorded: archives per folder, gaps, FOMOD choices (args: show|gaps|choices)",
-        ["verify"] = "Concord's packages against the profile and the last session's logs",
-        ["logs_where"] = "which folder each log reader uses and why, and what is missing (my_games=)",
+        ["installs"] = "install history from Concord Capture",
+        ["verify"] = "Concord's packages against the profile and the last logs",
+        ["fixit"] = "what to fix",
+        ["logs_where"] = "which log folders are used and why, what is missing (my_games=)",
+        ["logging"] = "crash logger, log folders, Papyrus logging (fix=: the lines to set)",
         ["skyrimnet"] = "",
         ["ask"] = "the questionnaire",
         ["settings"] = "find a setting everywhere it lives, or stage a change (name=, value=)",
         ["refs"] = "who references a script, event, key, plugin or form (name=)",
         ["deadkeys"] = "settings keys nothing reads",
-        ["papyrus_lint"] = "Papyrus Pitfalls + speed patterns over every winning script",
-        ["assets"] = "winning-asset budget: texture formats, sizes, VRAM, loose vs BSA",
+        ["papyrus_lint"] = "Papyrus Pitfalls + speed patterns",
+        ["assets"] = "texture formats, sizes, VRAM, loose vs BSA",
         ["skyrimnet_budget"] = "where the prompt characters go, per submodule",
         ["updates"] = "Nexus update plan: tiers, redo steps, held list, download lists",
         ["release"] = "privacy, licences, zip layout, shipped DLL = tagged source",
         ["redo"] = "hand edits an update undoes",
-        ["catalog"] = "saved Nexus pages on this PC: list, search, a page's files and history (args: CLI words)",
+        ["plugin"] = "plugin copy vs its update; write",
+        ["clashes_fix"] = "put a mod's lost values back",
+        ["catalog"] = "saved Nexus pages: list, search, a page's files and history",
         ["upstream"] = "findings in other authors' mods: permission, package, message, sent state",
         ["deploy"] = "a deploy list's sha256 against live; MO2-write guard",
-        ["mo2"] = "around an MO2 write: lock + backup, what changed, ledger, rollback (action=begin|check|end|rollback)",
+        ["mo2"] = "around an MO2 write: lock + backup, what changed, ledger, rollback; set: on, off, moved; queue: batch install",
         ["decide"] = "per-setting decisions (S6)",
         ["rules"] = "the rules every stage reads",
         ["live"] = "MCM menus of the RUNNING game",
@@ -101,21 +114,22 @@ public static partial class McpServer
         ["library"] = "map + decision library across modlists",
         ["jobs"] = "job scan over every job's patterns",
         ["rank"] = "job rankings and owners (S4)",
-        ["author"] = "quote-checked author reading (args: CLI words)",
+        ["author"] = "quote-checked author reading",
         ["deliver"] = "build / install / verify the delivery (S7)",
         ["bridge"] = "bridges (S9)",
         ["chronicle"] = "the Chronicle (S10)",
-        ["test"] = "in-game test plans, DevBench scenario export, checks and results",
+        ["test"] = "in-game test plans, DevBench export, checks, results",
         ["update"] = "",
         ["perf"] = "fast cores for the game; next game / on, then the user launches it",
+        ["recipe"] = "SPID/KID/SkyPatcher lines (file=)",
     };
 
     /// <summary>Arguments every group has that no command has: how much of the answer, background, the user's yes, help.</summary>
     private static readonly (string, string, string, bool)[] GroupProps =
     [
-        ("detail", "summary|full", "summary: ~1,500 chars + file (default); full: 20,000", false),
-        ("background", "boolean", "Run as a job (concord_workspace action=jobs)", false),
-        ("confirm", "string", "The one-time token a refused write outside the workspace printed, after the user said yes (only when the client cannot ask the user and the user set CONCORD_APPROVE_IN_CHAT=1)", false),
+        ("detail", "summary|full", "summary (default) ~1,500; full 20,000", false),
+        ("background", "boolean", "Run as a job (see jobs)", false),
+        ("confirm", "string", "Token of a refused outside write, after the user's yes (needs CONCORD_APPROVE_IN_CHAT=1)", false),
         ("topic", "string", "help: an action", false),
     ];
 
@@ -125,12 +139,12 @@ public static partial class McpServer
     /// <summary>Short descriptions for arguments several commands of a group share; each command's own text: action=help.</summary>
     private static readonly Dictionary<string, string> Shared = new()
     {
-        ["workspace"] = "Workspace folder (default: this server's).",
+        ["workspace"] = "Default: this server's.",
         ["mods"] = "MO2 mod folder names.",
         ["mod"] = "One MO2 mod folder name.",
         ["file"] = "A file (rules: general|jobs|ranking|questions|bridge-guards).",
         ["ids"] = "Ids (bridges, Chronicle types, tests).",
-        ["id"] = "One id (question, rule, bridge / Chronicle type; hooks: an Address Library id).",
+        ["id"] = "One id (question, rule, bridge or Chronicle type, hook).",
         ["to"] = "A profile or folder to write to (ledger between: a time).",
         ["all"] = "Every mod or item instead of named ones.",
         ["full"] = "No size cap.",
@@ -144,9 +158,10 @@ public static partial class McpServer
         ["dialogue"] = "dossier: every dialogue line; hccheck: the dialogue family.",
         ["verdict"] = "crashes: harmless|understood|fixed|open; worldcheck: fits|bends|contradicts.",
         ["wait"] = "Seconds to wait.",
-        ["kind"] = "ledger record: deploy|update|setting|mo2|revert|save-clean|tool.",
+        ["kind"] = "ledger record: deploy|update|setting|mo2|revert|save-clean|tool|patch.",
         ["save"] = "A save's name or path.",
         ["log"] = "papyrus: N or a log file.",
+        ["args"] = "The words after the command on the command line.",
         ["offline"] = "Ask Nexus nowhere: use the cached answers.",
     };
 
@@ -154,7 +169,7 @@ public static partial class McpServer
     internal sealed record GroupAction(string Name, string Command, Tool Tool, string? SubArg, string? SubValue);
 
     /// <summary>How an action names a command whose tool name is not the CLI's (skyrimnet_budget = skyrimnet budget).</summary>
-    private static readonly Dictionary<string, string> Display = new() { ["skyrimnet_budget"] = "budget", ["papyrus_lint"] = "papyrus lint" };
+    private static readonly Dictionary<string, string> Display = new() { ["skyrimnet_budget"] = "budget", ["papyrus_lint"] = "papyrus lint", ["clashes_fix"] = "clashes fix" };
 
     private static string Shown(string command) => Display.GetValueOrDefault(command, command);
 
@@ -176,6 +191,9 @@ public static partial class McpServer
             var tool = Tools.First(t => t.Name == "concord_" + c);
             var sub = SubArgOf(tool);
             if (sub == null) { list.Add(new(Shown(c), c, tool, null, null)); continue; }
+            // a command whose sub-action is optional and that takes args also runs bare: "patches" + args (its other parts)
+            if (tool.Schema["properties"]!["args"] != null && (tool.Schema["required"] as JsonArray ?? []).All(r => r!.GetValue<string>() != sub))
+                list.Add(new(Shown(c), c, tool, null, null));
             // the command a group is named after lists its sub-actions alone (concord_map action=status)
             foreach (var v in tool.Schema["properties"]![sub]!["enum"]!.AsArray().Select(x => x!.GetValue<string>()))
                 list.Add(new(c == g.Name[8..] ? v : $"{Shown(c)} {v}", c, tool, sub, v));
@@ -234,12 +252,14 @@ public static partial class McpServer
             var subs = actions.Where(a => a.Command == c && a.SubValue != null).Select(a => a.SubValue!).ToList();
             var line = Lines[c].Length > 0 ? ": " + Lines[c] : "";
             if (c == g.Name[8..]) parts.Add(string.Join("|", subs) + line);
-            else parts.Add((subs.Count == 0 ? Shown(c) : $"{Shown(c)} {string.Join("|", subs)}") + line);
+            // another command's sub-actions are in the action enum already ("ledger show"): its name alone here keeps
+            // tools/list under 33,000 (concord_next_merge)
+            else parts.Add(Shown(c) + line);
         }
         sb.Append(string.Join("; ", parts)).Append('.');
         if (g.Name == "concord_workspace") sb.Append(" jobs [id=, wait=]: background jobs and their answers; cancel id=.");
         if (g.Name == "concord_decisions") sb.Append(" ask user [id=]: put the next open question (or id=) to the user directly.");
-        sb.Append(" help topic=ACTION: what it does, its arguments.");
+        sb.Append(" help topic=ACTION: details.");
         return sb.ToString();
     }
 
@@ -253,7 +273,6 @@ public static partial class McpServer
             ["action"] = new JsonObject
             {
                 ["type"] = "string", ["enum"] = new JsonArray(names.Select(n => (JsonNode)n).ToArray()),
-                ["description"] = "What to do (help topic=ACTION explains one).",
             },
         };
         var users = new Dictionary<string, List<string>>();
@@ -280,7 +299,8 @@ public static partial class McpServer
             else
             {
                 var brief = Brief(p["description"]!.GetValue<string>());
-                p["description"] = g.Commands.Length > 1 && !brief.StartsWith(cmds[0] + ":") ? string.Join("/", cmds.Distinct()) + ": " + brief : brief;
+                // an argument of the command the group is named after stands without its name, as its actions do
+                p["description"] = g.Commands.Length > 1 && !(cmds.Count == 1 && cmds[0] == g.Name[8..]) && !brief.StartsWith(cmds[0] + ":") ? string.Join("/", cmds.Distinct()) + ": " + brief : brief;
             }
         }
         foreach (var (name, p) in Schema(GroupProps)["properties"]!.AsObject())

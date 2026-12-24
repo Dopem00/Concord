@@ -24,9 +24,9 @@ window.Concord = window.Concord || {};
     return fold(t.split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l)));
   }
 
-  // kind -> badge colour and the word shown (Ledger.Kinds: deploy | update | setting | mo2 | revert, plus the GUI's own
-  // save-clean (M19) and note entries)
+  // kind -> badge colour and the word shown (Ledger.Kinds: deploy | update | setting | mo2 | revert | tool | patch, plus
+  // the GUI's own save-clean (M19) and note entries)
   const KIND = { deploy: ["gold", "deploy"], update: ["gold", "update"], setting: ["grey", "setting"], mo2: ["grey", "MO2"], revert: ["amber", "revert"],
-    "save-clean": ["green", "cleaned save"], tool: ["grey", "tool"], note: ["grey", "note"] };
+    "save-clean": ["green", "cleaned save"], tool: ["grey", "tool"], note: ["grey", "note"], patch: ["gold", "patch"] };
   F.ledger = { FILE, fold, read, KIND };
 })(window.Concord);

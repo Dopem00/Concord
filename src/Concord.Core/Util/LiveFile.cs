@@ -5,7 +5,8 @@ namespace Concord.Core.Util;
 /// <summary>The files MO2 and the game keep using (lists, INIs, saves) as they are on disk: read without locking out MO2,
 /// the game or an autosave (read, write and delete sharing), and text written back in the encoding it was read in. MO2
 /// writes UTF-8, a hand editor may leave ANSI: a file that is not UTF-8 is read as Latin-1 and stays Latin-1, so a name
-/// with accents is not turned into replacement marks in the copy Concord writes (review 22 Dec, C32).</summary>
+/// with accents is not turned into replacement marks in the copy Concord writes (review 22 Dec, C32). UTF-16 with its mark
+/// stays UTF-16.</summary>
 public static class LiveFile
 {
     /// <summary>The sharing every reader of a live file uses: the writer (MO2, the game) is never refused.</summary>
@@ -23,12 +24,17 @@ public static class LiveFile
         return ms.ToArray();
     }
 
-    /// <summary>The text and the encoding it was read in: UTF-8 (with its BOM when the file had one), else Latin-1.</summary>
+    /// <summary>The text and the encoding it was read in: UTF-16 with its mark, UTF-8 (with its BOM when the file had one), else Latin-1.</summary>
     public static string Read(string path, out Encoding encoding) => Decode(ReadAllBytes(path), out encoding);
 
     /// <summary>Decodes as Read does.</summary>
     public static string Decode(byte[] bytes, out Encoding encoding)
     {
+        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+        {
+            encoding = Encoding.Unicode;
+            return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+        }
         var bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
         try
         {
@@ -42,6 +48,12 @@ public static class LiveFile
             return Encoding.Latin1.GetString(bytes);
         }
     }
+
+    /// <summary>The text as bytes in the encoding its file was read in, with the mark. Null when the file is in an old code
+    /// page (read as Latin-1) and <paramref name="added"/>, the text put in, holds a letter outside plain ASCII: which byte
+    /// that letter has there is not known.</summary>
+    public static byte[]? Encode(string text, Encoding encoding, IEnumerable<string> added) =>
+        encoding.CodePage == Encoding.Latin1.CodePage && !added.All(t => t.All(char.IsAscii)) ? null : [.. encoding.GetPreamble(), .. encoding.GetBytes(text)];
 
     /// <summary>The lines (as File.ReadAllLines splits them) and the encoding they were read in.</summary>
     public static List<string> ReadLines(string path, out Encoding encoding)

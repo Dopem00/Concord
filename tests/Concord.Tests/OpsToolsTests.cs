@@ -420,6 +420,27 @@ public static class OpsToolsTests
         Assert.True(tag.Ranges.All(x => x.Kind == "anon-namespace-tag"), "the tag is recognised");
     }
 
+    /// <summary>0.2.1: a changed code byte whose old value equals the first byte of the link time was called a time stamp
+    /// (one build in 256 failed the test above).</summary>
+    [Test]
+    public static void Pe_compare_calls_a_code_byte_that_equals_a_byte_of_the_link_time_code()
+    {
+        var a = File.ReadAllBytes(typeof(UpdatePlan).Assembly.Location);
+        var img = new PeImage(a);
+        var at = (int)img.Sections.First(s => s.Name == ".text").RawPtr + 0x200;
+        a[at] = a[img.PeOffset + 8];
+        a[at + 1] = (byte)~a[img.PeOffset + 9];
+        var changed = (byte[])a.Clone();
+        changed[at] ^= 0xFF;
+        Assert.Equal("code/data", PeCompare.Compare(a, changed).Ranges.Single().Kind, "one byte is not the link time");
+        // the whole link time, copied into the code, is a stamp
+        var (o, n) = ((byte[])a.Clone(), (byte[])a.Clone());
+        n[img.PeOffset + 8] ^= 0x5A;
+        o.AsSpan(img.PeOffset + 8, 4).CopyTo(o.AsSpan(at));
+        n.AsSpan(img.PeOffset + 8, 4).CopyTo(n.AsSpan(at));
+        Assert.True(PeCompare.Compare(o, n).Ranges.All(x => x.Kind == "timestamp"), "the copied link time");
+    }
+
     [Test]
     public static void Release_cli_reports_and_fails_on_errors()
     {

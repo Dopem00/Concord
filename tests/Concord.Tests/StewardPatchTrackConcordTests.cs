@@ -220,6 +220,171 @@ public static class StewardPatchTrackConcordTests
         finally { Concord.Cli.Program.PatchReaderOverride = null; }
     }
 
+    /// <summary>Concord's own workspace lies inside the MO2 instance by default (&lt;instance&gt;\Concord\&lt;profile&gt;): the
+    /// window's Track it names no --out, and its first reading was always refused (final021 F9).</summary>
+    [Test]
+    public static void StewardTrackConcord_TheFirstReadingGoesIntoTheDefaultWorkspace()
+    {
+        using var f = new Flow();
+        f.Epoch = "e2-concord";
+        Concord.Cli.Program.PatchReaderOverride = () => new FakeReader(f);
+        try
+        {
+            var ws = Concord.Core.Work.Workspace.Init(new Concord.Core.Mo2.Instance(f.Inst), "P");
+            Assert.True(ws.Root.StartsWith(f.Inst, StringComparison.OrdinalIgnoreCase), "the default workspace is inside the instance: " + ws.Root);
+            var (code, so, se) = f.Run("capture", "--patch", PATCH, "--facts", f.Facts, "--track", f.Track, "--workspace", ws.Root);
+            Assert.Equal(0, code, "capture: " + so + se);
+            var made = Directory.GetDirectories(Path.Combine(ws.DecisionsDir, "patch-tracking"), "capture-*");
+            Assert.Equal(1, made.Length, "one capture folder");
+            Assert.True(File.Exists(Path.Combine(made[0], "snapshot.json")), "the first reading is saved");
+            // everything else in MO2 stays closed
+            foreach (var bad in new[] { Path.Combine(f.Inst, "mods", "New Mod"), Path.Combine(f.Inst, "evidence"), Path.Combine(f.Inst, "profiles", "P", "cap"), Path.Combine(f.Game, "Data", "cap") })
+            {
+                (code, _, se) = f.Run("capture", "--patch", PATCH, "--facts", f.Facts, "--track", f.Track, "--workspace", ws.Root, "--out", bad);
+                Assert.Equal(2, code, "refused: " + bad);
+                Assert.Contains("outside MO2", se, "the reason");
+                Assert.False(Directory.Exists(bad), "nothing made: " + bad);
+            }
+        }
+        finally { Concord.Cli.Program.PatchReaderOverride = null; }
+    }
+
+    /// <summary>The window runs track and capture right after each other; in the same second both wrote the same facts
+    /// file and the reading was refused (final021 F9, 3 of 8 tries).</summary>
+    [Test]
+    public static void StewardTrackConcord_TrackAndCaptureInOneSecondBothSave()
+    {
+        using var f = new Flow();
+        f.Epoch = "e2-concord";
+        Concord.Cli.Program.PatchReaderOverride = () => new FakeReader(f);
+        try
+        {
+            var ws = Concord.Core.Work.Workspace.Init(new Concord.Core.Mo2.Instance(f.Inst), "P");
+            while (DateTime.UtcNow.Millisecond > 100) Thread.Sleep(5);
+            foreach (var verb in new[] { "track", "track", "capture" })
+            {
+                var (code, so, se) = f.Run(verb, "--patch", PATCH, "--workspace", ws.Root);
+                Assert.Equal(0, code, verb + ": " + so + se);
+            }
+            var dir = Path.Combine(ws.DecisionsDir, "patch-tracking");
+            Assert.Equal(3, Directory.GetFiles(Path.Combine(dir, "facts")).Length, "each run has its own facts");
+            Assert.Equal(1, Directory.GetFiles(dir, "snapshot.json", SearchOption.AllDirectories).Length, "the first reading is saved");
+        }
+        finally { Concord.Cli.Program.PatchReaderOverride = null; }
+    }
+
+    private sealed class FullReader(Flow f) : IRecordReader
+    {
+        private int _calls;
+        public void Records(JsonObject call)
+        {
+            f.Spill(call);
+            if (++_calls == 2) throw new OutOfMemoryException();
+        }
+        public string Status() => f.StatusText();
+    }
+
+    [Test]
+    public static void StewardTrackConcord_OutOfMemoryLeavesNothingAndTheNextTryWorks()
+    {
+        using var f = new Flow();
+        f.Epoch = "e2-concord";
+        try
+        {
+            var ws = Concord.Core.Work.Workspace.Init(new Concord.Core.Mo2.Instance(f.Inst), "P");
+            var dir = Path.Combine(ws.DecisionsDir, "patch-tracking");
+            string[] args = ["capture", "--patch", PATCH, "--facts", f.Facts, "--track", f.Track, "--workspace", ws.Root];
+            Concord.Cli.Program.PatchReaderOverride = () => new FullReader(f);
+            var (code, _, se) = f.Run(args);
+            Assert.Equal(2, code, "stopped");
+            Assert.Contains("not enough memory", se, "the reason in plain words");
+            Assert.False(Directory.Exists(dir) && Directory.GetDirectories(dir, "capture-*").Length > 0, "nothing half written stays");
+            Concord.Cli.Program.PatchReaderOverride = () => new FakeReader(f);
+            (code, _, se) = f.Run(args);
+            Assert.Equal(0, code, "the next try: " + se);
+        }
+        finally { Concord.Cli.Program.PatchReaderOverride = null; }
+    }
+
+    /// <summary>concord.exe itself with at most 160 MB of managed memory.</summary>
+    private static (int Code, string Text) Small(params string[] args)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "concord.exe"))
+            { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        psi.ArgumentList.Add("patches");
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        psi.Environment["DOTNET_GCHeapHardLimit"] = "0xA000000";
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        var err = p.StandardError.ReadToEndAsync();
+        var text = p.StandardOutput.ReadToEnd() + err.Result;
+        p.WaitForExit();
+        return (p.ExitCode, text);
+    }
+
+    /// <summary>The first reading of a big patch needed over 4.5 GB (final021 F9): every spill was parsed whole in every
+    /// round and the snapshot was built in memory. Here the snapshot is over 40 MB and concord may use 160 MB.</summary>
+    [Test]
+    public static void StewardTrackConcord_ABigPatchIsReadAndComparedInLittleMemory()
+    {
+        using var f = new Flow();
+        for (var i = 0; i < 100; i++)
+        {
+            var body = Fields(i);
+            for (var n = 0; n < 100; n++) body["fields"]![$"Data[{n}]"] = new string((char)('a' + n % 26), 4000);
+            f.Data[$"{0x900 + i:X6}:{BASE}"] = new() { [BASE] = Fields(1), [PATCH] = body };
+        }
+        f.Prepare();
+        var snap = Path.Combine(f.Root, "big.json");
+        var (code, text) = Small("capture", "--plan", f.Plan, "--status", f.Status, "--out", snap);
+        Assert.Equal(0, code, "capture: " + text);
+        Assert.True(new FileInfo(snap).Length > 40_000_000, "the snapshot is big: " + new FileInfo(snap).Length);
+        (code, text) = Small("compare", "--current", snap, "--before", snap, "--out", Path.Combine(f.Root, "big-compare.json"));
+        Assert.Equal(0, code, "compare: " + text);
+        Assert.Equal(0, Read(Path.Combine(f.Root, "big-compare.json"))["records"]!.AsArray().Count, "nothing differs from itself");
+    }
+
+    /// <summary>A snapshot is read piece by piece: the same answer wherever a piece ends, and for the indented layout
+    /// 0.2.0 saved; a changed or cut file is refused.</summary>
+    [Test]
+    public static void StewardTrackConcord_SnapshotsReadInPiecesAndInTheOldLayout()
+    {
+        using var f = new Flow();
+        var first = f.Capture();
+        f.Data[DOOR][CITY] = Fields(12);
+        f.Update();
+        var second = f.Capture("--previous", first);
+        var old = Path.Combine(f.Root, "old-layout.json");
+        File.WriteAllText(old, Read(first).ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        Assert.True(File.ReadAllText(old).Contains("\n  "), "the old layout is indented");
+        string Records(string before) => f.Compare(second, "--before", before)["records"]!.ToJsonString();
+        var want = Records(first);
+        Assert.Contains(DOOR, want, "the update shows");
+        Assert.Equal(want, Records(old), "the old layout gives the same answer");
+        var piece = BigJson.Piece;
+        try
+        {
+            foreach (var size in new[] { 1, 7, 64, 1000 })
+            {
+                BigJson.Piece = size;
+                Assert.Equal(want, Records(first), $"pieces of {size}");
+                Assert.Equal(want, Records(old), $"old layout, pieces of {size}");
+                using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+                var lines = Path.Combine(f.Root, "lines.txt");
+                File.WriteAllText(lines, "one\r\ntwo\n\nthree and more\r\nend");
+                Assert.Equal("one|two||three and more|end", string.Join("|", BigJson.Lines(lines, hash).Select(l => System.Text.Encoding.UTF8.GetString(l.Span))), $"lines in pieces of {size}");
+            }
+        }
+        finally { BigJson.Piece = piece; }
+        var whole = File.ReadAllText(first);
+        foreach (var (bad, what) in new[] { (whole.Replace("\"5\"", "\"6\""), "changed"), (whole[..(whole.Length / 2)], "cut"), (whole + "{}", "with something after it") })
+        {
+            Assert.True(bad != whole, what);
+            var path = Path.Combine(f.Root, "bad.json");
+            File.WriteAllText(path, bad);
+            f.Cli("compare", ["--current", second, "--before", path], fail: true);
+        }
+    }
+
     [Test]
     public static void StewardTrackConcord_CommandLineRefusesByName()
     {

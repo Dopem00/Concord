@@ -42,6 +42,8 @@ public static class Program
         Environment.SetEnvironmentVariable("LOCALAPPDATA", Path.Combine(home, "AppData", "Local"));
         Environment.SetEnvironmentVariable("HouseCarl__Mo2InstanceDir", null);
         Environment.SetEnvironmentVariable("CONCORD_OFFLINE", null);
+        // a private pack in the source tree names this PC's real MO2 write lock: a child of a test takes one of its own
+        Environment.SetEnvironmentVariable("CONCORD_MO2_LOCK", Path.Combine(home, "MO2_WRITE.lock"));
         var filter = args.FirstOrDefault();
         var tests = typeof(Program).Assembly.GetTypes()
             .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static).Where(m => m.GetCustomAttribute<TestAttribute>() != null))

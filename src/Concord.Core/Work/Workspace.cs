@@ -39,6 +39,15 @@ public sealed class Workspace
         var cfgPath = Path.Combine(root, "workspace.json");
         var cfg = Json.Read<WorkspaceConfig>(cfgPath);
         var release = Live.CompanionPackage.ConcordVersion();
+        // a workspace that came along with a copied or moved MO2 folder names the old one: it works on the list it lies in
+        // (OwnInstance), and one kept elsewhere never changes to another MO2 behind the user's back
+        if (cfg != null && !SameFolder(cfg.Instance, inst.Path))
+        {
+            if (!(OwnInstance(root) is { } own && SameFolder(own, inst.Path)) && File.Exists(Path.Combine(cfg.Instance, "ModOrganizer.ini")))
+                throw new InvalidOperationException($"workspace {root} belongs to the MO2 in {cfg.Instance}, not to {inst.Path}: name another folder with --workspace");
+            cfg = cfg with { Instance = inst.Path };
+            Json.Write(cfgPath, cfg);
+        }
         if (cfg == null)
         {
             cfg = new WorkspaceConfig(inst.Path, profile, DateTime.Now.ToString("s"), Version, release);
@@ -88,16 +97,47 @@ public sealed class Workspace
         root = Path.GetFullPath(root);
         var cfg = Json.Read<WorkspaceConfig>(Path.Combine(root, "workspace.json"))
                   ?? throw new FileNotFoundException($"no workspace.json in {root} - run 'concord init' first");
+        if (OwnInstance(root) is { } own && !SameFolder(own, cfg.Instance)) cfg = cfg with { Instance = own };
         var ws = new Workspace(root, cfg);
         Vfs.VirtualData.IndexCacheDir = ws.CacheDir; // one command = one workspace: its archive index cache
         return ws;
     }
 
+    /// <summary>The MO2 folder a workspace in the default place (&lt;MO2&gt;\Concord\&lt;profile&gt;) lies in; null for one kept
+    /// elsewhere. A copy of a whole MO2 folder brings its workspace along, and that one must never write to the original.</summary>
+    internal static string? OwnInstance(string root) =>
+        Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(root)) is { } notes && Path.GetFileName(notes).Equals("Concord", StringComparison.OrdinalIgnoreCase) &&
+        Path.GetDirectoryName(notes) is { } mo2 && File.Exists(Path.Combine(mo2, "ModOrganizer.ini")) ? mo2 : null;
+
+    /// <summary>Why a change recorded in this workspace must not be taken back from it: the file or folder it wrote lies outside
+    /// the MO2 folder the workspace lies in (a copy brought the record along). Null when it is in there, or for a workspace kept
+    /// elsewhere. otherMo2Only: a path that is in no MO2 folder at all is fine (the user named it).</summary>
+    public static string? Elsewhere(string stateDir, string? path, bool otherMo2Only = false)
+    {
+        if (string.IsNullOrEmpty(path) || Path.GetDirectoryName(Path.GetFullPath(stateDir)) is not { } root || OwnInstance(root) is not { } own || Inside(path, own)) return null;
+        var inst = new Instance(own);
+        if (Inside(path, inst.ModsDir) || Inside(path, inst.ProfilesDir) || Inside(path, inst.OverwriteDir)) return null;
+        if (otherMo2Only)
+        {
+            var d = Path.GetDirectoryName(Path.GetFullPath(path));
+            while (d != null && !File.Exists(Path.Combine(d, "ModOrganizer.ini"))) d = Path.GetDirectoryName(d);
+            if (d == null) return null;
+        }
+        return $"it was made in another MO2 folder ({path}), not in this one ({own})";
+    }
+
+    private static bool Inside(string path, string folder) =>
+        (Path.GetFullPath(path) + "\\").StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + "\\", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool SameFolder(string a, string b) =>
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)).Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
+
     public string IgnoreFile => Path.Combine(Root, "ignore.txt");
 
-    /// <summary>Mod folder names the analysis treats as disabled (ignore.txt: one per line, '#' starts a comment).</summary>
+    /// <summary>Mod folder names the analysis treats as disabled (ignore.txt: one per line; a line with '#' in front is a
+    /// comment, and so is what follows a '#' with a space on both sides: "Armor #2" is a mod's name).</summary>
     public List<string> IgnoredMods() => File.Exists(IgnoreFile)
-        ? File.ReadLines(IgnoreFile).Select(l => (l.Contains('#') ? l[..l.IndexOf('#')] : l).Trim()).Where(l => l.Length > 0).ToList()
+        ? File.ReadLines(IgnoreFile).Select(l => l.Trim()).Select(l => (l.StartsWith('#') ? "" : l.IndexOf(" # ", StringComparison.Ordinal) is var i and > 0 ? l[..i] : l).Trim()).Where(l => l.Length > 0).ToList()
         : [];
 
     public void SetIgnoredMods(IEnumerable<string> mods)

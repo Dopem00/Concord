@@ -9,7 +9,9 @@ const SCRIPTS = ["_local/util.js", "_local/fake-adapter.js", "../js/core/errors.
   "history/sample.js", "tips/tips-data.js", "tips/sample.js", "install/sample.js", "codex/sample.js", "devbench/sample.js", "perf/sample.js",
   "history/ledger.js", "whichwins/page.js", "hotkeys/page.js", "changes/page.js", "history/page.js", "tips/tips.js", "tips/page.js",
   "install/page.js", "codex/page.js", "devbench/page.js", "perf/page.js", "steward/sample.js", "steward/common.js", "steward/patches.js",
-  "steward/pages.js", "steward/search.js", "steward/age.js", "steward/installs.js", "steward/author.js", "steward/tracking.js", "steward/tools.js"];
+  "steward/pages.js", "steward/search.js", "steward/age.js", "steward/installs.js", "steward/author.js", "steward/tracking.js", "steward/tools.js",
+  "fixit/sample.js", "fixit/page.js", "maintain/sample.js", "maintain/page.js", "maintain/writers.js", "navmesh/sample.js", "navmesh/page.js",
+  "recordclashes/sample.js", "recordclashes/page.js"];
 
 // the scripts listed in preview.html must be exactly these (plus start.js), so the test covers what the page loads
 const html = fs.readFileSync(path.join(ROOT, "preview.html"), "utf8");
@@ -34,7 +36,8 @@ const strip = (h) => h.replace(/<[^>]+>/g, " "); // text only: attribute values 
 const ROUTES = ["card/conflicts", "card/conflicts/scripts%2Fski_configbase.pex", "card/conflicts/nothing%2Fhere.nif", "card/conflicts//riverwood",
   "card/hotkeys", "card/changes", "history", "history/decisions", "history/edits", "full/tips", "full/tips/open", "install", "full/codex",
   "full/devbench", "full/perf", "card/patches", "card/pages", "card/pages/9200", "card/pages/search/Armour", "card/search", "card/age", "card/installs",
-  "card/author", "card/tracking"];
+  "card/author", "card/tracking", "full/fixit", "full/maintain", "full/navmesh",
+  "card/recordclashes", "card/recordclashes/AI%20Overhaul%20SSE", "card/recordclashes/AI%20Overhaul%20SSE%7CSome%20Unread%20Mod"];
 const SCEN = ["normal", "nohc", "empty", "old", "override"];
 
 (async () => {
@@ -78,6 +81,17 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   const hk = F.hotkeys.fromList(await old.read("state\\hotkeys.json"));
   ok(hk.clashes.length === 3 && hk.clashes.every((c) => c.state === "candidate"), "hotkey fallback: 3 shared keys, all Maybe", JSON.stringify(hk.clashes.map((c) => c.key_name)));
   // the ledger: a correcting entry replaces the earlier one, shown once, marked corrected, newest first
+  // "Accept the list": what was written down earlier the same day, and the line of the accept itself, are not changes since
+  // (final021 F7: "2026-12-23T.." compared with "2026-12-23 .." as text counted the whole day again)
+  for (const base of ["2026-12-23 12:30:20", "2026-12-23 12:30", "2026-12-23T12:30:20"]) {
+    const ca = new C.FullFakeAdapter({}), line = (when, kind, what) => JSON.stringify({ id: when, when, kind, what, why: "", source: "user" });
+    ca.files["state\\update-status.json"] = { format: "concord-update-status/1", taken: base, baseline: { when: base }, changes: {}, work: [], redo: null };
+    ca.files["ledger\\changes.jsonl"] = [line("2026-12-22T09:00:00", "setting", "Day before"), line("2026-12-23T09:00:00", "setting", "Same day before"),
+      line("2026-12-23T12:30:24", "update", `list accepted as it is (baseline ${base})`), line("2026-12-23T12:31:00", "setting", "Same day after")].join("\n");
+    const got = (await F.changes.load(ca)).since.map((e) => e.what);
+    ok(got.length === 1 && got[0] === "Same day after", `changes: only what came after Accept counts (${base})`, got.join(" | "));
+  }
+
   const led = await F.ledger.read(new C.FullFakeAdapter({}));
   const qcf = led.filter((e) => /follower limit/.test(e.what));
   ok(qcf.length === 1 && qcf[0].corrected && /limit 4/.test(qcf[0].what), "ledger correction folded", JSON.stringify(qcf));
@@ -177,8 +191,32 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
       await btn.on.click();
       ok(/Track My Patch\.esp\?/.test(shown[0] || "") && /decisions\\patch-tracking/.test(shown[0] || "") && /tracking-&lt;time&gt;\.json/.test(shown[0] || "") && /capture-&lt;patch&gt;-&lt;time&gt;/.test(shown[0] || "") && /houseCARL only reads/.test(shown[0] || ""),
         "track: the confirm names what is written and where", strip(shown[0] || "").slice(0, 300));
+      ok(/over 10 minutes, about 4 GB of memory and 2 GB on your drive/.test(shown[0] || ""), "track: the confirm says how long a big patch takes and what it needs", strip(shown[0] || "").slice(0, 600));
       ok(answer ? rec.tokens.length === 2 && rec.tokens[0][1] === "track" && rec.tokens[1][1] === "capture" : rec.tokens.length === 0 && rec.runs.length === 0,
         `track: ${answer ? "yes runs track, then capture" : "Cancel writes nothing"}`, JSON.stringify(rec.tokens));
+    }
+    // tracked, but the first reading was refused or stopped: the card says so instead of "compares after the next update"
+    for (const saved of [false, true]) {
+      const ta = new C.FullFakeAdapter({ scenario: "empty" }), dir = "decisions" + String.fromCharCode(92) + "patch-tracking" + String.fromCharCode(92);
+      ta.files[dir + "tracking-20261223-120000.json"] = { patches: ["My Patch.esp"] };
+      if (saved) ta.files[dir + "capture-My Patch-20261223-120100" + String.fromCharCode(92) + "snapshot.json"] = {};
+      const card = F.homeCards.find((c) => c.id === "steward-tracking"), th = strip(await trk.render({ adapter: ta }, ["card", "tracking"])), tc = strip(await card.render({ adapter: ta }));
+      ok(/first reading is not saved yet/.test(th) !== saved && /first reading is not saved yet/.test(tc) !== saved && /after the next update/i.test(th) === saved, `track: ${saved ? "a saved" : "a missing"} first reading is told as it is`, th.slice(0, 400) + " | " + tc);
+    }
+    // a comparison the window does not read (over 64 MB): said as it is, not "not compared yet" and not "cut off by a crash"
+    {
+      const ta = new C.FullFakeAdapter({ scenario: "empty" }), dir = "decisions" + String.fromCharCode(92) + "patch-tracking" + String.fromCharCode(92), read = ta.read.bind(ta);
+      ta.files[dir + "tracking-20261223-120000.json"] = { patches: ["My Patch.esp"] };
+      ta.files[dir + "compare-20261223-130000.json"] = {};
+      ta.read = async (p) => { if (/compare-/.test(p)) throw { code: "too-big", message: `'${p}' is 420 MB; the window reads files up to 64 MB` }; return read(p); };
+      const card = F.homeCards.find((c) => c.id === "steward-tracking"), th = strip(await trk.render({ adapter: ta }, ["card", "tracking"])), tc = strip(await card.render({ adapter: ta }));
+      ok(/too big to show here/.test(tc) && !/not compared yet/i.test(tc), "track: the card says the comparison is too big to show", tc);
+      ok(/It is 420 MB/.test(th) && /compare-20261223-130000\.json/.test(th) && !/Nothing to compare yet|cut off by a crash/.test(th), "track: the page says how big it is and where it lies", th.slice(0, 600));
+    }
+    // the list of changes: the ID has a column of its own width, the date reads as a sentence
+    {
+      const th = await trk.render({ adapter: new C.FullFakeAdapter({}) }, ["card", "tracking"]);
+      ok(/<td class="mono recid">[0-9A-Za-z]/.test(th) && /Last looked at: /.test(th) && !/Looked at on/.test(th), "track: the ID keeps its column, and the date reads right", strip(th).slice(0, 400));
     }
     // Saved Nexus pages: a window-only user saves a page by its number (catalog add, after a confirm); Never turns it off
     ok(F.catalogPageId("12345") === "12345" && F.catalogPageId("https://www.nexusmods.com/skyrimspecialedition/mods/9200?tab=files") === "9200" && F.catalogPageId("abc") === null && F.catalogPageId("") === null, "pages: a number or a page address gives the page number");
@@ -264,6 +302,11 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     ok(t && !BAD.test(strip(t + body + btns)), `real ${st} answer draws`, strip(t + body).slice(0, 160));
   }
   ok(/Try again/.test(F.install.state(F.read.install({ format: "concord-tools-install/1", state: "busy", label: "houseCARL", notes: [] }, "houseCARL"), "ask")[2]), "busy: close it, then Try again");
+  // 0.2.1: a drive with no Recycle Bin - the old copy stays, and the window says where, never "in the Recycle Bin"
+  const RK = (o) => F.install.state(F.read.install(Object.assign({ format: "concord-tools-install/1", state: "done", label: "houseCARL", notes: [], exit_code: 0 }, o), "houseCARL"), "ask")[1];
+  ok(/tools\\houseCARL\.kept-1/.test(RK({ old_kept: "E:\\Concord\\tools\\houseCARL.kept-1", old_recycled: false })) && !/not deleted/.test(RK({ old_kept: "x", old_recycled: true })) && !/not deleted/.test(RK({})), "install done: the old copy that stays is named");
+  const KP = F.install.state({ state: "kept", tool: "houseCARL", message: "The folder is now E:\\Concord\\tools\\houseCARL.kept-1" }, "ask");
+  ok(/files are kept/.test(KP[0]) && /kept-1/.test(KP[1]) && !/Recycle/.test(KP.join("")), "remove with no Recycle Bin: said as kept", KP.join(" "));
   const RC = F.read.conflicts({ format: "concord-conflicts-summary/1", taken: "2026-12-21T01:51:54", paths: 2, differ: 1, identical: 1, unknown: 0, mods_involved: 2, pairs: [{ winner: "Overlap B", loser: "Overlap A", own_archive: false, paths: 1 }], notes: [] });
   ok(RC.real === 1 && RC.identical === 1 && RC.pairs[0].n === 1 && RC.pairs[0].winner === "Overlap B", "real conflicts summary", JSON.stringify(RC));
   const RH = F.read.hotkeys({ format: "concord-hotkeys-summary/1", bindings: 4, keys: 3, clash_candidates: 2, settled: 0, free_keys: [{ code: 2, name: "1" }],
@@ -373,7 +416,7 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   den.noneChosen = true;
   await F.devbench.makePlans({ adapter: den });
   const dvx = await dpage.render({ adapter: den, openModal: async () => null, closeModal() {} }, ["full", "devbench"]);
-  ok(/Nothing to test yet/.test(dvx) && /data-act="copy" data-text="concord bridge status"/.test(dvx) && /data-text="concord bridge use ID"/.test(dvx),
+  ok(/Nothing to test yet/.test(dvx) && /class="cmd"[^>]*>concord bridge status · then bridge use ID/.test(dvx),
     "devbench page: nothing chosen is said, with the commands and Copy buttons");
   // rctest1221: test export before the full check ran says "'concord records' has not run ...": never shown raw; without
   // houseCARL the panel says what is needed with its page, with houseCARL a button runs records and then the export
@@ -406,6 +449,11 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   const hcl = F.lineHtml("error: houseCARL not found: download houseCARL from https://x and unzip it");
   ok(/recommended, not required/.test(hcl) && /mods\/181738/.test(hcl) && /get houseCARL/.test(hcl) && !/unzip/.test(hcl), "houseCARL not found: one line with its page");
   ok(F.lineHtml("error: <b>x</b>") === "error: &lt;b&gt;x&lt;/b&gt;", "any other line: escaped as before");
+  // review 22 Dec: the command line's sentences, in the window's words
+  ["error: no face check yet: run 'concord hccheck' first (it runs houseCARL's face check unless --no-faces or --errors-only)",
+    "error: no good mark yet: 'concord ledger mark-good' sets one", "error: no preview: run 'concord recipe plan --file RECIPES.json' first, read it, then apply",
+    "error: no recipe apply 3 ('concord recipe list' names them)", "error: no hotkey change 3 in this workspace ('concord hotkeys changes' lists them)"]
+    .forEach((l) => ok(!/concord |--|&#39;concord/.test(F.lineHtml(l)) && F.lineHtml(l).length > 20, "no command in a line shown in the window", F.lineHtml(l)));
 
   // codex: the AGENTS.md note is off by default and never offered with AGENTS.override.md; existing table = no write
   sandbox.location.hash = "#full/codex";
@@ -435,10 +483,10 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   ok(/4 possible patches already on this PC/.test(await card("steward-patches")) && /candidate, not a fix/.test(await card("steward-patches")), "patches card: counts the three lists, candidate wording");
   ok(/3 pages with 10 files/.test(await card("steward-pages")) && /1 older page/.test(await card("steward-pages")), "pages card: from catalog status");
   ok(/1 pair searched, 2 candidates found/.test(await card("steward-search")), "search card: pairs and candidates");
-  ok(/1 patch was uploaded before/.test(await card("steward-age")) && /A date is a reason to check, not proof\./.test(await card("steward-age")), "age card: older patch, date wording");
-  ok(/2 mod folders/.test(await card("steward-installs")) && /1 gap/.test(await card("steward-installs")), "installs card: folders and gaps");
+  ok(/1 patch was uploaded before/.test(await card("steward-age")) && /The date alone does not prove it\./.test(await card("steward-age")), "age card: older patch, date wording");
+  ok(/2 mod folders/.test(await card("steward-installs")) && /1 folder not recorded/.test(await card("steward-installs")) && !/gap/.test(await card("steward-installs")), "installs card: folders, and those Concord did not see");
   ok(/1 author&#39;s page read|1 author's page read/.test(await card("steward-author")) && /AI reading, quotes checked/.test(await card("steward-author")), "author card: AI label");
-  ok(/1 lost patch change/.test(await card("steward-tracking")) && /1 new disagreement/.test(await card("steward-tracking")) && /1 winner change/.test(await card("steward-tracking")), "tracking card: the three kinds");
+  ok(/1 lost patch change/.test(await card("steward-tracking")) && /1 new clash/.test(await card("steward-tracking")) && /1 place where another mod wins now/.test(await card("steward-tracking")), "tracking card: the three kinds");
   // empty: not checked yet
   for (const id of IDS) ok(/Not checked yet|None saved yet|No searches yet|Nothing read yet|No patch tracked/.test(await card(id, "empty")), `[empty] ${id} says nothing is there yet`);
   // greyed (nohc: no 7-Zip, no Concord Capture, no houseCARL)
@@ -470,22 +518,22 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   ok(/role="alert"/.test(await page("card/installs", "override")), "damaged installs.json: the detail says so");
   // detail wording kept
   const pp = await page("card/patches");
-  ok(/Every hit is a candidate, not a fix/.test(pp) && /Frost Armour - Northern Roads Patch\.esp/.test(pp) && /Would install now/.test(pp) && /Not taken/.test(pp), "patches detail: three parts, states, candidate wording");
+  ok(/These are only suggestions/.test(pp) && /Frost Armour - Northern Roads Patch\.esp/.test(pp) && /Would install now/.test(pp) && /Not taken/.test(pp), "patches detail: three parts, states, candidate wording");
   ok(/From SkySteward by Piranha91/.test(pp), "credit line");
   const ag = await page("card/age");
-  ok(/A date is a reason to check, not proof\./.test(ag) && /Upload order is a screening clue/.test(ag) && /Patch is older/.test(ag) && /No dates/.test(ag), "age detail: SkySteward's meaning and the date wording");
+  ok(/The date alone does not prove it\./.test(ag) && /data-part="authors"[\s\S]*Upload order is a screening clue/.test(ag) && /Patch is older/.test(ag) && /No dates/.test(ag), "age detail: SkySteward's meaning and the date wording");
   const ast = JSON.stringify(await F.stewardAge.steps(new C.FullFakeAdapter({}), "Frost Armour Pack.esp"));
   ok(/"patches","facts","--out","[^"]*facts-\d{8}-\d{6}\.json"\],\["patches","age","--facts"[^\]]*"--master","Frost Armour Pack\.esp","--out","[^"]*age-\d{8}-\d{6}\.json"/.test(ast) && /data-age-form/.test(ag), "age: facts then age --master into new files", ast);
   const sr = await page("card/search");
-  ok(/No patch may not be said/.test(sr) && /Verified/.test(sr) && /records compared/.test(sr), "search detail: absence, verified candidate");
+  ok(/There may still be a patch/.test(sr) && /Verified/.test(sr) && /records compared/.test(sr), "search detail: absence, verified candidate");
   const au = await page("card/author");
-  ok(/AI reading of the author&#39;s page|AI reading of the author's page/.test(au) && /Frost Armour Pack\.esp/.test(au) && /Snow on roads turns black/.test(au) && /unassessed, not empty/.test(au), "author detail: rule, clash, unread page unassessed");
+  ok(/AI reading of the author&#39;s page|AI reading of the author's page/.test(au) && /Frost Armour Pack\.esp/.test(au) && /Snow on roads turns black/.test(au) && /nobody has read these pages yet/.test(au), "author detail: rule, clash, unread page unassessed");
   ok(/not that the advice is right/.test(au), "author: a checked quote is not proof the advice is right");
   const ins = await page("card/installs");
-  ok(/Frost Armour Pack Hotfix-9002-2-1\.zip/.test(ins) && /Merged into the folder/.test(ins) && /unknown: the download has no version/.test(ins) && /No recorded installation/.test(ins), "installs detail: archives, merge, unknown version, gaps");
+  ok(/Frost Armour Pack Hotfix-9002-2-1\.zip/.test(ins) && /Merged into the folder/.test(ins) && /unknown: the download has no version/.test(ins) && /Concord did not see the install/.test(ins), "installs detail: archives, merge, unknown version, gaps");
   ok(/separate step/.test(await page("card/installs", "nohc")), "installs without Capture: setting it up is a separate step");
   const tr = await page("card/tracking");
-  ok(/0x0A1234/.test(tr) && /Winner changed/.test(tr) && /Patch change lost/.test(tr) && /data-track-review/.test(tr), "tracking detail: records and the review button");
+  ok(/0x0A1234/.test(tr) && /Another mod wins now/.test(tr) && /Patch change lost/.test(tr) && /data-track-review/.test(tr), "tracking detail: records and the review button");
   // the catalogue: list, search, history; refresh is a write and is off when Internet = Never
   const pg = await page("card/pages");
   ok(/Light Tweaks/.test(pg) && /Older than a day/.test(pg) && /data-pages-refresh/.test(pg), "pages detail: rows, states, refresh");
@@ -579,25 +627,32 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   ok(/1 patch for mods you do not have/.test(strip(notYours)) && /Estates - CACO Patch\.esp/.test(notYours), "patches: the absent-master download is in its own fold", strip(notYours).slice(0, 200));
   ok(/also in Estates Patches-1-build9\.zip/.test(strip(notYours)), "patches: the same plugin in two archive versions is one row naming both");
   const poolPanel = (/data-part="pool"[\s\S]*?(?=data-part="not-yours"|<\/div>\s*<div class="panel" data-part="fomod")/.exec(pv) || [""])[0];
-  ok(/1 candidate/.test(strip(poolPanel)) && !/Estates - CACO/.test(poolPanel.split("data-part=\"not-yours\"")[0]), "patches: only the usable download counts as a candidate");
+  ok(/1 patch to look at/.test(strip(poolPanel)) && !/Estates - CACO/.test(poolPanel.split("data-part=\"not-yours\"")[0]), "patches: only the usable download counts as a candidate");
   ok(!/Estates/.test(await home("steward-patches", pa)) || /candidate/.test(await home("steward-patches", pa)), "patches card: counts what is usable");
   // no-AI B5: Patch search, Author advice and Patch tracking give the no-AI user a way
   const solo = { internet: "never", mode: "solo" };
   const empty = fa("empty", solo);
   for (const r of ["card/search", "card/author", "card/tracking"]) ok(/data-part="no-ai"/.test(await view(r, empty)), r + ": a Without an AI app panel");
-  ok(/\.\\concord\.exe patches search --pair/.test(strip(await view("card/search", empty))), "search: the command to run, with its form");
-  // review C21 (a), P13: PowerShell runs .\concord.exe, never a bare concord; the Copy button copies the same
+  // owner test 23 Dec: no command line in the window; it only shows as the grey line Settings can turn on
   const sv = await view("card/search", empty);
-  ok(/data-text="\.\\concord\.exe patches search/.test(sv) && !/data-text="concord /.test(sv), "search: Copy gives .\\concord.exe");
-  ok(/PowerShell needs the/.test(strip(sv)), "search: says why the .\\ is there");
+  const noCmd = (h) => h.replace(/<div class="cmd"[\s\S]*?<\/div>/g, "");
+  ok(/class="cmd"[^>]*>concord catalog add 12345 · patches search --pair/.test(sv), "search: the commands are in the line Settings can turn on");
+  for (const r of ["card/search", "card/author", "card/tracking"]) ok(!/concord\.exe|PowerShell|command line|concord patches/i.test(strip(noCmd(await view(r, empty)))), r + ": no command line on the page");
   ok(/data-track-add/.test(await view("card/tracking", empty)), "tracking: the window's own Track it");
-  ok(/Command line or AI app/.test(await home("steward-search", empty)), "search card on its own: not an empty dead end");
+  ok(/Needs your AI app/.test(await home("steward-search", empty)), "search card on its own: not an empty dead end");
   // both re-tests B4: Concord Capture is not said to come with Concord; the card says where it is
   const iv = strip(await view("card/installs", fa("nohc")));
   ok(!/comes with Concord/.test(iv), "installs: no 'comes with Concord'");
   ok(/not in this download/.test(iv) && /GitHub/.test(iv), "installs: says where Concord Capture is", iv.slice(0, 400));
   ok(!/comes with Concord \(from SkySteward/.test(JSON.stringify(C.TOOLS_DATA || {})), "Your tools: the Capture row does not say it comes with Concord");
   // no-AI A20 / B11: Patch age says how long it really takes
+  // a mod without patches (owner test 23 Dec): the plain answer names the mod; an old note without its name says so
+  const AGE = "state\\patches\\age\\age-20261221-010000.json", ageOf = async (asked) => {
+    const x = fa("normal"); x.files = Object.assign({}, x.files, { [AGE]: Object.assign({}, x.files[AGE], { comparisons: [], coverageGaps: [] }, asked ? { asked: { master: asked } } : {}) });
+    return strip(await view("card/age", x)).replace(/\s+/g, " "); };
+  const ageNamed = await ageOf("Lantern.esp"), ageOld = await ageOf("");
+  ok(/None of your plugins is a patch for Lantern\.esp ?, so there is nothing to compare/.test(ageNamed) && !/is not known|\bgap\b/.test(ageNamed), "age: nothing to compare, with the mod's name", ageNamed.slice(0, 900));
+  ok(/the mod you checked last/.test(ageOld) && /did not write the name down/.test(ageOld), "age: an old note says why the name is missing", ageOld.slice(0, 900));
   const ag = strip(await view("card/age", fa("empty")));
   ok(!/It takes a few seconds\./.test(ag) && /a minute or two/.test(ag), "age: an honest time");
   // no-AI B10: a setup answer read in the last minutes is used at once (Tool tips, Concord in Codex)
@@ -624,42 +679,800 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   const shown = F.pages.length;
   ok(shown >= 7, "all pages registered", String(shown));
 
-  // progress020 (the owner's 0.2.0 test, 22 Dec): the running step web A shows for every check these pages start (F.start):
-  // its count per part, an estimate that stops when the count stands still, time that ticks with no line from Concord
+  // Fix it (lane concordwrite1221): the steps with their pages, the change form, the undo list; the preview is a read and
+  // the change itself a write that needs the dialog's token
+  const fa = new C.FullFakeAdapter({});
+  const fctx = { adapter: fa, openModal: async () => null, closeModal() {} };
+  const fx = await F.pages.find((p) => p.route.test("full/fixit")).render(fctx, ["full", "fixit"]);
+  ok(/Door Path Null Cell Fix/.test(fx) && /mods\/203747/.test(fx) && /data-ext/.test(fx), "fixit: a known fix with its page link");
+  ok(/Update SKSE to 2\.2\.7/.test(fx) && /You have version 1\.2/.test(fx), "fixit: SKSE first, the version MO2 recorded");
+  ok(/data-undo="20261221-205000"/.test(fx) && /data-part="by-hand"(?! open)/.test(fx) && /data-pick="Snowy Paths"/.test(fx) && !/id="fx-name"/.test(fx), "fixit: a list to pick from under a closed line, and the undo button");
+  const fe = await F.pages.find((p) => p.route.test("full/fixit")).render({ adapter: new C.FullFakeAdapter({ scenario: "empty" }) }, ["full", "fixit"]);
+  ok(/Not checked yet/.test(fe), "fixit: not checked yet without fixit.json");
+  const fp = await fa.call(["mo2", "set", "--mod", "Snowy Paths", "--off", "--json"]);
+  ok(fp.exit_code === 0 && F.lastJson(fp.stdout).plan.lines.length === 1, "fixit: the preview is a read");
+  let fxRefused = false;
+  try { await fa.run({ title: "x", steps: [{ id: "mo2", label: "x", args: ["mo2", "set", "--mod", "Snowy Paths", "--off", "--apply"] }] }, {}); } catch (e) { fxRefused = e.code === "no-token"; }
+  ok(fxRefused, "fixit: applying a change needs the dialog's token");
+
+  // Fix it, items 4 + 5 (lane concordwrite2_1221): the cleaned save copy and the broken-link patch as steps with their
+  // buttons; the preview is a read, writing the patch, its undo and the cleaned copy are writes that need the token
+  ok(/data-clean="Save 212 - Lydia"/.test(fx) && /Make a cleaned copy/.test(fx), "fixit: the save step has its clean button");
+  ok(/data-part="links"/.test(fx) && /SP_LootSnowberries/.test(fx) && /remove the whole entry/.test(fx), "fixit: the broken-link preview with its edits");
+  ok(/Left as it is: Conditions\[0\]/.test(fx) && /left out/.test(fx), "fixit: a condition link is left to the user and says why");
+  ok(/data-links="apply"/.test(fx) && /data-undo-links="20261221-212500-a1b2"/.test(fx), "fixit: write the patch, and undo a written one");
+  ok(/data-off="Lantern Patch.esp"/.test(fx) && /Missing master/.test(fx), "fixit: a missing master offers the plugin off");
+  ok(!/data-links="apply"/.test(fe) && /No preview yet/.test(fe), "fixit: no write button before a preview");
+  const lp = await fa.call(["fixit", "links", "--json"]);
+  ok(lp.exit_code === 0 && F.lastJson(lp.stdout).plan.records.length === 3, "fixit: the link preview is a read");
+  for (const args of [["fixit", "links", "--apply"], ["fixit", "undo", "20261221-212500-a1b2", "--apply"], ["saves", "clean", "Save 212 - Lydia", "--yes"]]) {
+    let refused = false;
+    try { await fa.run({ title: "x", steps: [{ id: "w", label: "x", args }] }, {}); } catch (e) { refused = e.code === "no-token"; }
+    ok(refused, "fixit: needs the dialog's token: " + args.join(" "));
+  }
+
+  // Since it last worked (lane concord_desktop_wave2_ui): the anchor, the net counts, Refresh and Mark as good; since-good
+  // is a read, mark-good a write that needs the dialog's token and then moves the anchor
+  const ha = new C.FullFakeAdapter({});
+  const hv = await F.pages.find((p) => p.route.test("history")).render({ adapter: ha, openModal: async () => null, closeModal() {} }, ["history"]);
+  ok(/data-part="since-good"/.test(hv) && /Since it last worked/.test(hv), "since-good: the card is on History");
+  ok(/Last crash-free session/.test(hv) && /session 2026-12-19_19-00/.test(hv), "since-good: the anchor in words");
+  ok(/2 added/.test(hv) && /2 removed/.test(hv) && /1 moved/.test(hv) && /2 installs and settings/.test(hv), "since-good: net counts (+added / -removed / moved / installs)", strip(hv).match(/\d+ added[^<]*/));
+  ok(/2 crashes/.test(hv) && /b-red[^>]*>[^<]*new/.test(hv) && /FrostArmourPack\.dll\+0003A2C/.test(hv), "since-good: crashes since, a new one marked new");
+  ok(/Frost Armour Pack - Patch Hub/.test(hv) && /NRO\.ini/.test(hv), "since-good: the changes and what was put back as before");
+  ok(/data-since="refresh"/.test(hv) && /data-since="mark"/.test(hv), "since-good: Refresh and Mark as good buttons");
+  ok(ha.log.some((x) => x.call && x.call.join(" ") === "ledger since-good --json"), "since-good: read through ledger since-good --json");
+  const hEmpty = await F.pages.find((p) => p.route.test("history")).render({ adapter: new C.FullFakeAdapter({ scenario: "empty" }) }, ["history"]);
+  const sinceText = strip(hEmpty.slice(hEmpty.indexOf('data-part="since-good"')).replace(/<details[\s\S]*?<\/details>/g, ""));
+  ok(!/'concord |no anchor|--since/.test(sinceText), "since-good: no command line in the words", sinceText.slice(0, 300));
+  ok(/No good point yet/.test(hEmpty) && /data-since="mark"/.test(hEmpty), "since-good: no anchor yet says so and offers the mark");
+  let mgRefused = false;
+  try { await ha.run({ title: "x", steps: [{ id: "mark-good", label: "x", args: ["ledger", "mark-good"] }] }, {}); } catch (e) { mgRefused = e.code === "no-token"; }
+  ok(mgRefused, "since-good: mark-good needs the dialog's token");
+  const okModal = { adapter: ha, openModal: async () => "ok", closeModal() {} };
+  await F.history.markGood(okModal);
+  await new Promise((r) => setTimeout(r, 60));
+  const hm = F.history.sinceGoodPanel(await F.history.sinceGood(ha));
+  ok(/Marked good/.test(hm) && /No mod or plugin changed since then/.test(hm), "since-good: after Mark as good the anchor is the mark", strip(hm).slice(0, 200));
+  ok(ha.log.some((x) => x.run && x.run.steps[0].args.join(" ") === "ledger mark-good"), "since-good: the mark ran as ledger mark-good");
+  const hf = F.history.sinceGoodPanel({ error: "error: the ledger file is damaged" });
+  ok(/Not read/.test(hf) && /damaged/.test(hf) && !BAD.test(strip(hf)), "since-good: a failed read says why");
+
+  // Redo lost edits (lane w021-redo): the button where the lost edits show, the preview (a read) with its diff, the write
+  // of exactly it (token)
+  const redoA = new C.FullFakeAdapter({});
+  const redoV = await F.pages.find((p) => p.route.test("history")).render({ adapter: redoA, openModal: async () => null, closeModal() {} }, ["history", "edits"]);
+  ok(/data-redo/.test(redoV) && /Redo lost edits/.test(redoV), "redo: the button beside the lost edits");
+  const redoN = await F.pages.find((p) => p.route.test("history")).render({ adapter: new C.FullFakeAdapter({ scenario: "empty" }) }, ["history", "edits"]);
+  ok(!/data-redo/.test(redoN), "redo: no button without a lost edit");
+  let redoRefused = false;
+  try { await redoA.run({ title: "x", steps: [{ id: "redo", label: "x", args: ["redo", "apply", "--yes"] }] }, {}); } catch (e) { redoRefused = e.code === "no-token"; }
+  ok(redoRefused, "redo: apply --yes needs the dialog's token");
+  let redoShown = "";
+  await F.history.redoLost({ adapter: redoA, openModal: async (h) => { redoShown = h; return "ok"; }, closeModal() {} });
+  await new Promise((r) => setTimeout(r, 60));
+  ok(/Redo your lost edits\?/.test(redoShown) && /- bShowMarkers=1/.test(redoShown) && /\+ bShowMarkers=0/.test(redoShown) && /Northern Roads Overhaul/.test(redoShown), "redo: the preview shows the diff per file", strip(redoShown).slice(0, 200));
+  ok(redoA.log.some((x) => x.call && x.call.join(" ") === "redo apply --dry-run --json"), "redo: the preview is redo apply --dry-run --json");
+  ok(redoA.log.some((x) => x.run && x.run.steps[0].args.join(" ") === "redo apply --yes"), "redo: the write is redo apply --yes");
+
+  // Maintenance (lane concord_desktop_wave2_ui): plugin slots, dark faces, ITM copies; previews are reads, writes need the token
+  const ma = new C.FullFakeAdapter({});
+  const mctx = { adapter: ma, openModal: async () => null, closeModal() {} };
+  const mv = await F.pages.find((p) => p.route.test("full/maintain")).render(mctx, ["full", "maintain"]);
+  ok(/data-part="slots"/.test(mv) && /data-part="faces"/.test(mv) && /data-part="itm"/.test(mv), "maintain: three cards");
+  ok(/Full plugins: 241 \/ 254/.test(mv) && /Light plugins: 1,312 \/ 4,096/.test(mv) && /data-pct="95"/.test(mv), "maintain: full and light slot counts with bars");
+  ok(/Getting tight/.test(mv) && /18 can be flagged as they are/.test(mv) && /6 only by renumbering/.test(mv), "maintain: pressure, flag-only and renumbering counts");
+  ok(/Frost Armour Pack\.esp/.test(mv) && /renumbering breaks that save/.test(mv), "maintain: a renumbering pick with its save warning");
+  ok(/1 thing to fix/.test(mv) && /FrostArmourHub\.esp lists Frost Armour Pack\.esp/.test(mv), "maintain: ESLifier check status and what is missing");
+  ok(/1 more character has no matching face file/.test(mv) && /1 character may have a dark face that Concord cannot fix by copying/.test(mv) && /1 face Concord can fix/.test(mv) && /1 [^<]*head and skin/.test(mv) && /1 old face bake/.test(mv), "maintain: dark faces by kind");
+  ok(/SP_Innkeeper/.test(mv) && /Ysolda/.test(mv) && !/SP_Child/.test(mv), "maintain: the findings table leaves advisory cases out");
+  ok(/data-face="plan"/.test(mv) && !/data-face="undo"/.test(mv), "maintain: Preview the fix; no undo before an apply");
+  ok(/ITMs are often harmless: your choice/.test(mv) && /stale: hides an update/.test(mv) && /cleaned copy is stale/.test(mv), "maintain: ITM note and the stale warning");
+  ok(/data-itm-undo="Lantern Patch.esp"/.test(mv) && /data-itm="plan"/.test(mv) && /id="itm-plugin"/.test(mv), "maintain: ITM preview and undo controls");
+  // lane w021-winwrite: the clean is offered after its preview (in the preview's dialog), never straight from the card
+  ok(/Clean a copy asks you first/.test(mv) && !/data-itm-apply/.test(mv) && /then itm apply PLUGIN/.test(mv), "maintain: the ITM clean comes after its preview");
+  const mtxt = strip(mv);
+  ok(!/\bM\d{1,2}\b|planned/.test(mtxt) && !BAD.test(mtxt), "maintain: plain words only");
+  const me = await F.pages.find((p) => p.route.test("full/maintain")).render({ adapter: new C.FullFakeAdapter({ scenario: "empty" }) }, ["full", "maintain"]);
+  ok((me.match(/Not checked yet/g) || []).length === 3 && /No face check yet\. Press Check faces/.test(me), "maintain: empty scenario says not checked yet on every card");
+  const mn = await F.pages.find((p) => p.route.test("full/maintain")).render({ adapter: new C.FullFakeAdapter({ scenario: "nohc" }) }, ["full", "maintain"]);
+  ok(/Room to spare/.test(mn) && /No cleaned copies/.test(mn) && /ESLifier has not run yet/.test(mn), "maintain: room to spare, no copies, no ESLifier run");
+  // previews are reads (call), writes need the token
+  const dp = await ma.call(["darkface", "plan", "--json"]);
+  ok(dp.exit_code === 0 && F.lastJson(dp.stdout).to_write === 1, "maintain: the face preview is a read");
+  const ip = await ma.call(["itm", "plan", "Snowy Paths.esp"]);
+  ok(ip.exit_code === 0 && /often harmless/.test(ip.stdout), "maintain: the ITM preview is a read");
+  for (const args of [["darkface", "apply"], ["darkface", "undo"], ["itm", "undo", "Lantern Patch.esp"]]) {
+    let refused = false;
+    try { await ma.run({ title: "x", steps: [{ id: "w", label: "x", args }] }, {}); } catch (e) { refused = e.code === "no-token"; }
+    ok(refused, "maintain: needs the dialog's token: " + args.join(" "));
+  }
+  for (const args of [["eslifier", "slots"], ["eslifier", "check"], ["itm", "status", "--json"]]) {
+    const rr2 = await ma.run({ title: "r", steps: [{ id: "r", label: "r", args }] }, {});
+    ok(!!rr2.job_id, "maintain: a read runs without a token: " + args.join(" "));
+  }
+  // the flows: preview then apply through the dialog; the undo button shows once a fix is in place; ITM undo drops the copy
+  const okm = { adapter: ma, openModal: async () => "ok", closeModal() {} };
+  await F.maintain.facePlan(okm);
+  await new Promise((r) => setTimeout(r, 60));
+  ok(ma.log.some((x) => x.run && x.run.steps[0].args.join(" ") === "darkface apply"), "maintain: Write the fix runs darkface apply");
+  const mv2 = await F.maintain.view(mctx);
+  ok(/data-face="undo"/.test(mv2) && /Fix in place/.test(mv2), "maintain: after an apply, the undo button");
+  await F.maintain.faceUndo(okm);
+  await new Promise((r) => setTimeout(r, 60));
+  ok(!/data-face="undo"/.test(await F.maintain.view(mctx)), "maintain: after the undo, no undo button");
+  await F.maintain.itmUndo(okm, "Lantern Patch.esp");
+  await new Promise((r) => setTimeout(r, 60));
+  const mv3 = await F.maintain.view(mctx);
+  ok(!/data-itm-undo="Lantern Patch.esp"/.test(mv3) && /data-itm-undo="Snowy Paths.esp"/.test(mv3) && !/is stale/.test(mv3), "maintain: ITM undo takes the stale copy away");
+  // Cancel writes nothing
+  const before = ma.log.length;
+  await F.maintain.faceUndo(mctx);
+  ok(ma.log.length === before, "maintain: Cancel runs nothing");
+  // the window shows Maintenance only when the concord.exe names its capabilities
+  ok(/"full\/maintain", "Maintenance", "[^"]+", \["eslifier-slots", "darkface", "itm-json"\]/.test(fs.readFileSync(path.join(ROOT, "plug.js"), "utf8")), "maintain: plug.js gates it on its capabilities");
+  ok(/full\/maintain\/page\.js/.test(fs.readFileSync(path.join(ROOT, "..", "index.html"), "utf8")), "maintain: the window's index.html loads the page");
+
+  // the ESLifier card reads eslifier slots | find | check --json (stdout); empty or non-JSON stdout falls back to the
+  // state file (slots / check) or the plain text (find)
   {
-    const box = { console, setTimeout, clearTimeout, setInterval, clearInterval, Promise, JSON, Date, Math, Object, Array, String, Number, Map, Set, RegExp, Error };
-    box.window = box;
-    vm.createContext(box);
-    for (const s of ["../js/core/util.js", "../js/core/components.js", "../js/core/bridge-adapter.js"]) vm.runInContext(fs.readFileSync(path.join(ROOT, s), "utf8"), box, { filename: s });
-    const A = box.Concord, U = A.util, T0 = 5e6, at = (x) => T0 + x * 1000;
-    const st = { state: "running", done: 0, total: 0, elapsed_s: 0 };
-    U.noteProgress(st, { part: "Nexus page facts", done: 0, total: 2397 }, at(0));
-    U.noteProgress(st, { part: "Nexus page facts", done: 1200, total: 2397 }, at(30));
-    const e = U.partTime(st, at(30));
-    ok(e && Math.abs(e.left - 29.9) < 1, "a part's estimate from its own rate", JSON.stringify(e));
-    U.noteProgress(st, { part: "Nexus file lists", done: 0, total: 2397 }, at(31));
-    ok(st.part === "Nexus file lists" && st.part_t0 === at(31) && U.partTime(st, at(32)) === null, "a new part starts its count and estimate again", JSON.stringify(st));
-    U.noteProgress(st, { part: "Nexus file lists", done: 2000, total: 2397 }, at(41));
-    ok(U.partTime(st, at(44)).left > 0, "it counts down");
-    ok(U.partTime(st, at(41 + 2 + 3.5)).stalled === true, "once the count stood still past the estimate: stalled");
-    st.elapsed_s = 130;
-    const w = A.ui.runningWords(st, at(47));
-    ok(/taking longer than expected, working 2 min 10 s/.test(w), "the row says so, with the time", w);
-    ok(A.ui.stepPct(Object.assign({}, st, { done: 2397 })) < 100, "a running step's bar is never full");
-    const handlers = {};
-    const bb = new A.BridgeAdapter({ on: (ev, h) => { handlers[ev] = h; }, inWindow: true, call: async (type) => type === "run" ? { runId: "r1" } : type === "runs.history" ? { jobs: [], unwatched: [] } : {} });
-    const ticks = [];
-    bb.on("job", (d) => { if (d.job.steps[0].state === "running") ticks.push(d.job.steps[0].elapsed_s); });
-    await bb.run({ title: "t", steps: [{ id: "hccheck", label: "h", args: ["hccheck"] }] }, {});
-    await new Promise((r) => setTimeout(r, 20));
-    handlers["run.started"]({ runId: "r1" });
-    const n0 = ticks.length;
-    await new Promise((r) => setTimeout(r, 2300));
-    ok(ticks.length - n0 >= 2 && ticks[ticks.length - 1] >= 2, "the running step's time ticks every second with no line", JSON.stringify(ticks));
-    handlers["run.exit"]({ runId: "r1", code: 0, outcome: "ok", seconds: 2.3 });
-    const n1 = ticks.length;
-    await new Promise((r) => setTimeout(r, 1200));
-    ok(ticks.length === n1, "and stops when the step ends", JSON.stringify(ticks));
+    const mpage = F.pages.find((p) => p.route.test("full/maintain"));
+    ok(/data-esl="slots"/.test(mv) && /data-esl="check"/.test(mv) && !/data-args='\["eslifier"/.test(mv), "maintain esl json: Count and Check buttons run through the card");
+    ok(/eslifier slots --json/.test(mv) && /eslifier check --json/.test(mv) && /eslifier find --json/.test(mv), "maintain esl json: the commands shown carry --json");
+    const ja = new C.FullFakeAdapter({});
+    const jctx = { adapter: ja, openModal: async () => null, closeModal() {} };
+    const sres = await F.maintain.eslRun(jctx, "slots");
+    ok(ja.log.some((x) => x.run && x.run.steps[0].args.join(" ") === "eslifier slots --json"), "maintain esl json: Count the slots runs eslifier slots --json");
+    ok(sres && sres.full === 239 && sres.taken === "2026-12-22T11:05:00", "maintain esl json: the slots answer is read from stdout", JSON.stringify(sres && sres.full));
+    const cres = await F.maintain.eslRun(jctx, "check");
+    ok(ja.log.some((x) => x.run && x.run.steps[0].args.join(" ") === "eslifier check --json") && cres && cres.rows.length === 1, "maintain esl json: Check runs eslifier check --json and reads its stdout");
+    const jv = await mpage.render(jctx, ["full", "maintain"]);
+    ok(/Full plugins: 239 \/ 254/.test(jv) && !/Full plugins: 241/.test(jv), "maintain esl json: the card draws the stdout answer over the older state file");
+    ok(/Nothing missing/.test(jv) && !/1 thing to fix/.test(jv), "maintain esl json: the check card draws the stdout answer");
+    // another adapter (another window or profile) does not see this one's answers
+    const other = await mpage.render({ adapter: new C.FullFakeAdapter({}), openModal: async () => null, closeModal() {} }, ["full", "maintain"]);
+    ok(/Full plugins: 241 \/ 254/.test(other) && /1 thing to fix/.test(other), "maintain esl json: an answer stays with its adapter");
+    // an older concord.exe: plain text on stdout -> the state file
+    const oa = new C.FullFakeAdapter({ scenario: "oldexe" });
+    const octx = { adapter: oa, openModal: async () => null, closeModal() {} };
+    ok((await F.maintain.eslRun(octx, "slots")) === null && (await F.maintain.eslRun(octx, "check")) === null, "maintain esl json: non-JSON stdout gives no answer");
+    const ov = await mpage.render(octx, ["full", "maintain"]);
+    ok(/Full plugins: 241 \/ 254/.test(ov) && /1 thing to fix/.test(ov), "maintain esl json: non-JSON stdout falls back to the state files");
+    ok(F.maintain.eslJson("") === null && F.maintain.eslJson("Plugin slots: 239") === null && F.maintain.eslJson("[1,2]") === null && F.maintain.eslJson(["note", '{"full":3}']).full === 3,
+      "maintain esl json: eslJson takes only a JSON object (the last one printed)");
+    // a newer state file wins over an older answer (a count made from the command line after the button)
+    ja.files["state\\eslifier-slots.json"] = Object.assign({}, ja.files["state\\eslifier-slots.json"], { taken: "2026-12-22T12:00:00", full: 250 });
+    ok(/Full plugins: 250 \/ 254/.test(await mpage.render(jctx, ["full", "maintain"])), "maintain esl json: a newer state file wins");
+    // find --json: the checks as ok / FIX lines, found from the JSON; plain text from an older concord.exe as it came
+    let fm = "";
+    const fctx = (ad) => ({ adapter: ad, openModal: async (h) => { fm = h; return null; }, closeModal() {} });
+    await F.maintain.findEslifier(fctx(new C.FullFakeAdapter({})));
+    ok(/ESLifier is here/.test(fm) && /ESLifier\.exe \(MO2&#39;s programs\)|ESLifier\.exe \(MO2's programs\)/.test(fm) && /FIX  it scans another MO2 profile/.test(fm) && /ok   its output folder is set/.test(fm), "maintain esl json: find --json draws the checks", strip(fm).slice(0, 200));
+    await F.maintain.findEslifier(fctx(new C.FullFakeAdapter({ scenario: "empty" })));
+    ok(/ESLifier was not found/.test(fm) && /ESLifier: not found/.test(fm) && /note: tell Concord where it is/.test(fm), "maintain esl json: find --json, not found");
+    const fa = new C.FullFakeAdapter({ scenario: "oldexe" });
+    await F.maintain.findEslifier(fctx(fa));
+    ok(fa.log.some((x) => x.call && x.call.join(" ") === "eslifier find --json") && /ESLifier is here/.test(fm) && /it scans the MO2 profile you use/.test(fm), "maintain esl json: find falls back to the plain text");
+  }
+
+  // lane concord_xfix_ui: the xEdit Checks (xfix) card on Maintenance - six read-only checks by their short names, each
+  // run as a tracked read with --json; --plan previews the override patch; the houseCARL --apply and the CLI's relevel never
+  // come from the window (lane w021-winwrite: Write the patch runs xfix write, tested below; here the card as it reads)
+  {
+    const mpage = F.pages.find((p) => p.route.test("full/maintain"));
+    const esc = C.util.esc;
+    const xa = new C.FullFakeAdapter({});
+    const xctx = { adapter: xa, openModal: async () => null, closeModal() {} };
+    const xv = await mpage.render(xctx, ["full", "maintain"]);
+    ok(/data-part="xfix"/.test(xv) && /xEdit Checks \(xfix\)/.test(xv), "xfix: the card is on Maintenance");
+    ok(/data-part="slots"/.test(xv) && /data-part="faces"/.test(xv) && /data-part="itm"/.test(xv), "xfix: the other three cards stay");
+    const picks = (xv.match(/data-xfix-pick="(\w+)"/g) || []).map((m) => m.split('"')[1]);
+    ok(picks.join(",") === "assets,stacked,keywords,gear,zrange,udr", "xfix: a picker for the six checks", picks.join(","));
+    for (const name of ["Missing Assets", "Stacked Duplicates", "Invalid Keywords", "NPC Gear Duplicates", "Z-Range", "Deleted Refs (UDR)"])
+      ok(xv.includes(esc(name)), "xfix: the picker names " + name);
+    ok(/aria-pressed="true"/.test(xv) && /data-xfix-pick="assets" aria-pressed="true"/.test(xv), "xfix: Missing Assets is picked first");
+    ok(/Not run yet/.test(xv) && /data-xfix-run="assets"/.test(xv) && !/data-xfix-plan="assets"/.test(xv), "xfix: not run yet; Missing Assets has a Run button and no patch preview");
+    ok(xv.includes(F.maintain.XFIX_WRITE_NOTE) && /Write the patch shows exactly what it writes and asks you before it writes/.test(xv), "xfix: the preview-first note");
+    ok(/Missing Assets only reports: there is no patch/.test(xv) && /Relevel Gear \(opt-in\)/.test(xv) && /Changes game balance/.test(xv), "xfix: report-only and relevel notes");
+    ok(/xfix assets --json/.test(xv) && !/xfix assets --plan/.test(xv) && !/xfix write assets/.test(xv), "xfix: the command shown");
+    ok(!/data-xfix-write="assets"/.test(xv) && /data-xfix-write="relevel" disabled/.test(xv) && /data-xfix-relevel(?! checked)/.test(xv), "xfix: no write for Missing Assets; relevel's button off until its switch");
+    ok(!/\bM\d{1,2}\b|planned/.test(strip(xv)) && !BAD.test(strip(xv)), "xfix: plain words only");
+    // the empty scenario's Not checked yet count stays three (the xfix card says Not run yet)
+    const xe0 = await mpage.render({ adapter: new C.FullFakeAdapter({ scenario: "empty" }) }, ["full", "maintain"]);
+    ok((xe0.match(/Not checked yet/g) || []).length === 3 && /Not run yet/.test(xe0), "xfix: empty scenario keeps three Not checked yet");
+
+    // each check runs as a read job: xfix KEY --json, no token, its answer drawn
+    const expect = {
+      assets: [/3 findings/, /2 broken: something uses it/, /1 unused/, /meshes\\frost\\helmet01\.nif/],
+      stacked: [/4 findings/, /3 to disable/, /1 left alone/, /Barrel01 000D10 stacked on 000D0F/],
+      keywords: [/5 findings/, /5 bad keyword entries/, /2 records affected/, /removed keyword #2 00000000 \(blank\)/, /2 more findings: the full report has all of them/],
+      gear: [/9 findings/, /6 duplicates to remove/, /2 worn counts/, /1 ammo stack/, /a second helmet in slot 31/, /7 more findings/],
+      zrange: [/1 finding\b/, /1 objects outside/, /z -31,250 -&gt; move to -30,000|z -31,250 -> move to -30,000/],
+      udr: [/2 findings/, /2 deleted refs/, /deleted by Old Cleaner\.esp/],
+    };
+    for (const key of Object.keys(expect)) {
+      const res = await F.maintain.xfixRun(xctx, key, false);
+      ok(xa.log.some((x) => x.run && x.run.steps[0].args.join(" ") === `xfix ${key} --json`), `xfix ${key}: runs xfix ${key} --json`);
+      ok(xa.log.filter((x) => x.run && x.run.steps[0].args[0] === "xfix").every((x) => !x.opts.token), `xfix ${key}: a read, no token`);
+      ok(res && typeof res.findings === "number" && Array.isArray(res.items), `xfix ${key}: the answer is read from stdout`);
+      const v = await mpage.render(xctx, ["full", "maintain"]);
+      ok(new RegExp(`data-xfix-pick="${key}" aria-pressed="true"`).test(v), `xfix ${key}: the run check is the picked one`);
+      for (const re of expect[key]) ok(re.test(v), `xfix ${key}: shows ${re}`, strip(v.slice(v.indexOf('data-part="xfix"'))).replace(/\s+/g, " ").slice(0, 400));
+      ok(!BAD.test(strip(v)) && !/planned/.test(strip(v)), `xfix ${key}: plain words only`);
+      ok(/Run again/.test(v), `xfix ${key}: Run again after a run`);
+    }
+    const v6 = await mpage.render(xctx, ["full", "maintain"]);
+    ok(/Missing Assets \(3\)/.test(v6) && /Invalid Keywords \(5\)/.test(v6) && /Deleted Refs \(UDR\) \(2\)/.test(v6), "xfix: the picker shows each run check's finding count");
+    ok(/data-act="report" data-path="xfix\\udr\\20261222-101500\\report\.md"/.test(v6), "xfix: Full report opens the run's report in the list's folder");
+    ok(/data-xfix-write="udr"/.test(v6) && /data-xfix-plan="udr"/.test(v6) && /xfix write udr --json, then --apply/.test(v6),
+      "xfix: UDR previews its plan here and the window writes the override patch (xfix write udr)");
+    ok(!/writes no UDR patch/.test(v6), "xfix: the old 'no UDR patch yet' note is gone");
+
+    // Preview the patch: xfix KEY --plan --json, a read; the patch it would make, nothing written
+    for (const [key, patch] of [["stacked", "Concord - Stacked Duplicates Patch.esp"], ["keywords", "Concord - Clean Invalid Keywords Patch.esp"], ["gear", "Concord - NPC Gear Duplicates Patch.esp"],
+      ["zrange", "Concord - Z-Range Patch.esp"], ["udr", "Concord - UDR Override Patch.esp"]]) {
+      const res = await F.maintain.xfixRun(xctx, key, true);
+      ok(xa.log.some((x) => x.run && x.run.steps[0].args.join(" ") === `xfix ${key} --plan --json`), `xfix ${key} plan: runs xfix ${key} --plan --json`);
+      ok(res && res.plan === true && res.originalsEdited === false && res.written === false, `xfix ${key} plan: a preview, nothing written`);
+      const v = await mpage.render(xctx, ["full", "maintain"]);
+      ok(/Patch preview/.test(v) && v.includes(esc(patch)) && /Nothing was written; your plugins are as they were/.test(v), `xfix ${key} plan: shows the patch it would make`, patch);
+      ok(new RegExp(`data-xfix-write="${key}"`).test(v) && !new RegExp(`concord xfix ${key} --apply`).test(v), `xfix ${key} plan: Write the patch next to the preview`);
+    }
+    ok((await F.maintain.xfixRun(xctx, "assets", true)) === null && !xa.log.some((x) => x.run && x.run.steps[0].args.join(" ") === "xfix assets --plan --json"), "xfix: Missing Assets has no patch preview");
+    ok((await F.maintain.xfixRun(xctx, "relevel", false)) === null && (await F.maintain.xfixRun(xctx, "nope", true)) === null, "xfix: no relevel or unknown check from the card");
+    ok(!xa.log.some((x) => x.run && x.run.steps.some((s) => s.args.some((w) => /^--apply$|^relevel$|^--opt-in-relevel$/i.test(w)))), "xfix: the card never sends --apply or relevel");
+    ok(xa.log.filter((x) => x.run && x.run.steps[0].args[0] === "xfix").every((x) => x.run.steps[0].args.length <= 4 && x.run.steps[0].args.includes("--json")), "xfix: only KEY [--plan] --json");
+
+    // picking a check redraws its part; answers stay with their adapter
+    F.maintain.xstate(xa).pick = "zrange";
+    const vz = await mpage.render(xctx, ["full", "maintain"]);
+    ok(/<h4>Z-Range<\/h4>/.test(vz) && /data-xfix-run="zrange"/.test(vz) && /data-xfix-plan="zrange"/.test(vz), "xfix: picking Z-Range shows its part");
+    const xo = await mpage.render({ adapter: new C.FullFakeAdapter({}), openModal: async () => null, closeModal() {} }, ["full", "maintain"]);
+    ok(/Not run yet/.test(xo) && /data-xfix-pick="assets" aria-pressed="true"/.test(xo), "xfix: another adapter starts with nothing run");
+
+    // nothing found
+    const ea = new C.FullFakeAdapter({ scenario: "empty" });
+    const ectx = { adapter: ea, openModal: async () => null, closeModal() {} };
+    const er = await F.maintain.xfixRun(ectx, "keywords", true);
+    const ev = await mpage.render(ectx, ["full", "maintain"]);
+    ok(er && er.findings === 0 && /Nothing found/.test(ev) && /No patch needed/.test(ev) && !/Patch preview/.test(ev), "xfix: nothing found, no patch needed");
+    // an older concord.exe: plain text, said so
+    const oa = new C.FullFakeAdapter({ scenario: "oldexe" });
+    const octx = { adapter: oa, openModal: async () => null, closeModal() {} };
+    ok((await F.maintain.xfixRun(octx, "stacked", false)) === null, "xfix: plain text gives no JSON answer");
+    const ov = await mpage.render(octx, ["full", "maintain"]);
+    ok(/Plain answer/.test(ov) && /Stacked Duplicates: 120,400 objects/.test(ov) && /update Concord/.test(ov), "xfix: plain text drawn as it came, with the update hint");
+
+    // the card shows only when the concord.exe names xfix-json
+    const shell0 = F.shell;
+    F.shell = { allowed: (caps) => !caps.includes("xfix-json") };
+    const nv = await mpage.render({ adapter: new C.FullFakeAdapter({}) }, ["full", "maintain"]);
+    F.shell = shell0;
+    ok(/Not in this version/.test(nv) && !/data-xfix-run/.test(nv) && !/data-xfix-pick/.test(nv), "xfix: an older concord.exe gets no buttons");
+    ok(/data-part="slots"/.test(nv) && /data-part="itm"/.test(nv), "xfix: without the capability the rest of the page is as before");
+
+    // lane w021-navstamp: the navmesh patch part (navmesh status -> state\navmesh\patch-status.json)
+    const np = (p) => strip(F.maintain.navPatchPanel(p));
+    ok(/data-part="navpatch"/.test(xv) && /Check the navmesh patch/.test(strip(xv)) && /Not compared yet/.test(strip(xv)), "navpatch: on the page, not compared yet");
+    const stale = { taken: "2026-12-22T12:00:00", out_of_date: 3, patches: [{ plugin: "Generated Navmesh.esp", mod: "Navmesh Patch", baked: "2026-12-20T09:00:00",
+      cells: 36, changed: 2, gone: 1, out_of_date: 3, by: [{ mod: "Capital Whiterun Expansion", cells: 2 }, { mod: "Town Mod", cells: 1 }] }] };
+    const ns = np(stale);
+    ok(/Out of date for 3 cells/.test(ns) && /Your navmesh patch is out of date for 3 cells \(Capital Whiterun Expansion \(2 cells\), Town Mod \(1 cell\) changed them\)/.test(ns), "navpatch: out of date, with the mods", ns);
+    ok(/1 cell no longer in the list/.test(ns) && /Generated Navmesh\.esp/.test(ns) && /Navmesh Patch/.test(ns), "navpatch: gone cells, the plugin and its mod");
+    ok(/Check again/.test(ns) && !/data-act="write"|--apply/.test(F.maintain.navPatchPanel(stale)), "navpatch: a read only, no write button");
+    ok(/Up to date/.test(np({ taken: "x", out_of_date: 0, patches: [{ plugin: "P.esp", cells: 36, out_of_date: 0, by: [] }] })) && /All 36 cells/.test(np({ taken: "x", patches: [{ plugin: "P.esp", cells: 36, out_of_date: 0 }] })), "navpatch: up to date");
+    ok(/No patch to compare/.test(np({ taken: "x", patches: [] })), "navpatch: no patch with stamps");
+    ok(/Cannot read its stamps/.test(np({ taken: "x", patches: [{ plugin: "P.esp", error: "not a concord-navstamp/1 sidecar" }] })), "navpatch: a damaged sidecar");
+    F.shell = { allowed: (caps) => !caps.includes("navmesh-stamps") };
+    const nn0 = await mpage.render({ adapter: new C.FullFakeAdapter({}) }, ["full", "maintain"]);
+    F.shell = shell0;
+    ok(!/data-part="navpatch"/.test(nn0) && /data-part="slots"/.test(nn0), "navpatch: an older concord.exe gets no navmesh part");
+  }
+
+  // Maintenance's Recipes and Plugin update parts: a picked file, the preview, the user's yes with the host's token, the
+  // result with its History link, Undo; nothing without a yes, nothing in an older concord.exe
+  {
+    const W = F.writers, mpage = F.pages.find((p) => p.route.test("full/maintain"));
+    const wctx = (ad, answers) => { const modals = [], q = (answers || []).slice(); return { adapter: ad, modals, openModal: async (h) => { modals.push(h); return q.length ? q.shift() : null; }, closeModal() {} }; };
+    const runs = (ad, re) => ad.log.filter((x) => x.run && re.test(x.run.steps[0].args.join(" ")));
+    const draw = (ad) => mpage.render({ adapter: ad, openModal: async () => null, closeModal() {} }, ["full", "maintain"]);
+
+    const a0 = new C.FullFakeAdapter({}), v0 = await draw(a0);
+    ok(/data-part="recipes"/.test(v0) && /No recipe file picked/.test(v0) && !/data-recipe="plan"/.test(v0), "recipes: the card, no file picked yet");
+    ok(/data-recipe-undo="20261220-190000-001"/.test(v0) && /#history\/entry\/f00dfeed0051/.test(v0), "recipes: what was written, with Undo and its History line");
+    ok(/data-part="plugin-update"/.test(v0) && /data-plugin-undo="20261220-200000-ab10"/.test(v0) && /#history\/entry\/f00dfeed0052/.test(v0), "plugin update: the card and what was written");
+    ok(!/data-plugin-act="write"/.test(v0), "plugin update: no Write before the files are picked");
+    ok(!BAD.test(strip(v0)) && !/planned/.test(strip(v0)), "recipes and plugin update: plain words only");
+    const e0 = await draw(new C.FullFakeAdapter({ scenario: "empty" }));
+    ok(!/data-part="recipes-written"|data-part="plugin-written"/.test(e0), "recipes and plugin update: nothing written, no lists");
+
+    // recipes: pick -> preview -> yes -> result
+    const ra = new C.FullFakeAdapter({}), rc = wctx(ra, ["ok"]), rj = await W.recipePick(rc);
+    const rp = runs(ra, /^recipe plan --file C:\\Users\\you\\Downloads\\bandit recipes\.json --json$/), rw = runs(ra, /^recipe apply --json$/);
+    ok(ra.log.some((x) => x.pickFile === "recipe") && rp.length === 1 && !rp[0].opts.token, "recipes: the picked file is previewed as a read");
+    ok(/Write the recipes for Bandit Camps\?/.test(rc.modals[0]) && /every member of BanditFaction from level 10/.test(rc.modals[0]) && /\+ Keyword = FAP_Raider/.test(rc.modals[0]), "recipes: the dialog has the words and the diff");
+    ok(/Concord - Recipes/.test(rc.modals[0]) && /MO2 and the game must be closed/.test(rc.modals[0]) && !BAD.test(strip(rc.modals[0])), "recipes: the dialog says where and when");
+    ok(rw.length === 1 && !!rw[0].opts.token && rj && rj.state === "done", "recipes: the write has the dialog's token");
+    ok(/#history\/entry\/5ec1be000001/.test(rc.modals[1]) && /turn the mod Concord - Recipes on/.test(rc.modals[1]) && /To take it back/.test(rc.modals[1]) && !BAD.test(strip(rc.modals[1])), "recipes: the result links History, names the next step and the undo", strip(rc.modals[1] || ""));
+    ok(/data-recipe-undo="20261222-123000-002"/.test(await draw(ra)) && /Preview again/.test(await draw(ra)), "recipes: listed with Undo afterwards");
+    // Cancel, a closed file dialog, a broken file, a refused recipe, MO2 running, nothing to write
+    const rn = new C.FullFakeAdapter({});
+    ok((await W.recipePick(wctx(rn, [null]))) === null && !runs(rn, /^recipe apply/).length, "recipes: Cancel writes nothing");
+    const rx = new C.FullFakeAdapter({}); rx.pick = { recipe: null };
+    ok((await W.recipePick(wctx(rx, ["ok"]))) === null && !rx.log.some((x) => x.run), "recipes: a closed file dialog runs nothing");
+    rx.pick = { recipe: "C:\\x\\broken.json" };
+    const rxc = wctx(rx, ["ok"]);
+    ok((await W.recipePick(rxc)) === null && !rxc.modals.length && !runs(rx, /^recipe apply/).length, "recipes: a file Concord cannot read opens no dialog");
+    const rr = new C.FullFakeAdapter({}); rr.pick = { recipe: "C:\\x\\one refused.json" };
+    const rrc = wctx(rr, ["ok"]);
+    await W.recipePick(rrc);
+    ok(/data-recipe-refused/.test(rrc.modals[0]) && /1 recipe refused/.test(rrc.modals[0]) && /no filter for a weapon/.test(rrc.modals[0]) && runs(rr, /^recipe apply/).length === 1, "recipes: a refused recipe is shown with its reason, the others can be written");
+    const rb = new C.FullFakeAdapter({ scenario: "busy" }), rbc = wctx(rb, ["ok"]), rbj = await W.recipePick(rbc);
+    ok(rbj && rbj.state === "failed" && /Not done/.test(rbc.modals[1]) && /ModOrganizer is running/.test(rbc.modals[1]) && /Nothing new in History/.test(rbc.modals[1]), "recipes: MO2 running - not done, said why");
+    const re = new C.FullFakeAdapter({ scenario: "empty" }), rec = wctx(re, ["ok"]);
+    ok((await W.recipePick(rec)) === null && /Nothing to write for Bandit Camps/.test(rec.modals[0]) && !/data-close="ok"/.test(rec.modals[0]) && !runs(re, /^recipe apply/).length, "recipes: nothing to write, no Write button");
+    // undo
+    const ru = new C.FullFakeAdapter({}), ruc = wctx(ru, ["ok"]), ruj = await W.recipeUndo(ruc, "20261220-190000-001", "Frost Armour Pack");
+    ok(ru.log.some((x) => x.call && x.call.join(" ") === "recipe undo 20261220-190000-001") && /nothing has changed yet/.test(ruc.modals[0]) && !/run it:/.test(ruc.modals[0]), "recipes undo: its preview first");
+    ok(ruj && ruj.state === "done" && runs(ru, /^recipe undo 20261220-190000-001 --apply$/)[0].opts.token && /#history\/entry\/5ec1be00dead/.test(ruc.modals[1]), "recipes undo: with the token, linked in History");
+    ok(!/data-recipe-undo/.test(await draw(ru)), "recipes undo: no second Undo");
+    const rq = new C.FullFakeAdapter({}), rqc = wctx(rq, ["ok"]);
+    ok((await W.recipeUndo(rqc, "20990101-000000-000", "x")) === null && /role="alert"/.test(rqc.modals[0]) && !/data-close="ok"/.test(rqc.modals[0]) && !rq.log.some((x) => x.run), "recipes undo: an unknown one says so");
+
+    // plugin update: name + files -> compare -> write -> result
+    const pa = new C.FullFakeAdapter({}), pc = wctx(pa, ["ok"]), ps = W.state(pa);
+    ok((await W.pluginCompare(pc)) === null && (await W.pluginWrite(pc)) === null && !pa.log.some((x) => x.run), "plugin update: nothing runs without a name and files");
+    pa.pick = { plugin: "C:\\dl\\new\\Snowy Paths.esp" };
+    await W.pluginPick(pc, "new");
+    ok(ps.ours === "Snowy Paths.esp", "plugin update: our copy's name comes from the update's file");
+    const p1 = await W.pluginCompare(pc);
+    ok(p1 && p1.counts.differs === 1 && runs(pa, /^plugin update Snowy Paths\.esp C:\\dl\\new\\Snowy Paths\.esp --json$/).length === 1, "plugin update: compares without the old version too");
+    ok((await W.pluginWrite(pc)) === null && !runs(pa, /^plugin write/).length && !/data-plugin-act="write"/.test(await draw(pa)), "plugin update: but writes nothing without it");
+    pa.pick = { plugin: "C:\\dl\\old\\Snowy Paths.esp", map: "C:\\dl\\ids.csv" };
+    await W.pluginPick(pc, "old"); await W.pluginPick(pc, "map");
+    ok(ps.res === null, "plugin update: a new file drops the old comparison");
+    await W.pluginCompare(pc);
+    const pv = await draw(pa);
+    ok(/1 out of date in your copy/.test(pv) && /1 changed by both of you/.test(pv) && /SP_TrailNotes/.test(pv) && /data-plugin-act="write"/.test(pv) && !BAD.test(strip(pv)), "plugin update: the comparison in plain words, then Write the patch");
+    const pj = await W.pluginWrite(pc), line = "plugin write Snowy Paths.esp C:\\dl\\new\\Snowy Paths.esp --old C:\\dl\\old\\Snowy Paths.esp --map C:\\dl\\ids.csv";
+    const at = (t) => pa.log.filter((x) => x.run && x.run.steps[0].args.join(" ") === t);
+    ok(at(line + " --json").length === 1 && !at(line + " --json")[0].opts.token && at(line + " --yes --json").length === 1 && !!at(line + " --yes --json")[0].opts.token, "plugin update: a read preview, then --yes with the token");
+    ok(/Snowy Paths - Concord update\.esp/.test(pc.modals[0]) && /DESC: &#39;Old text&#39;|DESC: 'Old text'/.test(pc.modals[0]) && /1 record left out/.test(pc.modals[0]) && /Your copy is not changed/.test(pc.modals[0]) && !BAD.test(strip(pc.modals[0])), "plugin update: the dialog names the patch, the diff and what is left out");
+    ok(pj && pj.state === "done" && /#history\/entry\/b1d6e0000001/.test(pc.modals[1]) && /read back:/.test(pc.modals[1]) && /right after Snowy Paths\.esp/.test(pc.modals[1]) && !BAD.test(strip(pc.modals[1])), "plugin update: the result has the read-back, History and the next step");
+    ok(/data-plugin-undo="20261222-123502-bc02"/.test(await draw(pa)), "plugin update: listed with Undo afterwards");
+    ok(!pa.log.some((x) => x.run && /--in-place|--allow-overwrite/.test(x.run.steps[0].args.join(" "))), "plugin update: never in place");
+    W.setOurs(ps, "Missing.esp");
+    ok(ps.res === null && (await W.pluginCompare(pc)) === null, "plugin update: a name MO2 does not give the game is refused");
+    // Cancel, MO2 running, nothing to write
+    const ready = (sc) => { const ad = new C.FullFakeAdapter(sc ? { scenario: sc } : {}); Object.assign(W.state(ad), { ours: "Snowy Paths.esp", files: { new: "C:\\n.esp", old: "C:\\o.esp" } }); return ad; };
+    const pn = ready();
+    ok((await W.pluginWrite(wctx(pn, [null]))) === null && !runs(pn, /--yes/).length, "plugin update: Cancel writes nothing");
+    const pb = ready("busy"), pbc = wctx(pb, ["ok"]), pbj = await W.pluginWrite(pbc);
+    ok(pbj && pbj.state === "failed" && /ModOrganizer is running/.test(pbc.modals[1]) && /Nothing new in History/.test(pbc.modals[1]), "plugin update: MO2 running - not done, said why");
+    const pe = ready("empty"), pec = wctx(pe, ["ok"]);
+    ok((await W.pluginWrite(pec)) === null && /No patch to write/.test(pec.modals[0]) && !/data-close="ok"/.test(pec.modals[0]) && !runs(pe, /--yes/).length, "plugin update: nothing to write, no Write button");
+    // undo
+    const pu = new C.FullFakeAdapter({}), puc = wctx(pu, ["ok"]), puj = await W.pluginUndo(puc, "20261220-200000-ab10", "Riverwood Expanded.esp");
+    ok(pu.log.some((x) => x.call && x.call.join(" ") === "plugin undo 20261220-200000-ab10 --dry-run") && /nothing is deleted/.test(puc.modals[0]), "plugin update undo: its preview first");
+    ok(puj && puj.state === "done" && runs(pu, /^plugin undo 20261220-200000-ab10$/)[0].opts.token && /#history\/entry\/b1d6e000dead/.test(puc.modals[1]), "plugin update undo: with the token, linked in History");
+    const pun = new C.FullFakeAdapter({});
+    ok((await W.pluginUndo(wctx(pun, [null]), "20261220-200000-ab10", "x")) === null && !pun.log.some((x) => x.run), "plugin update undo: Cancel undoes nothing");
+
+    // an older concord.exe: no cards, no calls, no flows
+    const shell0 = F.shell;
+    F.shell = { allowed: (caps) => !caps.includes("recipes") && !caps.includes("plugin-update") };
+    const oa = new C.FullFakeAdapter({}), ov = await draw(oa);
+    ok(!/data-part="recipes"|data-part="plugin-update"/.test(ov) && !oa.log.some((x) => x.call && /^(recipe|plugin)$/.test(x.call[0])), "recipes and plugin update: an older concord.exe gets neither card");
+    ok((await W.recipePick(wctx(oa, ["ok"]))) === null && (await W.pluginUndo(wctx(oa, ["ok"]), "20261220-200000-ab10", "x")) === null && !oa.log.some((x) => x.run || x.pickFile), "recipes and plugin update: nor their flows");
+    F.shell = shell0;
+  }
+
+  // lane w021-winwrite: the window's Apply buttons for the writers that exist - preview in plain words, Apply through the
+  // host's token, the result with Concord's own lines, the ledger entry as a link into History, Undo; relevel only behind
+  // its switch; the ITM clean and the ESLifier hand-off; Fix it's writes end in the same result dialog
+  {
+    const mpage = F.pages.find((p) => p.route.test("full/maintain"));
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // a dialog stand-in: keeps every dialog's HTML and answers with the next of `answers` (then null: Cancel / Close)
+    const wctx = (ad, answers) => { const modals = []; const q = (answers || []).slice(); return { adapter: ad, modals, openModal: async (h) => { modals.push(h); return q.length ? q.shift() : null; }, closeModal() {} }; };
+    const runs = (ad, re) => ad.log.filter((x) => x.run && re.test(x.run.steps[0].args.join(" ")));
+
+    // the result dialog on its own: done with a ledger line, failed, no ledger, a "ledger entry written" line is no id
+    ok(F.ledgerOf(["x", "  ledger entry 5f1c2a9e7b30; undo: y"]) === "5f1c2a9e7b30" && F.ledgerOf(["  ledger: 3b7e9d1c5a20 (kind save-clean)"]) === "3b7e9d1c5a20", "result: reads the ledger id Concord prints");
+    ok(F.ledgerOf(["  the lists as they were: x; ledger entry written"]) === null && F.ledgerOf([]) === null, "result: no id, no link to a made-up entry");
+    const rc = wctx(new C.FullFakeAdapter({}));
+    await F.result(rc, "Write it", { state: "done", stdout: ["wrote 1 file", "ledger entry 4d2a6b8c0e13"] }, { undo: "Undo on this card.", next: "Turn it on in MO2." });
+    const r0 = rc.modals[0];
+    ok(/&#x2714; Write it/.test(r0) && /data-result/.test(r0) && /wrote 1 file/.test(r0), "result: done, with Concord's own lines");
+    ok(/href="#history\/entry\/4d2a6b8c0e13"/.test(r0) && /Written down in History \(entry 4d2a6b8c0e13\)/.test(r0), "result: the ledger entry links into History");
+    ok(/To take it back:<\/b> Undo on this card\./.test(r0) && /Turn it on in MO2\./.test(r0), "result: the undo and the next step");
+    await F.result(rc, "Write it", { state: "failed", stdout: ["error: nothing written: ModOrganizer is running"], error: { first_line: "error: nothing written: ModOrganizer is running" } }, { undo: "x" });
+    const r1 = rc.modals[1];
+    ok(/Not done: Write it/.test(r1) && /role="alert"/.test(r1) && /ModOrganizer is running/.test(r1) && /Nothing new in History/.test(r1) && !/To take it back/.test(r1), "result: a refusal says not done, nothing new, no undo");
+    await F.result(rc, "Open it", { state: "done", stdout: ["started"] }, { ledger: false });
+    ok(/Nothing new in History/.test(rc.modals[2]) && !/data-ledger-link/.test(rc.modals[2]), "result: a step that writes nothing down links no History entry");
+    await F.result(rc, "Change", { state: "done", stdout: ["ledger entry written"] }, {});
+    ok(/href="#history" data-close="history"/.test(rc.modals[3]) && /See it in History/.test(rc.modals[3]), "result: without an id, History as a whole");
+    ok((await F.result(rc, "x", null, {})) === null && rc.modals.length === 4, "result: nothing started, no dialog");
+
+    // the card: Write the patch beside each patch check, the patches written with Undo and their History line, the relevel switch
+    const wa = new C.FullFakeAdapter({});
+    const wv = await mpage.render({ adapter: wa, openModal: async () => null, closeModal() {} }, ["full", "maintain"]);
+    ok(/data-part="xfix-written"/.test(wv) && /Concord - Z-Range Patch\.esp/.test(wv) && /data-xfix-undo="20261221-180000-cd01"/.test(wv), "xfix write: the patches written, with Undo");
+    ok(/href="#history\/entry\/f00dfeed0042"/.test(wv), "xfix write: each written patch links its History line");
+    ok(wa.log.some((x) => x.call && x.call.join(" ") === "xfix changes --json"), "xfix write: the list is xfix changes --json (a read)");
+    ok(/data-part="xfix-relevel"/.test(wv) && /Yes, I want my gear relevelled/.test(wv) && /data-xfix-write="relevel" disabled/.test(wv), "xfix write: relevel is off until its switch");
+    F.maintain.xstate(wa).pick = "stacked";
+    const ws = await mpage.render({ adapter: wa }, ["full", "maintain"]);
+    ok(/data-xfix-write="stacked"/.test(ws) && /Write the patch&hellip;/.test(ws) && /xfix write stacked --json, then --apply/.test(ws), "xfix write: Write the patch for a patch check");
+    ok(!BAD.test(strip(ws)) && !/\bM\d{1,2}\b|planned/.test(strip(ws)), "xfix write: plain words only");
+    const we = await mpage.render({ adapter: new C.FullFakeAdapter({ scenario: "empty" }) }, ["full", "maintain"]);
+    ok(!/data-part="xfix-written"/.test(we) && /data-part="xfix-relevel"/.test(we), "xfix write: nothing written yet, no list");
+
+    // an older concord.exe without xfix-write: the card reads as before, no write button, no list, no relevel switch
+    const shell0 = F.shell;
+    F.shell = { allowed: (caps) => !caps.includes("xfix-write") };
+    const oa = new C.FullFakeAdapter({});
+    F.maintain.xstate(oa).pick = "stacked";
+    const ov = await mpage.render({ adapter: oa }, ["full", "maintain"]);
+    ok(!/data-xfix-write/.test(ov) && !/data-part="xfix-written"/.test(ov) && !/data-part="xfix-relevel"/.test(ov), "xfix write: an older concord.exe gets no write buttons");
+    ok(ov.includes(F.maintain.XFIX_NOTE) && /concord xfix stacked --apply/.test(ov) && /data-part="authors"[\s\S]*concord xfix stacked --apply/.test(ov), "xfix write: and the command-line notes as before");
+    ok(!oa.log.some((x) => x.call && x.call[0] === "xfix"), "xfix write: and asks no xfix changes");
+    ok((await F.maintain.xfixWrite(wctx(oa, ["ok"]), "stacked")) === null && !runs(oa, /^xfix write/).length, "xfix write: the flow does nothing without it");
+    F.shell = shell0;
+
+    // Write the patch: the preview (a read job), its dialog in plain words, Apply with the token, the result
+    const xa = new C.FullFakeAdapter({});
+    const c1 = wctx(xa, ["ok"]);
+    const j1 = await F.maintain.xfixWrite(c1, "keywords");
+    const pv = runs(xa, /^xfix write keywords --json$/);
+    ok(pv.length === 1 && !pv[0].opts.token, "xfix write: the preview runs as a read, no token");
+    const m1 = c1.modals[0];
+    ok(/Write the Invalid Keywords patch\?/.test(m1) && /Concord - Clean Invalid Keywords Patch\.esp/.test(m1) && /5 edits in 3 records/.test(m1), "xfix write: the dialog names the plugin, edits and records");
+    ok(/data-xfix-preview/.test(m1) && /removed keyword #2 00000000 \(blank\)/.test(m1), "xfix write: and lists the records it writes");
+    ok(/Your plugins are not changed/.test(m1) && /not turned on/.test(m1) && /writes the change down in History/.test(m1) && /MO2 and the game must be closed/.test(m1), "xfix write: what happens, in plain words");
+    ok(/It needs 2 masters: Skyrim\.esm, Riverwood Expanded\.esp/.test(m1) && !BAD.test(strip(m1)), "xfix write: its masters");
+    const ap = runs(xa, /^xfix write keywords --apply --json$/);
+    ok(ap.length === 1 && !!ap[0].opts.token && j1 && j1.state === "done", "xfix write: Write the patch runs --apply with the dialog's token");
+    const m2 = c1.modals[1];
+    ok(/&#x2714; Write the Invalid Keywords patch/.test(m2) && /new mod folder &#39;Concord - Clean Invalid Keywords Patch&#39;|new mod folder 'Concord - Clean Invalid Keywords Patch'/.test(m2), "xfix write: the result names the new mod folder", strip(m2).slice(0, 300));
+    ok(/read back: every record is exactly the planned one/.test(m2), "xfix write: the result shows the read-back");
+    ok(/href="#history\/entry\/a1b2c3d4e502"/.test(m2) && /Patches written, on this card: Undo/.test(m2), "xfix write: the result links its ledger entry and says how to undo");
+    const xv2 = await mpage.render({ adapter: xa }, ["full", "maintain"]);
+    ok(/Concord - Clean Invalid Keywords Patch\.esp/.test(xv2) && /data-xfix-undo="20261222-121002-ab02"/.test(xv2), "xfix write: the new patch is listed with its Undo");
+    // History shows the line the result linked, marked
+    const hpage = F.pages.find((p) => p.route.test("history"));
+    const hv = await hpage.render({ adapter: xa }, ["history", "entry", "a1b2c3d4e502"]);
+    ok(/data-ledger-id="a1b2c3d4e502" aria-current="true"/.test(hv) && /This change/.test(hv) && /class="ev on"/.test(hv), "history: #history/entry/<id> marks the line", (hv.match(/data-ledger-id="a1b2c3d4e502"[^>]*>/) || [""])[0]);
+    ok(/xEdit check patch Concord - Clean Invalid Keywords Patch\.esp/.test(hv) && /b-gold[^>]*>[^<]* patch</.test(hv), "history: the patch line in plain words, kind patch");
+    const hn = await hpage.render({ adapter: xa }, ["history", "entry", "000000000000"]);
+    ok(/Not found/.test(hn) && !/aria-current/.test(hn), "history: an unknown entry says so");
+    const hp = await hpage.render({ adapter: xa }, ["history"]);
+    ok(!/aria-current/.test(hp) && /data-ledger-id="a1b2c3d4e502"/.test(hp), "history: the plain view marks nothing");
+
+    // Cancel writes nothing; a refused preview has no Write button; MO2 running: the result says not done
+    const ca = new C.FullFakeAdapter({});
+    await F.maintain.xfixWrite(wctx(ca, [null]), "gear");
+    ok(runs(ca, /^xfix write gear --json$/).length === 1 && !runs(ca, /--apply/).length, "xfix write: Cancel writes nothing");
+    const ea = new C.FullFakeAdapter({ scenario: "empty" });
+    const ce = wctx(ea, ["ok"]);
+    ok((await F.maintain.xfixWrite(ce, "stacked")) === null && !runs(ea, /--apply/).length, "xfix write: nothing to write, nothing written");
+    ok(/No Stacked Duplicates patch to write/.test(ce.modals[0]) && /nothing to write: the check found nothing this patch fixes/.test(ce.modals[0]) && !/data-close="ok"/.test(ce.modals[0]), "xfix write: the refusal in plain words, no Write button");
+    const ba = new C.FullFakeAdapter({ scenario: "busy" });
+    const cb = wctx(ba, ["ok"]);
+    const jb = await F.maintain.xfixWrite(cb, "zrange");
+    ok(jb && jb.state === "failed" && /Not done: Write the Z-Range patch/.test(cb.modals[1]) && /ModOrganizer is running/.test(cb.modals[1]) && /Nothing new in History/.test(cb.modals[1]), "xfix write: MO2 running - not done, said why");
+    ok((await F.maintain.xfixWrite(wctx(xa, ["ok"]), "assets")) === null && (await F.maintain.xfixWrite(wctx(xa, ["ok"]), "nope")) === null, "xfix write: no patch for Missing Assets or an unknown check");
+
+    // Relevel Gear: nothing runs while its switch is off; on, the opted-in preview and apply, with the balance warning
+    const la = new C.FullFakeAdapter({});
+    ok((await F.maintain.xfixWrite(wctx(la, ["ok"]), "relevel")) === null && !runs(la, /relevel/).length, "relevel: nothing runs while its switch is off");
+    F.maintain.xstate(la).relevel = true;
+    const lv = await mpage.render({ adapter: la }, ["full", "maintain"]);
+    ok(/data-xfix-relevel checked/.test(lv) && /data-xfix-write="relevel">/.test(lv), "relevel: the switch on, its button live");
+    const cl = wctx(la, ["ok"]);
+    await F.maintain.xfixWrite(cl, "relevel");
+    ok(runs(la, /^xfix write relevel --opt-in-relevel --json$/).length === 1 && runs(la, /^xfix write relevel --opt-in-relevel --apply --json$/).every((x) => !!x.opts.token)
+      && runs(la, /--apply/).length === 1, "relevel: --opt-in-relevel on the preview and the apply, the apply with a token");
+    ok(/Changes game balance/.test(cl.modals[0]) && /Write the Relevel Gear patch\?/.test(cl.modals[0]), "relevel: the dialog warns about game balance");
+    ok(!la.log.some((x) => x.run && x.run.steps[0].args[0] === "xfix" && x.run.steps[0].args[1] === "relevel"), "relevel: never the CLI's own xfix relevel");
+    ok(F.maintain.xstate(new C.FullFakeAdapter({})).relevel === false, "relevel: another list starts with it off");
+
+    // Undo a written patch: its preview (a read call), then --apply with the token, the result; listed as undone after
+    const ua = new C.FullFakeAdapter({});
+    const cu = wctx(ua, ["ok"]);
+    const ju = await F.maintain.xfixUndo(cu, "20261221-180000-cd01", "Concord - Z-Range Patch.esp");
+    ok(ua.log.some((x) => x.call && x.call.join(" ") === "xfix undo 20261221-180000-cd01"), "xfix undo: the preview is a read call");
+    ok(/Undo Concord - Z-Range Patch\.esp\?/.test(cu.modals[0]) && /move its folder out of MO2&#39;s mods|move its folder out of MO2's mods/.test(cu.modals[0]), "xfix undo: the dialog says what undo does");
+    ok(ju && ju.state === "done" && runs(ua, /^xfix undo 20261221-180000-cd01 --apply$/).every((x) => !!x.opts.token), "xfix undo: --apply with the token");
+    ok(/&#x2714; Undo Concord - Z-Range Patch\.esp/.test(cu.modals[1]) && /href="#history\/entry\/0d9c8b7a6f51"/.test(cu.modals[1]), "xfix undo: the result links its own ledger entry");
+    const uv = await mpage.render({ adapter: ua }, ["full", "maintain"]);
+    ok(!/data-xfix-undo="20261221-180000-cd01"/.test(uv) && /undone 2026-12-22/.test(uv), "xfix undo: listed as undone, no second Undo");
+    const cu2 = wctx(ua, ["ok"]);
+    ok((await F.maintain.xfixUndo(cu2, "20990101-000000-ffff", "x.esp")) === null && /role="alert"/.test(cu2.modals[0]) && !/data-close="ok"/.test(cu2.modals[0]), "xfix undo: an unknown patch says so, nothing to press");
+
+    // the ITM clean: after the preview, Clean a copy (itm apply PLUGIN with the token), the result, the copy listed
+    const ia = new C.FullFakeAdapter({});
+    const iroot = { querySelector: (sel) => sel === "#itm-plugin" ? { value: "Snowy Paths.esp" } : null };
+    const ci = wctx(ia, ["ok"]);
+    const ji = await F.maintain.itmPlan(ci, iroot);
+    ok(/data-itm-apply/.test(ci.modals[0]) && /Clean a copy/.test(ci.modals[0]) && /The original is not touched/.test(ci.modals[0]), "itm: the preview offers Clean a copy, in plain words");
+    ok(ji && ji.state === "done" && runs(ia, /^itm apply Snowy Paths\.esp$/).every((x) => !!x.opts.token) && runs(ia, /^itm apply/).length === 1, "itm: Clean a copy runs itm apply with the token");
+    ok(/href="#history\/entry\/6c8e0a2b4d46"/.test(ci.modals[1]) && /Undo beside Snowy Paths\.esp/.test(ci.modals[1]), "itm: the result links its ledger entry and the undo");
+    const iv = await mpage.render({ adapter: ia }, ["full", "maintain"]);
+    ok(/data-itm-undo="Snowy Paths.esp"/.test(iv) && /not on in MO2/.test(iv), "itm: the new copy is listed with its Undo");
+    const ci0 = wctx(ia, [null]);
+    const before = ia.log.length;
+    await F.maintain.itmPlan(ci0, iroot);
+    ok(!ia.log.slice(before).some((x) => x.run && x.run.steps[0].args[1] === "apply"), "itm: Cancel cleans nothing");
+    const na = new C.FullFakeAdapter({ scenario: "nohc" });
+    const cn = wctx(na, ["ok"]);
+    await F.maintain.itmPlan(cn, iroot);
+    ok(/Not done: Clean a copy of Snowy Paths\.esp/.test(cn.modals[1]) && /xEdit \(SSEEdit\.exe\) was not found/.test(cn.modals[1]), "itm: no xEdit - not done, said why");
+    const iu = wctx(ia, ["ok"]);
+    await F.maintain.itmUndo(iu, "Snowy Paths.esp");
+    ok(/href="#history\/entry\/2b4d6f8a0c35"/.test(iu.modals[1]), "itm: undo's result links its ledger entry");
+
+    // the ESLifier hand-off: Open ESLifier in the find dialog (eslifier open --launch with the token); not found: no button
+    const sa = new C.FullFakeAdapter({});
+    const cs = wctx(sa, ["open"]);
+    await F.maintain.findEslifier(cs);
+    ok(/data-esl-open/.test(cs.modals[0]) && /Open ESLifier/.test(cs.modals[0]), "eslifier: the find dialog offers Open ESLifier");
+    ok(runs(sa, /^eslifier open --launch$/).length === 1 && runs(sa, /^eslifier open --launch$/).every((x) => !!x.opts.token), "eslifier: Open runs eslifier open --launch with the token");
+    ok(/&#x2714; Open ESLifier/.test(cs.modals[1]) && /ESLifier started/.test(cs.modals[1]) && /Nothing new in History/.test(cs.modals[1]) && /untick or remove it in MO2/.test(cs.modals[1]), "eslifier: the result says Concord changed nothing itself");
+    const se = new C.FullFakeAdapter({ scenario: "empty" });
+    const cse = wctx(se, ["open"]);
+    await F.maintain.findEslifier(cse);
+    ok(!/data-esl-open/.test(cse.modals[0]) && !runs(se, /^eslifier open/).length, "eslifier: not found - nothing to open");
+    const sc0 = wctx(new C.FullFakeAdapter({}), [null]);
+    await F.maintain.findEslifier(sc0);
+    ok(!runs(sc0.adapter, /^eslifier open/).length, "eslifier: Close opens nothing");
+
+    // the dark face fix ends in the result dialog with its ledger entry
+    const da = new C.FullFakeAdapter({});
+    const cd = wctx(da, ["ok"]);
+    await F.maintain.facePlan(cd);
+    const fq = cd.modals[0], shown = fq.replace(/<details[\s\S]*?<\/details>/g, "").replace(/<div class="cmd"[\s\S]*?<\/div>/g, "");
+    ok(/data-part="faces-list"/.test(fq) && /Did you see a dark face/.test(fq) && /the old hair comes back/.test(fq), "darkface: the question names the characters and says what they lose");
+    ok(/Nothing is copied for 1 character/.test(shown) && /Ysolda[\s\S]*Look at Ysolda in the game/.test(shown), "darkface: a character no copy fixes is named in plain sight, with what to do", shown.slice(0, 300));
+    ok(!/\.nif|\.dds/.test(shown) && /\.nif|\.dds/.test(fq), "darkface: file names only in the details for mod authors", shown.slice(0, 300));
+    ok(/href="#history\/entry\/4d2a6b8c0e13"/.test(cd.modals[1]) && /Undo the last fix, on this card/.test(cd.modals[1]), "darkface: the result links its ledger entry and the undo");
+    const cdu = wctx(da, ["ok"]);
+    await F.maintain.faceUndo(cdu);
+    ok(/href="#history\/entry\/7e5c3a1f9d24"/.test(cdu.modals[1]), "darkface: the undo's result links its own entry");
+
+    // the token gates, as the host keeps them (no bypass): every apply needs the dialog's token; the previews do not
+    const ga = new C.FullFakeAdapter({});
+    for (const args of [["xfix", "write", "stacked", "--apply", "--json"], ["xfix", "undo", "20261221-180000-cd01", "--apply"], ["itm", "apply", "Snowy Paths.esp"], ["eslifier", "open", "--launch"]]) {
+      let refused = false;
+      try { await ga.run({ title: "x", steps: [{ id: "w", label: "x", args }] }, {}); } catch (e) { refused = e.code === "no-token"; }
+      ok(refused, "gate: needs the dialog's token: " + args.join(" "));
+    }
+    const pr = await ga.run({ title: "p", steps: [{ id: "p", label: "p", args: ["xfix", "write", "stacked", "--json"] }] }, {});
+    ok(!!pr.job_id, "gate: the preview runs without a token");
+
+    // Fix it: the link patch, the load order change and the cleaned save end in the result dialog with their entry
+    const fa2 = new C.FullFakeAdapter({});
+    const fv = await F.pages.find((p) => p.route.test("full/fixit")).render({ adapter: fa2 }, ["full", "fixit"]);
+    ok(/href="#history\/entry\/c0ffee12ab34"/.test(fv), "fixit: a written link patch links its History line");
+    const cf = wctx(fa2, ["ok"]);
+    await F.fixit.linksApply(cf);
+    ok(/&#x2714; Write the repair mod/.test(cf.modals[1]) && /0 broken link/.test(cf.modals[1]) && /href="#history\/entry\/5f1c2a9e7b30"/.test(cf.modals[1]), "fixit: the link patch's result: read-back and ledger entry");
+    const cf2 = wctx(fa2, ["ok"]);
+    await F.fixit.cleanSave(cf2, "Save 212 - Lydia");
+    ok(/href="#history\/entry\/3b7e9d1c5a20"/.test(cf2.modals[1]) && /your save was not changed/.test(cf2.modals[1]), "fixit: the cleaned save's result and its entry");
+    const cf3 = wctx(fa2, ["ok"]);
+    await F.fixit.preview(cf3, { kind: "mod", name: "Snowy Paths", act: "off", other: "" });
+    ok(/&#x2714; Change your mod list/.test(cf3.modals[1]) && /href="#history\/entry\/8a2d4c6e0f11"/.test(cf3.modals[1]) && /Press Undo now, before you open MO2/.test(cf3.modals[1]) && /Undo works only until you open MO2 again/.test(cf3.modals[1]), "fixit: the load order change's result, entry and undo");
+    const cf4 = wctx(fa2, ["ok"]);
+    await F.fixit.undo(cf4, "20261221-205000", "Turn the mod off");
+    ok(/href="#history\/entry\/9e1f3a5c7b20"/.test(cf4.modals[1]), "fixit: the undo's result links its own entry");
+    await sleep(40);
+
+    {
+      // Change key on the Hotkeys page (lane w022-hotkeychange)
+      const HKP = F.pages.find((p) => p.route.test("card/hotkeys")), HK = F.hotkeys;
+      const hview = (ad) => HKP.render({ adapter: ad, openModal: async () => null, closeModal() {} }, ["card", "hotkeys"]);
+      const NRO = "config:skse/plugins/nro.ini#Keys.iShowMap", HOOD = "mcmhelper:FrostArmour|iHoodKey:Controls", ZOOM = "config:skse/plugins/riverwoodview.ini#Main.iZoomButton";
+      const SUMF = "state\\hotkeys-summary.json";
+      const ka = new C.FullFakeAdapter({});
+      const hv = await hview(ka);
+      ok(hv.includes(`data-hk-change="${NRO}"`) && hv.includes(`data-hk-change="${HOOD}"`) && hv.includes(`data-hk-change="${ZOOM}"`), "hotkeys: Change key on each proven kind");
+      ok(!/data-hk-change="iCommandKey"/.test(hv) && !/data-hk-change="mcmhelper:FrostArmour\|iEquipKey/.test(hv) && !/data-hk-change="mcmhelper:HearthLighting/.test(hv), "hotkeys: no button for a save value, an unproven key, a file Overwrite wins");
+      ok(/Change it in the game: MCM &gt; Quiet Camp Followers &gt; Keys/.test(hv) && /data-act="copy" data-text="Quiet Camp Followers, Command menu: Change it in the game/.test(hv) && /Why not from here\?/.test(hv), "hotkeys: those say where in the game, with a copy button and the reason");
+      ok(/right-click Overwrite and choose Create Mod/.test(hv), "hotkeys: a copy in Overwrite is named");
+      ok(/data-part="hk-all"/.test(hv) && !/data-part="hk-changes"/.test(hv) && !/data-part="hk-stale"/.test(hv), "hotkeys: every binding listed; no changes yet");
+      ok(!ka.log.some((x) => x.call && x.call[0] === "hotkeys"), "hotkeys: nothing is asked while there is no change");
+      ok(!BAD.test(strip(hv)), "hotkeys: plain words only");
+
+      // the key tables: SKSE's codes, left and right apart
+      ok(HK.keyOf({ code: "ShiftLeft" }) === 42 && HK.keyOf({ code: "ShiftRight" }) === 54 && HK.keyOf({ code: "ControlRight" }) === 157 && HK.keyOf({ code: "AltRight" }) === 184, "keys: left and right modifiers are keys of their own");
+      ok(HK.keyOf({ code: "NumpadEnter" }) === 156 && HK.keyOf({ code: "Enter" }) === 28 && HK.keyOf({ code: "ArrowUp" }) === 200 && HK.keyOf({ code: "Numpad8" }) === 72 && HK.keyOf({ code: "F13" }) === null, "keys: numpad, arrows; an unknown key is none");
+      ok(new Set(HK.KEYS.map((k) => k[0])).size === HK.KEYS.length && new Set(HK.KEYS.map((k) => k[1])).size === HK.KEYS.length, "keys: each code and name once");
+      const all = ka.files[SUMF].all, by = (id) => all.find((x) => x.setting === id);
+      const kinds = (id) => HK.takes(by(id)).map((k) => k[0]).join();
+      ok(kinds(NRO) === "Keyboard" && kinds(HOOD) === "Keyboard,Mouse,Controller" && kinds(ZOOM) === "Mouse", "keys: a keyboard, an MCM and a mouse button setting offer what they take");
+      const ks = await HK.load(ka);
+      ok(/In use/.test(HK.pickNote(ks, by(NRO), 49)) && /Frost Armour Pack \(Toggle hood\)/.test(HK.pickNote(ks, by(NRO), 49)), "keys: a key in use names the mod");
+      ok(/Free/.test(HK.pickNote(ks, by(NRO), 65)) && /the key it has now/.test(HK.pickNote(ks, by(NRO), 34)) && /the journal by default/.test(HK.pickNote(ks, by(NRO), 36)), "keys: free, the key it has, Skyrim's own");
+
+      // change: the preview, no, yes, the result, the list, undo
+      const k0 = wctx(ka, [null]);
+      ok((await HK.changeKey(k0, NRO, 65)) === null && !runs(ka, /^hotkeys/).length, "change key: Cancel writes nothing");
+      const kp = k0.modals[0];
+      ok(/data-preview/.test(kp) && /skse\/plugins\/nro\.ini/.test(kp) && /Keys\.iShowMap/.test(kp) && />34<\/span> \(G\)/.test(kp) && />65<\/span> \(F7\)/.test(kp), "change key: the preview shows file, setting, old and new value");
+      ok(/Concord - Hotkeys/.test(kp) && /MO2 and the game must be closed/.test(kp) && /not on in MO2 yet/.test(kp) && />Change the key</.test(kp), "change key: the preview says where it goes and what is left to do");
+      const ku = wctx(ka, [null]);
+      await HK.changeKey(ku, NRO, 49);
+      ok(/In use/.test(ku.modals[0]) && /<b>Frost Armour Pack: Toggle hood<\/b>/.test(ku.modals[0]) && />Change it anyway</.test(ku.modals[0]), "change key: a taken key warns with the mod's name");
+      const kr = wctx(ka, ["ok"]);
+      ok((await HK.changeKey(kr, NRO, 1)) === null && /Not written/.test(kr.modals[0]) && !/data-close="ok"/.test(kr.modals[0]) && !runs(ka, /^hotkeys/).length, "change key: a refused key has no yes");
+      const k1 = wctx(ka, ["ok"]);
+      const kj = await HK.changeKey(k1, NRO, 65);
+      ok(kj && kj.state === "done" && runs(ka, /^hotkeys set config:skse\/plugins\/nro\.ini#Keys\.iShowMap --code 65 --apply --json$/).length === 1, "change key: yes runs the same line with --apply");
+      const kd = k1.modals[1];
+      ok(/&#x2714; Change key: Show map/.test(kd) && /Show map is on F7, was G/.test(kd) && /read back: Keys\.iShowMap = 65/.test(kd), "change key: the result with its read-back");
+      ok(/href="#history\/entry\/b1b2c3d4e501"/.test(kd) && /turn on <b>Concord - Hotkeys<\/b>/.test(kd) && /Undo puts the old key back/.test(kd), "change key: the ledger entry, the step left in MO2, the undo");
+      await HK.changeKey(wctx(ka, ["ok"]), HOOD, 54);
+      const hv2 = await hview(ka);
+      ok(/data-part="hk-changes"/.test(hv2) && /data-hk-undo="20261222-121001-cd01"/.test(hv2) && /data-hk-undo="20261222-121002-cd02"/.test(hv2) && /RShift/.test(hv2), "hotkeys: both changes are listed, each with its Undo");
+      ok(/Not on yet/.test(hv2) && /It moves to <b class="mono">F7<\/b> once Concord - Hotkeys is on/.test(hv2), "hotkeys: a change that waits for MO2 says so");
+      const kq = wctx(ka, [null]);
+      await HK.changeKey(kq, ZOOM, 260);
+      ok(/>1<\/span> \(Mouse Right\)/.test(kq.modals[0]) && />4<\/span> \(Mouse 5\)/.test(kq.modals[0]), "change key: a mouse setting keeps its button numbers");
+      const kz = wctx(ka, ["ok"]);
+      const uj = await HK.undoKey(kz, "20261222-121001-cd01", "Show map");
+      ok(uj && uj.state === "done" && /goes back from F7 to G/.test(kz.modals[0]) && /href="#history\/entry\/c1b2c3d4e5f6"/.test(kz.modals[1]), "undo: its preview, then the result with its entry");
+      ok(!/data-hk-undo="20261222-121001-cd01"/.test(await hview(ka)), "undo: the change leaves the list");
+      const kn = wctx(ka, ["ok"]);
+      ok((await HK.undoKey(kn, "20261222-000000-ffff", "x")) === null && /no hotkey change/.test(kn.modals[0]) && !/data-close="ok"/.test(kn.modals[0]), "undo: a change that is not there cannot be undone");
+
+      // refusals of the write itself: MO2 runs, the key got taken in between
+      const kb = wctx(new C.FullFakeAdapter({ scenario: "busy" }), ["ok"]);
+      await HK.changeKey(kb, NRO, 65);
+      ok(/Not done: Change key/.test(kb.modals[1]) && /ModOrganizer is running/.test(kb.modals[1]) && /Nothing new in History/.test(kb.modals[1]), "change key: refused while MO2 runs");
+      const kt = wctx(new C.FullFakeAdapter({ scenario: "taken" }), ["ok"]);
+      await HK.changeKey(kt, NRO, 65);
+      ok(/Not done/.test(kt.modals[1]) && /F7 got taken since the preview by Riverwood Expanded/.test(kt.modals[1]), "change key: a key taken in between is not written");
+      ok((await HK.changeKey(wctx(ka, ["ok"]), "iCommandKey", 65)) === null && (await HK.changeKey(wctx(ka, ["ok"]), "nope", 65)) === null, "change key: nothing for a save value or an unknown setting");
+
+      // a mod's update: named, and brought up to date
+      const sa2 = new C.FullFakeAdapter({});
+      Object.assign(sa2.files[SUMF], { stale: [{ mod: "Northern Roads Overhaul", file: "skse/plugins/nro.ini", keys: ["Show map (F7)"], why: "The mod's file changed since. The copy still has the old settings.", can_reapply: true }] });
+      ok(/data-part="hk-stale"/.test(await hview(sa2)) && /data-hk-reapply/.test(await hview(sa2)) && /The copy still has the old settings/.test(await hview(sa2)), "stale: the page names the mod and offers to take the new file over");
+      const cst = wctx(sa2, ["ok"]);
+      const sj = await HK.bringUp(cst);
+      ok(sj && sj.state === "done" && runs(sa2, /^hotkeys reapply --apply --json$/).length === 1 && /made again from the new version: skse\/plugins\/nro\.ini/.test(cst.modals[1]), "stale: bring up to date runs reapply");
+      ok(!/data-part="hk-stale"/.test(await hview(sa2)), "stale: then the notice is gone");
+
+      // an older concord.exe, and one whose summary lists no homes: the page as it was
+      const shellH = F.shell;
+      F.shell = { allowed: () => false };
+      const hold = await hview(new C.FullFakeAdapter({}));
+      ok(!/data-hk-change|Change it in the game|data-part="hk-changes"/.test(hold) && /Change one of them in its MCM menu/.test(hold), "hotkeys: without hotkeys-set the page shows the clashes only");
+      ok((await HK.changeKey(wctx(new C.FullFakeAdapter({}), ["ok"]), NRO, 65)) === null, "change key: the flow does nothing without it");
+      F.shell = shellH;
+      const na2 = new C.FullFakeAdapter({});
+      delete na2.files[SUMF].all;
+      ok(!/data-hk-change/.test(await hview(na2)), "hotkeys: an older summary has no buttons");
+      await sleep(40);
+    }
+  }
+
+  // lane concord_desktop_wave3_ui: the Navmesh page (concordnav1221's, onto concord-next) - score, the worst places with
+  // whose navmesh wins and what a re-bake touches, the long-distance routes (NVPP) beside the score, the pre-flight; not
+  // checked yet; not compared with the base game
+  {
+    const navPage = F.pages.find((p) => p.route.test("full/navmesh"));
+    const nav = (sc) => navPage.render({ adapter: new C.FullFakeAdapter({ scenario: sc }), openModal: async () => null, closeModal() {} }, ["full", "navmesh"]);
+    const nh = await nav("normal"), nn = strip(nh);
+    ok(/58 \/ 100/.test(nn) && /needs work/.test(nn), "navmesh: the score and its word", nn.slice(0, 300));
+    ok(/Whose navmesh wins here:\s*Greener Plains\.esp \(31\)/.test(nn), "navmesh: whose navmesh wins at the worst place");
+    ok(/re-bake here/.test(nn) && /replace 54 navmeshes in 12 cells/.test(nn) && /10 of 12 would bake/.test(nn), "navmesh: what a re-bake would touch");
+    ok(/A re-bake covers outdoor cells only/.test(nn) && /Can crash the game/.test(nn), "navmesh: an indoor place that can crash the game");
+    ok(/15 of 18/.test(nn) && /switched off at the start/.test(nn), "navmesh: the last pre-flight in plain words");
+    ok(!/H\.overlap|E\.no_nvmi|door_disabled|portal-only|Retired\b/.test(nn), "navmesh: no finding codes shown as words");
+    ok(/data-part="nav-nvpp"/.test(nh) && /Long-distance routes \(NVPP\)/.test(nn), "navmesh: the NVPP status sits beside the score and the pre-flight");
+    ok(nh.indexOf('data-part="nav-nvpp"') < nh.indexOf('data-part="nav-preflight"') && nh.indexOf("navmesh score") < nh.indexOf('data-part="nav-nvpp"'), "navmesh: score, then routes, then the pre-flight");
+    ok(/24 of 100 routes cross broken ground/.test(nn), "navmesh: the NVPP status from the check", nn.match(/Long-distance routes \(NVPP\)[\s\S]{0,300}/)[0]);
+    ok(/4 hubs, 3 routes/.test(nn) && /1 only through door-like joins/.test(nn) && /1 route with a one-way step/.test(nn), "navmesh: the route plan in plain words");
+    ok(/1 hub moved/.test(nn) && /navmesh that is retired moves to 0B1C03:Greener Plains\.esp/.test(nn) && /412 units away/.test(nn), "navmesh: a hub that moved off sunk ground");
+    ok(/1 route no longer reachable/.test(nn) && /The plan checks out/.test(nn), "navmesh: unreachable routes and the plan's own check");
+    ok(/come from\s*Roadside Inns\.esp/.test(nn) && /load after\s*Greener Plains\.esp/.test(nn), "navmesh: whose routes win now and where a patch would load");
+    ok(/data-nav="nvpp"/.test(nh) && /Plan the routes again/.test(nn) && /data-nav="preflight"/.test(nh), "navmesh: route plan and pre-flight buttons");
+    ok(/navmesh nvpp patch/.test(nn) && /cannot write the route patch/.test(nn) && !/data-nav="patch"|data-act="write"/.test(nh), "navmesh: says it cannot write the NAVI patch, no write button");
+    const ne = strip(await nav("empty"));
+    ok(/Not checked yet/.test(ne) && /Run the pre-flight/.test(ne) && /No route plan yet/.test(ne) && /Plan the routes(?! again)/.test(ne), "navmesh: not checked yet, the pre-flight and the route plan still offered");
+    const nb = strip(await nav("nohc"));
+    ok(/Not compared with the base game/.test(nb) && /Skyrim\.esm missing or unreadable/.test(nb), "navmesh: a list whose base game was not read says so");
+    ok(/Every route on sound ground/.test(nb) && /No route plan yet/.test(nb), "navmesh: no broken routes, no plan yet");
+    ok(F.navmesh.tone(95) === "green" && F.navmesh.tone(58) === "amber" && F.navmesh.tone(31) === "red", "navmesh: score colours");
+    ok(F.navmesh.nvppStatus(null)[1] === "Not checked yet" && F.navmesh.nvppStatus({ nvpp_total: 0 })[1] === "No long-distance routes"
+      && F.navmesh.nvppStatus({ nvpp_total: 100, nvpp_broken: 30 })[0] === "red" && F.navmesh.nvppStatus({ nvpp_total: 100, nvpp_broken: 3 })[0] === "amber", "navmesh: route status colours");
+    ok(["2..5,-12..-9", "4,-3", "4,-3;5,-3", " 4 , -3 ; 5..6 , -3 "].every(F.navmesh.cellsOk) && !["", "4", "Riverwood", "4,-3,2", "4,-3 && del x", "..\\x"].some(F.navmesh.cellsOk),
+      "navmesh: the pre-flight takes cells only");
+    // every command the page runs is a read: no token, and the fake runs it
+    const na = new C.FullFakeAdapter({});
+    for (const args of [["navmesh", "check"], ["navmesh", "preflight", "2..5,-12..-9"], ["navmesh", "plan", "nvpp"]]) {
+      const rr = await na.run({ title: "n", steps: [{ id: "navmesh", label: "n", args }] }, {});
+      ok(!!rr.job_id, "navmesh: a read runs without a token: " + args.join(" "));
+    }
+    ok(/"full\/navmesh", "Navmesh", "[^"]+", \["navmesh"\]/.test(fs.readFileSync(path.join(ROOT, "plug.js"), "utf8")), "navmesh: plug.js gates it on its capability");
+    ok(/full\/navmesh\/page\.js/.test(fs.readFileSync(path.join(ROOT, "..", "index.html"), "utf8")), "navmesh: the window's index.html loads the page");
+  }
+
+  // lane concord_desktop_wave3_ui: the Crash Loop card and the Health Fix Plan card on Fix it
+  {
+    const xa = new C.FullFakeAdapter({});
+    const xctx = { adapter: xa, openModal: async () => null, closeModal() {} };
+    const fixPage = F.pages.find((p) => p.route.test("full/fixit"));
+    const xh = await fixPage.render(xctx, ["full", "fixit"]), xt = strip(xh);
+    ok(/data-part="crash-loop"/.test(xh) && /did it come back\?/i.test(xt), "crash loop: the card is on Fix it");
+    ok(/It did not come back/i.test(xt) && /It came back/i.test(xt) && /Not known yet/i.test(xt) && !/Resolved|Recurred/.test(xt), "crash loop: the three verdicts in plain words");
+    ok(/1 solved/.test(xt) && /1 came back/.test(xt) && /1 not known yet/.test(xt), "crash loop: the verdict counts");
+    ok((xh.match(/data-part="crash-fix"/g) || []).length === 3 && /1 older fix replaced by a later one/.test(xt), "crash loop: a replaced fix is folded away, not listed");
+    ok(/Installed Door Path Null Cell Fix/.test(xt) && /3 game sessions without it since then/.test(xt), "crash loop: a resolved fix with its clean runs");
+    ok(/It came back 1 time, last on 2026-12-21 20:41/.test(xt) && /1 other crash since/.test(xt), "crash loop: a recurred fix says when, and other crashes apart");
+    ok(/SnowyPaths\.dll\+0003A10/.test(xt) && /Address Library id 11045/.test(xt), "crash loop: the crash fingerprint");
+    ok(xh.indexOf("Turned Lantern Patch.esp off") > 0 && xh.indexOf("Turned Lantern Patch.esp off") < xh.indexOf("Updated Snowy Paths"), "crash loop: newest fix first");
+    ok(/data-args='\["crash","loop","verify","--json"\]'/.test(xh) && /data-crash="checkin"/.test(xh), "crash loop: Did it come back? (verify) and the clean-run button");
+    ok(/1 game session without a crash marked by you/.test(xt) && !/crash loop track/.test(xt) && !/data-crash="track"/.test(xh), "crash loop: check-ins counted, no command line");
+    const xe = await fixPage.render({ adapter: new C.FullFakeAdapter({ scenario: "empty" }), openModal: async () => null, closeModal() {} }, ["full", "fixit"]);
+    ok(!/data-part="crash-loop"/.test(xe) && !/data-crash="checkin"/.test(xe) && !/"crash","loop","verify"/.test(xe), "crash loop: nothing tracked, no panel at all");
+    // the reads run without a token; the clean run is a write behind its dialog
+    const vr = await xa.run({ title: "v", steps: [{ id: "crash", label: "v", args: ["crash", "loop", "verify", "--json"] }] }, {});
+    ok(!!vr.job_id, "crash loop: verify is a read");
+    let ciRefused = false;
+    try { await xa.run({ title: "c", steps: [{ id: "c", label: "c", args: ["crash", "loop", "checkin"] }] }, {}); } catch (e) { ciRefused = e.code === "no-token"; }
+    ok(ciRefused, "crash loop: checkin needs the dialog's token");
+    const before = xa.log.length;
+    await F.fixit.crashCheckIn(xctx);
+    ok(xa.log.length === before, "crash loop: Cancel marks nothing");
+    await F.fixit.crashCheckIn({ adapter: xa, openModal: async () => "ok", closeModal() {} });
+    await new Promise((r) => setTimeout(r, 60));
+    ok(xa.log.some((x) => x.run && x.run.steps[0].args.join(" ") === "crash loop checkin" && x.opts.token), "crash loop: Mark it runs checkin with the token");
+    ok(/error: something/.test(F.fixit.crashLoopPanel({ error: "error: something" })) && /Not read/.test(F.fixit.crashLoopPanel({ error: "x" })), "crash loop: a failed read says so");
+
+    // the health fix plan: Critical -> Warning -> Advisory, plain next steps, safety tiers
+    ok(/data-part="health-plan"/.test(xh) && /Your fix plan/.test(xt), "health plan: the card is on Fix it");
+    ok(/4 things to fix\./.test(xt), "health plan: how many things there are to fix");
+    const order = ["dll-snowy-paths", "fixit-links", "darkface-plan", "logs-keep"].map((t) => xh.indexOf(`data-part="health-action" data-id="${t}"`));
+    ok(order.every((k) => k > 0) && order.every((k, i) => i === 0 || order[i - 1] < k), "health plan: Critical, then Warning, then Advisory", order.join(","));
+    ok(/Fix this first/.test(xt) && /Worth fixing/.test(xt) && /When you have time/.test(xt) && !/Critical|Advisory/.test(xt), "health plan: severity badges");
+    ok(/data-face="plan"/.test(xh) && /data-links="preview"|data-jump="links"/.test(xh), "health plan: a step has a button that does it");
+    ok(!/\bconcord(\.exe)? [a-z]|--[a-z]/.test(strip(xh.replace(/<div class="cmd"[^>]*>[^<]*<\/div>/g, ""))), "fixit: no command line on the page (the grey lines are the Show commands setting)");
+    ok(/From an older check: check again first/.test(xt) && /Not looked at yet\s+your saves\./.test(xt) && /Check these too, then make the plan again/.test(xt), "health plan: an old note and a check never run");
+    ok(/Good to know \(1\)/.test(xt) && /Plugin slots: 13 full slots free/.test(xt), "health plan: the info items folded away");
+    ok(/data-plan="[^"]*\["?(&quot;)?health(&quot;)?,(&quot;)?plan(&quot;)?,(&quot;)?--json/.test(xh), "health plan: its button runs health plan --json");
+    ok(/mods\/9100/.test(xh) && /Undo button for it/.test(xt), "health plan: a download's page and each fix's undo");
+    ok(/Not made yet/.test(xe) && /Make the plan(?! again)/.test(strip(xe)), "health plan: not made yet offers to make it");
+    const hr = await xa.run({ title: "h", steps: [{ id: "health", label: "h", args: ["health", "plan", "--json"] }] }, {});
+    ok(!!hr.job_id, "health plan: making the plan is a read");
+    ok(xh.indexOf('data-part="health-plan"') < xh.indexOf('data-part="crash-loop"') && xh.indexOf('data-part="crash-loop"') < xh.indexOf('data-part="links"'), "fixit: plan, crash fixes, then broken links");
+  }
+
+  // lane concord_desktop_wave3_ui: the Cell Bisect Status card on Run a test
+  {
+    const dbPage = F.pages.find((p) => p.route.test("full/devbench"));
+    const db = (sc) => dbPage.render({ adapter: new C.FullFakeAdapter({ scenario: sc }), openModal: async () => null, closeModal() {} }, ["full", "devbench"]);
+    const bh = await db("normal"), bt = strip(bh);
+    ok(/data-part="cell-bisect"/.test(bh) && /which plugin crashes this place\?/.test(bt), "cell bisect: the card is on Run a test");
+    ok(/In progress/.test(bt) && /Riverwood \(Tamriel 5,-1\)/.test(bt) && /6 plugins touch it; 1 always on/.test(bt), "cell bisect: target cell and status");
+    ok(/Round 4 of about 6/.test(bt) && /data-pct="50"/.test(bh), "cell bisect: round progress with its bar");
+    ok(/This round/.test(bt) && /On:\s*Roadside Inns\.esp, Greener Plains\.esp/.test(bt) && /Off:\s*Riverwood Expanded\.esp/.test(bt), "cell bisect: the active plugins this round");
+    ok(/Still suspected \(3\)/.test(bt) && /Cleared \(3\):\s*Riverwood Expanded\.esp, Snowy Paths\.esp, Lantern Patch\.esp/.test(bt), "cell bisect: suspects and innocent plugins");
+    ok(/every plugin on, to see the crash happens/.test(bt) && /crashed/.test(bt) && /no crash/.test(bt) && /stayed 2 minutes/.test(bt), "cell bisect: the rounds so far");
+    ok(!/To blame/.test(bt) && /bisect cell record --verdict/.test(bt) && !/"bisect","cell","record"|"bisect","cell","next"/.test(bh), "cell bisect: no culprit yet; rounds stay on the command line");
+    ok(/data-args='\["bisect","cell","status","--json"\]'/.test(bh), "cell bisect: Read it again runs bisect cell status --json");
+    const bf = strip(await db("nohc"));
+    ok(/Found the plugin/.test(bf) && /To blame\s*Roadside Inns\.esp/.test(bf) && /Finished after 5 rounds/.test(bf), "cell bisect: a finished bisect names the culprit plugin");
+    ok(!/This round/.test(bf) && !/Still suspected/.test(bf) && /Cleared \(5\)/.test(bf), "cell bisect: finished: no round to play, every other plugin cleared");
+    const be = strip(await db("empty"));
+    ok(/No cell bisect/.test(be) && /bisect cell init --cell/.test(be) && !/no cell bisect in C:/.test(be), "cell bisect: none running says how to start one, not the CLI's error");
+    ok(/Not read/.test(F.devbench.bisectPanel({ error: "error: the workspace is busy" })) && /the workspace is busy/.test(F.devbench.bisectPanel({ error: "error: the workspace is busy" })), "cell bisect: a failed read says so");
+    const ba = new C.FullFakeAdapter({});
+    const br = await ba.run({ title: "b", steps: [{ id: "bisect", label: "b", args: ["bisect", "cell", "status", "--json"] }] }, {});
+    ok(!!br.job_id, "cell bisect: status is a read");
   }
 
   // lane wham021 (0.2.0): Ask Nexus on Patch search, the two lookups built into Concord (WHAM's method by Cecell)
@@ -670,16 +1483,18 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     const sh = await sv(la), st = strip(sh);
     ok(/data-part="ask-nexus"/.test(sh) && /Ask Nexus/.test(st) && /WHAM nexus-api-tool by Cecell/.test(st), "ask nexus: the panel is on Patch search and credits WHAM");
     ok(/data-lookup-input="find-file"/.test(sh) && /data-lookup-input="dependents"/.test(sh), "ask nexus: a file-name box and a mod-number box");
-    ok(/Saved answers \(2\)/.test(st) && /Archives holding Frost Armour - Northern Roads Patch\.esp: 1 page/.test(st) && /Mods that need Frost Armour Pack \(Nexus 9002\): 1 page/.test(st), "ask nexus: both saved answers, each with its question");
+    ok(/Saved answers \(3\)/.test(st) && /Archives holding Frost Armour - Northern Roads Patch\.esp: 1 page/.test(st) && /Mods that need Frost Armour Pack \(Nexus 9002\): 1 page/.test(st), "ask nexus: the saved answers, each with its question");
+    ok(/Nexus lists more mods than this question read \(1,000 rows at most\)/.test(st) && !/--max-pages/.test(st.replace(/concord nexus[^\n]*/g, "")), "ask nexus: a cut answer says so without the option's name");
+    ok(/data-lookup="dependents" data-mod="9003" data-more="1"/.test(sh) && !/data-mod="9002" data-more/.test(sh), "ask nexus: only a cut answer offers up to 5,000");
     ok(/mods\/9200\?tab=files&amp;file_id=77200|mods\/9200\?tab=files&file_id=77200/.test(sh) && /Patches\/Frost Armour - Northern Roads Patch\.esp/.test(st), "ask nexus: a found file links to its Nexus file and names its path");
     ok(/Frost Armour Patch Hub|9200/.test(st) && /for the Frost Armour patches/.test(st), "ask nexus: a dependent shows its page and its note");
-    ok(/Concord asked Nexus/.test(st) && /Complete for this question/.test(st) && /Not covered: archives Nexus has not indexed are not searched/.test(st), "ask nexus: who asked, complete, and what was not covered");
+    ok(/Concord asked Nexus/.test(st) && /Everything searched/.test(st) && /Not covered: /.test(st), "ask nexus: who asked, complete, and what was not covered");
     ok(/data-lookup="dependents" data-mod="9200"/.test(sh), "ask nexus: Who needs this mod on a page row");
     ok(/data-lookup="dependents" data-mod="9200"[\s\S]*Who needs this mod/.test(sh) && /Frost Armour - Northern Roads Patch\.esp[\s\S]*page 9200[\s\S]*data-lookup="dependents"/.test(sh), "ask nexus: patch candidates on a Nexus page get Who needs this mod too");
     const L = F.stewardLookup;
     ok(L.fileName("Northern Roads - JKs Windhelm Outskirts patch.esp") && !L.fileName("Data/x.esp") && !L.fileName("*.esp") && !L.fileName("--offline") && !L.fileName(""), "ask nexus: an exact file name only (no folder, wildcard or option)");
     ok(L.modNumber("12604") && L.modNumber(" 77386 ") && !L.modNumber("0") && !L.modNumber("12a") && !L.modNumber(""), "ask nexus: a mod number only");
-    ok(JSON.stringify(L.findArgs("A B.esp")) === '["nexus","find-file","A B.esp"]' && JSON.stringify(L.needArgs(12604)) === '["nexus","dependents","12604"]', "ask nexus: the plan is concord nexus find-file / dependents");
+    ok(JSON.stringify(L.findArgs("A B.esp")) === '["nexus","find-file","A B.esp"]' && JSON.stringify(L.needArgs(12604)) === '["nexus","dependents","12604"]' && JSON.stringify(L.needArgs(12604, true)) === '["nexus","dependents","12604","--max-pages","25"]', "ask nexus: the plan is concord nexus find-file / dependents");
     // a lookup from the box runs the plan and the page then lists its answer; asking the same question again keeps the old one
     const sw = F.start, cw = F.ctx;
     const ran = [];
@@ -691,7 +1506,7 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     await new Promise((r) => setTimeout(r, 80));   // the fake adapter applies a run's writes after 30 ms
     ok(ran.length === 2 && ran[0][0].join(" ") === "nexus dependents 9002" && ran[1][0].join(" ") === "nexus find-file Some Patch.esp", "ask nexus: the buttons run the lookup; a bad name runs nothing", JSON.stringify(ran));
     const st2 = strip(await sv(la));
-    ok(/Saved answers \(3\)/.test(st2) && /Archives holding Some Patch\.esp: 0 pages/.test(st2) && /No Nexus archive Concord could search holds a file of this name/.test(st2), "ask nexus: a new answer is listed, an empty one says so");
+    ok(/Saved answers \(4\)/.test(st2) && /Archives holding Some Patch\.esp: 0 pages/.test(st2) && /Concord found no download on Nexus with a file of this name/.test(st2), "ask nexus: a new answer is listed, an empty one says so");
     ok(/Mods that need Nexus mod 9002: 0 pages[\s\S]*1 earlier answer kept/.test(st2), "ask nexus: the newest answer to a question shows, the earlier one is kept");
     // B3: how a lookup ended is on the page. The host's end events go through the real BridgeAdapter
     {
@@ -761,6 +1576,134 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     const TDw = C.TOOLS_DATA && C.TOOLS_DATA.tools.find((t) => t.id === "wham");
     ok(!TDw || /part of Concord/i.test(TDw.name) && /WHAM by Cecell/.test(TDw.why) && TDw.where === "window", "tools: the WHAM row says part of Concord, method from WHAM by Cecell");
     ok(C.full.stewardTools.TIPS.wham.some((t) => /cecell\/wham-nexus-api-tool/.test(t.source) && /GraphQL needs no key/.test(t.quote)), "tools: WHAM's tip quotes its source on the key");
+  }
+
+  // progress020 (the owner's 0.2.0 test, 22 Dec): the running step web A shows for every check these pages start (F.start):
+  // its count per part, an estimate that stops when the count stands still, time that ticks with no line from Concord
+  {
+    const box = { console, setTimeout, clearTimeout, setInterval, clearInterval, Promise, JSON, Date, Math, Object, Array, String, Number, Map, Set, RegExp, Error };
+    box.window = box;
+    vm.createContext(box);
+    for (const s of ["../js/core/util.js", "../js/core/components.js", "../js/core/bridge-adapter.js"]) vm.runInContext(fs.readFileSync(path.join(ROOT, s), "utf8"), box, { filename: s });
+    const A = box.Concord, U = A.util, T0 = 5e6, at = (x) => T0 + x * 1000;
+    const st = { state: "running", done: 0, total: 0, elapsed_s: 0 };
+    U.noteProgress(st, { part: "Nexus page facts", done: 0, total: 2397 }, at(0));
+    U.noteProgress(st, { part: "Nexus page facts", done: 1200, total: 2397 }, at(30));
+    const e = U.partTime(st, at(30));
+    ok(e && Math.abs(e.left - 29.9) < 1, "a part's estimate from its own rate", JSON.stringify(e));
+    U.noteProgress(st, { part: "Nexus file lists", done: 0, total: 2397 }, at(31));
+    ok(st.part === "Nexus file lists" && st.part_t0 === at(31) && U.partTime(st, at(32)) === null, "a new part starts its count and estimate again", JSON.stringify(st));
+    U.noteProgress(st, { part: "Nexus file lists", done: 2000, total: 2397 }, at(41));
+    ok(U.partTime(st, at(44)).left > 0, "it counts down");
+    ok(U.partTime(st, at(41 + 2 + 3.5)).stalled === true, "once the count stood still past the estimate: stalled");
+    st.elapsed_s = 130;
+    const w = A.ui.runningWords(st, at(47));
+    ok(/taking longer than expected, working 2 min 10 s/.test(w), "the row says so, with the time", w);
+    ok(A.ui.stepPct(Object.assign({}, st, { done: 2397 })) < 100, "a running step's bar is never full");
+    const handlers = {};
+    const bb = new A.BridgeAdapter({ on: (ev, h) => { handlers[ev] = h; }, inWindow: true, call: async (type) => type === "run" ? { runId: "r1" } : type === "runs.history" ? { jobs: [], unwatched: [] } : {} });
+    const ticks = [];
+    bb.on("job", (d) => { if (d.job.steps[0].state === "running") ticks.push(d.job.steps[0].elapsed_s); });
+    await bb.run({ title: "t", steps: [{ id: "hccheck", label: "h", args: ["hccheck"] }] }, {});
+    await new Promise((r) => setTimeout(r, 20));
+    handlers["run.started"]({ runId: "r1" });
+    const n0 = ticks.length;
+    await new Promise((r) => setTimeout(r, 2300));
+    ok(ticks.length - n0 >= 2 && ticks[ticks.length - 1] >= 2, "the running step's time ticks every second with no line", JSON.stringify(ticks));
+    handlers["run.exit"]({ runId: "r1", code: 0, outcome: "ok", seconds: 2.3 });
+    const n1 = ticks.length;
+    await new Promise((r) => setTimeout(r, 1200));
+    ok(ticks.length === n1, "and stops when the step ends", JSON.stringify(ticks));
+  }
+  // record clashes (w022-clash-page): the states, the words, the folding and the answers. Clicks and keys: recordclashes.chrome.js
+  {
+    const R = F.recordclashes, SAVED = "decisions\\record-clashes.json";
+    const rc = async (scenario, part) => { R.reset(); const a = new C.FullFakeAdapter({ scenario }), p = F.pages.find((x) => x.route.test("card/recordclashes"));
+      return { a, html: await p.render({ adapter: a, openModal: async () => null, closeModal() {} }, ["card", "recordclashes"].concat(part ? [encodeURIComponent(part)] : [])) }; };
+    const SAYS = { normal: /got lost, probably by accident/, empty: /Not checked yet/, "rc-none": /No mod picked/, "rc-reading": /Reading your plugins/, "rc-noclash": /All 2 mods: nothing to look at/,
+      "rc-unreadable": /Not checked: 2 plugins/, "rc-changed": /Record clashes/, "rc-old": /Please check your mods once more/, "rc-running": /Record clashes/, "rc-big": /The small ones wait below in closed lines/, "rc-decided": /changed since you decided/ };
+    for (const sc of Object.keys(SAYS)) {
+      const { html: h } = await rc(sc), t = strip(h), body = h.slice(h.indexOf('id="rc"'));
+      ok(SAYS[sc].test(t), `record clashes [${sc}]: says its state`, t.slice(0, 400));
+      ok(!BAD.test(t), `record clashes [${sc}]: no broken text`, (t.match(BAD) || [])[0]);
+      ok(!/\boverrid|\bITM\b|subrecord|conflict loser|three-way/i.test(t), `record clashes [${sc}]: plain words`);
+      ok(!/\sstyle=/.test(body), `record clashes [${sc}]: no inline style`);
+      ok(!/concord(\.exe)? clashes|--(mod|yes|json|force)\b|command line/i.test(h), `record clashes [${sc}]: no command to type`);
+      ok(/inspired by Mutagen Conflict Check by ProxyTwisted/.test(t) && /SkyPatcher or SPID/.test(t), `record clashes [${sc}]: the credit and what is not seen`);
+    }
+    const old = (await rc("rc-old")).html;
+    ok(/data-rc="read"[^>]*>Check again/.test(old) && (old.match(/>Check again</g) || []).length === 1 && !/<article/.test(old) && !/got lost/.test(strip(old)), "record clashes: an answer of an older Concord is not shown, one button reads it again");
+    const ai = strip((await rc("normal", "AI Overhaul SSE")).html);
+    ok(/change 1,522 of the same things/.test(ai) && /3 changes of AI Overhaul SSE got lost, probably by accident/.test(ai) && /596 more are normal/.test(ai) && /13 more do not matter/.test(ai) && !/Northern Roads/.test(ai), "record clashes: one mod in the address, its result in words");
+    ok(/Not read yet:\s+Unread Mod/.test(strip((await rc("normal", "AI Overhaul SSE|Unread Mod")).html)), "record clashes: a mod not read yet is named");
+    const bad = await rc("rc-unreadable"); ok(/Broken Bridge\.esp/.test(strip(bad.html)), "record clashes: the unreadable plugin is named");
+
+    // the big mod: ten cards and one line per kind, nothing dropped
+    const big = await rc("rc-big"), m = await R.load({ adapter: big.a }), g = R.sort(m, m.mods[0].mod, "loses", "look");
+    ok(g.all.length === m.mods[0].loses.look_cards && g.open.length + g.small.length + g.others.length + g.later.length + g.done.length === g.all.length, "record clashes: folding drops no card");
+    ok(g.open.every((c) => c.tier === 1 && !c.small) && g.open.every((c, k) => !k || g.open[k - 1].records >= c.records), "record clashes: a big mod opens with what can break, most records first");
+    ok((big.html.match(/<article/g) || []).length === 10 && (big.html.match(/class="rc-fold"/g) || []).length + 10 <= 40, "record clashes: a big mod's first view is 40 lines at most");
+    const lines = (h) => h.replace(/<article[\s\S]*?<\/article>/g, "").split("are normal")[0].match(/class="rc-fold"/g) || [];
+    ok(g.open.length + lines(big.html).length <= 40 && lines(big.html).length > 5 && /up to \d+ changes each|one change each/.test(strip(big.html)), "record clashes: also with every card shown, and the small ones say how small");
+
+    // an answer counts only while the three values are the ones answered
+    const one = await rc("normal", "AI Overhaul SSE"), rows = JSON.parse("[" + (await one.a.readText("state\\record-clashes\\AI Overhaul SSE.jsonl")).trim().split("\n").join(",") + "]");
+    const row = rows.find((x) => x.verdict === "look" && x.side === "loses"), plug = row.card.split("|")[2];
+    const store2 = (now) => { one.a.files[SAVED] = { format: "concord-record-clash-decisions/1", items: [{ id: `AI Overhaul SSE|${row.id}|${plug}`, value: "fine", now, card: row.card }] }; };
+    R.ui.open["list¦AI Overhaul SSE¦loses¦look¦done"] = true; // an answered card stands in a closed line
+    const again = async () => { const p = F.pages.find((x) => x.route.test("card/recordclashes")); return strip(await p.render({ adapter: one.a }, ["card", "recordclashes", "AI%20Overhaul%20SSE"])); };
+    store2(row.fingerprint); ok(/You said: leave it/.test(await again()), "record clashes: a kept answer shows");
+    store2("other values"); const moved = await again(); ok(/changed since you decided/.test(moved) && !/You said: leave it/.test(moved), "record clashes: once a value moved on, the record is open again");
+    // Put it back: there where the kind can be written, a search for a patch where it cannot, never on the winning side, off while Mod Organizer runs
+    const M2 = await R.load({ adapter: one.a }, "AI%20Overhaul%20SSE"), on = /<button(?![^>]*disabled)[^>]*data-value="mine"/, putOff = /<button(?=[^>]*disabled)[^>]*data-value="mine"/;
+    const cardsOf = (h) => h.split(/<article[^>]*>/).slice(1).map((c) => c.split("</article>")[0]), cardWith = (h, what) => cardsOf(h).find((c) => c.includes(what)) || "";
+    let h2 = R.inner(M2); const bucket = cardWith(h2, "fetch water with a bucket"), trigger = cardWith(h2, "An invisible trigger");
+    ok(on.test(bucket) && !/nexusmods/.test(bucket) && !/data-value="mine"/.test(trigger) && /nexusmods\.com[^>]*>Look for a patch on Nexus/.test(trigger) && !putOff.test(h2), "record clashes: Put it back is there where Concord can write it, a search for a patch where it cannot");
+    ok(/class="btn\s+primary"[^>]*data-value="mine"|data-value="mine"[^>]*class="btn\s+primary"/.test(bucket) && /class="btn\s+primary"[^>]*>Look for a patch/.test(trigger), "record clashes: the advised button is the coloured one");
+    ok(cardsOf(h2).every((c) => ["What you would notice in the game:", "Our advice:"].every((w) => strip(c).includes(w)) && !/Our advice: leave it/.test(strip(c).replace(/\s+/g, " "))), "record clashes: each card tells its story, and none that asks for a look says leave it");
+    ok(cardsOf(h2).every((c) => !/\b[0-9A-F]{6}:|REFR|NPC_|\.esp\b/.test(strip(c))), "record clashes: IDs and record types stay behind the details");
+    // normal and harmless: closed, and with nothing to press but Show
+    ["wanted", "harmless"].forEach((k) => { R.ui.open[`list¦AI Overhaul SSE¦loses¦${k}`] = true; });
+    const opened = R.inner(M2); ok(cardsOf(opened).length > cardsOf(h2).length && (opened.match(/data-value=/g) || []).length === (h2.match(/data-value=/g) || []).length, "record clashes: normal and harmless ones have no answer buttons");
+    ok(/is a patch made for/.test(strip(opened)) && /A patch already took care of this\. There is nothing to do/.test(strip(opened)) && /both changed this routine/.test(strip(opened)), "record clashes: a patch for both mods and a routine both changed are said plainly");
+    R.reset(); const all = strip((await rc("rc-quiet")).html); ok(/2 other mods: nothing to look at/.test(all) && !/None of its changes got lost/.test(all) && !/\b0\s+(Look|Wanted|Harmless)/.test(all), "record clashes: mods without a question are one line");
+    M2.status = { running: ["Mod Organizer 2", "SSEEdit"] }; ok(!on.test(R.inner(M2)) && /Close Mod Organizer 2 and SSEEdit first, then press/.test(strip(R.inner(M2))), "record clashes: off while they run, with the reason");
+    const NOTE = "Put the patch before Synthesis.esp in MO2, then run Synthesis again. Until then the game does not use these values.", st2 = (o, more) => Object.assign({ patch: Object.assign({ id: "x", when: "2026-12-22T18:00:00", plugin: "P.esp", mod: "P", on: false, records: 1, edits: 2, can_undo: true, notes: [NOTE] }, o), waiting: 0, extra: 0 }, more);
+    M2.status = st2({}, { extra: 2 });
+    ok(/Not up to date/.test(strip(R.inner(M2))) && /still holds 2 things you took back/.test(strip(R.inner(M2))), "record clashes: the patch line says what differs");
+    M2.status = { patch: null, waiting: 0, extra: 0 }; ok(!/Your patch</.test(R.inner(M2)), "record clashes: no patch, no line");
+    // written is not turned on: the line at the top says so, and where to do it
+    M2.status = st2({}); h2 = R.inner(M2); ok(/Not turned on in MO2 yet/.test(strip(h2)) && /data-rc="undo"/.test(h2) && !/F5/.test(h2), "record clashes: a written patch says it is not turned on, with its Undo");
+    R.ui.open.how = true; const steps = strip(R.inner(M2)); ok(/press F5/.test(steps) && /above Synthesis\.esp/.test(steps) && /Then run Synthesis again/.test(steps), "record clashes: how to turn it on, and what to run again");
+    M2.status = st2({ on: true }); h2 = strip(R.inner(M2)); ok(/Turned on/.test(h2) && !/Not turned on/.test(h2) && !/F5/.test(h2), "record clashes: a patch that is on says that");
+    delete R.ui.open.how; M2.status = { patch: null, waiting: 0, extra: 0 };
+    const before = (R.inner(M2).match(/data-value="mine"/g) || []).length; R.ui.open["wins¦AI Overhaul SSE"] = true; h2 = R.inner(M2);
+    ok(/Show what [^<]+ lost/.test(h2) && (h2.match(/data-value="mine"/g) || []).length === before, "record clashes: nothing to put back where the mod wins, the way to the other mod instead");
+    // the preview dialog
+    const rec = (id, mod, o) => Object.assign({ id, form_id: id, type: "NPC_", name: "N" + id, base: "Last.esp", left_out: [], fields: [{ field: "ACBS", label: "Level", old: "1", new: "9<b>", mod, from: "M.esp" }] }, o);
+    const pv = (o) => Object.assign({ patch: { plugin: "P.esp", mod_name: "P", edits: 2, records: 2, notes: ["Run DynDOLOD again."] }, records: [rec("A", "M"), rec("B", "Other")], skipped: [] }, o);
+    let dl = R.dialog(pv({ skipped: [{ id: "1", mod: "M", record: "C", type: "NPC_", why: "It is there.", changed: false }, { id: "2", mod: "M", record: "D", type: "NPC_", why: "Look again.", changed: true }] }), { mod: "M", ids: ["A"] }, false);
+    ok(dl.ok && dl.html.indexOf("NA") < dl.html.indexOf("Already in your patch: 1 thing") && dl.html.indexOf("NB") > dl.html.indexOf("<details"), "record clashes: the preview shows the new record first and folds the earlier one");
+    ok(/9&lt;b&gt;/.test(dl.html) && /Run DynDOLOD again/.test(dl.html) && dl.html.indexOf("Changed since you decided") < dl.html.indexOf("It is there."), "record clashes: values are escaped, notes shown, the changed ones first");
+    ok(dl.html.indexOf("9&lt;b&gt;") > dl.html.indexOf("<details") && /<details class="rc-more">/.test(dl.html), "record clashes: values and IDs of the preview are behind the details");
+    dl = R.dialog(pv({ patch: { plugin: "P.esp", mod_name: "P", edits: 1, records: 1, notes: [NOTE] } }), { mod: "M", ids: ["A"] }, false); ok(/You will need to run Synthesis again afterwards/.test(strip(dl.html)), "record clashes: the preview says what must run again");
+    dl = R.dialog(pv({ records: [], patch: { refusal: "Nothing can be written.", notes: [] } }), { mod: "M", ids: ["A"] }, false); ok(!dl.ok && /Nothing to write/.test(dl.html) && !/written\.\./.test(dl.html), "record clashes: a refusal has no yes");
+    dl = R.dialog(pv({ records: [], replaces: null, patch: { refusal: "x", notes: [] } }), { mod: "M", ids: ["A"] }, true); ok(dl.ok && /only your answer is taken back/.test(dl.html), "record clashes: taking back without a patch only takes the answer back");
+    dl = R.dialog(pv({ records: [], replaces: "id", remove: true }), { mod: "M", ids: ["A"] }, true); ok(dl.ok && /goes into Concord's backups/.test(dl.html), "record clashes: the last one takes the patch out");
+    const index = fs.readFileSync(path.join(ROOT, "..", "index.html"), "utf8"), plug2 = fs.readFileSync(path.join(ROOT, "plug.js"), "utf8");
+    ok(/full\/recordclashes\/page\.js/.test(index) && !/recordclashes\/sample\.js/.test(index), "record clashes: the app loads the page and not the sample");
+    ok(/"card\/recordclashes"[^\n]*"record-clashes"/.test(plug2) && /recordclashes: "record-clashes"/.test(plug2), "record clashes: page and card wait for a Concord that can do it");
+    R.reset();
+  }
+
+  { // Home, Fix it: with nothing to install the card counts what the fix plan on the page still lists, no green tick beside it
+    const at = (items, actions) => ({ read: async (f) => { if (/fixit\.json$/.test(f)) return { taken: "2026-12-23T08:44:00", items }; if (/health-plan\.json$/.test(f) && actions) return { taken: "2026-12-23T10:26:00", actions }; throw new Error("no file"); } });
+    const fx = (a) => F.homeCards.find((c) => c.id === "fixit").render({ adapter: a });
+    let h = await fx(at([], [{ severity: "Warning" }, { severity: "Advisory" }, { severity: "Info" }]));
+    ok(/2 to fix/.test(h) && /has 2 things to fix/.test(strip(h)) && !/card good/.test(h), "fixit card: counts the open steps of the fix plan");
+    h = await fx(at([], [{ severity: "Info" }])); ok(/card good/.test(h) && /Nothing to install/.test(h), "fixit card: a plan with nothing to fix stays green");
+    h = await fx(at([], null)); ok(/card good/.test(h), "fixit card: no plan yet, only the install check speaks");
+    h = await fx(at([{ do: "Update SKSE" }], [{ severity: "Warning" }])); ok(/1 step/.test(strip(h)) && /Update SKSE/.test(h), "fixit card: something to install still comes first");
   }
 
   console.log(`${passes} passed, ${fails} failed`);

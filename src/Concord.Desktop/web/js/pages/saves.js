@@ -46,6 +46,8 @@
   const longest = (s) => [...(s.long_strings || []), ...(s.near_strings || [])].sort((p, q) => q.bytes - p.bytes)[0];
   const top = (list) => (list || []).slice().sort((p, q) => q.count - p.count)[0];
   const shortName = (save) => String(save).split(" - ")[0];
+  // for a text the user passes on: "Save12_ABCDEF01_0_4C79646961_..." holds the character's name too (as hex)
+  const shareName = (save) => shortName(save).replace(/^([A-Za-z]+\d*)_.*$/, "$1");
   const clip = (t, k) => t.length > k ? t.slice(0, k - 1) + "…" : t;
   // Concord's verdict line in words: "OK: no string at or near the 4096 limit [387 active / 193 suspended stacks, ...]"
   // -> the sentence for the person, the bracket for Technical detail (test_noai finding 16)
@@ -110,7 +112,7 @@
   function text(m) {
     if (m.state !== "ok") return "Saves: not checked yet.";
     const s = m.s;
-    return [`Newest save: ${s.save} (${day(s.written)}): ${s.verdict} - ${plainLine(s.verdict_line)}`, ...(s.fixes || []).map((f) => `Known fix: ${f}`)].join("\n");
+    return [`Newest save: ${shareName(s.save)} (${day(s.written)}): ${s.verdict} - ${plainLine(s.verdict_line)}`, ...(s.fixes || []).map((f) => `Known fix: ${f}`)].join("\n");
   }
 
   const plan = () => ({ title: "Saves", steps: [
@@ -135,7 +137,7 @@
       <p>ReSaver++ will remove stuck script data from a <b>copy</b>:</p>
       <ul><li>Your original <b>${esc(shortName(save))}</b> in the game's saves folder is not touched. Concord checks its fingerprint before and after.</li>
         <li>The cleaned copy goes into Concord's notes folder for this list, not into your saves folder:
-          <div class="pathbox" data-part="clean-path">${esc(joinPath(root, "staging", "saves-clean", `${save}-${st}`, `Cleaned_${save}.ess`))}</div>
+          <div class="pathbox" data-part="clean-path">${esc(joinPath(root, "staging", "saves-clean", `${String(save).split("_")[0] || save}-${st}`, `Cleaned_${save}.ess`))}</div>
           <span class="small muted">The folder name ends in the date and time it is made. With its .skse co-save, a report before and after, and ReSaver++'s log.</span></li>
         ${susp ? `<li>${n(susp.count)} waiting scripts${/^<.*>$/.test(String(susp.name || "").trim()) ? "" : ` of ${esc(susp.name)}`} are removed from the copy.</li>` : ""}</ul>
       <p class="small"><b>To try it:</b> copy <i>Cleaned_&hellip;.ess</i> and its .skse into your saves folder under a new name, load it, and play a few minutes. <b>To undo:</b> delete the copy. Nothing else changed.</p>

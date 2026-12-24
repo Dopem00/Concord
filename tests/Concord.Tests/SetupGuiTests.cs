@@ -504,6 +504,41 @@ public static class SetupGuiTests
     }
 
     [Test]
+    public static void Codex_files_that_are_not_utf8_are_refused_and_left_alone()
+    {
+        // 0.2.0 review, LATER 4: "é" saved as ANSI came back as a replacement character
+        foreach (var (label, enc) in new[] { ("ANSI", Encoding.Latin1), ("UTF-16", Encoding.Unicode) })
+        {
+            var t = Temp();
+            try
+            {
+                var env = Env(t, new() { ["CODEX_HOME"] = Path.Combine(t, "codex") });
+                var plugin = Path.Combine(t, "plugin");
+                Touch(Path.Combine(plugin, "skills", "concord", "SKILL.md"), "---\nname: concord\ndescription: x\n---\n\nBody.\n");
+                var toml = Path.Combine(t, "codex", "config.toml");
+                var md = Path.Combine(t, "codex", "AGENTS.md");
+                Directory.CreateDirectory(Path.GetDirectoryName(toml)!);
+                File.WriteAllBytes(toml, enc.GetBytes("# café\nmodel = \"x\"\n"));
+                File.WriteAllBytes(md, enc.GetBytes("Règles.\n"));
+                var (tomlWas, mdWas) = (File.ReadAllBytes(toml), File.ReadAllBytes(md));
+
+                var r = Codex(env, "server");
+                Assert.True(r.State == "failed" && r.Exit == 2, $"{label}: config.toml refused ({r.State})");
+                Assert.Contains("not saved as UTF-8", r.Message, "the plain reason");
+                Assert.True(File.ReadAllBytes(toml).SequenceEqual(tomlWas), $"{label}: config.toml as it was");
+
+                r = Codex(env, "guide", note: true, plugin: plugin);
+                Assert.Contains("not saved as UTF-8", string.Join(" ", r.Notes), "the note is refused");
+                Assert.Equal(2, r.Exit, "exit 2");
+                Assert.True(File.ReadAllBytes(md).SequenceEqual(mdWas), $"{label}: AGENTS.md as it was");
+                Assert.Equal("removed", Codex(env, "guide", undo: true, plugin: plugin).State, "the undo still takes the skills out");
+                Assert.True(File.ReadAllBytes(md).SequenceEqual(mdWas), $"{label}: AGENTS.md still as it was");
+            }
+            finally { Clean(t); }
+        }
+    }
+
+    [Test]
     public static void Codex_never_cuts_an_edited_block_or_doubles_a_table()
     {
         var t = Temp();

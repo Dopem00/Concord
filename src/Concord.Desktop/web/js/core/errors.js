@@ -10,6 +10,15 @@ window.Concord = window.Concord || {};
       title: "You stopped this check",
       body: (e) => `Finished steps keep their results.${e.skipped ? ` ${e.skipped} ${e.skipped === 1 ? "step" : "steps"} did not run.` : ""}`,
       actions: ["run-rest", "copy"] },
+    // quick win 5: concord.exe never reached its own code (a .NET host status code) or Windows would not start it
+    { id: "dotnet", test: (e) => e.error_key === "dotnet",
+      title: "Concord could not start .NET",
+      body: () => `The .NET files in Concord's folder are missing or damaged. Unzip the whole Concord download into its folder again, then try again. (Only if you built Concord yourself: ${C.util.ext(DOTNET_PAGE, "get .NET 10 from Microsoft")}.) Nothing was changed.`,
+      html: true, actions: ["retry", "copy"] },
+    { id: "start-failed", test: (e) => e.error_key === "start-failed" || e.code === "start-failed",
+      title: "Windows did not start concord.exe",
+      body: (e) => `${/virus|blocked|policy|denied/i.test(e.first_line) ? "Windows or an antivirus blocked it. Allow concord.exe there (or unzip Concord again if it was removed), then try again." : "Is concord.exe still in Concord's folder? Unzip the whole Concord download into one folder again, then try again."} Nothing was changed.`,
+      actions: ["retry", "copy"] },
     { id: "busy", test: (e) => e.exit_code === EXIT.busy || e.outcome === "busy" || e.error_key === "busy" || /another Concord command has been writing this workspace|\.write\.lock/.test(e.first_line),
       title: "Another Concord was working on this list",
       body: () => "A command line or Claude Code session was writing Concord's notes for this profile the whole time this check waited, so this check did not run. Nothing is lost. Try again when the other one has finished.",
@@ -106,6 +115,7 @@ window.Concord = window.Concord || {};
   // houseCARL is recommended, not required (the user 21 Dec): a part that needs it says so in one line with its page
   const HOUSECARL_PAGE = "https://www.nexusmods.com/skyrimspecialedition/mods/181738";
   const HOUSECARL_MISSING = /houseCARL( server)? not found/;
+  const DOTNET_PAGE = "https://dotnet.microsoft.com/download/dotnet/10.0";
   const NOT_RUN = /'concord (\w+)' has not run in this workspace/;
   function needsHouseCarl() {
     return `This part needs houseCARL, which is recommended, not required: ${C.util.ext(HOUSECARL_PAGE, "get houseCARL")}.`;

@@ -57,7 +57,7 @@ public static partial class Program
         PrintJson(new JsonObject
         {
             ["format"] = "concord-tools/1", ["tools_dir"] = dir, ["tools_dir_exists"] = Directory.Exists(dir),
-            ["settings_file"] = ToolFinder.SettingsFile, ["tools"] = tools,
+            ["settings_file"] = ToolFinder.SettingsFile, ["settings_note"] = ToolFinder.SettingsNote(), ["tools"] = tools,
             // a cut-off install put right first (Grok p332 note 4)
             ["recovered"] = new JsonArray(recovered.Select(n => (JsonNode)n!).ToArray()),
             ["exit_codes"] = new JsonObject(ToolInstall.ExitCodes.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
@@ -130,7 +130,7 @@ public static partial class Program
                     r.Archive.Path = archive;
                 }
                 if (ws != null && !r.DryRun && r.State is "done" or "rollback")
-                    Ledger(ws, r.State == "done" ? $"tools install: {r.Label} into tools\\{r.Label}{(r.OldRecycled ? " (update; the old copy is in the Recycle Bin)" : "")}"
+                    Ledger(ws, r.State == "done" ? $"tools install: {r.Label} into tools\\{r.Label}{(r.OldRecycled ? " (update; the old copy is in the Recycle Bin)" : r.OldKept != null ? $" (update; the old copy is {r.OldKept})" : "")}"
                                                  : $"tools install: {r.Label} did not start, rolled back", r.ProgramAfter, r.Archive.Path);
                 if (json) PrintJson(JsonSerializer.SerializeToNode(r, Json.Options)!);
                 else
@@ -150,9 +150,10 @@ public static partial class Program
             case ["remove", var name]:
             {
                 Workspace? ws = o.ContainsKey("workspace") ? OpenWorkspace(o) : null;
-                var (state, message, recycled, forgot) = ToolInstall.Remove(name);
-                if (ws != null && state == "removed") Ledger(ws, $"tools remove: {ToolFinder.Get(name).Label} to the Recycle Bin", recycled, null);
-                if (json) PrintJson(new JsonObject { ["state"] = state, ["message"] = message, ["recycled"] = recycled, ["forgot"] = forgot });
+                var (state, message, recycled, forgot, kept) = ToolInstall.Remove(name);
+                if (ws != null && state == "removed")
+                    Ledger(ws, $"tools remove: {ToolFinder.Get(name).Label} {(kept != null ? "moved aside (no Recycle Bin)" : "to the Recycle Bin")}", kept ?? recycled, null);
+                if (json) PrintJson(new JsonObject { ["state"] = state, ["message"] = message, ["recycled"] = recycled, ["forgot"] = forgot, ["kept"] = kept });
                 else Console.WriteLine($"[{state}] {message}");
                 return state == "busy" ? 3 : 0;
             }

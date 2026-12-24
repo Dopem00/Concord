@@ -106,13 +106,15 @@ public static class Preflight
         var skseRoot = skseOk || skseDll == null ? null
             : With($"Root/{skseDll}").FirstOrDefault(m => files.Has(m, "Root/skse64_loader.exe"));
         if (skseRoot != null) loaderVersion = Loader(Path.Combine(inst.ModsDir, skseRoot, "Root"));
+        // the file that really is not there, by its name (first-user test 23 Dec: only the loader was gone, the message named the DLL)
+        var skseGone = string.Join(" and ", new[] { skseDll, "skse64_loader.exe" }.Where(f => f != null && !File.Exists(Path.Combine(inst.GamePath, f))));
         Add("skse", "required", "SKSE64", skseOk || skseRoot != null ? "ok" : "missing",
             skseOk ? $"{skseDll}, loader {loaderVersion}"
                 : skseRoot != null ? $"{skseDll}, loader {loaderVersion}, in the Root folder of the mod {skseRoot} (Root Builder)"
                 : runtime == null ? "the game version is unknown (no SkyrimSE.exe in the game folder), so the SKSE build cannot be checked"
-                : $"no {skseDll ?? "skse64 dll"} for runtime {runtime}: not in the game folder, nor in an enabled mod's Root folder " +
-                  "(fine if a root-folder mod installs it some other way)",
-            "every SKSE plugin, Concord Companion", "install the SKSE build for this runtime (skse.silverlock.org)");
+                : $"no {skseGone} for game version {runtime}: not in the game folder, nor in an enabled mod's Root folder " +
+                  "(fine if a mod puts SKSE there when the game starts)",
+            "every SKSE plugin, Concord Companion", runtime == null ? "fix the game folder first" : $"install the SKSE build for game version {runtime} (skse.silverlock.org)");
 
         if (runtime != null)
         {

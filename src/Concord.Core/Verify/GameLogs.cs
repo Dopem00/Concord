@@ -49,6 +49,16 @@ public sealed class GameLogs
         return g;
     }
 
+    /// <summary>SKSE's log alone (the logging check: did a crash logger load), without the long Papyrus log; null = no log.</summary>
+    public static GameLogs? ReadSkse(string myGames)
+    {
+        var file = Path.Combine(myGames, "SKSE", "skse64.log");
+        if (!File.Exists(file)) return null;
+        var g = new GameLogs { MyGames = myGames };
+        ReadSkse(g, file);
+        return g;
+    }
+
     /// <summary>The first and last time stamp of Papyrus.0.log (the last game session), or null when there is none.</summary>
     public static (DateTime? First, DateTime? Last)? PapyrusSpan(string? myGames = null)
     {

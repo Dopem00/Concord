@@ -49,14 +49,14 @@ window.Concord = window.Concord || {};
   // a bracket with a raw address ("(SkyrimSE.exe+01B4D9F, ...)") says nothing to a player: the crash's own row has it
   const noAddress = (s) => String(s || "").replace(/\s*\([^()]*\b[\w-]+\.(?:exe|dll)\+[0-9A-F]{4,}[^()]*\)/gi, "");
   const fixText = (fix) => noAddress( String(fix.line || "").replace(/^\s*(?:KNOWN|INSTALLED) FIX:\s*/i, "").replace(/^.*?\(https?:\/\/[^)]*\)\s*-\s*/i, "").replace(/\s*\(https?:\/\/[^)]*\)/g, ""));
-  function knownFixes(fixes, intro, after) {
+  function knownFixes(fixes, intro, after, title) {
     if (!fixes.length) return "";
-    return `<div class="panel fixfirst" data-part="known-fixes"><h2>&#x2605; Known fixes first</h2>
+    return `<div class="panel fixfirst" data-part="known-fixes"><h2>&#x2605; ${title || "Known fixes first"}</h2>
       <p class="muted small">${intro || "Published fix mods made for exactly these problems. Each line says where the match comes from."}</p>
       <table><thead><tr><th>Fix</th><th>For</th><th>What it fixes</th><th></th></tr></thead><tbody>
       ${fixes.map(({ fix, forText, crash, verdict }) => `<tr data-fix="${esc(fix.name)}"><td><b>${esc(fix.name)}</b>${fix.own ? ' <span class="badge b-grey">by Concord\'s author</span>' : ""}
         ${fix.installed_in ? `<br>${fix.crashed_since && fix.order_known !== false ? badge("amber", "Installed, crashed again since") : badge("green", "Installed")} ${fix.installed_in !== fix.name ? `<span class="small muted">mod ${esc(fix.installed_in)}</span>` : ""}` : ""}</td><td>${esc(forText)}</td>
-        <td class="small">${esc(fixText(fix))}${fix.source ? `<br><span class="muted">Source: ${esc(noAddress(fix.source))}</span>` : ""}</td>
+        <td class="small">${esc(fixText(fix))}${fix.source ? `<details class="small muted"><summary class="pointer">Details for mod authors</summary>Source: ${esc(noAddress(fix.source))}</details>` : ""}</td>
         <td>${fix.installed_in && !fix.crashed_since && crash != null && !verdict ? `<button class="btn" data-action="verdict" data-n="${esc(crash)}" data-v="fixed">Mark crash ${esc(crash)} fixed</button>` : ext(fix.url, fix.url && fix.url.includes("nexusmods.com") ? "Nexus page" : "Page")}</td></tr>`).join("")}
       </tbody></table>${after ? `<p class="small muted mt8">${after}</p>` : ""}</div>`;
   }
@@ -235,8 +235,9 @@ window.Concord = window.Concord || {};
     const scrim = document.getElementById("scrim"), modal = document.getElementById("modal");
     modal.innerHTML = html;
     scrim.classList.add("on");
+    modal.scrollTop = 0; // not where the dialog before it was left
     const safe = modal.querySelector("[data-autofocus]") || modal.querySelector("[data-safe]") || modal.querySelector("button");
-    if (safe) safe.focus();
+    if (safe) safe.focus({ preventScroll: true });
     if (onOpen) onOpen(modal);
   }
   function closeModal() {

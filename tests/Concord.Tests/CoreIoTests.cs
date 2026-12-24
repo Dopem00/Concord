@@ -81,6 +81,55 @@ public static class CoreIoTests
     }
 
     [Test]
+    public static void The_delivery_mod_is_known_by_its_marker_and_replaced_whole()
+    {
+        // 0.2.0 review, LATER 7: known by its name only, and deleted before the new one was copied
+        var box = Temp("swap");
+        var source = MakeInstance(box, "Play");
+        var staging = Path.Combine(box, "staging", "mod");
+        Directory.CreateDirectory(staging);
+        File.WriteAllText(Path.Combine(staging, "x.ini"), "a=1");
+        var (log, backups, mods) = (new RunLog { Quiet = true }, Path.Combine(box, "backups"), Path.Combine(box, "mods"));
+        var mod = Path.Combine(mods, "Concord - Play");
+        var target = Installer.MakeProfile(source, "Concord Play", Path.Combine(box, "no-my-games"), "Concord - Play", backups, false, log, checkBlockers: false);
+        void Put() => Installer.Install(target, staging, null, "Concord - Play", backups, log, checkBlockers: false);
+        string? Refused() { try { Put(); return null; } catch (InvalidOperationException e) { return e.Message; } }
+        string Mods() => string.Join(", ", Directory.GetDirectories(mods).Select(Path.GetFileName).Order());
+
+        // a mod of the user's with that name
+        Directory.CreateDirectory(mod);
+        File.WriteAllText(Path.Combine(mod, "meta.ini"), "[General]\nmodid=5\n");
+        File.WriteAllText(Path.Combine(mod, "mine.txt"), "mine");
+        Assert.Contains("was not made by Concord", Refused() ?? "", "another mod of that name is refused");
+        Assert.Equal("mine", File.ReadAllText(Path.Combine(mod, "mine.txt")), "and left alone");
+
+        // a delivery of 0.2.0 has no marker, only Concord's comment
+        File.WriteAllText(Path.Combine(mod, "meta.ini"), "[General]\nmodid=0\ncomments=Built by Concord: decided settings for profile 'Concord Play'. Keep at TOP priority.\n");
+        Assert.Null(Refused(), "an earlier delivery is taken over");
+        Assert.False(File.Exists(Path.Combine(mod, "mine.txt")), "replaced, not merged");
+        Assert.Equal("Play", IniFile.Load(Path.Combine(mod, "meta.ini")).Get("Concord", "delivery"), "the marker");
+
+        // the swap cannot happen while a file is held: the old one stays whole
+        File.WriteAllText(Path.Combine(staging, "a.ini"), "new");
+        File.WriteAllText(Path.Combine(mod, "a.ini"), "old");
+        using (new FileStream(Path.Combine(mod, "x.ini"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var stopped = false;
+            try { Put(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { stopped = true; }
+            Assert.True(stopped, "a held file stops the install");
+            Assert.Equal("old", File.Exists(Path.Combine(mod, "a.ini")) ? File.ReadAllText(Path.Combine(mod, "a.ini")) : "gone", "the old delivery is whole");
+        }
+        Assert.Equal("A, Concord - Play", Mods(), "nothing half built is left in mods");
+
+        // killed between the two renames: the old one, set aside, comes back first
+        Directory.Move(mod, mod + ".concord-old");
+        Put();
+        Assert.Equal("new", File.ReadAllText(Path.Combine(mod, "a.ini")), "the new one is in");
+        Assert.True(Directory.EnumerateFiles(backups, "a.ini", SearchOption.AllDirectories).Any(f => File.ReadAllText(f) == "old"), "the old one is in the backup");
+        Assert.Equal("A, Concord - Play", Mods(), "and nothing beside it");
+    }
+
+    [Test]
     public static void Live_files_are_read_while_another_program_holds_them_open_for_writing()
     {
         var dir = Temp("shared");
@@ -337,5 +386,74 @@ public static class CoreIoTests
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             File.Copy(f, dest);
         }
+    }
+
+    /// <summary>Writer audit 22 Dec: a list that cannot be written half way leaves the lists and the mod as they were.</summary>
+    [Test]
+    public static void A_package_or_a_resync_that_stops_leaves_the_lists_as_they_were()
+    {
+        var box = Temp("half-way");
+        var profile = MakeInstance(box, "Play");
+        var p = new ModPackage("T Pack", "tpack", "tpack.json", "SKSE/Plugins/Layer", "TP_", "test", "TQ", "concord test");
+        var (stage, log) = (Path.Combine(box, "staging", "tpack"), new RunLog { Quiet = true });
+        void Stage(string rel, string text) { var f = Path.Combine(stage, rel); Directory.CreateDirectory(Path.GetDirectoryName(f)!); File.WriteAllText(f, text); }
+        Stage("Scripts/TP_a.pex", "old");
+        Stage("SKSE/Plugins/Layer/manifest.json", "{\"mods\":[{\"name\":\"x\"}]}");
+        File.WriteAllText(Path.Combine(box, "staging", "tpack.json"), "{}");
+        string Plugin(string? dir, string records, List<string> lines)
+        {
+            dir ??= Path.Combine(box, "mods", p.HouseCarlFolder);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, p.PluginFile), "plugin");
+            return dir;
+        }
+        var mod = Path.Combine(box, "mods", p.HouseCarlFolder);
+        string All(string dir) => string.Join("\n", Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Select(f => f + "=" + File.ReadAllText(f)));
+        string? Stopped(string locked, Action run)
+        {
+            using var held = new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.Read);
+            try { run(); return null; } catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { return e.Message; }
+        }
+        void Lists(string dir) { foreach (var (f, t) in new[] { ("modlist.txt", "# header\r\n+Other\r\n"), ("plugins.txt", "*Other.esp\r\n"), ("loadorder.txt", "Skyrim.esm\r\nOther.esp\r\n") }) File.WriteAllText(Path.Combine(dir, f), t); }
+
+        Lists(profile.Path);
+        ModPackageInstaller.Core(p, Path.Combine(box, "staging"), Path.Combine(box, "b1"), profile, log, false, Plugin);
+        Lists(profile.Path);
+        Stage("Scripts/TP_a.pex", "new");
+        Stage("Scripts/TP_b.pex", "new too");
+        var (lists, files) = (All(profile.Path), All(mod));
+        var why = Stopped(Path.Combine(profile.Path, "loadorder.txt"), () => ModPackageInstaller.Core(p, Path.Combine(box, "staging"), Path.Combine(box, "b2"), profile, log, false, Plugin));
+        Assert.Equal(lists, All(profile.Path), "the lists as they were");
+        Assert.Equal(files, All(mod), "the mod as it was");
+        Assert.Contains("as they were", why ?? "", "and says so");
+
+        var target = Installer.MakeProfile(profile, "Concord Play", Path.Combine(box, "no-my-games"), "Concord - Play", Path.Combine(box, "b3"), false, log, checkBlockers: false);
+        File.WriteAllText(Path.Combine(profile.Path, "modlist.txt"), "# header\r\n+More\r\n+Other\r\n");
+        lists = All(target.Path);
+        why = Stopped(Path.Combine(target.Path, "loadorder.txt"), () => Installer.Resync(profile, target, new HashSet<string>(), Path.Combine(box, "b4"), log));
+        Assert.Equal(lists, All(target.Path), "a resync too");
+        Assert.Contains("as they were", why ?? "", "and says so");
+    }
+
+    /// <summary>Writer audit 22 Dec: a profile that could not be filled is taken away again, so the next try is not refused; its
+    /// settings.ini keeps its encoding.</summary>
+    [Test]
+    public static void A_profile_that_could_not_be_made_is_not_in_the_way()
+    {
+        var box = Temp("half-profile");
+        var source = MakeInstance(box, "Play");
+        var ini = Path.Combine(box, "My Games");
+        Directory.CreateDirectory(ini);
+        File.WriteAllText(Path.Combine(ini, "Skyrim.ini"), "[General]\n");
+        File.WriteAllBytes(Path.Combine(source.Path, "settings.ini"), [.. "[General]\r\nnote="u8, .. Cafe, .. "\r\n"u8]);
+        Profile Make() => Installer.MakeProfile(source, "Concord Play", ini, "Concord - Play", Path.Combine(box, "backups"), false, new RunLog { Quiet = true }, checkBlockers: false);
+        var stopped = false;
+        using (new FileStream(Path.Combine(source.Path, "modlist.txt"), FileMode.Open, FileAccess.Read, FileShare.None))
+            try { Make(); } catch (IOException) { stopped = true; }
+        Assert.True(stopped, "stopped");
+        Assert.False(Directory.Exists(Path.Combine(box, "profiles", "Concord Play")), "no half profile");
+        var bytes = File.ReadAllBytes(Path.Combine(Make().Path, "settings.ini"));
+        Assert.True(bytes.AsSpan().IndexOf([.. "note="u8, .. Cafe, .. "\r\n"u8]) >= 0, "the accented letters as they were");
+        Assert.Contains("LocalSettings=true", Encoding.Latin1.GetString(bytes), "its own INIs are on");
     }
 }

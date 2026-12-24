@@ -11,11 +11,20 @@ window.Concord = window.Concord || {};
   // route prefix -> [nav label, icon, capabilities it needs]
   const SCREENS = [
     ["card/conflicts", "Which mod wins", "&#x21C4;", ["conflicts-summary"]],
+    // record clashes (lane w022-clash-page): what a mod lost to plugins loaded later, record by record
+    ["card/recordclashes", "Record clashes", "&#x1F500;", ["record-clashes"]],
     ["card/hotkeys", "Hotkeys", "&#x2328;", ["hotkeys-summary"]],
     ["card/changes", "What changed", "&#x2195;", ["update-status-json"]],
     ["history", "History", "&#x1F4D6;", ["decisions-json"]],
     ["full/devbench", "Run a test", "&#x25B6;", ["devbench"]],
     ["full/perf", "Performance mode", "&#x23E9;", ["perf-status-json"]],
+    // Fix it (lane concordwrite1221): what to install, and load order changes with a preview and an undo
+    ["full/fixit", "Fix it", "&#x1F527;", ["fixit"]],
+    // Maintenance (lane concord_desktop_wave2_ui): plugin slots (ESLifier), dark faces, ITM cleaned copies
+    ["full/maintain", "Maintenance", "&#x1F9F9;", ["eslifier-slots", "darkface", "itm-json"]],
+    // the navmesh doctor, the long-distance routes and the bake pre-flight (lane concordnav1221, onto concord-next by lane
+    // concord_desktop_wave3_ui)
+    ["full/navmesh", "Navmesh", "&#x1F5FA;", ["navmesh"]],
     // the SkySteward port's cards (lane guistewardcards1221)
     ["card/patches", "Patches you already have", "&#x1F9E9;", ["steward-patches"]],
     ["card/pages", "Saved Nexus pages", "&#x1F4C4;", ["steward-catalog"]],
@@ -30,9 +39,9 @@ window.Concord = window.Concord || {};
     ["full/tips", "Tool tips", "&#x1F4A1;", []],
     ["full/codex", "Concord in Codex", "&#x1F4AC;", ["connect"]],
   ];
-  const HOME_NEEDS = { conflicts: "conflicts-summary", hotkeys: "hotkeys-summary", changes: "update-status-json",
+  const HOME_NEEDS = { conflicts: "conflicts-summary", recordclashes: "record-clashes", hotkeys: "hotkeys-summary", changes: "update-status-json",
     "steward-patches": "steward-patches", "steward-pages": "steward-catalog", "steward-search": "steward-search", "steward-age": "steward-age",
-    "steward-installs": "installs-json", "steward-author": "steward-author", "steward-tracking": "steward-tracking" };
+    "steward-installs": "installs-json", "steward-author": "steward-author", "steward-tracking": "steward-tracking", fixit: "fixit" };
 
   function caps() {
     const a = C.app && C.app.a;

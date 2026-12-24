@@ -150,6 +150,7 @@ window.Concord = window.Concord || {};
     if (!ws && name !== "setup" && C.pages.setup) { location.replace("#setup"); return; }
     if (app.cleanup) { try { app.cleanup(); } catch (e) { console.error(e); } app.cleanup = null; }
     const ctx = o.keepCtx || makeCtx(parts);
+    ctx.missed = ctx.missed || {};   // nobody listens for this page until it is mounted: onJob keeps what ends meanwhile
     if (o.keepCtx) Object.assign(ctx, { settings: app.settings, setup: app.setup, status: app.status, info: app.info, parts, now: app.now() });
     app.ctx = ctx;
     const page = C.pages[name];
@@ -186,6 +187,7 @@ window.Concord = window.Concord || {};
     if (o.keepScroll && $("#main")) $("#main").scrollTop = keep;
     if (page && page.mount) { try { app.cleanup = page.mount(bare ? root.firstElementChild : $("#content"), ctx) || null; } catch (e) { console.error(e); } }
     if (full && full.mount) { try { app.cleanup = full.mount($("#content"), ctx) || null; } catch (e) { console.error(e); } }
+    ctx.missed = null;
     $$("details", root).forEach((d) => { if (d.querySelector(".livelog")) d.addEventListener("toggle", () => { app.logOpen = d.open; }); });
     const lg = $(".livelog", root); if (lg) lg.scrollTop = lg.scrollHeight;
     if (!o.keepScroll && !o.keepCtx) { const c = $("#content"); if (c) c.focus({ preventScroll: true }); }
@@ -446,17 +448,19 @@ window.Concord = window.Concord || {};
 
   // ---------- clicks ----------
   async function copyNear(btn, text) {
-    await app.a.copyText(text);
+    const done = await Promise.resolve(app.a.copyText(text)).then((r) => !r || r.ok !== false, () => false);
     const note = btn.closest(".row") && btn.closest(".row").querySelector(".copied");
-    if (note) { note.textContent = "Copied."; setTimeout(() => { note.textContent = ""; }, 2500); }
+    if (note) { note.textContent = done ? "Copied." : "Not copied. Another program holds the clipboard; try again."; setTimeout(() => { note.textContent = ""; }, 2500); }
   }
 
   const ACTIONS = {
     "check": (b) => { const c = K.byId[b.dataset.card]; return startPlan(c ? c.plan(app.ctx || makeCtx([])) : fullPlan()); },
-    "check-all": () => startPlan(fullPlan()),
+    "check-all": () => { if (ui.modalOpen()) ui.closeModal(); return startPlan(fullPlan()); },
     "copy-card": (b) => { const c = K.byId[b.dataset.card]; return c && app.ctx && app.ctx.model ? copyNear(b, c.text(app.ctx.model, app.ctx)) : null; },
     "copy-downloads": (b) => copyNear(b, K.byId.updates.downloads(app.ctx.model)),
-    "copy-detail": (b) => { const box = b.closest(".err, tr, .modal"); const d = box && box.querySelector(".detail"); return app.a.copyText(d ? d.textContent : ""); },
+    // copy for help (0.2.1): a crash's or a finding's ready text for Reddit / Discord, from the card that shows it
+    "copy-help": (b) => { const c = K.byId[b.dataset.card]; return c && c.helpText && app.ctx && app.ctx.model ? copyNear(b, c.helpText(app.ctx.model, b.dataset.key, app.ctx)) : null; },
+    "copy-detail": (b) => { const box = b.closest(".err, tr, .modal"); const d = box && box.querySelector(".detail"); return app.a.copyText(C.util.share.anonymize(d ? d.textContent : "")); },
     "report": (b) => app.a.openFile(b.dataset.path).catch((e) => showProblem(C.errors.explain({ first_line: e.message }))),
     "open-folder": (b) => app.a.openFolder(b.dataset.path).catch((e) => showProblem(C.errors.explain({ first_line: e.message }))),
     // Stop answers at once (test_noai finding 13: the CLI ends after its current item, ~11 s): the button turns into
@@ -483,6 +487,24 @@ window.Concord = window.Concord || {};
       try { const tokens = await tokensFor(plan); ui.closeModal(); await startPlan(plan, { tokens }); }
       catch (e) { showProblem(C.errors.explain({ first_line: e.message, code: e.code })); }
     },
+    // the health check (0.2.1): one summary from what Concord last checked; Copy as text for a post or a note
+    "health-check": async () => ui.openModal(await C.health.modal(app.ctx || makeCtx([]))),
+    "copy-health": async (b) => copyNear(b, await C.health.text(app.ctx || makeCtx([]))),
+    // the logging check's Papyrus step (0.2.1): the CLI's guide (logs fix X: the Skyrim.ini the game reads and the lines to
+    // set); Concord writes no INI (MO2 does not apply a mod's INI Tweaks, Grok p384), so the box offers Copy the lines
+    "logs-fix": async (b) => {
+      const fix = b.dataset.fix, label = K.byId.crashes.FIX_LABEL[fix] || fix;
+      const r = await app.a.call(["logs", "fix", fix]);
+      if (r.exit_code !== 0) return showProblem(C.errors.explain({ exit_code: r.exit_code, first_line: r.error_line || r.stderr || "" }));
+      const out = String(r.stdout || "").split(/\r?\n/);
+      const lines = out.filter((x) => /^\s{2}\S/.test(x)).map((x) => x.trim());
+      app.fixLines = out.filter((x) => /^\s{6}\S/.test(x)).map((x) => x.trim()).join("\r\n");
+      ui.openModal(`<h2 id="modal-title">${esc(label)}</h2><ul data-part="fix-preview">${lines.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+        <pre class="mono" data-part="fix-lines">${esc(app.fixLines)}</pre>
+        <div class="row end"><span class="copied small muted" aria-live="polite"></span><button class="btn" data-action="copy-fix-lines">Copy the lines</button><button class="btn primary" data-safe data-action="close-modal">Close</button></div>
+        ${C.util.cmd(`logs fix ${fix}`)}`);
+    },
+    "copy-fix-lines": (b) => copyNear(b, app.fixLines || ""),
     "clean": (b) => K.byId.saves.confirmClean(b.dataset.save, app.ctx),
     "clean-go": async (b) => {
       const plan = K.byId.saves.cleanPlan(b.dataset.save);
@@ -529,6 +551,7 @@ window.Concord = window.Concord || {};
     }, 400);
   }
   async function onJob(d) {
+    if (d && d.job && app.ctx && app.ctx.missed) app.ctx.missed[d.job.id] = d;
     // a check or a change that ended may change what setup --json says: the kept answers of Settings, Your tools, Tool
     // tips and Concord in Codex are read again on their next open
     if (d && d.job && d.job.state !== "running") { if (C.B && C.B.forgetSetup) C.B.forgetSetup(); if (C.full && C.full.forgetCall) C.full.forgetCall(); }

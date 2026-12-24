@@ -1,0 +1,149 @@
+using System.Text;
+using Concord.Core.Util;
+
+namespace Concord.Core.Verify;
+
+/// <summary>One line of the health check: an area, how it stands (ok | look | needs | unknown), one plain sentence and the
+/// next step (null: nothing to do).</summary>
+/// <summary>One area of the health check. Checked: when the note it is read from was written (the "as of" of that line;
+/// null: never checked, or a count made now).</summary>
+public sealed record HealthLine(string Area, string Level, string Say, string? Next = null, string? Checked = null);
+
+/// <summary>state\health-check.json: the health check's summary.</summary>
+public sealed class HealthSummary
+{
+    public string Taken { get; set; } = "";
+    public string Level { get; set; } = "ok";
+    public string Headline { get; set; } = "";
+    public List<HealthLine> Lines { get; set; } = [];
+}
+
+/// <summary>The health check (0.2.1, ROADMAP quick win 4): one summary a user reads in a minute, from the notes the checks
+/// already wrote (crashes, SKSE plugins, saves, plugin check, updates, the logging check, log copies). It runs no long
+/// check itself: an area never checked says so and names the step that checks it. The window's Health check builds the
+/// same from its cards; this is the command line's and the AI apps' one.</summary>
+public static class HealthCheck
+{
+    private static readonly string[] Newer = ["OUTDATED", "NEWER-SAME-NAME", "NEWER-OTHER-FILE"];
+
+    public static HealthSummary Build(Work.Workspace ws, DateTime now)
+    {
+        var st = ws.StateDir;
+        var lines = new List<HealthLine>();
+
+        // crashes: open ones, a known fix not installed, crashes that came back
+        if (Json.Read<CrashReport>(Path.Combine(st, "crashes.json")) is { } c)
+        {
+            var open = c.Groups.Count(g => g.Reopened || g.Counts && g.Verdict == null);
+            var fix = c.Groups.SelectMany(g => g.KnownFixes.Where(f => f.InstalledIn == null).Select(f => (g, f))).FirstOrDefault();
+            var back = c.Groups.Count(g => g.Reopened);
+            lines.Add(c.Groups.Count == 0
+                ? new("Crashes", "ok", $"No crash logs{(c.KeptSessions > 0 ? $" in the last {c.KeptSessions} game sessions Concord kept" : "")}.")
+                : new("Crashes", open > 0 ? "needs" : "look",
+                    $"{Count(c.Groups.Count, "different crash", "different crashes")} in {Count(c.Logs, "crash log")}" +
+                    (c.Groups.Count(g => g.Verdict == null) is var nov and > 0 ? $", {nov} without your verdict" : ", all with your verdict") + (back > 0 ? $"; {Count(back, "crash", "crashes")} you marked fixed came back" : "") + ".",
+                    fix.f != null ? $"Install {fix.f.Name}: it is made for crash {fix.g.Number}." : c.Groups.Any(g => g.Verdict == null) ? "Open Crashes: mark each crash fixed, ignored or still open." : null));
+        }
+        else lines.Add(new("Crashes", "unknown", "Not checked yet.", "concord crashes"));
+
+        // SKSE plugins that will not load on this game
+        if (File.Exists(Deps.SkseDlls.FileFor(ws)) && Json.Read<Deps.SkseDllReport>(Deps.SkseDlls.FileFor(ws)) is { } d)
+        {
+            var bad = d.Dlls.Where(x => x.Wins && x.Verdict == "refused").ToList();
+            var unsure = d.Dlls.Count(x => x.Wins && x.Verdict == "unknown");
+            lines.Add(bad.Count > 0
+                ? new("SKSE plugins", "needs", $"{Count(bad.Count, "SKSE plugin")} will not load on your game ({d.Runtime ?? "?"}): {string.Join(", ", bad.Take(3).Select(x => x.Mod))}{(bad.Count > 3 ? ", ..." : "")}.",
+                    "Get the version for your game from each mod's page, or untick it.")
+                : new("SKSE plugins", unsure > 0 ? "look" : "ok", unsure > 0 ? $"All load that Concord can judge; {unsure} it cannot judge from the file." : $"All load on your game ({d.Runtime ?? "?"}, SKSE {d.Skse ?? "?"})."));
+        }
+        else lines.Add(new("SKSE plugins", "unknown", "Not checked yet.", "concord dlls"));
+
+        // the newest save
+        if (Json.Read<SaveListFile>(Path.Combine(st, "saves", "list.json")) is { Saves.Count: > 0 } sl)
+        {
+            var s = sl.Saves[0];
+            lines.Add(s.Verdict switch
+            {
+                "WILL CRASH" => new("Saves", "needs", $"Your newest save ({Path.GetFileNameWithoutExtension(s.File)}) will not load: {s.VerdictLine}", "Open Saves: a cleaned copy can help. The save itself is never changed."),
+                "RISKY" => new("Saves", "look", $"Your newest save ({Path.GetFileNameWithoutExtension(s.File)}) is close to a limit: {s.VerdictLine}", "Open Saves for what grows."),
+                "OK" => new("Saves", "ok", $"Your newest save ({Path.GetFileNameWithoutExtension(s.File)}) is fine."),
+                _ => new("Saves", "unknown", "Your newest save is not checked yet.", "concord saves"),
+            });
+        }
+        else lines.Add(new("Saves", "unknown", "Not checked yet.", "concord saves"));
+
+        // plugins: missing masters (the game will not start), houseCARL's open problems
+        var health = Node(Path.Combine(st, "health.json"));
+        var masters = health?["missing_masters"]?.AsArray().Count ?? 0;
+        var hc = Node(Path.Combine(st, "hccheck.json"));
+        if (health == null && hc == null) lines.Add(new("Plugins", "unknown", "Not checked yet.", "concord deps"));
+        else if (masters > 0) lines.Add(new("Plugins", "needs", $"{Count(masters, "plugin")} {(masters == 1 ? "needs a master that is" : "need masters that are")} not active: the game will not start.", "Open Plugin check for which ones."));
+        else if (Json.Read<LightIdReport>(LightId.FileFor(st)) is { Look: > 0 } lid)
+            lines.Add(new("Plugins", "look", $"{Count(lid.Rows.Count(x => x.Items.Any(i => i.Look)), "plugin has", "plugins have")} IDs too high for a light master: in game they change the wrong object or add a copy.", "Open Plugin check, then Light IDs."));
+        else lines.Add(new("Plugins", hc == null ? "unknown" : "ok", hc == null ? "Every plugin's masters are there. houseCARL's plugin check has not run." : "Every plugin's masters are there."));
+
+        // updates: newer files on Nexus
+        if (Node(Path.Combine(st, "updates-plan.json")) is { } up && up["verdicts"] is System.Text.Json.Nodes.JsonObject v)
+        {
+            var newer = Newer.Sum(k => v[k]?.GetValue<int>() ?? 0);
+            var notAsked = Math.Max(v["NOT-FETCHED"]?.GetValue<int>() ?? 0, up["not_asked"]?.GetValue<int>() ?? 0);
+            if (notAsked > 0)
+                lines.Add(new("Updates", newer > 0 ? "look" : "unknown", (newer > 0 ? $"{Count(newer, "mod has", "mods have")} a newer file on Nexus. " : "") +
+                    $"{Count(notAsked, "mod was", "mods were")} not looked up on Nexus.", "Check for updates again with the internet on."));
+            else lines.Add(newer > 0 ? new("Updates", "look", $"{Count(newer, "mod has", "mods have")} a newer file on Nexus.", "Open Updates for the order and what to redo.")
+                : new("Updates", "ok", "Your mods are up to date with their Nexus pages."));
+        }
+        else lines.Add(new("Updates", "unknown", "Not checked yet.", "concord updates plan"));
+
+        // logging and log copies
+        if (Json.Read<LoggingReport>(Path.Combine(st, "logging.json")) is { } lg)
+        {
+            var worst = lg.Findings.Where(f => f.Level != "ok").OrderBy(f => f.Level == "needs" ? 0 : 1).FirstOrDefault();
+            lines.Add(worst == null ? new("Logging", "ok", $"A crash logger is in, the logs are where Concord looks, Papyrus logging is {(lg.PapyrusLogging ? "on" : "off")}.")
+                : new("Logging", worst.Level, $"{worst.Title}. {worst.Say}", worst.Fix != null ? $"concord logs fix {worst.Fix}" : worst.Do));
+        }
+        else lines.Add(new("Logging", "unknown", "Not checked yet.", "concord logs check"));
+        var kept = LogCopies.Sessions(ws.Root);
+        lines.Add(kept.Count > 0 ? new("Log copies", "ok", $"Concord keeps the logs of the last {Count(kept.Count, "game session")} ({LogCopies.Mb(kept.Sum(k => k.Bytes))}).")
+            : new("Log copies", "ok", "No game session kept yet: Concord copies the logs after each one (concord logs keep)."));
+
+        // the "as of" of each line: when its note was written (an old crashes.json must not read as today's; Grok p384)
+        var notes = new Dictionary<string, string[]>
+        {
+            ["Crashes"] = [Path.Combine(st, "crashes.json")], ["SKSE plugins"] = [Deps.SkseDlls.FileFor(ws)],
+            ["Saves"] = [Path.Combine(st, "saves", "list.json")], ["Plugins"] = [Path.Combine(st, "health.json"), Path.Combine(st, "hccheck.json"), LightId.FileFor(st)],
+            ["Updates"] = [Path.Combine(st, "updates-plan.json")], ["Logging"] = [Path.Combine(st, "logging.json")],
+        };
+        for (var i = 0; i < lines.Count; i++)
+            if (lines[i].Level != "unknown" && notes.TryGetValue(lines[i].Area, out var files) && files.Where(File.Exists).Select(File.GetLastWriteTime).DefaultIfEmpty().Max() is var t && t != default)
+                lines[i] = lines[i] with { Checked = t.ToString("yyyy-MM-dd HH:mm") };
+        var level = lines.Any(l => l.Level == "needs") ? "needs" : lines.Any(l => l.Level == "look") ? "look" : "ok";
+        var needs = lines.Count(l => l.Level == "needs");
+        var look = lines.Count(l => l.Level == "look");
+        var unknown = lines.Count(l => l.Level == "unknown");
+        var headline = needs > 0 ? $"{Count(needs, "thing needs", "things need")} you now{(look > 0 ? $", {look} worth a look" : "")}."
+            : look > 0 ? $"Nothing urgent; {Count(look, "thing is", "things are")} worth a look."
+            : "All good.";
+        if (unknown > 0) headline += $" {Count(unknown, "part is", "parts are")} not checked yet.";
+        return new HealthSummary { Taken = now.ToString("s"), Level = level, Headline = headline, Lines = lines };
+    }
+
+    private static System.Text.Json.Nodes.JsonNode? Node(string path) => File.Exists(path) ? Json.Read<System.Text.Json.Nodes.JsonNode>(path) : null;
+
+    public static string Render(HealthSummary h)
+    {
+        var sb = new StringBuilder("# Health check\n\n").AppendLine(h.Headline).AppendLine();
+        foreach (var l in h.Lines.OrderBy(l => Rank(l.Level)))
+            sb.AppendLine($"- {Word(l.Level)} {l.Area}: {l.Say}{(l.Next != null ? $" Next: {l.Next}" : "")}{AsOf(l)}");
+        return sb.ToString();
+    }
+
+    /// <summary>" (checked yyyy-MM-dd HH:mm)" for a line read from a note, else "".</summary>
+    public static string AsOf(HealthLine l) => l.Checked != null ? $" (checked {l.Checked})" : "";
+
+    public static int Rank(string level) => level switch { "needs" => 0, "look" => 1, "unknown" => 2, _ => 3 };
+
+    public static string Word(string level) => level switch { "needs" => "[needs you]", "look" => "[worth a look]", "unknown" => "[not checked]", _ => "[fine]" };
+
+    private static string Count(int n, string one, string? many = null) => $"{n} {(n == 1 ? one : many ?? one + "s")}";
+}

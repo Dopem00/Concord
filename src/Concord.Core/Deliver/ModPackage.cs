@@ -107,7 +107,7 @@ public static class ModPackageInstaller
 
     /// <param name="makePlugin">(existing mod folder or null, plugin records file, log lines) -> the mod folder holding the
     /// plugin with the package's quest(s).</param>
-    private static List<string> Core(ModPackage p, string stagingRoot, string backupsDir, Profile profile, RunLog log, bool checkBlockers,
+    internal static List<string> Core(ModPackage p, string stagingRoot, string backupsDir, Profile profile, RunLog log, bool checkBlockers,
         Func<string?, string, List<string>, string> makePlugin)
     {
         var running = checkBlockers ? Installer.RunningBlockers() : [];
@@ -120,12 +120,33 @@ public static class ModPackageInstaller
         var inst = profile.Instance;
         var lines = new List<string>();
         var backup = Installer.BackupDir(backupsDir, p.StageName);
-        foreach (var f in new[] { "modlist.txt", "plugins.txt", "loadorder.txt" })
+        string[] lists = ["modlist.txt", "plugins.txt", "loadorder.txt"];
+        foreach (var f in lists)
             if (File.Exists(Path.Combine(profile.Path, f))) { File.Copy(Path.Combine(profile.Path, f), Path.Combine(backup, f)); lines.Add($"backed up {f}"); }
         var existing = FindPluginMod(inst, p.PluginFile);
         if (existing != null) { CopyDir(existing, Path.Combine(backup, "previous mod", Path.GetFileName(existing))); lines.Add($"backed up {existing}"); }
-        var modDir = makePlugin(existing, recordsFile, lines);
+        try { Place(p, profile, stage, layerRel, makePlugin(existing, recordsFile, lines), lines); }
+        catch (Exception e)
+        {
+            // the lists and the previous mod as they were; a mod folder made just now stays, not enabled
+            var left = Installer.PutBack(backup, profile.Path, lists);
+            if (existing != null)
+            {
+                var previous = Path.Combine(backup, "previous mod", Path.GetFileName(existing));
+                left.AddRange(Installer.PutBack(previous, existing, new[] { previous, existing }.Where(Directory.Exists)
+                    .SelectMany(d => Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(d, f)))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList()));
+            }
+            throw new InvalidOperationException($"not installed: {e.Message.TrimEnd('.')}. " + (left.Count == 0 ? "The lists and the mod are as they were"
+                : $"Not put back: {string.Join(", ", left)}; the copies from before are in {backup}"), e);
+        }
+        Concord.Core.Util.AtomicFile.WriteAllLines(Path.Combine(backup, "install.log"), lines);
+        foreach (var l in lines) log.Info(l);
+        return lines;
+    }
 
+    private static void Place(ModPackage p, Profile profile, string stage, string layerRel, string modDir, List<string> lines)
+    {
         // replace what an earlier install put there (backed up above), then copy the new build
         foreach (var (dir, pattern) in new[] { (Path.Combine(modDir, "Scripts"), p.ScriptPrefix + "*.pex"), (Path.Combine(modDir, "Source", "Scripts"), p.ScriptPrefix + "*.psc") })
             if (Directory.Exists(dir)) foreach (var old in Directory.EnumerateFiles(dir, pattern).ToList()) File.Delete(old);
@@ -153,9 +174,6 @@ public static class ModPackageInstaller
         lines.Add($"'{modName}' enabled at the top of modlist.txt");
         Activate(Path.Combine(profile.Path, "plugins.txt"), "*" + p.PluginFile, lines);
         Activate(Path.Combine(profile.Path, "loadorder.txt"), p.PluginFile, lines);
-        Concord.Core.Util.AtomicFile.WriteAllLines(Path.Combine(backup, "install.log"), lines);
-        foreach (var l in lines) log.Info(l);
-        return lines;
     }
 
     /// <summary>The mod folder holding the plugin, if any.</summary>
@@ -163,6 +181,19 @@ public static class ModPackageInstaller
         Directory.Exists(inst.ModsDir)
             ? Directory.EnumerateDirectories(inst.ModsDir).FirstOrDefault(d => File.Exists(Path.Combine(d, pluginFile)))
             : null;
+
+    /// <summary>The mod folders a package may be in: the folder houseCARL makes ("houseCARL - Concord Chronicle"), the plain
+    /// name, or whatever folder holds the plugin (the user may rename it). Only those there.</summary>
+    public static List<string> Folders(Instance inst, ModPackage p) =>
+        new[] { Path.Combine(inst.ModsDir, p.HouseCarlFolder), Path.Combine(inst.ModsDir, p.PatchName), FindPluginMod(inst, p.PluginFile) }
+            .Where(d => d != null && Directory.Exists(d)).Select(d => d!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>The package's folder that is enabled in the profile; null when none is.</summary>
+    public static string? EnabledFolder(Profile profile, ModPackage p)
+    {
+        var on = profile.ModList().Where(m => m.Enabled).Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return Folders(profile.Instance, p).FirstOrDefault(d => on.Contains(Path.GetFileName(d)));
+    }
 
     /// <summary>Adds the plugin line before generated outputs that must load last (DynDOLOD.esp, Occlusion, Synthesis, bashed
     /// patches) - Concord's plugins only add new records, so any slot works - or replaces an inactive line in place. Only

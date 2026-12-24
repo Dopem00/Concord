@@ -77,7 +77,8 @@ public static class ShellLink
             }
             finally { Marshal.ReleaseComObject(obj); }
         }
-        catch (Exception e) when (e is COMException or InvalidCastException or UnauthorizedAccessException or ArgumentException) { return null; }
+        // IOException: another program holds the .lnk (a sharing violation comes back as one, not as a COMException)
+        catch (Exception e) when (e is COMException or InvalidCastException or UnauthorizedAccessException or ArgumentException or IOException) { return null; }
     }
 
     [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

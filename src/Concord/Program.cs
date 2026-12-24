@@ -60,7 +60,7 @@ public static partial class Program
         ["menus"] = (args, opts) => RunMenus(OpenWorkspace(opts)),
         ["sheet"] = (args, opts) => RunSheet(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["ask"] = (args, opts) => RunAsk(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
-        ["hotkeys"] = (args, opts) => RunHotkeys(OpenWorkspace(opts)),
+        ["hotkeys"] = (args, opts) => RunHotkeys(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["keys"] = (args, opts) => RunKeys(Positional(args.Skip(1).ToArray())),
         ["skyrimnet"] = (args, opts) => RunSkyrimNet(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["decide"] = (args, opts) => Positional(args.Skip(1).ToArray()) is ["show"] && opts.ContainsKey("json") ? RunDecisionsJson(OpenWorkspace(opts)) : RunDecide(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts.ContainsKey("dry-run"), opts.ContainsKey("all"), opts.GetValueOrDefault("batch")),
@@ -77,9 +77,13 @@ public static partial class Program
         ["connect"] = (args, opts) => RunConnect(Positional(args.Skip(1).ToArray()), opts),
         ["capabilities"] = (args, opts) => RunCapabilities(opts),
         ["crashes"] = (args, opts) => RunCrashes(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
+        ["crash"] = (args, opts) => RunCrashLoop(Positional(args.Skip(1).ToArray()), opts),
         ["loot"] = (args, opts) => RunLoot(OpenWorkspace(opts)),
+        ["lightid"] = (args, opts) => RunLightId(OpenWorkspace(opts), opts),
         ["hccheck"] = (args, opts) => RunHcCheck(OpenWorkspace(opts), !opts.ContainsKey("errors-only"), opts.ContainsKey("force"),
             !opts.ContainsKey("errors-only") && !opts.ContainsKey("no-faces"), opts.ContainsKey("dialogue")),
+        ["darkface"] = (args, opts) => RunDarkFace(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
+        ["recipe"] = (args, opts) => RunRecipe(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         // nexus find-file / dependents: the two Nexus lookups (patches wham's, plainer names); they read their own options
         // and open the workspace only to save the answer
         ["nexus"] = (args, opts) => args.Length > 1 && args[1].ToLowerInvariant() is "find-file" or "dependents"
@@ -106,9 +110,13 @@ public static partial class Program
         ["catalog"] = (args, opts) => RunCatalog(args.Skip(1).ToArray()),
         ["author"] = (args, opts) => RunAuthor(args.Skip(1).ToArray()),
         ["logs"] = (args, opts) => RunLogs(Positional(args.Skip(1).ToArray()), opts),
+        ["health"] = (args, opts) => RunHealthCommand(args, opts),
         ["ledger"] = (args, opts) => RunLedger(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["installs"] = (args, opts) => RunInstalls(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
-        ["bisect"] = (args, opts) => RunBisect(OpenWorkspace(opts), opts),
+        ["bisect"] = (args, opts) => args.Length > 1 && args[1].Equals("cell", StringComparison.OrdinalIgnoreCase)
+            ? RunCellBisect(Positional(args.Skip(2).ToArray()), opts)
+            : args.Length > 1 && args[1].Equals("objects", StringComparison.OrdinalIgnoreCase)
+                ? RunObjectBisect(Positional(args.Skip(2).ToArray()), opts) : RunBisect(OpenWorkspace(opts), opts),
         ["hooks"] = (args, opts) => RunHooks(OpenWorkspace(opts), opts),
         ["session"] = (args, opts) => RunSession(OpenWorkspace(opts), opts),
         ["saves"] = (args, opts) => RunSaves(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
@@ -118,12 +126,17 @@ public static partial class Program
         ["release"] = (args, opts) => RunRelease(Positional(args.Skip(1).ToArray()), opts, args),
         ["upstream"] = (args, opts) => RunUpstream(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["assets"] = (args, opts) => RunAssets(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
+        ["eslifier"] = (args, opts) => RunEslifier(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["deploy"] = (args, opts) => RunDeploy(Positional(args.Skip(1).ToArray()), opts),
         ["mo2"] = (args, opts) => RunMo2(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
+        ["fixit"] = (args, opts) => RunFixItCommand(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
+        ["itm"] = (args, opts) => RunItm(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["launch-check"] = (args, opts) => RunLaunchCheck(OpenWorkspace(opts), opts),
         ["settings"] = (args, opts) => RunSettings(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["refs"] = (args, opts) => RunRefs(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["deadkeys"] = (args, opts) => RunDeadKeys(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
+        ["xfix"] = (args, opts) => Positional(args.Skip(1).ToArray()) is var xa && xa.Count > 0 && IsXfixWrite(xa[0]) ? RunXfixWrite(OpenWorkspace(opts), xa, opts)
+            : xa.Count > 0 && IsXfixExtra(xa[0]) ? RunXfixExtra(xa, opts) : RunXfix(opts.ContainsKey("plugins") ? null : OpenWorkspace(opts), xa, opts),
         // search and candidates (stewardpatchsearch1221), wham (stewardwham1221), patch tracking (stewardtrack1221) and
         // patch age (stewardpatchage1221) read their own options and open the workspace only for default paths; local, pool
         // and fomod need the workspace's instance. "review" is shared: review prepare | collect is patch age's, any other
@@ -139,6 +152,12 @@ public static partial class Program
             if (verb == "wham") return RunWham(args.Skip(2).ToArray());
             return RunPatches(OpenWorkspace(opts), args);
         },
+        // one navmesh tree: "navmesh nvpp ..." is the NAVI / NVPP patch (ROADMAP 2.10), it reads the plugin files named and
+        // needs no workspace; every other action is the navmesh doctor / bake pre-flight on the workspace's load order
+        ["navmesh"] = (args, opts) => Positional(args.Skip(1).ToArray()) is var na && na.Count > 0 && na[0] == "nvpp"
+            ? RunNavmeshNvpp(na, opts) : RunNavmesh(OpenWorkspace(opts), na, opts),
+        // record clashes: who else changed a mod's records (read, the default), mods, status, decide
+        ["clashes"] = (args, opts) => RunClashes(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
     };
 
     /// <summary>Runs one command. Used by the command line and by the MCP server (which captures what it prints).</summary>
@@ -187,7 +206,7 @@ public static partial class Program
         }
         // an option that needs a value given without one ("concord init --instance") would become the text "true"
         for (var i = 1; i < args.Length; i++)
-            if (args[i].StartsWith("--") && ValueOptions.Contains(args[i][2..]) && !TakesValue(args, i) && !SwitchIn(args[0], args[i][2..]))
+            if (args[i].StartsWith("--") && ValueOptions.Contains(args[i][2..]) && !TakesValue(args, i) && !SwitchIn(args, args[i][2..]))
                 return Fail($"{args[i]} needs a value: concord {args[0]} {args[i]} {ValueHint(args[i][2..])}");
         // an action the command does not have: its list at once, before a workspace or a map context is loaded
         if (args.Length > 1 && Subcommands.TryGetValue(args[0], out var known) && !args[1].StartsWith('-') && !known.Contains(args[1]))
@@ -309,7 +328,7 @@ public static partial class Program
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(report)!);
-                Concord.Core.Util.AtomicFile.WriteAllText(report, $"concord {string.Join(" ", args)}\n{DateTime.Now:s}\n\n{e}");
+                Concord.Core.Util.AtomicFile.WriteAllText(report, Concord.Core.Verify.HelpText.Anonymize($"concord {string.Join(" ", args)}\n{DateTime.Now:s}\n\n{e}"));
             }
             catch (IOException) { report = "(could not be written)"; }
             var at = e.StackTrace?.Split('\n').FirstOrDefault(l => l.Contains(".cs:"))?.Trim();
@@ -327,30 +346,43 @@ public static partial class Program
     /// <summary>Options that always take a value (never a bare switch).</summary>
     private static readonly HashSet<string> ValueOptions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "account", "actions", "backup", "backups", "bad", "holder", "reason", "floor", "resaver", "batch", "budget", "by", "calls", "deco", "diag", "dir", "dll", "held", "held-plan", "level", "lock", "max-age",
+        "account", "actions", "ammo-max", "backup", "backups", "bad", "holder", "reason", "floor", "resaver", "batch", "budget", "by", "calls", "deco", "diag", "dir", "dll", "held", "held-plan", "level", "lock", "max-age",
         "max-string", "min-ticked", "pitfalls", "profile-dir", "rebuilt", "redo-list", "registry", "root", "tag", "terms", "families", "file", "files",
         "filter", "from", "good", "id",
         "instance", "into", "keep", "kind", "limit", "log", "min-run", "mod", "my-games", "near", "next", "note", "notes", "old", "out", "prev",
         "profile", "progress", "quest", "repo", "risky-active", "risky-storage-mb", "risky-suspended", "session", "since", "size", "skse-logs",
-        "source", "symptom", "tier", "to", "top", "strings", "until", "wait", "what", "when", "why", "with", "key", "value", "workspace", "year",
+        "source", "symptom", "tier", "to", "top", "code", "sev", "goals", "world", "prior", "reports", "voxel", "strings", "until", "wait", "what", "when", "why", "with", "key", "value", "workspace", "year",
         // redo add; release check / art / package
         "change", "how", "stock", "stock-sha", "email", "name", "title", "subtitle", "line", "font", "pdb", "version", "docs", "folder",
         // setup --mode / --apps; instances --picked; connect --part / --plugin
         "mode", "apps", "picked", "part", "plugin",
         // devbench status / run
         "port", "set",
+        // itm plan / apply
+        "xedit", "timeout",
+        // plugin update / write
+        "map",
+        // bisect cell
+        "cell", "candidates", "candidates-file", "pinned", "masters", "coc", "soak", "timeout", "clean-repeats", "verdict", "crash-log", "emit-devbench", "state",
         // perf
         "game", "every", "helpers", "arm",
         // patches
         "roots", "downloads", "7z", "jobs", "max",
         // installs (from SkySteward): the capture folder, RIC's saves folder and layout, an earlier record, the catalogue
         "records", "ric-dir", "layout", "merge", "replace", "catalog",
+        // navmesh nvpp; navmesh cells / status
+        "plugins", "patch", "exclude",
+        // clashes decide
+        "card", "record",
     };
 
     /// <summary>A value option that is a bare switch for one command: connect's --replace (swap another Concord's entry)
     /// against installs import-ric's --replace "A;B" (AI re-test 21 Dec, B1: the second broke the first).</summary>
-    private static bool SwitchIn(string command, string option) =>
-        command.Equals("connect", StringComparison.OrdinalIgnoreCase) && option.Equals("replace", StringComparison.OrdinalIgnoreCase);
+    private static bool SwitchIn(string[] args, string option) =>
+        args[0].Equals("connect", StringComparison.OrdinalIgnoreCase) && option.Equals("replace", StringComparison.OrdinalIgnoreCase) ||
+        // bisect objects: --good / --bad are the round's answer and --replace swaps the round plugin, not the session bisect's values
+        args[0].Equals("bisect", StringComparison.OrdinalIgnoreCase) && args.Length > 1 && args[1].Equals("objects", StringComparison.OrdinalIgnoreCase) &&
+        option.ToLowerInvariant() is "good" or "bad" or "replace";
 
     private static string ValueHint(string option) => option switch
     {
@@ -385,13 +417,20 @@ public static partial class Program
                               "  tools install ARCHIVE [--name NAME] [--dry-run] [--update] [--fingerprint] [--offline] [--json] | remove NAME\n" +
                               "                 a tool's zip / 7z / rar into tools\\<Label> (only unpacks; checked first: the program inside, no path leaving\n" +
                               "                 the folder, no password, no bomb; one test start; an update keeps the old copy until the new one answers);\n" +
-                              "                 remove = tools\\<Label> to the Recycle Bin. Exit: 0 ok, 3 busy, 10 wrong, 11 other tool, 12 unsafe,\n" +
+                              "                 remove = tools\\<Label> to the Recycle Bin (a drive without one: kept beside it as <Label>.kept-<time>).\n" +
+                              "                 Exit: 0 ok, 3 busy, 10 wrong, 11 other tool, 12 unsafe,\n" +
                               "                 13 rolled back, 14 needs --update, 15 unreadable\n" +
                               "  perf [status [--json]] | explain | on [--until-exit] [--elevated] | off | watch [--until-exit] [--elevated] [--wait MIN]\n" +
                               "      | ab --log FILE [--arm A|B] [--note TEXT]   [--game NAME] [--every S] [--helpers FILE]   performance mode: while the game runs\n" +
                               "                 it gets the fast cores + High priority, the helpers in perf-helpers.json the slow cores; put back when it exits\n" +
                               "  tools set logs DIR | forget logs   the folder the game writes its logs to (its My Games folder, or SKSE in it) for every log reader\n" +
                               "  logs where [--json]   which folder each log reader uses and why (your setting / the edition with the newest logs / the default), what is missing\n" +
+                              "  logs check [--json]   the logging check: crash logger installed and loading, where the logs go, Papyrus logging on only for a hunt, stale logs\n" +
+                              "  logs fix papyrus-off|papyrus-on   the logging check's Papyrus step: the Skyrim.ini the game reads and the exact lines to set (Concord changes nothing)\n" +
+                              "  logs keep [--json]   copy the last game session's crash, SKSE and Papyrus logs into the workspace's logs\\<session> (crashes does it too; cap: tools set log-copies-sessions N / log-copies-mb N)\n" +
+                              "  health [--json]   the health check: one plain summary of crashes, SKSE plugins, saves, plugins, updates and logging, from the checks' notes\n" +
+                              "  health plan [--json] [--stale-days N] | fix --id ID [--dry-run] [--json]   the health fix plan: every check's findings as fixes,\n" +
+                              "      worst first, with command, safety and undo (a note older than N days, default 7, is stale); fix runs only a fix's read, preview or copy - a write is refused with its exact apply command\n" +
                               "  inventory | deps | extract [--force] [--offline] | records [--force] | status [--json]\n" +
                               "  which PATH... | which --under PREFIX [--out FILE]\n" +
                               "  which --conflicts [--under PREFIX] [--mod MOD] [--budget MB] [--out FILE]   paths whose copies differ (identical copies are no conflict)\n" +
@@ -399,7 +438,29 @@ public static partial class Program
                               "      one name across game INIs, mod configs, MCM Helper, SkyUI menus, StorageUtil JSON, GMST / GLOB: effective value + the file that wins\n" +
                               "  settings set NAME VALUE [--source S] [--file PATH] [--mod MOD] [--into FOLDER]   STAGES a patch mod (staging\\settings-set) with a before/after diff\n" +
                               "  refs NAME [--kind script|event|key|plugin|form] [--limit MB]   who references a script, mod event, settings key, plugin or form\n" +
+                              "  clashes [read] --mod \"A;B\" [--name RECORD] [--filter look|wanted|harmless|wins|TYPE] [--limit N] [--force] [--json]   which records of a mod another plugin changes, and what it loses (plugins only: what SkyPatcher or SPID change in the game is not seen)\n" +
+                              "  clashes mods | status | decide fine|later|clear --mod MOD (--card CARD | --record ID)   the mods to pick, is the last answer still right, your answers\n" +
+                              "  clashes fix [--mod MOD (--card CARD | --record ID) [--drop]] [--yes] [--json]   put your mod's values back in a patch of its own; shows every old and new value, --yes writes it (MO2 and the game closed), --drop takes a choice back; undo: xfix undo ID --apply. It writes people, placed objects, items, outfits and leveled lists; not scripts, face tints, navmeshes, quests or other kinds\n" +
                               "  deadkeys [MOD...] [--configs] [--all-json]   settings keys nothing reads (StorageUtil JSON; --configs: INI / TOML too)\n" +
+                              "  navmesh check [--goals FILE] [--no-baseline] | show [--json] | list [LETTER | CODE] [--code C] [--sev S] [--top N] [--all] | why PLACE | diff | plan nvpp\n" +
+                              "  navmesh preflight CELLS [--world W] [--prior CELLS] [--reports DIR] [--voxel N] [--json]   before a bake: which cells would fail, and why\n" +
+                              "                 the navmesh doctor: every active plugin's navmesh read (no houseCARL); portals, seams, NVMI, doors, overlaps\n" +
+                              "                 with who retired / brought back a mesh, islands, preferred paths, goals; base game netted out; diff vs the last scan\n" +
+                              "  navmesh cells [--force] [--exclude A.esp;B.esp] [--json]   per-cell input stamps for the navmesh generator -> state\\navmesh-cells.json\n" +
+                              "  navmesh status [--json]   is an installed navmesh patch out of date? (its sidecar <stem>.navstamp.json against today's stamps)\n" +
+                              NavmeshUsage +
+                              "  xfix missing-assets [--no-nif-textures] [--all-winners]   missing meshes, textures, face files (report; Duke's Missing Assets)\n" +
+                              "  xfix stacked-duplicates | invalid-keywords [--plan] [--apply [--dry-run]] [--out DIR]   Duke's Stacked Duplicates / Clean Invalid Keywords: report, houseCARL patch plan, patch\n" +
+                              "  xfix npc-gear-duplicates [--keep-oldest] [--ammo-max N] [--one-handed-exclusive] [--plan] [--apply [--dry-run]]   two items in one slot on NPCs (Duke's NPC Gear Duplicates)\n" +
+                              "  xfix z-range [--plan] [--apply [--dry-run]]   objects and navmeshes outside z +-30,000 (Rob's z-range scripts, with Kojak)\n" +
+                              "  xfix relevel --opt-in-relevel [--scale N] [--round-up N] [--enchanted-offset N] [--write-plan] [--plugins A;B] [--json]   OPT-IN: relevel gear by UESP material tiers (Duke's Relevel Gear; preview)\n" +
+                              "  xfix udr [--plan] [--plugins A;B] [--json]   deleted references that win (UDRs) + safe override plan; deleted navmeshes for Navmesh Doctor\n" +
+                              "  xfix udr --plugins A,B --out PATCH.esp [--dry-run] [--esl] [--json]   write the UDR override plugin (a new file only) and verify it\n" +
+                              "  xfix udr verify --patch PATCH.esp [--json]   re-read a UDR override plugin: sizes, no Deleted flag, Initially Disabled, z -30000\n" +
+                              "  xfix stacked | keywords | gear | zrange [--plugins A;B] --out PATCH.esp [--dry-run] [--esl] [--json]   write the port's planned edits as a new override plugin with Concord itself (no houseCARL) and verify it\n" +
+                              "  xfix relevel --opt-in-relevel [--plugins A;B] --out PATCH.esp [--dry-run] [--esl] [--json]   OPT-IN: write the Relevel Gear plan as a new override plugin (without --out: preview only)\n" +
+                              "  xfix write stacked|keywords|gear|zrange|udr|relevel [--opt-in-relevel] [--apply] [--json]   preview, then --apply: the patch in a NEW mod folder (MO2 and the game closed), read back, ledger, undo id\n" +
+                              "  xfix changes [--json] | xfix undo ID [--all] [--apply]   the patches xfix write made, and their undo (the folder moves into backups; --all: no earlier write comes back)\n" +
                               "  pex SCRIPT... [--calls REGEX]\n" +
                               "  ignore [add|remove MOD...]   mods every analysis treats as disabled\n" +
                               "  menus          decompile SkyUI menus (houseCARL): pages, sections, help, ranges\n" +
@@ -417,6 +478,10 @@ public static partial class Program
                               "  decide queue MOD...|--all [--batch TOKENS] | answer FILE [--dry-run]   what is left as numbered items (--all: batch files); exceptions-only answers\n" +
                               "  decide show --json   every kept decision as one list (crash verdicts, pins, redo edits, settings, jobs, upstream, ignore): state\\decisions.json\n" +
                               "  hotkeys               every key binding the sheets show, clash candidates, free keys\n" +
+                              "  hotkeys set SETTING --key NAME | --code N [--apply] [--json]   change one key: a preview, then --apply writes it into the mod\n" +
+                              "                        \"Concord - Hotkeys\" (MO2 and the game closed; only keys whose file the game reads again)\n" +
+                              "  hotkeys changes [--json] | hotkeys undo ID [--apply] | hotkeys reapply [--apply] [--json]   the keys changed, their undo,\n" +
+                              "                        and the same keys in the new file after a mod's update\n" +
                               "  keys FILE             one config file's keys, values and comments (INI, TOML, YAML, JSON)\n" +
                               "  deliver build | install-test | install --to NEW_PROFILE [--resync] | verify   delivery (S7), installed only into a new profile\n" +
                               "  skyrimnet layers | prompts | turns | recall | world [LAYER] | actions | triggers | awareness | usage | audit   (S8)\n" +
@@ -428,17 +493,32 @@ public static partial class Program
                               "  verify [--my-games DIR]   installed packages + the last session's logs (S11)\n" +
                               "  crashes [--since yyyy-MM-dd] [--dir DIR]   Crash Logger / Trainwreck logs by signature, with the DLLs / plugins near each (S11)\n" +
                               "  crashes verdict N|SIGNATURE harmless|understood|fixed|open [--mod MOD] [--note TEXT]   a verdict on a crash signature\n" +
-                              "  ledger record --kind deploy|update|setting|mo2|revert|save-clean|tool --what TEXT [--files \"A;B\"] [--old \"SHA;SHA\"] [--why TEXT]\n" +
+                              "  crashes --share N|SIGNATURE   copy for help: a ready text on one crash for Reddit / Discord (cause, known fix, versions; no personal paths)\n" +
+                              "  crash loop status|plan [LOG]|track --fix TEXT (--crash-log LOG | --signature SIG --cause NAME)|verify [--sessions N]|checkin [--json]\n" +
+                              "                 a crash's named cause and fix plan; a tracked fix until its crash comes back or clean runs prove it\n" +
+                              "  ledger record --kind deploy|update|setting|mo2|revert|save-clean|tool|patch --what TEXT [--files \"A;B\"] [--old \"SHA;SHA\"] [--why TEXT]\n" +
                               "      [--source user|reviewer|lead] [--backup PATH] [--when TIME]   one change into the append-only ledger (ledger\\changes.jsonl)\n" +
                               "  ledger import [--notes \"FILE;FILE\"] [--mo2] [--backups DIR] [--since TIME] [--year N] [--dry-run]   changes from notes, MO2's backups, backup folders\n" +
                               "  ledger repair --notes \"FILE;FILE\" [--year N] [--dry-run]   entries an older import damaged: a correcting entry each (append-only)\n" +
                               "  ledger show | since TIME | between TIME TIME   the changes in a window (TIME: HH:mm, yyyy-MM-dd HH:mm, a session id)\n" +
+                              "  ledger since-good [--since REF] [--json]   what changed since it last worked: the newer of the last good mark and the last\n" +
+                              "                 crash-free session (or REF: a mark id, good, a ledger entry id, a session, a time); mods / plugins, installs,\n" +
+                              "                 settings and crashes since, net (a change undone again is left out)\n" +
+                              "  ledger mark-good [--note TEXT]   mark now as known good; keeps a copy of the profile's modlist / plugins / loadorder\n" +
                               "  installs show [MOD] | gaps | choices MOD | join [--dry-run] [--records DIR] [--catalog DIR]   installation history from\n" +
                               "                 Concord Capture in MO2: each archive's hash, version, Nexus ids, install / merge / replace, FOMOD choices (RIC);\n" +
                               "                 gaps = folders the history does not account for; join = into the change ledger (from SkySteward, no network)\n" +
                               "  installs import-ric --ric-dir DIR [--layout v4|v3] [--merge FILE] [--replace \"A;B\"] [--out FILE]   RIC's saves into a new\n" +
                               "                 installer-choices record (default installs\\ric\\ric-import-<time>.json; never overwrites)\n" +
                               "  bisect --good SESSION|TIME --bad SESSION|TIME [--symptom WORDS]   changes between a good and a bad session, ranked, with halving steps\n" +
+                              "  bisect cell init --cell ID --candidates P1,P2,... [--pinned M1,M2] [--data-dir DIR] [--masters \"P=M1+M2;...\"] [--soak S] [--timeout S]   one\n" +
+                              "                 cell crashes: binary-search the plugins touching it round by round (masters kept on) to the culprit or the conflict;\n" +
+                              "                 [--clean-repeats N]; --data-dir DIR[;DIR2]: each plugin's masters read from its own header (--masters adds to them)\n" +
+                              "                 then: bisect cell next [--emit-devbench FILE] (the round, a DevBench scenario) / bisect cell record --verdict\n" +
+                              "                 clean|crash|timeout|aborted [--crash-log PATH] / bisect cell status / bisect cell abort; all [--state FILE] [--json]\n" +
+                              "  bisect objects CELL --start [--plugins A;B;...] | --good | --bad | --stop [--note TEXT] | --status   one cell freezes or\n" +
+                              "                 breaks: halve its placed objects (Duke's Cell Bisect) to the one that does it; [--out FILE.esp|DIR [--replace]\n" +
+                              "                 [--esl]] writes the round's test plugin (Concord - Cell Bisect.esp), never installs it; [--state FILE] [--json]\n" +
                               "  hooks [--id N] [--dll NAME] [--since TIME]   hook map: Address Library ids each SKSE DLL names + its log's patch lines; two DLLs on one id\n" +
                               "  session [--list [--json]] [--session N|ID] [--since TIME] [--until TIME] [--prev ID] [--no-skyrimnet] [--no-diff]   one play session's report\n" +
                               "  saves [SAVE...] [--compare] [--near N] [--top N] [--families \"a;b\"] [--resaver EXE] [--no-resaver]   save health: long Papyrus strings,\n" +
@@ -459,7 +539,14 @@ public static partial class Program
                               PatchAgeUsage +
                               PatchTrackUsage +
                               "  loot           LOOT's masterlist against this list (deps / extract run it too): messages, requirements, incompatibilities, dirty edits\n" +
+                              "  lightid [--json]   records and links whose ID does not fit a light master (deps / extract run it too) -> state\\lightid.md\n" +
                               "  hccheck [--errors-only] [--no-faces] [--dialogue] [--force]   houseCARL's check over the mod plugins: dangling refs, missing masters, unreadable records, unbound script properties, dark faces; --dialogue: the mod quests' dialogue wiring\n" +
+                              "  darkface status [--all] [--json] | explain NPC [--json] | plan [--mod NAME] [--json] | apply [--mod NAME] | undo   dark faces:\n" +
+                              "                 which NPC, which plugin wins its record and which mod its head mesh / tint, the fix in words; plan / apply /\n" +
+                              "                 undo: the pairs a copy fixes, into an override mod 'Concord - FaceGen Fixes' (preview first; no other mod touched)\n" +
+                              "  recipe plan --file RECIPES.json [--mod-folder NAME] [--allow-overwrite] [--json] | apply [--json] | list [--json] | undo [ID] [--apply]\n" +
+                              "                 SPID / KID / SkyPatcher lines from recipes, checked against the bundled grammars and the installed DLL versions,\n" +
+                              "                 one Concord-owned file per mod in 'Concord - Recipes' (plan = dry run with a diff; apply: backup, read-back, ledger)\n" +
                               "  dlls [--my-games DIR]   will each SKSE plugin load on this game and SKSE, and what SKSE's log said (S1; extract runs it too)\n" +
                               "  papyrus [--log N|FILE]   Papyrus log triage: errors grouped by kind, script and mod (S11)\n" +
                               "  papyrus lint [--mod \"A;B\"] [--pitfalls DIR] [--no-pitfalls] [--max-string N]   every winning script: Papyrus Pitfalls checks + speed patterns\n" +
@@ -467,6 +554,9 @@ public static partial class Program
                               "                 changelogs, redo steps, safety tiers, held items, download lists (keyless Nexus GraphQL)\n" +
                               "  redo add --mod M --file F --change TEXT [--why TEXT] [--how TEXT] [--stock FILE | --stock-sha SHA] | show [MOD|ID...] | check [MOD|ID...]\n" +
                               "                 | list | import REDO_AFTER_UPDATE.md | drop ID   hand edits an update undoes: still applied / lost / gone / changed\n" +
+                              "  redo add ... --set \"KEY=VALUE;GLOB X=5\"   the values exactly (what redo apply writes again)\n" +
+                              "  redo apply [MOD|ID...] [--dry-run | --yes] [--overwrite] [--json]   write lost edits again: INI/TOML/JSON/YAML keys in place,\n" +
+                              "                 GLOB/GMST into a new patch plugin; a diff first, --yes writes it (backup, read-back, ledger) | undo [ID] [--yes]\n" +
                               "  release check PATH... [--account NAME] [--name \"REAL NAME\"] [--email ADDR] [--terms \"a;b\"] [--dll SHIPPED --rebuilt REBUILT] [--repo DIR --tag T] [--out FILE]\n" +
                               "                 privacy (account, real name, e-mail, user folders, local paths in DLL / pdb / zips), licence files, zip layout, shipped DLL = tagged source\n" +
                               "  release art --title TEXT [--subtitle TEXT] [--line TEXT]... [--font NAME] [--out DIR] [--mark [--node N]... | --logo FILE] [--footer TEXT]\n" +
@@ -475,17 +565,41 @@ public static partial class Program
                               "                 SHA256SUMS, then the release check over them\n" +
                               "  upstream status | show ID | add ID --mod M --finding F [KEY=VALUE...] | set ID KEY=VALUE... | import FILE | check   findings in other mods\n" +
                               "  assets [budget] [--mod \"A;B\"] [--top N]   winning-asset budget: texture formats / sizes, VRAM estimate, loose vs BSA, meshes\n" +
+                              EslifierUsage +
                               "  deploy check DEPLOY.md [--root DIR] | guard [--lock FILE] [--backups DIR] [--min-ticked N] [--max-age H] [--profile-dir DIR]   checks only\n" +
                               "  pin add FILE [--key K] [--value V] [--why TEXT] | list | check | drop ID   values we decided that the game or a tool rewrites\n" +
                               "                 without an update (check after a launch: every drift named; decisions\\pins.json)\n" +
+                              "  itm status | plan PLUGIN [--xedit PATH] | apply PLUGIN [--xedit PATH] [--timeout MIN] | check | undo PLUGIN   ITM cleaning\n" +
+                              "                 as an override copy: xEdit Quick Auto Clean on a copy, records shown first (ITMs are often harmless: your\n" +
+                              "                 choice), the cleaned copy in its own mod 'Concord - Cleaned PLUGIN'; check: stale / shadowed / another copy in between\n" +
+                              "                 (status / check --json: the same as JSON, also kept in state\\itm-check.json)\n" +
                               "  launch-check [--save NAME] [--lock FILE] [--floor N]   before a launch: game / MO2 running, ticked plugins vs the floor, the MO2 lock,\n" +
                               "                 stale SEQ files; with a save: the plugins it lists that this profile lacks (the missing-content box), its number and place\n" +
-                              "  mo2 begin --reason TEXT [--holder WHO] [--lock FILE] [--floor N] | check | end [--accept] | rollback | status   around an MO2 write:\n" +
+                              "  mo2 begin --reason TEXT [--holder WHO] [--lock FILE] [--floor N] | check | end [--accept] | rollback [--force] | status   around an MO2 write:\n" +
                               "                 lock + backup of modlist / plugins / loadorder, what changed, ticked-count drop, ledger entry, restore (MO2 closed)\n" +
+                              "  mo2 set --mod NAME | --plugin NAME  --on | --off | --before OTHER | --after OTHER  [--apply] [--json]   turn a mod / plugin\n" +
+                              "                 on or off or move it (after = loads after it, wins); a preview unless --apply, which runs it in a change window\n" +
+                              "                 (MO2 and the game closed): backup, check, ledger. mo2 changes [--json] lists finished changes; mo2 undo ID [--apply]\n" +
+                              "  mo2 queue FILE [--apply] [--confirm NOTE] [--floor N]   batch install: archives you downloaded, each through MO2's own\n" +
+                              "                 installer (MO2 Agent Control + Concord Install), FOMOD choices, plugins ticked, mo2 check after each, one\n" +
+                              "                 window; stops at the first error (rollback: MO2 closed, mo2 rollback). Concord never downloads\n" +
+                              "  fixit [list] [--json]   what to install: SKSE plugins SKSE will not load on this game, known fixes for your crashes and\n" +
+                              "                 findings, each with its page; a cleaned copy of the newest save when ReSaver++ found something to clean; the\n" +
+                              "                 broken-link patch and missing masters (reads skse-dlls.json, crashes.json, saves\\, linkfix.json) -> state\\fixit.md\n" +
+                              "  fixit links [--plugin \"A.esp;B.esp\"] [--repoint \"OLD=NEW;...\"] [--max N] [--apply] [--json]   the plugin check's broken links\n" +
+                              "                 into ONE new patch plugin through houseCARL (entries removed, fields cleared or pointed elsewhere; condition rows\n" +
+                              "                 left to you); a preview unless --apply (MO2 and the game closed): a new mod folder, read back, ledger -> state\\linkfix.md\n" +
+                              "  fixit changes [--json] | fixit undo ID [--apply]   the link patches written; undo moves the mod folder into backups\\linkfix\n" +
                               "  audio          sound files the game may not play: WAV codecs other than PCM, odd formats (leads)\n" +
                               "  cosave [SAVE] [--my-games DIR]   a save's SKSE co-save, read-only: plugins' data, plugin list then vs now (S11)\n" +
                               "  plugin diff OLD NEW [--map CSV] [--out FILE]   an author's two plugin versions record by record, read-only;\n" +
                               "                 --map (old_id,new_id,type,editorid): which records our compacted copy needs and at which ids\n" +
+                              "  plugin update OURS NEW [--old OLD] [--map CSV] [--out FILE] [--json]   our compacted / edited copy against the\n" +
+                              "                 mod's update record by record through the map, read-only; with --old three-way: stale, missing, conflict, cut\n" +
+                              "  plugin write OURS NEW --old OLD [--map CSV] [--in-place] [--esl] [--allow-overwrite] [--yes] [--json]   the stale\n" +
+                              "                 fields and new records written: a dry run (the diff) unless --yes; a NEW patch plugin in a new mod folder,\n" +
+                              "                 or --in-place our copy itself (backed up; the map extended); read back, ledger; MO2 and the game closed\n" +
+                              "  plugin changes [--json] | plugin undo ID [--dry-run]   the plugin updates written; undo moves the patch out or puts our copy back\n" +
                               "  test plan [ID...] | export [ID...] | check ID [--since TIME] | record ID RESULT [--note TEXT]   DevBench tests (M8);\n" +
                               "                 export = the plans as DevBench scenarios (state\\tests\\<id>.scenario.json) for the devbench-in-game-testing skill\n" +
                               "  devbench status [--port N] [--json]   is DevBench there: enabled, server on, the game running, answering on 127.0.0.1, a save loaded\n" +
@@ -524,6 +638,7 @@ public static partial class Program
     private static readonly Dictionary<string, HashSet<string>> Subcommands = new()
     {
         ["rank"] = ["status", "auto", "draft", "propose", "check", "put", "show"],
+        ["navmesh"] = ["check", "show", "list", "why", "diff", "preflight", "plan", "nvpp", "cells", "status"],
         ["decide"] = ["auto", "queue", "answer", "status", "check", "put", "show"],
         ["ask"] = ["status", "answer", "show"],
         ["rules"] = ["status", "show", "check", "off", "on"],
@@ -535,13 +650,16 @@ public static partial class Program
         ["library"] = ["status", "export", "match", "decisions"],
         ["update"] = ["status", "renames", "accept"],
         ["deliver"] = ["build", "install-test", "install", "verify"],
-        ["plugin"] = ["diff"],
+        ["plugin"] = ["diff", "update", "write", "changes", "undo"],
         ["report"] = ["early", "ingame", "configs", "gameini"],
         ["skyrimnet"] = ["layers", "prompts", "turns", "recall", "world", "worldcheck", "actions", "triggers", "awareness", "usage", "budget", "audit"],
         ["ignore"] = ["list", "add", "remove"],
         ["settings"] = ["find", "set"],
-        ["mo2"] = ["begin", "check", "end", "rollback", "status"],
-        ["redo"] = ["add", "show", "check", "list", "import", "drop"],
+        ["hotkeys"] = ["set", "changes", "undo", "reapply"],
+        ["mo2"] = ["begin", "check", "end", "rollback", "status", "set", "undo", "list", "changes", "queue"],
+        ["fixit"] = ["list", "links", "changes", "undo"],
+        ["itm"] = ["status", "plan", "apply", "check", "undo"],
+        ["redo"] = ["add", "show", "check", "list", "import", "drop", "apply", "undo"],
         ["release"] = ["check", "art", "package"],
         ["pin"] = ["add", "list", "check", "drop"],
         ["tools"] = ["list", "set", "forget", "open", "install", "remove"],
@@ -552,7 +670,16 @@ public static partial class Program
         ["catalog"] = ["status", "where", "page", "add", "refresh", "import", "history", "search", "names"],
         ["author"] = ["prepare", "facts", "verify"],
         ["installs"] = ["show", "gaps", "choices", "join", "import-ric"],
-        ["logs"] = ["where"],
+        ["logs"] = ["where", "check", "fix", "keep"],
+        // assets / stacked / keywords / gear / zrange: the short names of Concord Desktop's xEdit Checks card (XfixPortName)
+        ["xfix"] = ["missing-assets", "stacked-duplicates", "invalid-keywords", "npc-gear-duplicates", "z-range", "relevel", "udr", "assets", "stacked", "keywords", "gear", "zrange",
+            "write", "changes", "undo"],
+        ["eslifier"] = ["slots", "find", "open", "check"],
+        ["darkface"] = ["status", "explain", "plan", "apply", "undo"],
+        ["recipe"] = ["plan", "apply", "list", "undo"],
+        ["crash"] = ["loop"],
+        ["health"] = ["plan", "fix"],
+        ["clashes"] = ["read", "mods", "status", "decide", "fix"],
     };
 
     /// <summary>How long a writer waits for another writer of the same workspace (tests shorten it).</summary>
@@ -568,6 +695,9 @@ public static partial class Program
         return a[0] switch
         {
             "init" or "mcp" or "keys" or "patch-test" or "companion" or "release" or "deploy" or "perf" or "logs" => false,
+            // the health check writes only its own report, the logging check's and the log copies (0.2.1); health plan / fix
+            // write only state\health-plan.*, and fix runs only steps that are no writers themselves (HealthFixes.IsWrite)
+            "health" => false,
             // read MO2's and the AI apps' files; connect writes only the AI app's settings (never a workspace)
             "instances" or "connect" or "capabilities" => false,
             // setup writes only its own reports (state\setup.*, checklist.json, each atomically) and reads the rest: as a
@@ -580,10 +710,25 @@ public static partial class Program
             // author reading writes only the evidence folder named by --out; it reads the workspace config at most
             "author" => false,
             "upstream" => sub is not "show",
-            "redo" => sub is "add" or "import" or "drop",
+            "redo" => sub is "add" or "import" or "drop" or "apply" or "undo",
             "dossier" or "pex" or "which" or "status" or "strings" => false,
             // their answers are files of their own (state\settings, state\refs, state\deadkeys*); set writes staging
             "refs" or "deadkeys" => false,
+            // read writes its own state\record-clashes* files, decide its own decisions\record-clashes.json, each under a lock
+            // of its own: a read of the whole list must not wait for an extract
+            // fix --yes writes the patch into MO2's mods folder and the ledger; without it only its preview (state\record-clashes.fix.json)
+            "clashes" => sub is "fix" && a.Any(x => x.Equals("--yes", StringComparison.OrdinalIgnoreCase)),
+            // the navmesh doctor writes only its own state\navmesh\ files; navmesh nvpp reads the plugin files named and
+            // patch writes only its new --out file, never a workspace
+            "navmesh" => false,
+            // reads the plugin files; writes only its own state\lightid.json / .md (each atomically)
+            "lightid" => false,
+            // the xEdit ports write only their own run folder (xfix\<port>\<stamp>); --apply writes the patch through
+            // houseCARL, so it waits for other writers (--apply --dry-run writes nothing); write / undo --apply write a mod
+            // folder and the ledger (without --apply only their preview)
+            "xfix" => a.Any(x => x.Equals("--apply", StringComparison.OrdinalIgnoreCase)) && !a.Any(x => x.Equals("--dry-run", StringComparison.OrdinalIgnoreCase)),
+            // the table writes state\hotkeys*; a preview writes only its own file (state\hotkey-set\), changes only reads
+            "hotkeys" => sub.Length == 0 || sub.StartsWith("--") || a.Any(x => x.Equals("--apply", StringComparison.OrdinalIgnoreCase)),
             // log readers: each writes only its own report (state\session.md, hooks*.md, saves\, cosave.md, bisect.md,
             // launch-check.md); a long analysis that holds the lock must not keep them waiting
             "session" or "hooks" or "saves" or "cosave" or "bisect" or "launch-check" => false,
@@ -591,19 +736,33 @@ public static partial class Program
             "pin" => sub is "add" or "drop",
             "settings" => sub is "set",
             // begin / end / rollback write the workspace's session, backups and ledger; check / status read
-            "mo2" => sub is "begin" or "end" or "rollback",
+            "mo2" => sub is "begin" or "end" or "rollback" || sub is "set" or "undo" or "queue" && a.Any(x => x.Equals("--apply", StringComparison.OrdinalIgnoreCase)),
+            // list reads skse-dlls.json, crashes.json, the save and link reports and writes only state\fixit.*; links without
+            // --apply writes only its preview (state\linkfix.*); links / undo with --apply write a mod folder and the ledger
+            "fixit" => sub is "links" or "undo" && a.Any(x => x.Equals("--apply", StringComparison.OrdinalIgnoreCase)),
+            // apply / undo write a mod folder in MO2's mods folder; status / plan / check read (plan: its own scratch copy)
+            "itm" => sub is "apply" or "undo",
             "crashes" => sub is "verdict",
-            // the ledger file is append-only; its readers print only
-            "ledger" => sub is "record" or "import",
+            // status / explain read; plan writes only its own preview (state\darkface\plan.*); apply / undo write the override mod
+            "darkface" => sub is "apply" or "undo",
+            // plan writes only its own preview (state\recipes\plan.*); apply and undo --apply write Concord's recipe mod folder and the ledger
+            "recipe" => sub == "apply" || sub == "undo" && a.Any(x => x.Equals("--apply", StringComparison.OrdinalIgnoreCase)),
+            // the ledger file is append-only; its readers print only (since-good too); mark-good appends a mark and copies the lists;
+            // repair appends correcting entries (with --dry-run it writes only its preview, state\ledger-repair.md)
+            "ledger" => sub is "record" or "import" or "mark-good" || sub == "repair" && !a.Contains("--dry-run"),
+            // crash loop: track / verify / checkin write decisions/crash-loop.json; status and plan read
+            "crash" => positional is ["loop", "track" or "verify" or "checkin", ..],
             // installs: join appends to the change ledger, import-ric writes a new record; show / gaps / choices read
             // (show and gaps write only their own report, state\installs*.md)
-            "installs" => sub is "join" or "import-ric",
+            "installs" => positional.FirstOrDefault() is "join" or "import-ric", // the CLI takes its options before the verb too
             // reads MO2 and the downloads only; each writes its own hit list (state\patches\<probe>.json); pool runs for minutes.
             // Patch age writes only --out and its review folder; patch tracking writes new files only (decisions\patch-tracking,
             // never overwritten); capture and review housecarl run houseCARL for minutes
             "patches" => false,
             // nexus find-file / dependents write only a new answer file of their own (decisions\patch-search\wham)
             "nexus" => sub.ToLowerInvariant() is not ("find-file" or "dependents"),
+            // reads the profile, its plugins, a save and ESLifier's files; writes only its own reports (state\eslifier-*)
+            "eslifier" => false,
             "live" => false,  // a dump runs for minutes; its results are new files of their own (state\live\<id>.json)
             // a run waits on the game for minutes; it writes only its own state\tests\<id>.run.json
             "devbench" => false,
@@ -628,9 +787,11 @@ public static partial class Program
 
     /// <summary>Options that are switches: they never take the next argument as a value, so "dossier --full MOD" keeps MOD.</summary>
     private static readonly HashSet<string> Switches = new(StringComparer.OrdinalIgnoreCase)
-        { "accept", "agents-note", "all", "all-json", "apply", "apps-only", "background", "check", "compare", "configs", "conflicts", "default-if-none", "dialogue", "dry-run", "elevated",
-          "estimate", "exact", "fingerprint", "force", "full", "json", "list", "mark", "mo2", "mo2-may-run", "no-default", "no-dialogs", "no-diff", "no-extract",
-          "no-pitfalls", "no-resaver", "no-skyrimnet", "offline", "print", "redo", "refresh", "resync", "show", "undo", "until-exit", "update", "write", "yes" };
+        { "accept", "agents-note", "all", "all-json", "apply", "apps-only", "background", "check", "compare", "configs", "conflicts", "default-if-none", "dialogue", "dry-run",
+          "elevated", "estimate", "exact", "fingerprint", "force", "full", "json", "launch", "list", "mark", "mo2", "mo2-may-run", "no-default", "no-dialogs", "no-diff", "no-dlls",
+          "no-extract", "no-pitfalls", "no-resaver", "no-save", "no-skyrimnet", "off", "offline", "on", "overwrite", "print", "redo", "refresh", "resync", "show", "undo", "until-exit", "update",
+          "write", "yes",
+          "no-confirm", "skip-baseline", "skip-floor", "esl" };
 
     private static bool TakesValue(string[] a, int i) => !Switches.Contains(a[i][2..]) && i + 1 < a.Length && !a[i + 1].StartsWith("--");
 
@@ -869,6 +1030,7 @@ public static partial class Program
         var g = DependencyGraph.Build(profile, vdata, log);
         WriteDeps(ws, g, log);
         RunLootCheck(ws, inst, vdata, g, log);
+        RunLightIdCheck(ws, inst, profile, log);
         log.Save(Path.Combine(run, "log.txt"));
         Console.WriteLine($"run folder: {run}");
         return 0;
@@ -1135,7 +1297,8 @@ public static partial class Program
             carry == null ? null : (p, s) => carry.GetValueOrDefault((p.ToLowerInvariant(), s.ToLowerInvariant())),
             Path.Combine(ws.CacheDir, "housecarl"), key, withScripts, log, withFaces, seeds,
             p => vdata.Winner(p) is { Loose: true } w && new FileInfo(w.FullPath) is { Exists: true } fi ? fi.Length : 1,
-            p => loadIndex.TryGetValue(p, out var i) ? i : int.MaxValue, pluginKey, inputs, force);
+            p => loadIndex.TryGetValue(p, out var i) ? i : int.MaxValue, pluginKey, inputs, force,
+            Concord.Core.Verify.HcCheck.MastersOf(g.Plugins));
         Json.Write(Concord.Core.Verify.HcCheck.FileFor(ws), r);
         Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "hccheck.md"), Concord.Core.Verify.HcCheck.Render(r));
         var (errors, unbound) = Concord.Core.Verify.HcCheck.Counts(r.Rows);
@@ -1169,6 +1332,7 @@ public static partial class Program
         var g = DependencyGraph.Build(profile, vdata, log);
         WriteDeps(ws, g, log);
         RunLootCheck(ws, inst, vdata, g, log);
+        RunLightIdCheck(ws, inst, profile, log);
         RunNexusCheck(ws, inst, inv, false, log);
         var sum = Concord.Core.Extract.Extractor.Run(ws, profile, vdata, g, inv, log, force);
         log.Info($"configs {sum.Configs:N0} ({sum.ConfigKeys:N0} keys) | MCM menus {sum.McmMenus} ({sum.McmOptions:N0} options) | " +
@@ -1930,33 +2094,6 @@ public static partial class Program
         return 0;
     }
 
-    /// <summary>concord hotkeys: the hotkey table (rule B13) from the sheets - every bound key, clash candidates, free
-    /// keys. Writes state\hotkeys.md and state\hotkeys.json.</summary>
-    private static int RunHotkeys(Workspace ws)
-    {
-        var dir = Path.Combine(ws.StateDir, "sheets");
-        if (!Directory.Exists(dir)) return Fail("no sheets - run 'concord sheet' first");
-        var sheets = Directory.GetFiles(dir, "*.json").Select(Json.Read<Concord.Core.Decide.SheetFile>).OfType<Concord.Core.Decide.SheetFile>().ToList();
-        var all = Concord.Core.Decide.Hotkeys.Collect(sheets);
-        // SkyrimNet's native hotkeys: its config folder belongs to the SkyrimNet stage, so the sheets leave it out
-        var v = VirtualData.Build(ws.OpenProfile(new Instance(ws.Config.Instance)), new RunLog { Quiet = true });
-        const string snHotkeys = "skse/plugins/skyrimnet/config/hotkey.yaml";
-        if (v.Winner(snHotkeys) is { Loose: true } w)
-        {
-            var snMod = v.Winner("skse/plugins/skyrimnet.dll")?.Layer ?? "SkyrimNet";
-            all.AddRange(Concord.Core.Decide.Hotkeys.FromSkyrimNetHotkeys(Concord.Core.Extract.ExtractContext.ReadText(w.FullPath), snHotkeys, snMod));
-        }
-        // the clash candidates' contexts from their mods' OnKeyDown handlers (G3): Claude judges only what code cannot
-        all = Concord.Core.Decide.Hotkeys.WithCode(all, Concord.Core.Decide.KeyHandlers.ScriptsOf(v, new ScriptStore(v)));
-        Json.Write(Path.Combine(ws.StateDir, "hotkeys.json"), all);
-        // the Hotkeys card: clash verdicts + free keys (hotkeys.json stays the plain list)
-        Json.Write(Path.Combine(ws.StateDir, "hotkeys-summary.json"), Concord.Core.Decide.Hotkeys.Summary(all));
-        var text = Concord.Core.Decide.Hotkeys.Render(all);
-        Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "hotkeys.md"), text);
-        Console.WriteLine(text.Split('\n').TakeWhile(l => !l.StartsWith("## Every binding")).Aggregate("", (s, l) => s + l + "\n"));
-        return 0;
-    }
-
     /// <summary>concord ask status | answer ID VALUE [--note TEXT] [--by WHO] | show - the questionnaire (S0 / S5).
     /// status lists the questions that apply to this modlist (rules\questions.yaml `when`), answered and open.</summary>
     private static int RunAsk(Workspace ws, List<string> a, Dictionary<string, string> o)
@@ -2475,10 +2612,28 @@ public static partial class Program
     /// <summary>concord crashes [--since yyyy-MM-dd] [--dir DIR] - stage S11: Crash Logger's crash-*.log and Trainwreck's Crashlogs\*.log (the SKSE log folder
     /// unless --dir) grouped by signature (exception + where), each with when, how long into play, the DLLs on the probable
     /// stacks and the mods shipping them, the plugins and object types near the crash. -> state\crashes.md, crashes.json</summary>
+    /// <summary>The versions copy for help names: the crash log's game and crash logger, SKSE from the last DLL check, Concord.</summary>
+    private static Concord.Core.Verify.HelpText.Versions ShareVersions(Workspace ws, Concord.Core.Verify.CrashGroup? g = null)
+    {
+        var dlls = File.Exists(Concord.Core.Deps.SkseDlls.FileFor(ws)) ? Json.Read<Concord.Core.Deps.SkseDllReport>(Concord.Core.Deps.SkseDlls.FileFor(ws)) : null;
+        return new(g?.Game ?? (dlls?.Runtime is { Length: > 0 } rt ? "Skyrim " + rt : null), dlls?.Skse, g?.Logger, Concord.Core.Live.CompanionPackage.ConcordVersion());
+    }
+
     private static int RunCrashes(Workspace ws, List<string> a, Dictionary<string, string> o)
     {
         var verdictFile = Concord.Core.Verify.CrashLogs.VerdictFile(ws);
         var verdicts = Json.Read<Concord.Core.Verify.CrashVerdictFile>(verdictFile) ?? new();
+        // concord crashes --share N|SIGNATURE: copy for help from the last report (0.2.1); reads no log, changes nothing
+        if (o.GetValueOrDefault("share") is { } shareOf)
+        {
+            if (shareOf == "true") return Fail("usage: concord crashes --share N|SIGNATURE  (N: the number in state\\crashes.md)");
+            var report = Json.Read<Concord.Core.Verify.CrashReport>(Path.Combine(ws.StateDir, "crashes.json")) ?? throw new InvalidOperationException("no crash report - run 'concord crashes' first");
+            var sg = int.TryParse(shareOf, out var sn) ? report.Groups.FirstOrDefault(x => x.Number == sn)
+                : report.Groups.FirstOrDefault(x => x.Signature.Equals(shareOf, StringComparison.OrdinalIgnoreCase));
+            if (sg == null) return Fail($"no crash signature '{shareOf}' in the last report");
+            Console.WriteLine(sg.Share ?? Concord.Core.Verify.HelpText.ForCrash(sg, ShareVersions(ws, sg)));
+            return 0;
+        }
         if (a.Count > 0 && a[0] == "verdict")
         {
             // concord crashes verdict N|SIGNATURE harmless|understood|fixed|open [--mod MOD] [--note TEXT]
@@ -2507,7 +2662,27 @@ public static partial class Program
                 return Fail($"--since '{s}': use yyyy-MM-dd");
             since = t;
         }
+        // log copies (0.2.1): the last game session's logs into logs\<session> first, then the kept crash logs the game's
+        // folder no longer has (Crash Logger and Trainwreck prune old ones) count too: "did it come back"
+        if (!o.ContainsKey("dir") && Path.GetFileName(folder.TrimEnd('\\', '/')).Equals("SKSE", StringComparison.OrdinalIgnoreCase))
+            try
+            {
+                var (maxSessions, maxBytes) = Concord.Core.Verify.LogCopies.Caps();
+                var kr = Concord.Core.Verify.LogCopies.Keep(ws.Root, Path.GetDirectoryName(folder.TrimEnd('\\', '/'))!, Concord.Core.Verify.LogCopies.GameRunning(), maxSessions, maxBytes);
+                if (kr.Copied != null) Console.WriteLine("log copies: " + kr.Say);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.WriteLine("log copies: not made (" + e.Message + ")"); }
         var logs = Concord.Core.Verify.CrashLogs.Read(folder, since);
+        var keptSessions = Concord.Core.Verify.LogCopies.Sessions(ws.Root);
+        var liveNames = logs.Select(l => Path.GetFileName(l.File)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var kf in Concord.Core.Verify.LogCopies.CrashFiles(ws.Root))
+            if (liveNames.Add(Path.GetFileName(kf)) && (since == null || (Concord.Core.Verify.CrashLogs.NameTime(kf) ?? File.GetLastWriteTime(kf)) >= since))
+            {
+                var kl = Concord.Core.Verify.CrashLogs.Parse(kf);
+                kl.File = Path.GetFileName(kf);
+                logs.Add(kl);
+            }
+        logs = logs.OrderBy(l => l.Time ?? Concord.Core.Verify.CrashLogs.NameTime(l.File)).ToList();
         var crashInst = new Instance(ws.Config.Instance);
         var vdata = VirtualData.Build(ws.OpenProfile(crashInst), new RunLog { Quiet = true });
         // the MO2 profile of each crash's session: a crash of another profile's load order does not count here
@@ -2522,6 +2697,15 @@ public static partial class Program
         // a fix already in the list (its DLL, under any mod folder name) is said as installed, with whether it crashed since
         var refs = fixLines.Select(x => (x.g, x.f, Ref: Concord.Core.Verify.KnownFixRef.Of(x.f, vdata, x.g.Last))).ToList();
         foreach (var (g, _, fr) in refs) g.KnownFixes.Add(fr);
+        (r.KeptFolder, r.KeptSessions, r.KeptBytes) = (Concord.Core.Verify.LogCopies.Dir(ws.Root), keptSessions.Count, keptSessions.Sum(k => k.Bytes));
+        // how many of the kept game sessions had each crash (log copies)
+        foreach (var g in r.Groups)
+        {
+            g.SessionsKept = keptSessions.Count;
+            g.SessionsWith = keptSessions.Count(k => k.Crashes.Any(c => g.Files.Any(f => Path.GetFileName(f).Equals(c, StringComparison.OrdinalIgnoreCase))));
+        }
+        // copy for help: each signature's ready text, with the known fixes above (0.2.1)
+        foreach (var g in r.Groups) g.Share = Concord.Core.Verify.HelpText.ForCrash(g, ShareVersions(ws, g));
         var md = Concord.Core.Verify.CrashLogs.Render(r);
         if (fixLines.Count > 0)
             md = "## Known fixes first\n\n" + string.Join("\n", refs.Select(x => $"- signature {x.g.Number} ({x.g.Location}, {x.g.Files.Count}x): {x.Ref.Say}. Source: {x.f.Source}")) + "\n\n" + md;
@@ -2637,7 +2821,7 @@ public static partial class Program
         }
     }
 
-    /// <summary>state\update-status.json (concord-update-status/1): what the last `update status` found, in one small object
+    /// <summary>state\update-status.json (concord-update-status/1): what the last `update status` found (or `update accept` set), in one small object
     /// for Concord Desktop's "What changed" card: the baseline's time, the mods new / changed / patched by others /
     /// removed, and the hand edits' states. The full report stays runs\&lt;id&gt;\update.json + UPDATE.md.</summary>
     private static void WriteUpdateStatus(Workspace ws, string? baseline, Concord.Core.Update.UpdateReport? r, string? run,
@@ -2726,6 +2910,8 @@ public static partial class Program
                 if (o.TryGetValue("why", out var why) && why != "true")
                     Concord.Core.Verify.Ledger.Append(Concord.Core.Verify.Ledger.FileFor(ws.Root), [Concord.Core.Verify.Ledger.Make("update", $"list accepted as it is (baseline {now.Taken})", DateTime.Now, [], [], why,
                         o.GetValueOrDefault("source") ?? "user", null)]);
+                // Concord Desktop's "What changed" counts from this accept at once, not from the last `update status`
+                WriteUpdateStatus(ws, now.Taken, null, null, RedoNow(ws, inst));
                 Console.WriteLine($"baseline {now.Taken}: {now.Mods.Count} mods, {now.FeatureMaps.Count} feature maps, {now.BaseFiles.Count} SkyrimNet base files " +
                                   $"({now.BaseOverrides.Count} overridden), {now.Bridges.Count} bridges, {now.Chronicle.Count} Chronicle entries, {(now.SkyrimNetBuild == null && now.SkyrimNetBase == null ? "SkyrimNet not installed" : $"SkyrimNet {now.SkyrimNetBuild ?? "?"} / base {now.SkyrimNetBase ?? "?"}")}, " +
                                   $"{now.HouseCarlTools.Count} houseCARL tools -> {Concord.Core.Update.Baselines.Dir(ws)}");
@@ -2741,7 +2927,8 @@ public static partial class Program
             var redo = RedoNow(ws, inst);
             if (redo.Count(Concord.Core.Update.RedoRecords.Owed) is > 0 and var owed)
                 report.Work.Add(new Concord.Core.Update.WorkItem("redo", $"{owed} hand edit(s) lost, gone or changed by an update",
-                    "concord redo check; redo each one as its record says, then 'concord redo drop ID' + 'redo add' with the new sha256"));
+                    "concord redo check; concord redo apply (a preview, then --yes) writes the KEY = VALUE ones again and updates their sha256; " +
+                    "redo the rest as each record says, then 'concord redo drop ID' + 'redo add' with the new sha256"));
             var run = ws.NewRunDir("update");
             var md = Concord.Core.Update.UpdateDiff.Render(report) + (redo.Count > 0 ? "\n" + Concord.Core.Update.RedoRecords.Render(redo, Concord.Core.Update.RedoRecords.FileFor(ws.DecisionsDir), 2) : "");
             Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(run, "UPDATE.md"), md);
@@ -2917,8 +3104,7 @@ public static partial class Program
                 if (InstallBlockers() is { Count: > 0 } running)
                     return Fail($"close {string.Join(", ", running)} first (MO2 and the game must be closed) - nothing written");
                 var target = InstallTarget(ws, inst, o, checkSync: false);
-                var mod = Path.Combine(inst.ModsDir, Concord.Core.Chronicle.ChroniclePackage.PatchName);
-                if (!Directory.Exists(mod) || !target.ModList().Any(m => m.Enabled && m.Name.Equals(Concord.Core.Chronicle.ChroniclePackage.PatchName, StringComparison.OrdinalIgnoreCase)))
+                if (Concord.Core.Deliver.ModPackageInstaller.EnabledFolder(target, Concord.Core.Chronicle.ChroniclePackage.Package) is not { } mod)
                     return Fail($"the Chronicle is not installed and enabled in the profile '{target.Name}' ('concord chronicle install --to {target.Name}')");
                 var written = Concord.Core.Chronicle.ChronicleCompact.Put(plan, mod, ws.BackupsDir);
                 Console.WriteLine($"{plan.Compactions.Count} compaction(s) -> {written}; the plan and the originals archived in {ws.BackupsDir}. " +
@@ -3237,6 +3423,8 @@ public static partial class Program
         try
         {
             if (RunToolsMore(a, o) is { } more) return more;
+            _ = Concord.Core.Setup.ToolFinder.All();   // a damaged tools.json is moved aside now, and said first
+            if (!o.ContainsKey("json") && Concord.Core.Setup.ToolFinder.SettingsNote() is { } damaged) Console.WriteLine($"note: {damaged}");
             switch (a)
             {
                 case [] or ["list"] when o.ContainsKey("json"):
@@ -3251,7 +3439,7 @@ public static partial class Program
                         var found = ToolFound(t);
                         Console.WriteLine($"  {t.Name,-10} {(found.Path != null ? $"{found.Path}{(found.Where.Length > 0 ? $" ({found.Where})" : "")}" : "not found")}" +
                                           (set.TryGetValue(t.Name, out var s) ? $"   set: {s}" : ""));
-                        foreach (var n in found.Notes) Console.WriteLine($"             {n}");
+                        foreach (var n in found.Notes.Where(n => n != Concord.Core.Setup.ToolFinder.SettingsNote())) Console.WriteLine($"             {n}");
                     }
                     var logs = Concord.Core.Util.GameFolders.Resolve();
                     Console.WriteLine($"  {"logs",-10} {logs.MyGames} ({logs.Why})" +
@@ -3273,6 +3461,15 @@ public static partial class Program
                     Console.WriteLine($"{(had ? "game logs folder forgotten" : "no game logs folder was set")}; Concord uses {now.MyGames} ({now.Why})");
                     return 0;
                 }
+                // the number settings (0.2.1): log copies' caps, the logging check's stale SKSE log
+                case ["set", var name, var number] when Concord.Core.Verify.LogCopies.NumberSettings.Contains(name, StringComparer.OrdinalIgnoreCase):
+                    if (!int.TryParse(number, out var num) || num <= 0) return Fail($"concord tools set {name} N: a whole number above 0, not '{number}'");
+                    Concord.Core.Setup.ToolFinder.RememberValue(name.ToLowerInvariant(), num.ToString());
+                    Console.WriteLine($"{name.ToLowerInvariant()} = {num} (remembered in {Concord.Core.Setup.ToolFinder.SettingsFile})");
+                    return 0;
+                case ["forget", var name] when Concord.Core.Verify.LogCopies.NumberSettings.Contains(name, StringComparer.OrdinalIgnoreCase):
+                    Console.WriteLine(Concord.Core.Setup.ToolFinder.ForgetValue(name.ToLowerInvariant()) ? $"{name} forgotten: the default again" : $"{name} was not set");
+                    return 0;
                 case ["set", var name, var path]:
                     var tool = Concord.Core.Setup.ToolFinder.Get(name);
                     var exe = Concord.Core.Setup.ToolFinder.Remember(name, path);
@@ -3288,7 +3485,7 @@ public static partial class Program
                     return Fail(usage);
             }
         }
-        catch (Exception e) when (e is ArgumentException or FileNotFoundException) { return Fail(e.Message); }
+        catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException) { return Fail(e.Message); }
     }
 
     /// <summary>concord companion package | check: Concord Companion's MO2-installable archive (companion\README.md, "Package").
@@ -3338,7 +3535,9 @@ public static partial class Program
     private static int PatchTest(List<string> a, Dictionary<string, string> o)
     {
         if (a.Count < 2) return Fail("usage: concord patch-test FILE KEY=VALUE... [--out FILE]");
-        var text = Concord.Core.Extract.ExtractContext.ReadText(a[0]);
+        if (o.TryGetValue("out", out var outFile) && Path.GetFullPath(outFile).Equals(Path.GetFullPath(a[0]), StringComparison.OrdinalIgnoreCase))
+            return Fail("--out names the file itself, and patch-test never writes the original: give --out another file");
+        var text = Concord.Core.Util.LiveFile.Read(a[0], out var encoding);
         var changes = a.Skip(1).Select(x => x.Split('=', 2)).ToDictionary(p => p[0], p => p.Length > 1 ? p[1] : "", StringComparer.OrdinalIgnoreCase);
         var r = Concord.Core.Deliver.ConfigPatcher.Patch(Path.GetExtension(a[0]), text, changes);
         var before = text.Replace("\r\n", "\n").Split('\n');
@@ -3358,7 +3557,12 @@ public static partial class Program
         }
         foreach (var p in r.Problems) Console.WriteLine("PROBLEM " + p);
         Console.WriteLine(r.Problems.Count == 0 ? "self-check: OK (decided keys changed, every other key unchanged)" : $"self-check: {r.Problems.Count} problem(s)");
-        if (o.TryGetValue("out", out var outFile)) Concord.Core.Util.AtomicFile.WriteAllText(outFile, r.Text);
+        if (outFile != null)
+        {
+            if (Concord.Core.Util.LiveFile.Encode(r.Text, encoding, changes.Values) is not { } bytes)
+                return Fail("not written: the file is in an old code page, so Concord cannot tell how to write the new letters in it");
+            Concord.Core.Util.AtomicFile.WriteAllBytes(outFile, bytes);
+        }
         return r.Problems.Count == 0 ? 0 : 1;
     }
 
@@ -4012,8 +4216,9 @@ public static partial class Program
         var inst = new Instance(ws.Config.Instance);
         var vdata = VirtualData.Build(ws.OpenProfile(inst), new RunLog { Quiet = true });
         var store = new ScriptStore(vdata);
-        var filter = o.TryGetValue("calls", out var rx)
-            ? new System.Text.RegularExpressions.Regex(rx, System.Text.RegularExpressions.RegexOptions.IgnoreCase) : null;
+        System.Text.RegularExpressions.Regex? filter;
+        try { filter = o.TryGetValue("calls", out var rx) ? new(rx, System.Text.RegularExpressions.RegexOptions.IgnoreCase) : null; }
+        catch (ArgumentException e) { return Fail($"--calls is not a pattern Concord can read: {e.Message}"); }
         Dictionary<string, List<string>>? sendersByEvent = null;
         var missing = 0;
         foreach (var n in names)

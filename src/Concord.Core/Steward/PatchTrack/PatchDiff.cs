@@ -209,10 +209,10 @@ public static class PatchDiff
 
     private static JsonArray Arr(IEnumerable<string?> items) => new(items.Select(i => (JsonNode?)i).ToArray());
 
-    public static JsonObject? Describe(string key, JsonObject? before, JsonObject after, Func<string?, string?> label, JsonObject? decision)
+    /// <summary>One record in both snapshots (old, new; null where a snapshot does not hold it). before and after are the
+    /// snapshots without their records.</summary>
+    public static JsonObject? Describe(string key, JsonObject? before, JsonObject? old, JsonObject after, JsonObject? @new, Func<string?, string?> label, JsonObject? decision)
     {
-        var old = before != null ? before["records"]![key] as JsonObject : null;
-        var @new = after["records"]![key] as JsonObject;
         var patch = Str(after["patch"])!;
         var (prev, curr) = (Known(old), Known(@new));
         var changes = new List<string>();
@@ -222,9 +222,9 @@ public static class PatchDiff
         var beforeParticipants = Strings(before?["participants"]).ToHashSet(StringComparer.Ordinal);
         var oldOverlap = before != null && prev.Count(beforeParticipants.Contains) > 1;
         if (!prev.Contains(patch) && !curr.Contains(patch) && outside == null && !oldOverlap) return null;
-        if (before == null && outside != "same projected values") gaps.Add("No earlier observation was supplied.");
-        if (before != null && old == null && !Absent(before, old, patch)) gaps.Add("Earlier patch coverage is unknown.");
-        if (before != null && @new == null && !Absent(after, @new, patch)) gaps.Add("Current patch coverage is unknown.");
+        if (before == null && outside != "same projected values") gaps.Add("There is no earlier snapshot to compare with.");
+        if (before != null && old == null && !Absent(before, old, patch)) gaps.Add("The earlier snapshot does not show this.");
+        if (before != null && @new == null && !Absent(after, @new, patch)) gaps.Add("The new snapshot does not show this.");
         if (old != null && @new != null && Str(before!["origin"]) == Str(after["origin"]))
         {
             if (Truthy(old["type"]) && Truthy(@new["type"]) && !Same(old["type"], @new["type"])) changes.Add("record type changed");
@@ -251,10 +251,10 @@ public static class PatchDiff
             {
                 if (!prev.Contains(who) && Absent(before, old, who)) flags.Add("contribution added");
                 else if (!curr.Contains(who) && Absent(after, @new, who)) flags.Add("contribution removed");
-                else if (before != null) gaps.Add($"{label(who)} was observed on only one side. Absence is unverified.");
+                else if (before != null) gaps.Add($"{label(who)} is in only one of the two snapshots. Concord cannot say whether it is really gone.");
             }
             else if (!Comparable(a, b))
-                gaps.Add($"{label(who)} contents incomparable. The representations differ or a body is unavailable.");
+                gaps.Add($"{label(who)} cannot be compared: one of the two snapshots does not hold it in the same form.");
             else
             {
                 if (!Same(a!["type"], b!["type"])) flags.Add("type changed");
@@ -278,9 +278,9 @@ public static class PatchDiff
         if (outside is "present now, previous state unknown" or "unassessed" or "patch coverage unknown") gaps.Add(outside);
         if (oldOverlap && outside == null && !curr.Contains(patch) && before != null)
             if (prev.Intersect(beforeParticipants).Except(curr).Any(p => !Absent(after, @new, p)))
-                gaps.Add("Prior overlap is outside the current search or incompletely covered.");
+                gaps.Add("An earlier clash was not looked at this time.");
         if (@new != null && !Truthy(@new["winner"]) && Str(after["origin"]) != "HappyCRappy") gaps.Add("Current winner unknown.");
-        if (@new == null && old != null) gaps.Add("The current winner was not observed. Follow the earlier IDs with --previous.");
+        if (@new == null && old != null) gaps.Add("Concord did not see which mod wins now.");
         var dismissed = decision != null && Strings(decision["patchReview"]!["dismissed"]).Contains(key) && gaps.Count == 0
                         && changes.Count == 0 && Same(old, @new) && !Truthy(before!["gaps"]) && !Truthy(after["gaps"]);
         return new JsonObject
@@ -294,19 +294,33 @@ public static class PatchDiff
         };
     }
 
+    /// <summary>The same row kept as text until it is written: thousands of rows as single nodes need over ten times that.</summary>
+    private static JsonObject Compact(JsonObject row)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(row));
+        return JsonObject.Create(doc.RootElement.Clone())!;
+    }
+
+    /// <summary>The snapshot to compare with: the last review's (beforePath its moved copy), else the named one.</summary>
+    private static SavedSnapshot? Before(JsonObject after, string? beforePath, string? reviewsPath, out JsonObject? decision, out JsonObject? reviews)
+    {
+        decision = reviews = null;
+        if (reviewsPath != null)
+        {
+            (var log, reviews) = Read(reviewsPath, "decisions");
+            decision = PatchState.LastReview(PatchState.Check(log), after);
+            if (decision != null) return PatchState.ReviewedSnapshot(decision, beforePath);
+        }
+        return beforePath != null ? new SavedSnapshot(beforePath) : null;
+    }
+
     /// <summary>compare: the current observation against the last review's snapshot (or a named earlier one).</summary>
     public static JsonObject Compare(string currentPath, string? beforePath, string? reviewsPath, bool all)
     {
-        var (after, current) = PatchState.Load(currentPath);
-        JsonObject? before = null, source = null, decision = null, reviews = null;
-        if (reviewsPath != null)
-        {
-            var (log, r) = Read(reviewsPath, "decisions");
-            reviews = r;
-            decision = PatchState.LastReview(PatchState.Check(log), after);
-            if (decision != null) (before, source) = PatchState.ReviewedSnapshot(decision, beforePath);
-        }
-        if (decision == null && beforePath != null) (before, source) = PatchState.Load(beforePath);
+        using var now = new SavedSnapshot(currentPath);
+        using var then = Before(now.Head, beforePath, reviewsPath, out var decision, out var reviews);
+        var (after, current) = (now.Head, now.Source);
+        var (before, source) = (then?.Head, then?.Source);
         if (before != null)
         {
             PatchState.SameProfile(before, after);
@@ -323,10 +337,10 @@ public static class PatchDiff
         if (before != null)
         {
             gaps.AddRange(Strings(before["gaps"]).Select(g => "Before: " + g));
-            if (Str(before["origin"]) != Str(after["origin"])) gaps.Add("Legacy categories and serialized contents are incomparable with houseCARL fields.");
+            if (Str(before["origin"]) != Str(after["origin"])) gaps.Add("The two snapshots were made by different tools, so their contents cannot be compared.");
         }
-        else gaps.Add("No earlier snapshot. A present disagreement has unknown history.");
-        if (decision == null) gaps.Add("No linked review. A saved observation does not establish what was checked.");
+        else gaps.Add("There is no earlier snapshot, so Concord cannot say since when the mods disagree.");
+        if (decision == null) gaps.Add("You have not written down yet that you checked this patch.");
         var relevant = new HashSet<string>(StringComparer.Ordinal) { patch };
         foreach (var snap in new[] { before, after })
             if (snap != null)
@@ -334,25 +348,25 @@ public static class PatchDiff
                 relevant.UnionWith(Strings(snap["participants"]));
                 relevant.UnionWith(Strings(snap["inherited"]));
             }
-        var oldForms = before?["records"] as JsonObject ?? [];
         var attention = new List<JsonObject>();
         var quiet = new List<JsonObject>();
         var spatial = new List<string>();
         var counts = new JsonObject();
-        foreach (var key in oldForms.Select(p => p.Key).Union(after["records"]!.AsObject().Select(p => p.Key)).Order(StringComparer.Ordinal))
+        foreach (var key in (then?.Keys ?? []).Union(now.Keys).Order(StringComparer.Ordinal))
         {
-            var item = Describe(key, before, after, Label, decision);
+            var (old, @new) = (then?.Get(key), now.Get(key));
+            var item = Describe(key, before, old, after, @new, Label, decision);
             if (item == null) continue;
-            relevant.UnionWith(Known(oldForms[key] as JsonObject));
-            relevant.UnionWith(Known(after["records"]![key] as JsonObject));
+            relevant.UnionWith(Known(old));
+            relevant.UnionWith(Known(@new));
             var category = Str(item["typeNow"]) ?? Str(item["typeBefore"]) ?? "unknown";
             counts[category] = (Int(counts[category]) ?? 0) + 1;
             if (item["changes"]!.AsArray().Count > 0 || item["gaps"]!.AsArray().Count > 0)
             {
-                attention.Add(item);
+                attention.Add(Compact(item));
                 if (new[] { Str(item["typeBefore"]), Str(item["typeNow"]) }.Any(t => t != null && WorldTypes.Contains(t))) spatial.Add(Str(item["formid"])!);
             }
-            else quiet.Add(item);
+            else quiet.Add(all ? item : new JsonObject { ["formid"] = Str(item["formid"]), ["dismissed"] = Bool(item["dismissed"]) });
         }
         attention = attention.OrderBy(i => i["changes"]!.AsArray().Count == 0).ToList();   // stable, like Python's sort
         var files = new JsonArray();

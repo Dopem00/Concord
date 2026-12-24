@@ -25,9 +25,9 @@ public static class CommandLineTests
         new(["init"]), new(["status", "--json"]), new(["status"]), new(["setup"]), new(["setup", "--json", "--mode", "ai"]), new(["setup", "--json", "--mode", "solo"]), new(["setup", "--json", "--mode", "ai", "--apps", "codex"]), new(["setup", "--json", "--apps-only"]),
         new(["inventory"]), new(["deps"]), new(["extract"]), new(["records"]), new(["hccheck"]), new(["menus"]), new(["dlls"]), new(["loot"]),
         new(["which", "scripts/a.pex", "--json"]), new(["which", "scripts/a.pex", "--out", "lookup.jsonl"]), new(["which", "--conflicts"]),
-        new(["hotkeys"]), new(["sheet"]), new(["cosave"]), new(["launch-check"]), new(["profile"]), new(["logs", "where", "--json"]), new(["session", "--list", "--json"]),
+        new(["sheet"]), new(["cosave"]), new(["launch-check"]), new(["profile"]), new(["logs", "where", "--json"]), new(["session", "--list", "--json"]),
         new(["bisect", "--good", "1", "--bad", "2", "--symptom", "a crash"]),
-        new(["nexus"]), new(["nexus", "--refresh"]), new(["nexus", "find-file", "A Patch.esp"]), new(["nexus", "dependents", "12604"]),
+        new(["nexus"]), new(["nexus", "--refresh"]), new(["nexus", "find-file", "A Patch.esp"]), new(["nexus", "dependents", "12604"]), new(["nexus", "dependents", "12604", "--max-pages", "25"]),
         new(["crashes"]), new(["crashes", "verdict", "1", "fixed"]),
         new(["saves"]), new(["saves", "list"]), new(["saves", "Save 212"]), new(["saves", "clean", "Save 212", "--yes"]),
         new(["ledger", "show"]), new(["ledger", "import", "--mo2", "--dry-run"]), new(["ledger", "import", "--mo2"]), new(["ledger", "record", "--kind", "setting", "--what", "a change", "--source", "user", "--why", "a test"]),
@@ -51,6 +51,52 @@ public static class CommandLineTests
         new(["author", "verify", "--pages", "p.json", "--out", "author-1"]),
         new(["connect", "codex", "--part", "server", "--dry-run", "--json"]), new(["connect", "codex", "--part", "guide", "--agents-note", "--dry-run", "--json"]), new(["connect", "claude-code", "--part", "server", "--replace", "--dry-run", "--json"]), new(["connect", "codex", "--part", "guide", "--undo", "--dry-run", "--json"]), new(["connect", "claude-desktop", "--print"]),
         new(["connect", "codex", "--part", "server", "--yes", "--json"], "changes an AI app's settings"),
+        // 0.2.1's commands
+        new(["lightid"]), new(["lightid", "--json"]), new(["health"]), new(["health", "--json"]), new(["health", "plan", "--json"]),
+        new(["logs", "check"]), new(["logs", "fix", "papyrus-on"]), new(["logs", "fix", "papyrus-off"]),
+        new(["ledger", "since-good", "--json"]), new(["ledger", "since-good", "--json", "--since", "good"]), new(["ledger", "mark-good"]), new(["ledger", "mark-good", "--note", "a test"]),
+        new(["ledger", "repair", "--notes", "{notes}", "--dry-run"]), new(["ledger", "repair", "--notes", "{notes}"]),
+        new(["eslifier", "slots", "--json"]), new(["eslifier", "slots", "--json", "--no-save", "--no-dlls"]), new(["eslifier", "slots", "--save", "Save 212"]),
+        new(["eslifier", "find", "--json"]), new(["eslifier", "check", "--json"]), new(["eslifier", "open", "--launch"], "starts ESLifier"),
+        new(["itm", "status", "--json"]), new(["itm", "check", "--json"]), new(["itm", "plan", "A.esp", "--json"]), new(["itm", "undo", "A.esp"]), new(["itm", "apply", "A.esp"], "starts xEdit"),
+        new(["darkface", "status", "--json"]), new(["darkface", "status", "--json", "--all"]), new(["darkface", "explain", "A.esp|000800", "--json"]), new(["darkface", "plan", "--json", "--mod", "Some Mod"]),
+        new(["darkface", "apply"]), new(["darkface", "apply", "--mod", "Some Mod"]), new(["darkface", "undo"]),
+        new(["crash", "loop", "status", "--json"]), new(["crash", "loop", "plan", "--json"]), new(["crash", "loop", "verify", "--json", "--sessions", "3"]), new(["crash", "loop", "checkin", "--json", "--note", "a test"]),
+        new(["bisect", "cell", "status", "--json"]),
+        new(["fixit"]), new(["fixit", "links", "--json"]), new(["fixit", "links", "--apply"]), new(["fixit", "changes", "--json"]), new(["fixit", "undo", "20261222-120000-a1b2"]), new(["fixit", "undo", "20261222-120000-a1b2", "--apply"]),
+        new(["mo2", "status"]), new(["mo2", "check"]), new(["mo2", "list", "--json"]), new(["mo2", "changes", "--json"]), new(["mo2", "set", "--mod", "Some Mod", "--on"]), new(["mo2", "set", "--mod", "Some Mod", "--off", "--apply"]),
+        new(["mo2", "set", "--plugin", "A.esp", "--before", "B.esp"]), new(["mo2", "set", "--plugin", "A.esp", "--after", "B.esp"]), new(["mo2", "undo", "20261222-120000-a1b2"]), new(["mo2", "undo", "20261222-120000-a1b2", "--apply"]),
+        new(["redo", "apply", "--dry-run", "--json"]), new(["redo", "apply", "--yes"]), new(["redo", "undo"]), new(["redo", "undo", "20261222-120000-a1b2", "--yes"]),
+        new(["navmesh", "check"]), new(["navmesh", "show"]), new(["navmesh", "list"]), new(["navmesh", "why", "0001A26F"]), new(["navmesh", "diff", "A.esp", "B.esp"]), new(["navmesh", "preflight", "0001A26F"]),
+        new(["navmesh", "cells"]), new(["navmesh", "status"]), new(["navmesh", "plan", "nvpp"]), new(["navmesh", "nvpp", "check", "--plugins", "A.esp"]), new(["navmesh", "nvpp", "verify", "--patch", "{new}"]),
+        new(["xfix", "assets", "--json"]), new(["xfix", "stacked", "--json", "--plan"]), new(["xfix", "keywords", "--json", "--plan"]), new(["xfix", "gear", "--json", "--plan"]), new(["xfix", "zrange", "--json", "--plan"]),
+        new(["xfix", "udr", "--json", "--plan"]), new(["xfix", "write", "zrange", "--json"]), new(["xfix", "write", "zrange", "--apply", "--json"]), new(["xfix", "write", "relevel", "--opt-in-relevel", "--json"]),
+        new(["xfix", "changes", "--json"]), new(["xfix", "undo", "20261222-120000-a1b2"]), new(["xfix", "undo", "20261222-120000-a1b2", "--apply"]), new(["xfix", "undo", "20261222-120000-a1b2", "--all"]), new(["xfix", "undo", "20261222-120000-a1b2", "--all", "--apply"]),
+        new(["hotkeys"]), new(["hotkeys", "set", "config:skse/plugins/a.ini#Keys.iShow", "--code", "65", "--json"]), new(["hotkeys", "set", "config:skse/plugins/a.ini#Keys.iShow", "--code", "65", "--apply", "--json"]), new(["hotkeys", "changes", "--json"]),
+        new(["hotkeys", "undo", "20261222-120000-a1b2"]), new(["hotkeys", "undo", "20261222-120000-a1b2", "--apply"]), new(["hotkeys", "reapply", "--json"]), new(["hotkeys", "reapply", "--json", "--apply"]),
+        new(["clashes", "read", "--mod", "A Mod;B Mod", "--force", "--json"]), new(["clashes", "mods", "--json"]), new(["clashes", "status", "--json"]),
+        new(["clashes", "decide", "fine", "--mod", "A Mod", "--card", "loses|look|Skyrim.esm|NPC_"]), new(["clashes", "decide", "later", "--mod", "A Mod", "--record", "000007:Skyrim.esm"]), new(["clashes", "decide", "clear", "--mod", "A Mod"]),
+        new(["clashes", "fix", "--mod", "A Mod", "--card", "loses|look|Skyrim.esm|NPC_", "--dry-run", "--json"]), new(["clashes", "fix", "--mod", "A Mod", "--record", "000007:Skyrim.esm", "--yes", "--allow-overwrite", "--json"]),
+        new(["clashes", "fix", "--mod", "A Mod", "--record", "000007:Skyrim.esm", "--drop", "--yes", "--json"]),
+        new(["recipe", "plan", "--file", "{recipes}", "--json"]), new(["recipe", "apply", "--json"]), new(["recipe", "list", "--json"]), new(["recipe", "undo", "20261222-120000-123"]), new(["recipe", "undo", "20261222-120000-123", "--apply"]),
+        new(["plugin", "update", "A.esp", "{new}", "--old", "{old}", "--map", "{map}", "--json"]), new(["plugin", "write", "A.esp", "{new}", "--old", "{old}", "--map", "{map}", "--json"]),
+        new(["plugin", "write", "A.esp", "{new}", "--old", "{old}", "--yes", "--json"]), new(["plugin", "changes", "--json"]), new(["plugin", "undo", "20261222-120000-a1b2", "--dry-run"]), new(["plugin", "undo", "20261222-120000-a1b2"]),
+    ];
+
+    /// <summary>0.2.1's command lines the window never sends (it refuses them, or no card has them): run as a terminal or an
+    /// AI app would, with the same --workspace, --offline and --progress jsonl.</summary>
+    private static readonly Row[] OutsideTheWindow =
+    [
+        new(["installs", "join", "--dry-run"]), new(["installs", "join"]), new(["installs", "import-ric", "--ric-dir", "{logs}"]),
+        new(["mo2", "queue", "{queue}"]), new(["mo2", "queue", "{queue}", "--apply", "--json"]), new(["mo2", "begin", "--reason", "test"]), new(["mo2", "end"]), new(["mo2", "rollback"]),
+        new(["recipe", "plan", "--file", "{recipes}", "--mod-folder", "A Folder", "--allow-overwrite"]),
+        new(["plugin", "write", "A.esp", "{new}", "--old", "{old}", "--in-place", "--esl", "--allow-overwrite"]), new(["plugin", "diff", "{old}", "{new}", "--map", "{map}"]),
+        new(["fixit", "list"]), new(["logs", "where"]), new(["logs", "keep", "--json"]), new(["health", "fix", "--id", "no-such-fix", "--dry-run", "--json"]),
+        new(["redo", "add", "--mod", "Some Mod", "--file", "a.ini", "--change", "a test"]), new(["redo", "import", "{notes}"]), new(["redo", "drop", "no-such-id"]),
+        new(["crash", "loop", "track", "--signature", "S", "--cause", "Test", "--fix", "x"]), new(["bisect", "cell", "init", "--cell", "0001A26F", "--candidates", "A.esp,B.esp"]), new(["bisect", "cell", "next"]), new(["bisect", "cell", "abort"]),
+        new(["bisect", "objects", "0001A26F", "--start"]), new(["bisect", "objects", "0001A26F", "--status"]),
+        new(["navmesh", "nvpp", "patch", "--plugins", "A.esp", "--out", "{logs}\\P.esp", "--dry-run"]),
+        new(["xfix", "missing-assets"]), new(["xfix", "stacked-duplicates"]), new(["xfix", "invalid-keywords"]), new(["xfix", "npc-gear-duplicates"]), new(["xfix", "z-range"]), new(["xfix", "relevel"]),
     ];
 
     /// <summary>The words a command says when it does not take an option (or a command line) it was given.</summary>
@@ -68,9 +114,11 @@ public static class CommandLineTests
     private sealed class Bench
     {
         public required string Concord, Scratch, Logs, Zip;
+        /// <summary>The files the user would pick, by their name in a row.</summary>
+        public Dictionary<string, string> Files { get; } = [];
         public required WorkspaceChoice Ws;
 
-        public string[] Fill(string[] args) => [.. args.Select(a => a.Replace("{ws}", Ws.Root).Replace("{logs}", Logs).Replace("{zip}", Zip))];
+        public string[] Fill(string[] args) => [.. args.Select(a => Files.Aggregate(a.Replace("{ws}", Ws.Root).Replace("{logs}", Logs).Replace("{zip}", Zip), (x, f) => x.Replace("{" + f.Key + "}", f.Value)))];
 
         public RunContext Ctx(bool online) => new() { Workspace = Ws, Online = online, Capabilities = AllCapabilities, InheritedEnv = _ => null, HouseCarl = Path.Combine(Scratch, "no-housecarl.exe") };
 
@@ -79,7 +127,7 @@ public static class CommandLineTests
             var e = new Dictionary<string, string?>(env, StringComparer.OrdinalIgnoreCase)
             {
                 ["LOCALAPPDATA"] = Path.Combine(Scratch, "la"), ["APPDATA"] = Path.Combine(Scratch, "ra"), ["USERPROFILE"] = Path.Combine(Scratch, "home"),
-                ["CONCORD_OFFLINE"] = "1",
+                ["CONCORD_OFFLINE"] = "1", ["CONCORD_MO2_LOCK"] = Path.Combine(Scratch, "MO2_WRITE.lock"),
             };
             var lines = new List<string>();
             var h = new ConcordRunner(Concord).Start(argv, e, Ws.Root, ev => { if (ev is RunEvent.Output o) lock (lines) lines.Add(o.Line); });
@@ -104,6 +152,12 @@ public static class CommandLineTests
         using (var z = System.IO.Compression.ZipFile.Open(zip, System.IO.Compression.ZipArchiveMode.Create))
         using (var w = new StreamWriter(z.CreateEntry("readme.txt").Open())) w.Write("not a tool");
         var b = new Bench { Concord = exe, Scratch = scratch, Logs = Path.Combine(scratch, "logs"), Zip = zip, Ws = WorkspaceChoice.For(Fake.Instance("Main"), "Main") };
+        foreach (var (name, file, text) in new[] { ("new", "New.esp", ""), ("old", "Old.esp", ""), ("map", "map.csv", "old_id,new_id,type,editorid\n"), ("recipes", "recipes.json", "{}"),
+                     ("queue", "queue.json", "[]"), ("notes", "notes.md", "## Some Mod\na note\n") })
+        {
+            b.Files[name] = Path.Combine(scratch, file);
+            File.WriteAllText(b.Files[name], text);
+        }
         foreach (var args in new[] { new[] { "tools", "set", "logs", b.Logs }, ["init"], ["extract"] })
         {
             var (argv, env) = CommandPolicy.Build(args, b.Ctx(online: false));
@@ -120,11 +174,13 @@ public static class CommandLineTests
         var bad = new List<string>();
         var ran = 0;
         // several at a time (each is a process of its own; the writers wait for each other)
-        await Parallel.ForEachAsync(Rows, new ParallelOptions { MaxDegreeOfParallelism = 6 }, async (row, _) =>
+        await Parallel.ForEachAsync(Rows.Select(r => (Row: r, Window: true)).Concat(OutsideTheWindow.Select(r => (Row: r, Window: false))), new ParallelOptions { MaxDegreeOfParallelism = 6 }, async (item, _) =>
         {
+            var row = item.Row;
             var args = b.Fill(row.Args);
             var lines = new List<(List<string> Argv, Dictionary<string, string?> Env)>();
-            foreach (var online in new[] { true, false })
+            if (!item.Window) lines.Add(([.. args, "--workspace", b.Ws.Root, "--offline", "--progress", "jsonl"], CommandPolicy.Build(["status"], b.Ctx(online: false)).Env));
+            else foreach (var online in new[] { true, false })
             {
                 var built = CommandPolicy.Build(args, b.Ctx(online));
                 if (!lines.Any(l => l.Argv.SequenceEqual(built.Argv))) lines.Add(built);
@@ -142,7 +198,8 @@ public static class CommandLineTests
             }
         });
         Assert.True(bad.Count == 0, $"{bad.Count} of {ran} command lines were not taken:\n    " + string.Join("\n    ", bad));
-        Assert.True(ran > 85, $"{ran} command lines ran");
+        Assert.True(ran > 200, $"{ran} command lines ran");
+        Console.WriteLine($"    {ran} command lines ran through concord.exe");
 
         // the test sees a refusal: an option no command has, on each command that reads its own options
         foreach (var args in new[] { new[] { "nexus", "find-file", "A.esp" }, ["nexus", "dependents", "12604"], ["catalog", "status"], ["author", "verify"], ["patches", "local"], ["patches", "age"],
@@ -166,6 +223,16 @@ public static class CommandLineTests
         foreach (var subs in new[] { CommandPolicy.ReadSubs, CommandPolicy.WriteSubCommands })
             foreach (var (cmd, list) in subs)
                 missing.AddRange(list.Where(s => !Has(cmd, s)).Select(s => cmd + " " + s));
+        // the lines the policy holds word for word, each with every option it lets through
+        foreach (var (cmd, sub, opts) in CommandPolicy.ShapedLines)
+        {
+            // an entry with no subcommand is the bare command, never one of its subcommands
+            var rows = Rows.Where(r => sub.Length == 0 ? r.Args[0] == cmd && (r.Args.Length == 1 || r.Args[1].StartsWith("--"))
+                : string.Join(" ", r.Args.Append("")).StartsWith($"{cmd} {sub} ", StringComparison.Ordinal)).ToList();
+            if (rows.Count == 0) missing.Add($"{cmd} {sub}");
+            else missing.AddRange(opts.Where(x => !rows.Any(r => r.Args.Contains(x))).Select(x => $"{cmd} {sub} {x}"));
+        }
+        missing.AddRange(CommandPolicy.NavmeshReadSubs.Where(x => !Has("navmesh", x)).Select(x => "navmesh " + x));
         Assert.True(Has("devbench", "run") && Has("tools", "install"), "the long subcommands");
 
         var web = Path.Combine(Repo() ?? throw new AssertException("not run from the source tree"), "src", "Concord.Desktop", "web");
@@ -181,10 +248,19 @@ public static class CommandLineTests
             foreach (Match m in Regex.Matches(text, "\\[\"([a-z-]+)\"(?:, ?\"([a-z][a-z-]*)\")?"))
             {
                 var (cmd, sub) = (m.Groups[1].Value, m.Groups[2].Success ? m.Groups[2].Value : null);
-                if (sub != null && known.Contains(cmd) && !known.Contains(sub) && !Has(cmd, sub) && cmd != "which" && !(cmd == "setup" && sub == "settings") && !(cmd == "update" && sub == "hand")) missing.Add($"{cmd} {sub} ({rel})");
+                if (sub is not (null or "grey") && known.Contains(cmd) && !known.Contains(sub) && !Has(cmd, sub) && cmd != "which" && !(cmd == "setup" && sub == "settings") && !(cmd == "update" && sub == "hand")) missing.Add($"{cmd} {sub} ({rel})");
             }
             foreach (Match m in Regex.Matches(text, "\"(--[a-z0-9-]+)\""))
                 if (!options.Contains(m.Groups[1].Value) && !host.Contains(m.Groups[1].Value)) missing.Add($"{m.Groups[1].Value} ({rel})");
+        }
+        // 0.2.1's commands as concord.exe itself lists them (Program.Subcommands): in one of the two tables
+        var program = File.ReadAllText(Path.Combine(Repo()!, "src", "Concord", "Program.cs"));
+        var all = pairs.Concat(OutsideTheWindow.Select(r => (Cmd: r.Args[0], Sub: (string?)r.Args[1]))).ToHashSet();
+        foreach (var cmd in new[] { "navmesh", "plugin", "mo2", "fixit", "itm", "redo", "logs", "installs", "xfix", "eslifier", "darkface", "recipe", "crash", "health", "hotkeys", "clashes" })
+        {
+            var list = Regex.Match(program, $@"\[""{cmd}""\] = \[([^\]]*)\]");
+            Assert.True(list.Success, $"Program.cs lists {cmd}'s subcommands");
+            missing.AddRange(Regex.Matches(list.Groups[1].Value, "\"([a-z-]+)\"").Select(m => m.Groups[1].Value).Where(x => !all.Contains((cmd, x))).Select(x => $"{cmd} {x} (Program.cs)"));
         }
         Assert.True(missing.Count == 0, "not in the table: " + string.Join("; ", missing.Distinct()));
     }

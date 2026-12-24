@@ -4,7 +4,7 @@ using Concord.Cli;
 namespace Concord.Tests;
 
 /// <summary>stewardpatchfind1221: `concord patches` in the command table, its help, and the MCP group action
-/// (concord_scan action="patches local" ...) turned into the same command line.</summary>
+/// (concord_steward action="patches local" ...) turned into the same command line.</summary>
 public static class StewardWiringTests
 {
     static (int Code, string Text) Run(params string[] args)
@@ -32,16 +32,16 @@ public static class StewardWiringTests
     [Test]
     public static void TheMcpGroupActionGivesTheSameCommandLine()
     {
-        var (call, problem) = McpServer.Prepare("concord_scan", new JsonObject
+        var (call, problem) = McpServer.Prepare("concord_steward", new JsonObject
         {
             ["action"] = "patches local", ["workspace"] = "W", ["pairs"] = new JsonArray("A.esp|B.esp", "C.esp | D.esp"),
         });
         Assert.Null(problem, "accepted");
         Assert.Equal("patches local --workspace W --pair A.esp B.esp --pair C.esp D.esp", string.Join(" ", call!.Cmd!), "command line");
-        (call, problem) = McpServer.Prepare("concord_scan", new JsonObject { ["action"] = "patches pool" });
+        (call, problem) = McpServer.Prepare("concord_steward", new JsonObject { ["action"] = "patches pool" });
         Assert.Null(problem, "accepted");
         Assert.Equal("patches pool", string.Join(" ", call!.Cmd!), "command line");
-        (_, problem) = McpServer.Prepare("concord_scan", new JsonObject { ["action"] = "patches fomod", ["roots"] = "R" });
+        (_, problem) = McpServer.Prepare("concord_steward", new JsonObject { ["action"] = "patches fomod", ["roots"] = "R" });
         Assert.NotNull(problem, "an argument the tool does not list is refused");
     }
 }

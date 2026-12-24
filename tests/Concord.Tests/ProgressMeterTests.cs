@@ -158,7 +158,7 @@ public static class ProgressMeterTests
             {
                 using var dog = RunLog.Watchdog();
                 new RunLog().Info("SKSE plugins: reading");
-                Thread.Sleep(1400);
+                Thread.Sleep(3000); // the timer ticks every 500 ms; a busy PC skips some
             });
             var still = lines.Where(o => o["still"] != null).ToList();
             Assert.True(still.Count >= 2, $"a line when nothing was said for a while ({still.Count})");

@@ -121,7 +121,7 @@ window.Concord = window.Concord || {};
       }));
       // a perf job of this window that starts, waits or ends: the page draws again (the status read again), unless a
       // dialog is open (its own end redraws). The returned function ends the listening when the page is left.
-      return ctx.adapter.on("job", (d) => {
+      return C.util.onJob(ctx, (d) => {
         const j = d && d.job;
         if (!j || !isPerfJob(j) || !/^#full\/perf/.test(location.hash) || (C.ui && C.ui.modalOpen && C.ui.modalOpen())) return;
         const now = j.state + "|" + ((j.steps || []).map((s) => s.waiting || s.state).join());

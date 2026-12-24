@@ -38,6 +38,8 @@ public sealed class BridgeHost : IDisposable
     private readonly IConcordCli _cli;
     private readonly WriteTokens _tokens = new();
     private readonly Drops _drops = new();
+    /// <summary>The files the user picked with pickFile, by whole path.</summary>
+    private readonly ConcurrentDictionary<string, bool> _picked = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, (RunHandle Handle, bool Track, List<string> Steps)> _runs = new();
     /// <summary>Runs waiting in the queue (not started yet): Stop takes them out before they start (Grok p327 note 1).</summary>
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _waiting = new();
@@ -111,6 +113,7 @@ public sealed class BridgeHost : IDisposable
         "logs.where" => await LogsWhereAsync().ConfigureAwait(false),
         "logs.pick" => await LogsPickAsync().ConfigureAwait(false),
         "logs.reset" => await LogsResetAsync().ConfigureAwait(false),
+        "pickFile" => await PickFileAsync(r).ConfigureAwait(false),
         _ => throw new BridgeError("unknown-type", r.Type),
     };
 
@@ -269,9 +272,39 @@ public sealed class BridgeHost : IDisposable
         Capabilities = await _cli.CapabilitiesAsync().ConfigureAwait(false),
     };
 
+    /// <summary>pickFile kind: the dialog's title, its pattern and the endings taken.</summary>
+    private static readonly IReadOnlyDictionary<string, (string Title, string Pattern)> PickKinds = new Dictionary<string, (string, string)>
+    {
+        ["recipe"] = ("Pick the recipe file your AI app wrote (.json)", "*.json"),
+        ["plugin"] = ("Pick the plugin file (.esp, .esm, .esl)", "*.esp;*.esm;*.esl"),
+        ["map"] = ("Pick the FormID map (.csv)", "*.csv"),
+    };
+
+    private async Task<object> PickFileAsync(Request r)
+    {
+        var kind = r.Need("kind");
+        if (!PickKinds.TryGetValue(kind, out var k)) throw new BridgeError("bad-field", $"no file kind '{kind}'");
+        var file = await _ui.PickFileAsync(k.Title, k.Pattern).ConfigureAwait(false);
+        if (file == null) return new { cancelled = true };
+        file = Path.GetFullPath(file);
+        if (!File.Exists(file) || !k.Pattern.Split(';').Any(p => file.EndsWith(p[1..], StringComparison.OrdinalIgnoreCase)))
+            throw new BridgeError("wrong-file", $"pick a file that ends in {k.Pattern.Replace("*", "").Replace(";", ", ")}");
+        _picked[file] = true;
+        return new { path = file };
+    }
+
+    /// <summary>A recipe or plugin line may name only files the user picked in this window's file dialog: a changed page
+    /// cannot point Concord at another file.</summary>
+    private void OnlyPickedFiles(IReadOnlyList<string> args)
+    {
+        if (CommandPolicy.PickedFiles(args).FirstOrDefault(f => !_picked.ContainsKey(f)) is { } other)
+            throw new BridgeError("refused", $"{other} was not picked in this window: pick the file again");
+    }
+
     private async Task<object> PreviewAsync(Request r)
     {
         var args = r.Strings("args");
+        OnlyPickedFiles(args);
         var ctx = await ContextAsync(r).ConfigureAwait(false);
         var (argv, env) = CommandPolicy.Build(args, ctx);
         return new { exe = _o.ConcordExe, argv, env, online = ctx.Online, needsToken = CommandPolicy.NeedsToken(args) };
@@ -280,6 +313,7 @@ public sealed class BridgeHost : IDisposable
     private async Task<object> ConfirmAsync(Request r)
     {
         var args = r.Strings("args");
+        OnlyPickedFiles(args);
         if (!CommandPolicy.NeedsToken(args)) throw new BridgeError("not-a-write", "this command needs no confirm; run it directly");
         // the command must be one the window would run, before the dialog promises it
         var (argv, _) = CommandPolicy.Build(args, await ContextAsync(r).ConfigureAwait(false));
@@ -289,6 +323,7 @@ public sealed class BridgeHost : IDisposable
     private async Task<object> RunAsync(Request r)
     {
         var args = r.Strings("args");
+        OnlyPickedFiles(args);
         var write = CommandPolicy.NeedsToken(args);
         // the command line first: a refused one (no list yet, ...) does not use up the confirm (Grok p327 note 2)
         var ctx = await ContextAsync(r).ConfigureAwait(false);

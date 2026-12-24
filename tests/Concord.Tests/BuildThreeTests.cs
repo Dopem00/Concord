@@ -33,6 +33,20 @@ public static class BuildThreeTests
         Assert.Equal(0, Directory.GetFiles(dir, "*.tmp", SearchOption.AllDirectories).Length, "no temporary file left");
     }
 
+    /// <summary>Another program keeps the file open: the error names the file (review 22 Dec: "Access to the path is denied.").</summary>
+    [Test]
+    public static void An_atomic_write_that_fails_names_the_file()
+    {
+        var f = Path.Combine(Temp("atomic-held"), "plugins.txt");
+        File.WriteAllText(f, "old");
+        Exception? error = null;
+        using (new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.Read))
+            try { AtomicFile.WriteAllText(f, "new"); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { error = e; }
+        Assert.Contains(f, Assert.NotNull(error, "it fails").Message, "the file is named");
+        Assert.Equal("old", File.ReadAllText(f), "and stays as it was");
+    }
+
     [Test]
     public static void Mo2_lock_reads_free_lines_and_takes_only_a_free_lock()
     {
@@ -49,6 +63,42 @@ public static class BuildThreeTests
         File.WriteAllText(l, "FREE (me 11:05, test done)");
         g = Mo2WriteGuard.Check(dir, l, null, 0, TimeSpan.FromHours(1), new HashSet<string>());
         Assert.True(g.Checks.Single(c => c.Name == "write lock").Ok, "the guard reads FREE as free (it said 'held' for any file before)");
+    }
+
+    /// <summary>Review 22 Dec, S6: several takers of the same FREE file at one moment. One gets it, every time, and the file
+    /// names that one.</summary>
+    [Test]
+    public static void Mo2_lock_goes_to_one_of_many_takers()
+    {
+        var l = Path.Combine(Temp("lock-race"), "MO2_WRITE.lock");
+        for (var round = 0; round < 300; round++)
+        {
+            File.WriteAllText(l, "FREE (round " + round + ", " + new string('x', 80) + ")\n");
+            var got = new bool[6];
+            using var start = new Barrier(got.Length);
+            var threads = Enumerable.Range(0, got.Length).Select(i => new Thread(() =>
+            {
+                start.SignalAndWait();
+                got[i] = Mo2Lock.Take(l, "HELD by taker " + i) == null;
+            })).ToList();
+            threads.ForEach(t => t.Start());
+            threads.ForEach(t => t.Join());
+            Assert.Equal(1, got.Count(g => g), "takers that got it in round " + round);
+            Assert.Equal("HELD by taker " + Array.IndexOf(got, true), File.ReadAllText(l).Trim(), "the file names it, and nothing of the old line is left");
+        }
+    }
+
+    /// <summary>A lock a dead run left behind: the error says how to free it.</summary>
+    [Test]
+    public static void A_held_lock_says_how_to_free_it()
+    {
+        var (state, backups, profile, lockFile, _) = Mo2Fixture("held");
+        File.WriteAllText(lockFile, "HELD by me 11:00");
+        try { Mo2Change.Begin(state, backups, profile, lockFile, "lead", "x", 0, new HashSet<string>(), DateTime.Now); Assert.True(false, "held"); }
+        catch (InvalidOperationException e)
+        {
+            foreach (var part in new[] { "HELD by me 11:00", lockFile, "concord mo2 status", "delete that file" }) Assert.Contains(part, e.Message, "says it");
+        }
     }
 
     internal static (string State, string Backups, string Profile, string Lock, string Ledger) Mo2Fixture(string name, int plugins = 40)
@@ -132,6 +182,35 @@ public static class BuildThreeTests
         "\nThreads by event script (frame 0)\n     1117  <no frames>\n      113  WeaponStyleEffect\n" +
         "\nThreads by current frame (what they are waiting in)\n       73  WeaponStyleEffect.GetAnimVar\n" +
         "\nSuspended stacks\n      106  FaceScript.OnNiNodeUpdate\n       75  <no data>\n       14  ModBridge.OnQuestStage\n";
+
+    [Test]
+    public static void A_second_rollback_keeps_the_first_before_rollback_copies()
+    {
+        // 0.2.0 review, LATER 5: the first try restored modlist.txt and stopped at plugins.txt; the second one then
+        // copied the restored modlist.txt over the user's own
+        var (state, backups, profile, lockFile, ledger) = Mo2Fixture("again");
+        var none = new HashSet<string>();
+        var (modlist, plugins) = (Path.Combine(profile, "modlist.txt"), Path.Combine(profile, "plugins.txt"));
+        var original = File.ReadAllText(modlist);
+        var s = Mo2Change.Begin(state, backups, profile, lockFile, "lead", "sort", 50, none, DateTime.Now);
+        File.AppendAllText(modlist, "+Mine\n");
+        File.AppendAllText(plugins, "*Mine.esp\n");
+        var (mineMods, minePlugins) = (File.ReadAllText(modlist), File.ReadAllText(plugins));
+        using (new FileStream(plugins, FileMode.Open, FileAccess.Read, FileShare.Read))
+            try { Mo2Change.Rollback(state, ledger, s, none, "lead", DateTime.Now); Assert.True(false, "plugins.txt is held"); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        Assert.Equal(original, File.ReadAllText(modlist), "half done: modlist.txt is back");
+        File.AppendAllText(plugins, "*Later.esp\n");
+        var later = File.ReadAllText(plugins);
+
+        Mo2Change.Rollback(state, ledger, s, none, "lead", DateTime.Now);
+        var before = Path.Combine(s.BackupDir, "before-rollback");
+        Assert.Equal(mineMods, File.ReadAllText(Path.Combine(before, "modlist.txt")), "the first copy of modlist.txt stays");
+        Assert.Equal(minePlugins, File.ReadAllText(Path.Combine(before, "plugins.txt")), "and of plugins.txt");
+        Assert.Equal(later, File.ReadAllText(Path.Combine(before + "-2", "plugins.txt")), "what changed between the two tries is kept too");
+        Assert.False(File.Exists(Path.Combine(before + "-2", "modlist.txt")), "a list already restored needs no second copy");
+        Assert.Equal(original, File.ReadAllText(modlist), "restored");
+    }
 
     [Test]
     public static void ReSaver_report_is_read_into_counts_findings_floods_and_tables()

@@ -89,11 +89,11 @@ public static class PatchOrder
         var gaps = new List<string>();
         foreach (var (key, p) in active)
         {
-            if (p["masters"] is null) gaps.Add($"Unknown master constraints for {Str(p["name"])}.");
+            if (p["masters"] is null) gaps.Add($"{Str(p["name"])} could not be read, so Concord does not know which mods it needs.");
             foreach (var m in p["masters"] as JsonArray ?? [])
             {
                 var master = Str(m)!;
-                if (!active.ContainsKey(Plugin(master))) gaps.Add($"{Str(p["name"])} requires {master}, missing from active facts.");
+                if (!active.ContainsKey(Plugin(master))) gaps.Add($"{Str(p["name"])} needs {master}, which is not switched on in your list.");
                 else edges.Add(new Edge(Plugin(master), key, "header master"));
             }
         }
@@ -108,7 +108,7 @@ public static class PatchOrder
                 Require(Str(r!["hardness"]) == "advice" && Text(r["reason"]), "expected an advisory rule");
                 var (a, b) = (Plugin(Str(r["before"])), Plugin(Str(r["after"])));
                 if (active.ContainsKey(a) && active.ContainsKey(b)) edges.Add(new Edge(a, b, "advice: " + Str(r["reason"])));
-                else gaps.Add($"Unresolved advice for {a} before {b}.");
+                else gaps.Add($"The advice to load {a} before {b} does not count: one of the two is not switched on.");
             }
         }
         return (edges, sources, gaps);

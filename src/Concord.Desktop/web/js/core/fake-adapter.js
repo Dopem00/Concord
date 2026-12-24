@@ -123,6 +123,16 @@ window.Concord = window.Concord || {};
         return { exit_code: 0, outcome: "ok", stdout: JSON.stringify(s), stderr: "" };
       }
       if (C.SAMPLE.calls[key]) return { exit_code: 0, outcome: "ok", stdout: JSON.stringify(C.SAMPLE.calls[key]), stderr: "" };
+      // the logging check's Papyrus step, as LoggingCheck.Guide prints it (Concord writes no INI)
+      if (args[0] === "logs" && args[1] === "fix") {
+        const on = args[2] === "papyrus-on";
+        return { exit_code: 0, outcome: "ok", stderr: "", stdout: [`what to set (Concord changes nothing): concord logs fix ${args[2]}`,
+          `  Papyrus logging ${on ? "ON while you hunt a script problem (logging, tracing, line numbers)" : "OFF (logging, tracing, line numbers, profiling)"}`,
+          `  with the game closed, open ${C.SAMPLE.ROOT.replace(/\\Concord\\.*$/, "")}\\profiles\\Default\\Skyrim.ini and set these lines (add the ones that are not there):`,
+          "      [Papyrus]", `      bEnableLogging=${on ? 1 : 0}`, `      bEnableTrace=${on ? 1 : 0}`, `      bLoadDebugInformation=${on ? 1 : 0}`, "      bEnableProfiling=0",
+          "  Mod Organizer's INI Editor (Tools menu) opens the same file for this profile",
+          "  Concord does not change your INI files itself; Check again reads them again"].join("\r\n") };
+      }
       const line = `error: unknown command '${args[0]}' - 'concord help' lists them`;
       return { exit_code: 1, outcome: "failed", stdout: "", stderr: line, error_line: line, error_key: "unknown-command" };
     }
@@ -178,7 +188,7 @@ window.Concord = window.Concord || {};
           s.state = "done";
           if (s.args[0] === "saves" && s.args[1] === "clean") {
             const name = s.args[2];
-            const out = `${C.SAMPLE.ROOT}\\staging\\saves-clean\\${name}-20261220-094512\\Cleaned_${name}.ess`;
+            const out = `${C.SAMPLE.ROOT}\\staging\\saves-clean\\${String(name).split("_")[0] || name}-20261220-094512\\Cleaned_${name}.ess`;
             job.stdout.push(`cleaned copy: ${out}`, "  before: 41 suspended stacks, 12 active scripts", "  after:  0 suspended stacks, 12 active scripts",
               `  the original ${name}.ess was not changed (sha256 checked); log clean.log`);
           }

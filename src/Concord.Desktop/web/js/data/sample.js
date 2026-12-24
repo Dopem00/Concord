@@ -35,6 +35,8 @@ window.Concord = window.Concord || {};
     "state\\crashes.json": {
       folder: "C:\\Users\\you\\Documents\\My Games\\Skyrim Special Edition\\SKSE",
       logs: 9, parsed: 9, unparsed: [], unparsed_explained: [],
+      // log copies (0.2.1): the game sessions Concord kept the logs of
+      kept_folder: ROOT + "\\logs", kept_sessions: 12, kept_bytes: 48234496,
       groups: [
         { number: 1, signature: "EXCEPTION_ACCESS_VIOLATION@SkyrimSE.exe+01B4D9F", exception: "EXCEPTION_ACCESS_VIOLATION",
           location: "SkyrimSE.exe+01B4D9F", where: "The game (path search)",
@@ -42,6 +44,7 @@ window.Concord = window.Concord || {};
           first: "2026-12-16T20:05:31", last: "2026-12-19T21:04:55", shortest_uptime: "00:18:02", longest_uptime: "01:42:10",
           dlls: [], plugins: ["Riverwood Expanded.esp", "Northern Roads Overhaul.esp"], object_types: ["TESObjectREFR", "TESObjectCELL"],
           reopened: false, counts: true, profiles: ["Main playthrough"], family: "pathing", family_label: "NPC pathing", explained: [],
+          sessions_with: 3, sessions_kept: 12,
           known_fixes: [{ id: "door-path-null-cell", name: "Door Path Null Cell Fix", url: "https://www.nexusmods.com/skyrimspecialedition/mods/203747", own: true,
             line: "an NPC's path search through a teleport door whose other side has no loaded cell", source: "the fix's own page" }],
           explain: "An NPC tried to plan a walk through a door into a place the game had not loaded. The game reads an empty cell and stops." },
@@ -151,6 +154,21 @@ window.Concord = window.Concord || {};
       ],
       unreadable: [], notes: [], faces: true, seeds: 0
     },
+    // LightId.cs LightIdReport (concord lightid): empty values are left out
+    "state\\lightid.json": {
+      format: "concord-lightid 1", taken: "2026-12-20T09:12:30", plugins: 1031, walked: 640, records: 3, on_real_object: 1, links: 0, look: 2, seconds: 0.8,
+      rows: [
+        { plugin: "Old Lanterns Patch.esp", mod: "Old Lanterns Patch", url: "https://www.nexusmods.com/skyrimspecialedition/mods/900004",
+          cause: "Likely made for an older copy of Lanterns.esp, before it was flagged light.",
+          todo: "Look for a newer version of this plugin. If there is none, report it to its author, or make a small repair patch in xEdit.",
+          items: [
+            { kind: "replaces", look: true, master: "Lanterns.esp", id: "012801:Lanterns.esp", game_id: "801", what: "placed object LanternPost in RiverwoodExterior", say: "It replaces a real object: placed object WoodFence in RiverwoodExterior." },
+            { kind: "doubled", look: true, master: "Lanterns.esp", id: "012950:Lanterns.esp", game_id: "950", what: "placed object LanternHanging", say: "ID 950 is free in Lanterns.esp, so the game adds an extra copy. The object the patch meant to change stays as it was." },
+            { kind: "nothing", look: false, master: "Lanterns.esp", id: "012960:Lanterns.esp", game_id: "960", what: "item list LanternParts", say: "ID 960 is free in Lanterns.esp. The change the patch meant does not happen." }
+          ] }
+      ],
+      missing: [], errors: []
+    },
     // DependencyGraph.cs Health (concord deps)
     "state\\health.json": { missing_masters: ["Old Map Markers - Patch.esp needs OldMapMarkers.esm (not active)"], unlinked_scripts: [], unreadable_files: [], orphan_events: [] },
     // Loot.cs LootReport (concord loot)
@@ -187,8 +205,19 @@ window.Concord = window.Concord || {};
 
     // the reports the Full report buttons open
     "state\\crashes.md": "# Crashes\n(sample report)\n",
+    // LoggingCheck.cs LoggingReport (concord logs check, 0.2.1)
+    "state\\logging.json": {
+      taken: "2026-12-20T09:13:05", my_games: "C:\\Users\\you\\Documents\\My Games\\Skyrim Special Edition", why: "the game's logs are here",
+      papyrus_logging: true, ini_file: "C:\\Modding\\MO2\\profiles\\Default\\Skyrim.ini", papyrus_from: {}, level: "look",
+      findings: [
+        { id: "crash-logger", level: "ok", title: "Crash Logger is installed", say: "From the mod Crash Logger SSE AE VR." },
+        { id: "skse-log", level: "ok", title: "SKSE's log is there", say: "Last written 2026-12-20 08:40." },
+        { id: "papyrus-logging", level: "look", title: "Papyrus logging is on", say: "Papyrus logging writes every script error to a file while you play. That costs some speed and is only worth it while you hunt a script problem. bEnableTrace is on too, which cost more.", fix: "papyrus-off", do: "When the hunt is done, set the [Papyrus] lines to 0 in C:\\Modding\\MO2\\profiles\\Default\\Skyrim.ini with the game closed." }
+      ]
+    },
     "state\\skse-dlls.md": "# SKSE plugins\n(sample report)\n",
     "state\\hccheck.md": "# Plugin check\n(sample report)\n",
+    "state\\lightid.md": "# IDs that do not fit a light plugin\n(sample report)\n",
     "state\\updates-plan.md": "# Updates\n(sample report)\n"
   };
 

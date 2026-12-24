@@ -170,7 +170,7 @@ public sealed class RunHandle
         string? key;
         bool refused;
         lock (_gate) { err = _errorLine ?? _lastErr; tail = [.. _tail]; key = _errorKey; refused = _refused; }
-        var result = new RunResult(code, Outcome.For(code, _stopRequested, _killed, err, key, refused), err, key ?? Outcome.Match(err), _sw.Elapsed, tail);
+        var result = new RunResult(code, Outcome.For(code, _stopRequested, _killed, err, key, refused), err, key ?? Outcome.HostFailure(code) ?? Outcome.Match(err), _sw.Elapsed, tail);
         if (_result.TrySetResult(result)) Raise(new RunEvent.Exited(Id, result));
     }
 

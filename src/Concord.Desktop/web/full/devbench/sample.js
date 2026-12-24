@@ -33,5 +33,26 @@ window.Concord = window.Concord || {};
     } });
   // records (the full check's houseCARL step): after it, test export finds the records
   S.writes.push({ match: (a) => a[0] === "records" && a.length === 1, apply: (a, f) => { f.noRecords = false; return { exit_code: 0, stdout: ["records: 1031 plugins"] }; } });
+  // `bisect cell status --json` (lane concord_desktop_wave3_ui): CellBisect.ToJson in the CLI's snake_case. normal: round 3
+  // of a search; "nohc": a finished one that found the plugin; "empty": none (the CLI's own refusal line, exit 1)
+  const round = (number, phase, active, disabled, verdict, extra) => Object.assign({ number, phase, repeat: 0, active, disabled, testing: [], other: [], for_masters: [],
+    why: "", verdict, recorded: verdict ? "2026-12-21T20:00:00" : undefined }, extra || {});
+  const all = ["Riverwood Expanded.esp", "Snowy Paths.esp", "Roadside Inns.esp", "Greener Plains.esp", "Hearth Homes.esp", "Lantern Patch.esp"];
+  const bisect = (finished) => ({
+    version: 1, target: { name: "Riverwood", worldspace: "Tamriel", x: 5, y: -1, coc: "coc Riverwood", soak_seconds: 60, timeout_seconds: 300 },
+    candidates: all, pinned: ["Old Lanterns.esm"], masters: {}, options: { clean_repeats: 1, confirm_final: true, timeout_is_crash: true, skip_baseline: false, skip_floor: false },
+    status: finished ? "Isolated" : "InProgress", phase: finished ? "Done" : "Search", created: "2026-12-21T19:30:00", updated: "2026-12-21T20:40:00",
+    search: finished ? [] : ["Roadside Inns.esp", "Greener Plains.esp", "Hearth Homes.esp"], kept: [], found: finished ? ["Roadside Inns.esp"] : [],
+    eliminated: finished ? ["Riverwood Expanded.esp", "Snowy Paths.esp", "Greener Plains.esp", "Hearth Homes.esp", "Lantern Patch.esp"] : ["Riverwood Expanded.esp", "Snowy Paths.esp", "Lantern Patch.esp"],
+    cleared: [], innocent: [], pending: finished ? undefined : round(4, "Search", ["Roadside Inns.esp", "Greener Plains.esp"], ["Riverwood Expanded.esp", "Snowy Paths.esp", "Hearth Homes.esp", "Lantern Patch.esp"], undefined),
+    history: [round(1, "Baseline", all, [], "Crash"), round(2, "Floor", [], all, "Clean"), round(3, "Search", all.slice(0, 3), all.slice(3), "Clean", { note: "stayed 2 minutes" })]
+      .concat(finished ? [round(4, "Search", ["Roadside Inns.esp"], all.filter((x) => x !== "Roadside Inns.esp"), "Crash"), round(5, "Confirm", ["Roadside Inns.esp"], all.filter((x) => x !== "Roadside Inns.esp"), "Crash")] : []),
+    clean_streak: 0, next_repeat: 0, grouped: [], notes: ["Old Lanterns.esm stays on in every round: Lantern Patch.esp needs it"],
+    result: finished ? { kind: "single", culprits: ["Roadside Inns.esp"], say: "Roadside Inns.esp crashes Riverwood on its own (confirmed)." } : undefined,
+    progress: finished ? "Isolated: Roadside Inns.esp crashes Riverwood on its own (confirmed)." : "round 4: 2 of 6 plugins touching Riverwood (Tamriel 5,-1)",
+    rounds_left: finished ? 0 : 3, say: finished ? "Roadside Inns.esp crashes Riverwood on its own (confirmed)." : "round 4: 2 of 6 plugins touching Riverwood (Tamriel 5,-1)" });
+  S.calls.push({ match: (a) => a[0] === "bisect" && a[1] === "cell" && a[2] === "status", answer: (a, f) => f.scenario === "empty"
+    ? { exit_code: 1, stdout: "", stderr: "error: no cell bisect in C:\\Users\\you\\Games\\Frostfall Odyssey\\Concord\\Main playthrough\\state\\bisect\\cell.json: start one with concord bisect cell init --cell ID --candidates P1,P2,..." }
+    : { exit_code: 0, stderr: "", stdout: JSON.stringify(bisect(f.scenario === "nohc"), null, 2) } });
   S.scenarios.empty = (S.scenarios.empty || []).concat((files) => { Object.keys(files).filter((k) => k.startsWith("state\\tests\\")).forEach((k) => delete files[k]); });
 })(window.Concord);

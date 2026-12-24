@@ -11,6 +11,11 @@ nothing the slim release needs. Each screen lives in its own folder:
 | `history/` | History: Changes (ledger, write down a change, import from MO2 backups), Decisions, Hand edits; bisect | `#history`, `#history/decisions`, `#history/edits`, `#history/record`, `#history/import`, `#history/bisect` |
 | `tips/` | Tool tips (Needs / Works better with / Concord pairs these), folded under a tool row; review page | `#full/tips[/open]` |
 | `install/` | Installing a dropped zip: drop zone, every state (check, nonet, wrong, other, unsafe, unpack, done, update, rollback, busy, remove, loose) | `#install[/<state>]` |
+| `maintain/` | Maintenance: plugin slots (ESLifier slots / find / check), dark faces (darkface status / plan, apply / undo behind a confirm), ITM cleaned copies (itm status --json, itm plan, itm undo behind a confirm), xEdit Checks (xfix assets / stacked / keywords / gear / zrange / udr [--plan] --json; --apply and relevel stay on the command line), Recipes (recipe plan / apply / list / undo) and Plugin update (plugin update / write / changes / undo; in place stays on the command line), each behind a preview and a confirm | `#full/maintain` |
+| `recordclashes/` | Record clashes: what a mod lost to plugins loaded later, record by record, and what it took; the player's answers (own preview scenarios `rc-*`, listed in sample.js) | `#card/recordclashes` |
+| `navmesh/` | Navmesh: the score, the worst places (whose navmesh wins, what a re-bake touches), long-distance routes (NVPP: navmesh plan nvpp), the bake pre-flight; all reads | `#full/navmesh` |
+| `fixit/` | Fix it: what to install, the health fix plan (health plan --json), crash fixes: did it come back? (crash loop status / verify --json, checkin behind a confirm), broken links, load order changes | `#full/fixit` |
+| `devbench/` | Run a test: DevBench's state, the test plans and their runs, the cell bisect's status (bisect cell status --json) | `#full/devbench` |
 | `codex/` | Codex one click: server block, skills (+ optional AGENTS.md note, off by default; skipped with AGENTS.override.md), houseCARL block; undo by hash | `#full/codex[/server|guide|guide-override|housecarl|existing|undo-edited]` |
 
 `preview.html` opens every page with the fake adapter and sample data (made-up names): `preview.html?scenario=normal|nohc|empty|old|override`.

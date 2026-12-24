@@ -343,15 +343,14 @@ public static class Builders
             var rel = rel0;
             var provs = v.Files.GetValueOrDefault(rel) ?? [];
             var basisProv = provs.LastOrDefault(p => !p.Layer.Equals(opt.ConfigModName, StringComparison.OrdinalIgnoreCase));
-            string text;
             string outRel = rel;
-            if (basisProv == null) text = ""; // a file nothing ships yet (an MCM Helper user ini)
-            else if (basisProv.Loose)
+            // empty: a file nothing ships yet (an MCM Helper user ini); archived: the patched copy goes out loose at the same path
+            var basis = basisProv == null ? [] : ExtractContext.ReadBytes(basisProv);
+            var text = Concord.Core.Util.LiveFile.Decode(basis, out var encoding);
+            if (basisProv is { Loose: true })
             {
-                text = ExtractContext.ReadText(basisProv.FullPath);
                 if (v.LayerDirs.TryGetValue(basisProv.Layer, out var dir)) outRel = Path.GetRelativePath(dir, basisProv.FullPath).Replace('\\', '/');
             }
-            else text = ExtractContext.ReadText(basisProv); // archived: the patched copy goes out loose at the same path
             var changes = g.GroupBy(i => i.S.Row.Key!, StringComparer.OrdinalIgnoreCase).ToDictionary(x => x.Key, x => x.Last().S.Final!, StringComparer.OrdinalIgnoreCase);
             var r = ConfigPatcher.Patch(Path.GetExtension(rel), text, changes, dead.Select(d => d.Key).ToList());
             if (r.Problems.Count > 0)
@@ -367,7 +366,17 @@ public static class Builders
                 foreach (var i in g) res.Failed.Add((i, $"'{outRel}' would be written outside the delivery folder"));
                 continue;
             }
-            Write(outRoot, outRel, r.Text);
+            // the copy stays in the encoding of the file it is made from; what cannot be kept is refused
+            var bytes = basis.AsSpan().SequenceEqual(Concord.Core.Util.LiveFile.Encode(text, encoding, []))
+                ? Concord.Core.Util.LiveFile.Encode(r.Text, encoding, changes.Select(c => c.Key + c.Value)) : null;
+            if (bytes == null)
+            {
+                const string why = "the file is in an old Windows encoding (or its text is damaged) and Concord cannot safely write this into it: set it by hand";
+                foreach (var i in g) res.Failed.Add((i, why));
+                if (g.Count == 0) res.Notes.Add($"{rel}: dead setting(s) {string.Join(", ", dead.Select(d => d.Key))} NOT removed: {why}");
+                continue;
+            }
+            Write(outRoot, outRel, bytes);
             res.Files.Add(outRel);
             res.Delivered.AddRange(g);
             if (g.Count > 0) res.Notes.Add($"{outRel}: {changes.Count} key(s) from {(basisProv == null ? "a new file" : basisProv.Layer)}");
@@ -376,12 +385,14 @@ public static class Builders
         return res;
     }
 
-    private static void Write(string root, string rel, string text)
+    private static void Write(string root, string rel, string text) => Write(root, rel, Encoding.UTF8.GetBytes(text));
+
+    private static void Write(string root, string rel, byte[] bytes)
     {
         // every path here is relative to the delivery folder; one that leaves it is never written
         var path = Util.Paths.Under(root, rel) ?? throw new InvalidDataException($"'{rel}' would be written outside {root}");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        Concord.Core.Util.AtomicFile.WriteAllText(path, text, new UTF8Encoding(false));
+        Concord.Core.Util.AtomicFile.WriteAllBytes(path, bytes);
     }
 
     private static string Safe(string s) => string.Concat(s.Select(c => Path.GetInvalidFileNameChars().Contains(c) || c == '$' ? '_' : c)).Trim();

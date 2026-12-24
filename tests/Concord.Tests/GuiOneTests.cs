@@ -57,6 +57,48 @@ public static class GuiOneTests
     }
 
     [Test]
+    public static void Never_during_a_Nexus_run_stops_the_batches_still_to_come()
+    {
+        // 0.2.0 review, LATER 8: the switch was read once, at the start
+        using var nohc = new NoHouseCarl();
+        var was = Offline.WindowSettingsPath;
+        var settings = Path.Combine(nohc.Root, "settings.json");
+        Offline.WindowSettingsPath = settings;
+        try
+        {
+            File.WriteAllText(settings, "{\"internet\":\"allow\"}");
+            NexusFacts.Direct = q =>
+            {
+                lock (nohc.Asked) nohc.Asked.Add(q);
+                // the user sets Never while the first batch is on its way
+                if (nohc.Asked.Count == 1) File.WriteAllText(settings, "{ \"internet\": \"never\" }");
+                return "{\"data\":{" + string.Join(",", System.Text.RegularExpressions.Regex.Matches(q, @" ([mf])(\d+):").Select(x => x.Groups[1].Value == "m"
+                    ? $"\"m{x.Groups[2].Value}\":{{\"modId\":{x.Groups[2].Value},\"name\":\"Page {x.Groups[2].Value}\",\"version\":\"1.0\",\"status\":\"published\"}}"
+                    : $"\"f{x.Groups[2].Value}\":[{{\"fileId\":1,\"name\":\"Main\",\"version\":\"1.0\",\"category\":\"MAIN\"}}]")) + "}}";
+            };
+            using var sb = new Sandbox(Enumerable.Range(501, 25).ToDictionary(i => $"mods/Mod {i}/meta.ini",
+                i => $"[General]\ngameName=SkyrimSE\nmodid={i}\nversion=1.0\n[installedFiles]\n1\\modid={i}\n1\\fileid=1\n"));
+
+            Assert.Equal(1, nohc.Asked.Count, "only the batch already on its way was asked");
+            var r = Assert.NotNull(Json.Read<NexusReport>(sb.State("nexus.json")), "nexus.json");
+            Assert.True(r.Offline, "the report says offline");
+            Assert.Equal(25, r.NotAsked, "20 pages lack their file list, 5 everything");
+            Assert.Equal(20, r.Mods.Count(m => m.PageName?.StartsWith("Page ") == true), "the answers that came are used");
+            Assert.False(r.Mods.Any(m => m.Verdict == "page-missing"), "a page not asked is not a missing page");
+            Assert.Contains("set to Never during this run", File.ReadAllText(sb.State("nexus.md")), "nexus.md says so");
+
+            File.WriteAllText(settings, "{\"internet\":\"allow\" }");
+            var (code, text) = sb.Run("nexus");
+            Assert.Equal(0, code, text);
+            Assert.Equal(1 + 1 + 5, nohc.Asked.Count, "allowed again: only what is missing is asked (5 pages, 25 file lists by 6)");
+            r = Assert.NotNull(Json.Read<NexusReport>(sb.State("nexus.json")), "nexus.json");
+            Assert.False(r.Offline, "not offline now");
+            Assert.Equal(25, r.Mods.Count(m => m.Verdict == "current"), "and all 25 are complete");
+        }
+        finally { Offline.WindowSettingsPath = was; }
+    }
+
+    [Test]
     public static void Without_houseCARL_the_first_check_runs_and_Nexus_is_asked_directly()
     {
         using var nohc = new NoHouseCarl();

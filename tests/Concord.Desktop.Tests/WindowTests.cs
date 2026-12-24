@@ -58,6 +58,25 @@ public static class WindowTests
     }
 
     [Test]
+    public static void WebView2AsksMicrosoftForNothingItCanBeToldNotTo()
+    {
+        // 0.2.0 review, LATER 9: the documented settings only, no browser flags ("For production apps, do not use these flags")
+        var o = MainForm.WebOptions();
+        Assert.Equal(true, o.IsCustomCrashReportingEnabled, "crash dumps stay on this PC");
+        Assert.True(string.IsNullOrEmpty(o.AdditionalBrowserArguments), "no browser flags");
+        // the settings object exists only in a running WebView2: the window's start is read instead
+        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
+            if (Path.Combine(d.FullName, "src", "Concord.Desktop", "Host", "MainForm.cs") is var f && File.Exists(f))
+            {
+                var code = File.ReadAllText(f);
+                Assert.True(code.Contains("CreateAsync(null, UserDataFolder, WebOptions())"), "the window starts with these options");
+                Assert.True(code.Contains("core.Settings.IsReputationCheckingRequired = false;"), "SmartScreen is off: the page is Concord's own");
+                return;
+            }
+        throw new AssertException("MainForm.cs not found above the test program");
+    }
+
+    [Test]
     public static void IconHasEverySize()
     {
         using var s = typeof(MainForm).Assembly.GetManifestResourceStream("Concord.ico");

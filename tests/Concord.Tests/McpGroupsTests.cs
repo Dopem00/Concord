@@ -208,6 +208,23 @@ public static class McpGroupsTests
         Assert.Equal("Only these MO2 folders", McpServer.Brief("Only these MO2 folders. More text (see help)."), "an argument's first clause");
     }
 
+    /// <summary>tools/list as the server sends it (name, description, schema, annotations) stays under 33,000 characters,
+    /// counted as tools/mcp_groups.py counts it: compact JSON, apostrophes and '+' not escaped (concord_next_merge: the
+    /// write side, ESLifier and the 0.2.1 groups together).</summary>
+    [Test]
+    public static void Tools_list_stays_under_33000_characters()
+    {
+        var tools = new JsonArray(McpServer.Listed().Select(t => (JsonNode)new JsonObject
+        {
+            ["name"] = t.Name, ["description"] = t.Description, ["inputSchema"] = t.Schema.DeepClone(),
+            ["annotations"] = McpServer.Grouped.TryGetValue(t.Name, out var g) ? McpServer.GroupAnnotations(g.Group) : McpAnnotations.For(t.Name),
+        }).ToArray());
+        var size = tools.ToJsonString(new System.Text.Json.JsonSerializerOptions
+            { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }).Length;
+        Assert.Equal(11, tools.Count, "the 11 groups");
+        Assert.True(size < 33_000, $"tools/list under 33,000 characters ({size:N0})");
+    }
+
     [Test]
     public static void Resources_refuse_what_they_cannot_read()
     {

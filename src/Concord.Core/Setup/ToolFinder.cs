@@ -36,6 +36,8 @@ public static class ToolFinder
         new("pitfalls", "papyrus-pitfalls.exe", "Papyrus Pitfalls", ""),
         new("7z", "7z.exe", "7-Zip", "https://www.7-zip.org/download.html"),
         new("wham", "nexus-api-tool.exe", "WHAM nexus-api-tool", "https://github.com/cecell/wham-nexus-api-tool/releases"),
+        // the user's own ESLifier (MaskPlague): Concord finds it and reads its output, never ships or changes it
+        new("eslifier", "ESLifier-SSE.exe", "ESLifier", "https://www.nexusmods.com/skyrimspecialedition/mods/145168"),
     ];
 
     public static Tool Get(string name) =>
@@ -65,19 +67,39 @@ public static class ToolFinder
     /// <summary>How many folders below a searched folder the program file may be.</summary>
     public const int Depth = 3;
 
-    /// <summary>Every remembered path, by tool name.</summary>
+    /// <summary>Every remembered path, by tool name. None when the file cannot be read just now.</summary>
     public static Dictionary<string, string> All()
     {
+        try { return Load(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new(StringComparer.OrdinalIgnoreCase); }
+    }
+
+    /// <summary>The file's paths. A file that is no settings file (cut off, edited by hand) is moved aside, never written
+    /// over (SettingsNote says so); one that cannot be read or moved throws, so nobody writes from an empty list.</summary>
+    private static Dictionary<string, string> Load()
+    {
         var all = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!File.Exists(SettingsFile)) return all;
+        var text = File.ReadAllText(SettingsFile);
         try
         {
-            if (File.Exists(SettingsFile) && JsonNode.Parse(File.ReadAllText(SettingsFile)) is JsonObject o)
-                foreach (var (k, v) in o)
-                    if (v is JsonValue jv && jv.TryGetValue<string>(out var s) && s.Length > 0) all[k] = s;
+            // ArgumentException: the same name twice
+            foreach (var (k, v) in JsonNode.Parse(text) as JsonObject ?? throw new JsonException("no JSON object"))
+                if (v is JsonValue jv && jv.TryGetValue<string>(out var s) && s.Length > 0) all[k] = s;
+            return all;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
-        return all;
+        catch (Exception e) when (e is JsonException or ArgumentException) { }
+        var aside = BrokenFile;
+        for (var i = 2; File.Exists(aside); i++) aside = $"{BrokenFile}-{i}";
+        File.Move(SettingsFile, aside);
+        return new(StringComparer.OrdinalIgnoreCase);
     }
+
+    private static string BrokenFile => SettingsFile + ".broken";
+
+    /// <summary>The words for a damaged tools.json that was moved aside; null when there is none.</summary>
+    public static string? SettingsNote() => !File.Exists(BrokenFile) ? null
+        : $"Concord could not read its list of tool paths and moved it to {BrokenFile}. The paths in it are not used: set them again (concord tools set NAME PATH), then delete that file";
 
     public static string? Remembered(string name) => All().GetValueOrDefault(name);
 
@@ -115,7 +137,12 @@ public static class ToolFinder
 
     private static void Write(Action<Dictionary<string, string>> change)
     {
-        var all = All();
+        Dictionary<string, string> all;
+        try { all = Load(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException($"{SettingsFile} cannot be read now, so nothing was changed in it: {e.Message}", e);
+        }
         change(all);
         var o = new JsonObject();
         foreach (var (k, v) in all.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)) o[k] = v;
@@ -140,6 +167,10 @@ public static class ToolFinder
         return Directory.Exists(path) ? InFolder(path, program) : null;
     }
 
+    /// <summary>In the name of a removed or replaced tool's folder that stays because its drive has no Recycle Bin
+    /// (ToolInstall.KeepBeside): never searched, so a removed tool is not found again.</summary>
+    public const string KeptMark = ".kept-";
+
     /// <summary>The program file in dir or up to depth folders below it, the shallowest first (by name within a level);
     /// null when none.</summary>
     public static string? InFolder(string dir, string program, int depth = Depth)
@@ -152,7 +183,11 @@ public static class ToolFinder
                 if (File.Exists(System.IO.Path.Combine(folder, program))) return System.IO.Path.GetFullPath(System.IO.Path.Combine(folder, program));
             var next = new List<string>();
             foreach (var folder in level)
-                try { next.AddRange(Directory.GetDirectories(folder).Order(StringComparer.OrdinalIgnoreCase)); }
+                try
+                {
+                    next.AddRange(Directory.GetDirectories(folder).Where(f => !System.IO.Path.GetFileName(f).Contains(KeptMark, StringComparison.OrdinalIgnoreCase))
+                        .Order(StringComparer.OrdinalIgnoreCase));
+                }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             level = next;
         }
@@ -180,6 +215,7 @@ public static class ToolFinder
             catch (FileNotFoundException e) { notes.Add(e.Message); return new Found(null, where, notes); }
             if (p != null) return new Found(p, where, notes);
         }
+        if (SettingsNote() is { } broken) notes.Add(broken);
         return new Found(null, "", notes);
     }
 

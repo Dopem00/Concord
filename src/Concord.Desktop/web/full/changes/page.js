@@ -8,10 +8,15 @@ window.Concord = window.Concord || {};
   const { esc, n, badge, cmd, plural, day, when } = C.util;
   const STATUS = "state\\update-status.json";
 
+  // the baseline's time is "yyyy-MM-dd HH:mm[:ss]", the ledger's "yyyy-MM-ddTHH:mm:ss": one form before they are compared.
+  // The line of the accept itself is no change to the list
+  const time = (t) => String(t).replace(" ", "T");
+  const isAccept = (e) => e.kind === "update" && /^list accepted as it is \(baseline /.test(e.what || "");
+
   async function load(a) {
     const [st, ledger] = await Promise.all([a.read(STATUS), F.ledger.read(a)]);
     if (!st && !ledger) return null;
-    const since = st && st.baseline ? (ledger || []).filter((e) => String(e.when) > String(st.baseline.when)) : (ledger || []);
+    const since = st && st.baseline ? (ledger || []).filter((e) => time(e.when) > time(st.baseline.when) && !isAccept(e)) : (ledger || []);
     return { st, ledger: ledger || [], since };
   }
 

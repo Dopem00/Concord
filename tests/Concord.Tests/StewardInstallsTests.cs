@@ -220,8 +220,8 @@ public static class StewardInstallsTests
         c.Journal("o1", "ended", new JsonObject { ["result"] = "SUCCESS", ["mod"] = "Waiting" });
         var g = InstallLedger.Open(c.Records).FindGaps();
         Assert.Equal("Made In MO2;Never Seen;No Meta", string.Join(";", g.Unrecorded.Select(r => r.Folder)), "unrecorded folders (a pending one is not a gap)");
-        Assert.Contains("no meta.ini", g.Unrecorded.Single(r => r.Folder == "No Meta").Reason, "why: no meta.ini");
-        Assert.Contains("names no installation archive", g.Unrecorded.Single(r => r.Folder == "Made In MO2").Reason, "why: made in MO2");
+        Assert.Contains("MO2 knows nothing about where this folder came from", g.Unrecorded.Single(r => r.Folder == "No Meta").Reason, "why: no meta.ini");
+        Assert.Contains("not installed from a download", g.Unrecorded.Single(r => r.Folder == "Made In MO2").Reason, "why: made in MO2");
         Assert.Equal("Moved On", string.Join(";", g.DifferentArchive.Select(r => r.Folder)), "a path and another case still match the recorded name");
         Assert.Equal("Gone", string.Join(";", g.MissingFolders.Select(r => r.Folder)), "recorded but gone");
         Assert.Equal("Armour_separator;Recordedbackup2", string.Join(";", g.Skipped.Select(s => s.Folder)), "MO2 separators and backups");

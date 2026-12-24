@@ -44,10 +44,15 @@ public static class CommandPolicy
     private static readonly IReadOnlySet<string> Checks = new HashSet<string>
     {
         "help", "version", "--version", "instances", "capabilities", "init", "status", "setup", "inventory", "deps", "extract",
-        "records", "hccheck", "menus", "dlls", "loot", "which", "hotkeys", "nexus", "cosave", "launch-check", "profile", "bisect", "logs",
+        "records", "hccheck", "menus", "dlls", "loot", "lightid", "which", "hotkeys", "nexus", "cosave", "launch-check", "profile", "bisect", "logs",
         // the full version's reads: the play sessions (bisect's picker); sheet writes only state\sheets (the Hotkeys card
         // runs it before hotkeys)
         "session", "sheet",
+        // 0.2.1: the health check writes its own summary, the logging check's notes and the log copies (all in the workspace)
+        "health",
+        // Fix it (lanes concordwrite1221, concordwrite2_1221): fixit reads skse-dlls.json, crashes.json and the save and link
+        // reports and writes only state\fixit.*; fixit links / undo without --apply are previews (see FixItRead)
+        "fixit",
         // these four are checks too, except for the subcommands in WriteSubs
         "crashes", "saves", "ledger", "ignore",
     };
@@ -75,12 +80,87 @@ public static class CommandPolicy
         ["patches"] = ["local", "pool", "fomod", "facts", "age", "compare"],
         ["catalog"] = ["status", "where", "history", "search"],
         ["installs"] = ["show", "gaps", "choices"],
+        // the Wave 1-2 cards (lane concord_desktop_wave2_ui): eslifier slots / find / check write only their own reports
+        // (state\eslifier-*); itm status / check / plan only theirs (plan: a scratch copy under staging\itm); darkface
+        // status / explain read, plan writes only its preview (state\darkface\plan.*). darkface apply / undo and itm undo
+        // write a mod folder in MO2's mods: writes. Their exact shapes are in Shapes below.
+        ["eslifier"] = ["slots", "find", "check"],
+        ["itm"] = ["status", "check", "plan"],
+        ["darkface"] = ["status", "explain", "plan"],
+        // clashes read writes only its own answer (state\record-clashes*); decide keeps the player's answers: a write
+        ["clashes"] = ["read", "mods", "status"],
     };
 
-    /// <summary>A dry run only shows what a write would do: `tools install ARCHIVE --dry-run` (the zip's check dialog) and
-    /// `ledger import --mo2 --dry-run` (the import's preview) write nothing.</summary>
+    /// <summary>A dry run only shows what a write would do: `tools install ARCHIVE --dry-run` (the zip's check dialog),
+    /// `ledger import --mo2 --dry-run` (the import's preview) and `ledger repair --notes ... --dry-run` (the corrections it
+    /// would append, into state\ledger-repair.md) write nothing.</summary>
     private static bool DryRunRead(IReadOnlyList<string> args, string? verb) =>
-        args.Contains("--dry-run") && (args[0] == "tools" && verb == "install" || args[0] == "ledger" && verb == "import");
+        args.Contains("--dry-run") && (args[0] == "tools" && verb == "install" || args[0] == "ledger" && verb is "import" or "repair")
+        || Mo2Read(args, verb);
+
+    /// <summary>The navmesh doctor (lane concord_desktop_wave3_ui): check / show / list / why / diff / preflight / plan nvpp
+    /// read the plugins and write only state\navmesh\; nvpp check / verify read the plugin files named. nvpp patch writes a
+    /// new plugin wherever --out says: the window never runs it (Build refuses it), and anything else counts as a write.
+    /// cells / status (lane w021-navstamp) write only state\navmesh-cells.json, state\navmesh\patch-status.json and
+    /// cache\navcells\.</summary>
+    private static readonly IReadOnlySet<string> NavmeshReads = new HashSet<string> { "check", "show", "list", "why", "diff", "preflight", "cells", "status" };
+
+    private static bool NavmeshRead(List<string> bare) => bare switch
+    {
+        [] => true, // navmesh alone is navmesh check
+        [var s, ..] when NavmeshReads.Contains(s) => true,
+        ["plan", "nvpp", ..] => true,
+        ["nvpp", "check" or "verify", ..] => true,
+        _ => false,
+    };
+
+    /// <summary>The crash loop (lane concord_desktop_wave3_ui): status reads the store (decisions\crash-loop.json), plan
+    /// reads the newest crash log, verify reads the crash logs and MO2's game sessions and writes back only the store's
+    /// verdicts (Resolved / Recurred / PendingVerification). checkin appends a clean run (a write: token); track records a
+    /// fix from a crash log path and stays on the command line (Shapes has no entry for it).</summary>
+    private static bool CrashLoopRead(List<string> bare) => bare is ["loop", "status" or "plan" or "verify", ..];
+
+    /// <summary>bisect cell status reads its state file; init / next / record / abort change the bisect (and may write a
+    /// --state or --emit-devbench file anywhere): writes, and the window refuses them (Shapes). Only for a cell bisect
+    /// (<see cref="IsCellBisect"/>); bare[0] is its "cell".</summary>
+    private static bool CellBisectWrite(List<string> bare) => !(bare.Count > 1 && bare[1].Equals("status", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A cell bisect as the CLI reads it: "cell" (any case) as the first word after bisect. Anything else compares two
+    /// sessions (bisect --good A --bad B [--symptom S]), even when "cell" stands later, as --symptom's value or not.</summary>
+    private static bool IsCellBisect(IReadOnlyList<string> args) => args.Count > 1 && args[1].Equals("cell", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>An object-level cell bisect (bisect objects CELL ..., PORTS P4), "objects" in any case as the first word after
+    /// bisect, or anywhere among bisect's words when an option comes first ("bisect --state x objects ..."). Every step writes:
+    /// --start / --good / --bad / --stop change the hunt, --out writes a round plugin anywhere, and even --status (and the
+    /// bare form) saves its --state file again. The window refuses it whole; it stays on the command line.</summary>
+    private static bool IsObjectBisect(IReadOnlyList<string> args) =>
+        args.Count > 1 && args[0] == "bisect" && (args[1].Equals("objects", StringComparison.OrdinalIgnoreCase) ||
+            args[1].StartsWith("--", StringComparison.Ordinal) && BisectWords(args).Contains("objects", StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>The options of bisect's session compare that take a value: their value is never a subcommand.</summary>
+    private static readonly IReadOnlySet<string> BisectValued = new HashSet<string> { "--good", "--bad", "--symptom" };
+
+    /// <summary>bisect's words after the command that are neither an option nor the value of a session compare option
+    /// ("bisect --good A --bad B --symptom cell" has none; "bisect --state x cell status" has x, cell, status).</summary>
+    private static List<string> BisectWords(IReadOnlyList<string> args)
+    {
+        var words = new List<string>();
+        for (var i = 1; i < args.Count; i++)
+        {
+            if (!args[i].StartsWith("--", StringComparison.Ordinal)) words.Add(args[i]);
+            else if (BisectValued.Contains(args[i]) && i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal)) i++;
+        }
+        return words;
+    }
+
+    /// <summary>MO2's lists are read by mo2 status / check / list / changes, and by mo2 set / undo without --apply (the preview);
+    /// set / undo with --apply, begin, end and rollback change them or the lock: writes (lane concordwrite1221).</summary>
+    private static bool FixItWrite(IReadOnlyList<string> args, string? verb) =>
+        args[0] == "fixit" && (verb is null or "links" or "undo") && HasApply(args);
+
+    private static bool Mo2Read(IReadOnlyList<string> args, string? verb) =>
+        args[0] == "mo2" && verb is { } sub &&
+        (sub is "status" or "check" or "list" or "changes" || sub is "set" or "undo" && !HasApply(args));
 
     /// <summary>The subcommand as every CLI parser reads it, or null when the window cannot be sure. The CLI takes the first
     /// word that is neither an option nor an option's value (Program.Positional; catalog, author and patches parse alike);
@@ -96,6 +176,9 @@ public static class CommandPolicy
     internal static IReadOnlyDictionary<string, string[]> WriteSubCommands => WriteSubs;
     internal static IEnumerable<string> AllChecks => Checks;
     internal static IEnumerable<string> AllLong => Long;
+    internal static IEnumerable<string> NavmeshReadSubs => NavmeshReads;
+    internal static IEnumerable<(string Cmd, string Sub, IEnumerable<string> Options)> ShapedLines =>
+        Shapes.Select(s => (s.Key.Cmd, s.Key.Sub, s.Value.Flags.Concat(s.Value.Valued)));
 
     /// <summary>Words that make a check command a write wherever they appear among its bare words (a save named "clean"
     /// then needs a token too: on the safe side, since the host cannot know which option takes a value).</summary>
@@ -103,12 +186,290 @@ public static class CommandPolicy
     {
         ["crashes"] = ["verdict"],
         ["saves"] = ["clean"],
-        ["ledger"] = ["record", "import"],
+        // since-good reads (the ledger, the good marks, the game's logs, the profile's lists); mark-good appends a mark and
+        // keeps a copy of the profile's lists: a write
+        // repair appends correcting entries (only --dry-run is a preview: DryRunRead)
+        ["ledger"] = ["record", "import", "mark-good", "repair"],
         ["ignore"] = ["add", "remove"],
     };
 
     /// <summary>Options only the host sets.</summary>
     private static readonly IReadOnlySet<string> HostOptions = new HashSet<string> { "--workspace", "--instance", "--profile", "--no-default", "--default-if-none", "--resaver", "--progress" };
+
+    /// <summary>One window command's exact shape: how many words follow the subcommand, the options without a value, the
+    /// options with one (each value checked by ValueAllowed), and what each word must be.</summary>
+    private sealed record Shape(int Words, string[] Flags, string[] Valued, Func<string, bool>? Word = null);
+
+    /// <summary>The Wave 1-2 commands the window runs (lane concord_desktop_wave2_ui), word for word: anything else of
+    /// theirs (another subcommand, an option the window has no use for, a path the host has not checked: --dir,
+    /// --my-games, --eslifier, --output, --xedit, --launch) is refused, so a changed page cannot reach past the cards.
+    /// itm apply (xEdit cleans a copy into its own new mod folder) and eslifier open --launch (the hand-off: starts ESLifier)
+    /// are writes behind the dialog's token since lane w021-winwrite.</summary>
+    private static readonly IReadOnlyDictionary<(string Cmd, string Sub), Shape> Shapes = new Dictionary<(string, string), Shape>
+    {
+        [("ledger", "since-good")] = new(0, ["--json"], ["--since"]),
+        [("ledger", "mark-good")] = new(0, [], ["--note"]),
+        [("eslifier", "slots")] = new(0, ["--json", "--no-save", "--no-dlls"], ["--save"]),
+        [("eslifier", "find")] = new(0, ["--json"], []),
+        [("eslifier", "check")] = new(0, ["--json"], []),
+        [("itm", "status")] = new(0, ["--json"], []),
+        [("itm", "check")] = new(0, ["--json"], []),
+        [("itm", "plan")] = new(1, ["--json"], [], PluginName),
+        [("itm", "undo")] = new(1, [], [], PluginName),
+        // lane w021-winwrite: the clean itself (a token; no --xedit / --timeout: the CLI finds xEdit) and the ESLifier hand-off
+        [("itm", "apply")] = new(1, [], [], PluginName),
+        [("eslifier", "open")] = new(0, ["--launch"], []),
+        [("darkface", "status")] = new(0, ["--json", "--all"], []),
+        [("darkface", "explain")] = new(1, ["--json"], [], NpcName),
+        [("darkface", "plan")] = new(0, ["--json"], ["--mod"]),
+        [("darkface", "apply")] = new(0, [], ["--mod"]),
+        [("darkface", "undo")] = new(0, [], []),
+        // the Wave 3-4 cards (lane concord_desktop_wave3_ui). The crash loop's and the cell bisect's subcommand is their
+        // second word (crash loop status, bisect cell status). No --store / --dir / --state / --my-games: the window
+        // reads the list's own files only. crash loop track (a crash log path) and bisect cell init / next / record / abort
+        // stay on the command line.
+        [("crash", "loop status")] = new(0, ["--json"], []),
+        [("crash", "loop plan")] = new(0, ["--json"], []),
+        [("crash", "loop verify")] = new(0, ["--json"], ["--sessions"]),
+        [("crash", "loop checkin")] = new(0, ["--json"], ["--note"]),
+        [("health", "plan")] = new(0, ["--json"], []),
+        [("bisect", "cell status")] = new(0, ["--json"], []),
+        // the xEdit Checks card (lane concord_xfix_ui): the six read-only xEdit ports by their short names, a report or with
+        // --plan the override patch's preview (houseCARL manifests in the list's own xfix\<port>\<stamp>\ folder; no
+        // plugin is written). Missing Assets only reports (the CLI refuses its --plan). No --apply / --dry-run / --out /
+        // --plugins and no tuning options: applying a patch, and the opt-in relevel, stay on the command line (XfixRefusal).
+        [("xfix", "assets")] = new(0, ["--json"], []),
+        [("xfix", "stacked")] = new(0, ["--json", "--plan"], []),
+        [("xfix", "keywords")] = new(0, ["--json", "--plan"], []),
+        [("xfix", "gear")] = new(0, ["--json", "--plan"], []),
+        [("xfix", "zrange")] = new(0, ["--json", "--plan"], []),
+        [("xfix", "udr")] = new(0, ["--json", "--plan"], []),
+        // the window's Apply buttons (lane w021-winwrite): xfix write PORT previews the patch (state\xfix-write\ only), with
+        // --apply it writes it into a new mod folder (a token); changes lists them; undo ID previews, --apply undoes (a
+        // token). Relevel only as "write relevel --opt-in-relevel" (XfixRefusal), the window's explicit switch.
+        [("xfix", "write")] = new(1, ["--json", "--apply", "--opt-in-relevel"], [], XfixWritePort),
+        [("xfix", "changes")] = new(0, ["--json"], []),
+        [("xfix", "undo")] = new(1, ["--apply", "--all"], [], XfixId),
+        // the Maintenance page's Recipes part: plan previews the recipe file the user picked, apply writes exactly that
+        // preview (a token), undo ID previews, with --apply it undoes (a token)
+        [("recipe", "plan")] = new(0, ["--json"], ["--file"]),
+        [("recipe", "apply")] = new(0, ["--json"], []),
+        [("recipe", "list")] = new(0, ["--json"], []),
+        [("recipe", "undo")] = new(1, ["--apply"], [], RecipeId),
+        // its Plugin update part: OURS is a plugin name of the list, NEW / --old / --map files the user picked. write
+        // without --yes previews, with it writes a new patch plugin in its own new mod folder (a token). undo ID acts at
+        // once (a token), --dry-run previews. --in-place, --esl and --allow-overwrite stay on the command line.
+        [("plugin", "update")] = new(2, ["--json"], ["--old", "--map"]),
+        [("plugin", "write")] = new(2, ["--json", "--yes"], ["--old", "--map"]),
+        [("plugin", "changes")] = new(0, ["--json"], []),
+        [("plugin", "undo")] = new(1, ["--dry-run"], [], XfixId),
+        // the Hotkeys page's Change key (lane w022-hotkeychange): set / undo / reapply preview, with --apply they write (a
+        // token); changes lists them. The key goes over as its number, the setting as the id hotkeys-summary.json names.
+        [("hotkeys", "")] = new(0, [], []),
+        [("hotkeys", "set")] = new(1, ["--json", "--apply"], ["--code"], HotkeySetting),
+        [("hotkeys", "changes")] = new(0, ["--json"], []),
+        [("hotkeys", "undo")] = new(1, ["--apply"], [], XfixId),
+        [("hotkeys", "reapply")] = new(0, ["--json", "--apply"], []),
+        // the Record clashes page (lane w022-clash-page): the mods as "A;B", a card or a record as the rows name them
+        [("clashes", "read")] = new(0, ["--force", "--json"], ["--mod"]),
+        [("clashes", "mods")] = new(0, ["--json"], []),
+        [("clashes", "status")] = new(0, ["--json"], []),
+        [("clashes", "decide")] = new(1, [], ["--mod", "--card", "--record"], w => w is "fine" or "later" or "clear"),
+        // "Put mine back": a preview (state\record-clashes.fix.json), with --yes the patch in its own mod folder; undo: xfix undo
+        [("clashes", "fix")] = new(0, ["--dry-run", "--yes", "--drop", "--allow-overwrite", "--json"], ["--mod", "--card", "--record"]),
+    };
+
+    /// <summary>Commands whose every window use is in Shapes; of ledger only since-good and mark-good are (its other
+    /// subcommands keep their own rules).</summary>
+    private static readonly IReadOnlySet<string> ShapedCommands = new HashSet<string> { "eslifier", "itm", "darkface", "crash", "xfix", "recipe", "plugin", "hotkeys", "clashes" };
+
+    /// <summary>The xEdit ports the window runs, all reads (see Shapes).</summary>
+    private static readonly IReadOnlySet<string> XfixReads = new HashSet<string> { "assets", "stacked", "keywords", "gear", "zrange", "udr" };
+
+    /// <summary>The ports `xfix write` takes from the window, as the CLI's short names (lower case only).</summary>
+    private static readonly IReadOnlySet<string> XfixWritePorts = new HashSet<string>(StringComparer.Ordinal) { "stacked", "keywords", "gear", "zrange", "udr", "relevel" };
+
+    private static bool XfixWritePort(string s) => XfixWritePorts.Contains(s);
+
+    /// <summary>An xfix patch's undo id as `xfix changes` names it: yyyyMMdd-HHmmss-xxxx.</summary>
+    private static bool XfixId(string s) => System.Text.RegularExpressions.Regex.IsMatch(s, @"^\d{8}-\d{6}-[0-9a-f]{4}$");
+
+    /// <summary>The window's patch writers (lane w021-winwrite): "xfix write ..." or "xfix undo ...", the word second and
+    /// lower case.</summary>
+    private static bool XfixWriter(IReadOnlyList<string> args) => args.Count > 1 && args[1] is "write" or "undo";
+
+    /// <summary>A recipe apply's undo id as `recipe list` names it: yyyyMMdd-HHmmss-fff.</summary>
+    private static bool RecipeId(string s) => System.Text.RegularExpressions.Regex.IsMatch(s, @"^\d{8}-\d{6}-\d{3}\z");
+
+    private static bool HasYes(IReadOnlyList<string> args) => args.Skip(1).Any(a => a.Split('=')[0].Equals("--yes", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A file named by its whole path (C:\...), with one of these endings: no "..", no device or network path.</summary>
+    private static bool FilePath(string s, params string[] endings) =>
+        s.Length is > 3 and <= 1024 && char.IsAsciiLetter(s[0]) && s[1] == ':' && s[2] is '\\' or '/' && s.IndexOf(':', 2) < 0 &&
+        !s.Contains("..", StringComparison.Ordinal) && !s.Any(char.IsControl) && endings.Any(e => s.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+
+    private static readonly string[] PluginEndings = [".esp", ".esm", ".esl"];
+
+    /// <summary>The files a recipe or plugin line names (recipe plan --file; plugin update / write's NEW, --old, --map): the
+    /// host runs the line only when the user picked each of them in its own file dialog.</summary>
+    public static List<string> PickedFiles(IReadOnlyList<string> args)
+    {
+        var files = new List<string>();
+        if (args.Count == 0 || args[0] is not ("recipe" or "plugin")) return files;
+        var words = 0;
+        for (var i = 1; i < args.Count; i++)
+        {
+            var a = args[i];
+            if (!a.StartsWith("--", StringComparison.Ordinal))
+            {
+                if (args[0] == "plugin" && ++words == 3) files.Add(a);
+                continue;
+            }
+            var eq = a.IndexOf('=');
+            if ((eq > 0 ? a[..eq] : a) is not ("--file" or "--old" or "--map")) continue;
+            if (eq > 0) files.Add(a[(eq + 1)..]);
+            else if (i + 1 < args.Count) files.Add(args[++i]);
+        }
+        return files;
+    }
+
+    private static bool HasApply(IReadOnlyList<string> args) => args.Skip(1).Any(a => a.Split('=')[0].Equals("--apply", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Why the window refuses an xfix line before its shape is looked at: --apply on a port writes a patch plugin
+    /// through houseCARL, and relevel changes game balance (opt-in only); both stay on the command line wherever their words
+    /// stand and in any case (the CLI reads "--APPLY" and "RELEVEL" too). The window's own writers are the exception
+    /// (lane w021-winwrite): "xfix write PORT --apply" and "xfix undo ID [--all] --apply" (a token each), and Relevel Gear only
+    /// as "xfix write relevel --opt-in-relevel", the window's explicit switch; --opt-in-relevel on anything else is refused.</summary>
+    private static string? XfixRefusal(IReadOnlyList<string> args)
+    {
+        if (!XfixWriter(args) && HasApply(args))
+            return "the window does not run 'concord xfix ... --apply': it writes through houseCARL; the window's Apply runs 'concord xfix write PORT --apply' after the preview";
+        var relevel = args.Skip(1).Any(a => a.Equals("relevel", StringComparison.OrdinalIgnoreCase));
+        var optIn = args.Skip(1).Any(a => a.Split('=')[0].Equals("--opt-in-relevel", StringComparison.OrdinalIgnoreCase));
+        var windowRelevel = args.Count > 2 && args[1] == "write" && args[2] == "relevel" && args.Contains("--opt-in-relevel");
+        if ((relevel || optIn) && !windowRelevel)
+            return "the window does not run 'concord xfix relevel': it changes game balance, so the window writes it only as 'xfix write relevel --opt-in-relevel', behind its switch";
+        return null;
+    }
+
+    /// <summary>An xfix line the window may run without a token: one of XfixReads, nothing else after it but its options,
+    /// and no --apply (CheckShape holds the options to Shapes).</summary>
+    private static bool XfixRead(IReadOnlyList<string> args, List<string> bare) =>
+        XfixRefusal(args) == null && args.Count > 1 && (bare is [var port] && XfixReads.Contains(port) && args[1] == port
+            // the writers' previews (they write state\xfix-write\ and nothing else) and the list of patches written (lane w021-winwrite)
+            || bare is ["changes"] && args[1] == "changes"
+            || bare is ["write" or "undo", _] && XfixWriter(args) && !HasApply(args));
+
+    /// <summary>Commands of which only some subcommands are in Shapes (the others keep their own rules): ledger since-good /
+    /// mark-good, health plan, bisect cell.</summary>
+    private static readonly IReadOnlyDictionary<string, string[]> PartlyShaped = new Dictionary<string, string[]>
+    {
+        ["ledger"] = ["since-good", "mark-good"],
+        ["health"] = ["plan"],
+        ["bisect"] = ["cell"],
+    };
+
+    /// <summary>A key setting's id as hotkeys-summary.json names it ("mcmhelper:...", "config:skse/plugins/x.ini#key",
+    /// "skyrimnet:..."): never a drive or a way up.</summary>
+    private static bool HotkeySetting(string s) =>
+        s.Length <= 400 && !s.Any(char.IsControl) && !s.Contains("..", StringComparison.Ordinal) && s.IndexOf('"') < 0 &&
+        s.Split(':', 2) is ["mcmhelper" or "config" or "skyrimnet", { Length: > 0 } rest] && rest[0] is not ('/' or '\\') && !(rest.Length > 1 && rest[1] == ':');
+
+    /// <summary>Commands whose subcommand is two words (crash loop status, bisect cell status).</summary>
+    private static bool TwoWordSub(string cmd, string sub) => cmd == "crash" || cmd == "bisect" && sub == "cell";
+
+    private static readonly char[] NotInAName = ['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
+
+    /// <summary>A plugin's file name and nothing else: no folder, no drive, no "..".</summary>
+    private static bool PluginName(string s) =>
+        PlainName(s) && s.Trim() == s && s.Length > 4 &&
+        (s.EndsWith(".esp", StringComparison.OrdinalIgnoreCase) || s.EndsWith(".esm", StringComparison.OrdinalIgnoreCase) || s.EndsWith(".esl", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>An NPC as darkface explain takes it: a form id, "Plugin.esp|01328D", a hex id or an editor id.</summary>
+    private static bool NpcName(string s) =>
+        s.Trim().Length > 0 && s.Length <= 300 && !s.Any(char.IsControl) && s.IndexOfAny(['\\', '/']) < 0 && !s.Contains("..", StringComparison.Ordinal);
+
+    /// <summary>A mod folder, plugin or save name: one name, never a path.</summary>
+    private static bool PlainName(string s) =>
+        s.Trim().Length > 0 && s.Length <= 255 && s.IndexOfAny(NotInAName) < 0 && s.Trim('.', ' ').Length > 0 &&
+        !s.Contains("..", StringComparison.Ordinal) && !s.Any(char.IsControl);
+
+    /// <summary>clashes: --mod is one or, for read, more mod folders ("A;B"; MO2's overwrite as Concord writes it), --card
+    /// "loses|look|Plugin.esp|REFR", --record "0A93B4:Skyrim.esm".</summary>
+    private static bool ClashValue(string option, string value) => option switch
+    {
+        "--mod" => value.Split(';') is var mods && mods.All(m => m == "<overwrite>" || PlainName(m)),
+        "--card" => value.Split('|') is ["loses" or "wins", "look" or "wanted" or "harmless", var plugin, { Length: 4 } type] && PlainName(plugin) &&
+                    type.All(c => char.IsAsciiLetterUpper(c) || char.IsAsciiDigit(c) || c == '_'),
+        "--record" => value.Length > 7 && value[6] == ':' && value[..6].All(char.IsAsciiHexDigit) && PlainName(value[7..]),
+        _ => false,
+    };
+
+    private static bool ValueAllowed(string option, string value) => option switch
+    {
+        // a mark id, "good", a ledger entry id, a session id or a time (HH:mm, yyyy-MM-dd HH:mm): never a path
+        "--since" => value.Trim().Length > 0 && value.Length <= 64 && value.IndexOfAny(['\\', '/']) < 0 && !value.Any(char.IsControl),
+        "--note" => value.Length <= 500 && !value.Any(char.IsControl),
+        "--save" or "--mod" => PlainName(value),
+        // an SKSE key code
+        "--code" => int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var code) && code is >= 1 and <= 281,
+        // how many clean runs make a crash fix count as resolved
+        "--sessions" => int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var k) && k is >= 1 and <= 99,
+        // files the user picked (PickedFiles)
+        "--file" => FilePath(value, ".json"),
+        "--old" => FilePath(value, PluginEndings),
+        "--map" => FilePath(value, ".csv"),
+        _ => false,
+    };
+
+    /// <summary>Refuses a Wave 1-2 command line that is not one of Shapes, word for word (see there).</summary>
+    private static void CheckShape(IReadOnlyList<string> args)
+    {
+        var cmd = args[0];
+        var sub = args.Count > 1 ? args[1] : "";
+        if (PartlyShaped.TryGetValue(cmd, out var shapedSubs))
+        {
+            // an option before the subcommand would slip past its shape ("health --my-games X plan"); for bisect a session
+            // compare option's value is not a subcommand ("bisect --good A --bad B --symptom cell" compares two sessions)
+            if (sub.StartsWith("--", StringComparison.Ordinal) && (cmd == "bisect"
+                    ? BisectWords(args).Any(w => shapedSubs.Contains(w, StringComparer.OrdinalIgnoreCase))
+                    : args.Skip(2).Any(shapedSubs.Contains)))
+                throw new BridgeError("refused", $"the window puts 'concord {cmd}' options after the subcommand");
+            // the CLI takes "bisect CELL ..." as a cell bisect too: such a line goes on to its shape (and is refused there,
+            // the shapes being lower case)
+            if (!shapedSubs.Contains(sub) && !(cmd == "bisect" && IsCellBisect(args))) return;
+        }
+        else if (!ShapedCommands.Contains(cmd)) return;
+        var first = 2;
+        if (TwoWordSub(cmd, sub))
+        {
+            sub = args.Count > 2 ? sub + " " + args[2] : sub;
+            first = 3;
+        }
+        if (!Shapes.TryGetValue((cmd, sub), out var shape))
+            throw new BridgeError("refused", $"the window does not run 'concord {cmd}{(sub.Length > 0 ? " " + sub : "")}'");
+        var words = new List<string>();
+        for (var i = first; i < args.Count; i++)
+        {
+            var a = args[i];
+            if (!a.StartsWith("--", StringComparison.Ordinal))
+            {
+                words.Add(a);
+                continue;
+            }
+            var eq = a.IndexOf('=');
+            var name = eq > 0 ? a[..eq] : a;
+            if (eq < 0 && shape.Flags.Contains(name)) continue;
+            if (!shape.Valued.Contains(name)) throw new BridgeError("refused", $"the window does not pass {name} to 'concord {cmd} {sub}'");
+            var value = eq > 0 ? a[(eq + 1)..] : i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal) ? args[++i] : null;
+            if (value == null || !(cmd == "clashes" ? ClashValue(name, value) && (sub == "read" || name != "--mod" || !value.Contains(';')) : ValueAllowed(name, value))) throw new BridgeError("refused", $"{name} needs a plain value for 'concord {cmd} {sub}'");
+        }
+        if (words.Count != shape.Words)
+            throw new BridgeError("refused", $"'concord {cmd} {sub}' takes {(shape.Words == 0 ? "no name" : shape.Words == 1 ? "one name" : "a plugin name and a file")} from the window");
+        if (cmd == "plugin" && shape.Words == 2 && !(PluginName(words[0]) && FilePath(words[1], PluginEndings)))
+            throw new BridgeError("refused", $"'concord {cmd} {sub}' takes a plugin's plain name and the update's plugin file from the window");
+        if (shape.Word != null && !words.All(shape.Word)) throw new BridgeError("refused", $"'concord {cmd} {sub}' takes a plain name from the window, never a path");
+    }
 
     /// <summary>Commands the window never runs (the MCP server is for AI apps; it would never end).</summary>
     private static readonly IReadOnlySet<string> Refused = new HashSet<string> { "mcp" };
@@ -125,6 +486,11 @@ public static class CommandPolicy
         var bare = args.Skip(1).Where(a => !a.StartsWith("--")).ToList();
         var verb = Verb(args);
         if (DryRunRead(args, verb)) return false;
+        // redo apply / undo (lane w021-redo): without --yes a preview (state\redo-apply.*) or the list; --yes writes mod files
+        if (cmd == "redo" && verb is "apply" or "undo") return HasYes(args);
+        if (cmd == "recipe") return !(verb is "plan" or "list" || verb == "undo" && !HasApply(args));
+        if (cmd == "plugin") return !(verb is "update" or "changes" || verb == "write" && !HasYes(args) || verb == "undo" && args.Contains("--dry-run"));
+        if (cmd == "clashes" && verb == "fix") return HasYes(args);
         if (CheckSubs.TryGetValue(cmd, out var reads))
         {
             // tools without a subcommand lists them (tools set / forget change where Concord looks: writes)
@@ -133,6 +499,18 @@ public static class CommandPolicy
         }
         // connect --dry-run / --print only shows the change
         if (cmd == "connect") return !args.Any(a => a is "--dry-run" or "--print");
+        // logs fix X only shows the lines to set (Concord writes no INI; the CLI refuses --apply): a read
+        if (cmd == "logs" && verb == "fix") return false;
+        // words after a leading option may be that option's value: not sure, so a write (Verb)
+        if (cmd is "navmesh" or "crash" && verb == null && bare.Count > 0) return true;
+        if (cmd == "navmesh") return !NavmeshRead(bare);
+        if (cmd == "crash") return !CrashLoopRead(bare);
+        if (cmd == "bisect" && IsCellBisect(args) && CellBisectWrite(bare)) return true;
+        if (IsObjectBisect(args)) return true;
+        if (cmd == "fixit") return FixItWrite(args, verb);
+        if (cmd == "xfix") return !XfixRead(args, bare);
+        // the Hotkeys page's Change key: its previews write only state\hotkey-set\
+        if (cmd == "hotkeys") return HasApply(args);
         if (!Checks.Contains(cmd)) return true;
         return WriteSubs.TryGetValue(cmd, out var writes) && bare.Any(writes.Contains);
     }
@@ -143,13 +521,24 @@ public static class CommandPolicy
         if (pageArgs.Count == 0 || string.IsNullOrWhiteSpace(pageArgs[0])) throw new BridgeError("bad-field", "run needs a command");
         var cmd = pageArgs[0];
         if (Refused.Contains(cmd)) throw new BridgeError("refused", $"the window does not run 'concord {cmd}'");
+        // the NAVI patch writes a new plugin wherever --out names: the command line's alone
+        // (wherever its words stand: the CLI takes "navmesh nvpp --plugins A,B patch" too)
+        if (cmd == "navmesh" && pageArgs.Skip(1).Where(a => !a.StartsWith("--", StringComparison.Ordinal)).ToList() is var nw && nw.Contains("nvpp") && nw.Contains("patch"))
+            throw new BridgeError("refused", "the window does not run 'concord navmesh nvpp patch': it writes a plugin, so it runs on the command line");
+        if (cmd == "xfix" && XfixRefusal(pageArgs) is { } xfixWhy) throw new BridgeError("refused", xfixWhy);
+        if (IsObjectBisect(pageArgs))
+            throw new BridgeError("refused", "the window does not run 'concord bisect objects': it writes its hunt's state file and round plugins, so it runs on the command line");
         if (IsNexusLookup(pageArgs) && pageArgs.FirstOrDefault(a => WhamExeOptions.Contains(a.Split('=')[0])) is { } whamOpt)
             throw new BridgeError("refused", $"{whamOpt.Split('=')[0]} runs WHAM's own program: the window uses Concord's own Nexus lookup (WHAM's program stays on the command line)");
         // an older concord.exe reads "nexus find-file" as the Nexus facts run and asks for every mod's page
         if (IsNexusLookup(pageArgs) && !ctx.Has(Capability.NexusLookup))
             throw new BridgeError("cli-too-old", "this concord.exe cannot look up Nexus itself; update Concord's main files");
+        // an older concord.exe reads "hotkeys set ..." as the plain table
+        if (cmd == "hotkeys" && pageArgs.Count > 1 && !ctx.Has(Capability.HotkeysSet))
+            throw new BridgeError("cli-too-old", "this concord.exe cannot change a key yet; update Concord's main files");
         if (pageArgs.FirstOrDefault(a => HostOptions.Contains(a.Split('=')[0])) is { } own)
             throw new BridgeError("refused", $"{own.Split('=')[0]} is set by the window itself");
+        CheckShape(pageArgs);
         var argv = new List<string>(pageArgs);
         var ws = ctx.Workspace;
         if (!TakesNoWorkspace(pageArgs))
@@ -244,8 +633,8 @@ public static class CommandPolicy
         return Under("state") || Under("decisions");
     }
 
-    /// <summary>Long steps of an otherwise short command: a test run in the game, a tool's unpack.</summary>
-    private static bool LongSub(string cmd, string? sub) => cmd == "devbench" && sub == "run" || cmd == "tools" && sub == "install";
+    /// <summary>Long steps of an otherwise short command: a test run in the game, a tool's unpack, a read of every plugin.</summary>
+    private static bool LongSub(string cmd, string? sub) => cmd == "devbench" && sub == "run" || cmd == "tools" && sub == "install" || cmd == "clashes" && sub is "read" or "fix";
 }
 
 /// <summary>What the host knows when it builds a command line.</summary>
@@ -276,4 +665,5 @@ public static class Capability
     public const string ErrorKeys = "error-keys";            // the jsonl end event's "error" (no-saves; Grok p338 note 2)
     public const string LogsFolder = "logs-folder";          // logs where --json + tools set / forget logs (a Nexus user, 21 Dec)
     public const string NexusLookup = "nexus-lookup";        // 0.2.0: nexus find-file / dependents, WHAM's method built in (lane wham021)
+    public const string HotkeysSet = "hotkeys-set";          // the Hotkeys page's Change key: hotkeys set / changes / undo / reapply (lane w022-hotkeychange)
 }

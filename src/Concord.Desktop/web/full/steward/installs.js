@@ -27,22 +27,22 @@ window.Concord = window.Concord || {};
       const folders = d.folders || [], gaps = gapCount(d.gaps), bad = d.conflict || (d.problems || []).length, noGaps = !d.gaps && !!d.gaps_error;
       return ST().card(Object.assign(base, {
         kind: bad ? "urgent" : gaps || (d.pending || []).length ? "warn" : "good",
-        tag: d.conflict ? badge("red", "History in two versions") : (d.problems || []).length ? badge("red", plural(d.problems.length, "problem")) : gaps ? badge("amber", plural(gaps, "gap")) : noGaps ? badge("grey", "Gaps not checked") : badge("green", "Up to date"),
+        tag: d.conflict ? badge("red", "History in two versions") : (d.problems || []).length ? badge("red", plural(d.problems.length, "problem")) : gaps ? badge("grey", plural(gaps, "folder") + " not recorded") : noGaps ? badge("grey", "Not compared yet") : badge("green", "Up to date"),
         big: `${plural(folders.length, "mod folder")} with a recorded history, ${plural(d.events || 0, "archive")} in all.`,
-        small: (d.pending || []).length ? `${plural(d.pending.length, "install")} still waiting for an answer in Mod Organizer.` : gaps ? `${plural(gaps, "folder")} without a matching record. A gap is a lead, not an error.` : noGaps ? `Concord could not compare your mod folders with the history: ${esc(d.gaps_error)}` : "Every folder Concord knows has its archives recorded.",
+        small: (d.pending || []).length ? `${plural(d.pending.length, "install")} still waiting for an answer in Mod Organizer.` : gaps ? `${plural(gaps, "folder")} Concord did not see you install. That is normal for mods you had before.` : noGaps ? `Concord could not compare your mod folders with the history: ${esc(d.gaps_error)}` : "Every folder Concord knows has its archives recorded.",
         foot: "Recorded in Mod Organizer",
       }));
     }
   });
 
   function folder(f) {
-    return `<details class="item"><summary><span class="t">${esc(f.mod)}</span> <span class="small muted">${plural((f.applied || []).length, "archive")}</span>${f.complete ? "" : ` ${badge("amber", "Earlier base not recorded")}`}</summary>
+    return `<details class="item"><summary><span class="t">${esc(f.mod)}</span> <span class="small muted">${plural((f.applied || []).length, "archive")}</span>${f.complete ? "" : ` ${badge("amber", "First install not recorded")}`}</summary>
       <div class="body"><table><thead><tr><th>Archive</th><th>Version</th><th>What</th><th>Installer</th><th>Date</th></tr></thead><tbody>${(f.applied || []).map((e) => {
         const ch = CHOICES[e.choices] || CHOICES.unknown;
         return `<tr><td><b>${esc(e.archive)}</b>${e.nexus_mod ? `<br>${ST().page(e.nexus_mod, "Nexus " + e.nexus_mod + (e.nexus_file ? ", file " + e.nexus_file : ""))}` : ""}</td>
           <td>${e.version ? esc(e.version) + `<div class="small muted">${esc(e.version_source || "")}</div>` : `<span class="small muted">unknown${e.version_unknown_reason ? ": " + esc(e.version_unknown_reason) : ""}</span>`}</td>
           <td class="small">${esc(OP[e.operation] || e.operation)}</td><td>${badge(ch[0], ch[1])}</td><td class="small">${esc(e.date || "")}</td></tr>`; }).join("")}</tbody></table>
-        ${f.unrecorded_base ? `<p class="small muted">Its earlier base is not recorded: ${esc(f.unrecorded_base)}</p>` : ""}</div></details>`;
+        ${f.unrecorded_base ? `<p class="small muted">What was in this folder before is not recorded: ${esc(f.unrecorded_base)}</p>` : ""}</div></details>`;
   }
 
   async function view(ctx) {
@@ -56,10 +56,10 @@ window.Concord = window.Concord || {};
     if (!d.capture_folder) return F.detail({ title: "Installs", args, what, why,
       // Concord Capture is in neither 0.2.0 zip (it has not run in a real Mod Organizer yet): say where it is (re-tests 21 Dec, B4)
       todo: `<p>Concord Capture is a small Mod Organizer plugin. It is not in this download yet: it comes later as its own file. Its source is in the companion-mo2 folder of ${ext("https://github.com/Dopem00/Concord/tree/main/companion-mo2", "Concord on GitHub")}, with the steps to install it. Give it this folder: <span class="mono">${esc(d.suggested_folder || "")}</span>. From then on every install through Mod Organizer is recorded.</p>`,
-      body: `<div class="panel">${badge("grey", "Needs Concord Capture")} <p>No installation history for this list yet. Concord Capture records installs only while it runs, so the mods you installed before it are listed as gaps later.</p>
+      body: `<div class="panel">${badge("grey", "Needs Concord Capture")} <p>No installation history for this list yet. Concord Capture records installs only while it runs, so it knows nothing about the mods you installed before.</p>
         <p class="small muted">Setting it up in Mod Organizer is a separate step; this window does not change Mod Organizer. <a href="#tools">Your tools</a></p></div>${ST().CREDIT}` });
     const g = d.gaps || {};
-    const gapRows = [["unrecorded", "No recorded installation"], ["different_archive", "From another archive than recorded"], ["missing_folders", "Recorded but gone"]]
+    const gapRows = [["unrecorded", "Concord did not see the install"], ["different_archive", "Installed from another download since"], ["missing_folders", "Installed once, folder now gone"]]
       .filter(([k]) => (g[k] || []).length).map(([k, label]) => `<tr><td>${esc(label)}</td><td class="small">${g[k].map((r) => esc(r.folder)).join(", ")}</td></tr>`).join("");
     return F.detail({ title: "Installs", args, what, why,
       todo: `<p>Nothing to do for a folder with its archives recorded. A gap is a lead, not an error: installs made while Concord Capture was off can be recorded by hand in Mod Organizer.</p>`,
@@ -69,7 +69,7 @@ window.Concord = window.Concord || {};
         ${(d.pending || []).length ? `<div class="panel">${badge("amber", plural(d.pending.length, "install") + " waiting")} <span class="small">Answer them in Mod Organizer (Tools, Concord Capture): ${d.pending.map((p) => esc(p.archive)).join(", ")}</span></div>` : ""}
         <div class="panel"><h3>${plural((d.folders || []).length, "mod folder")}</h3>${(d.folders || []).map(folder).join("") || `<p class="muted">No install recorded yet.</p>`}
           <p class="small muted">Capture folder: <span class="mono">${esc(d.capture_folder)}</span>${(d.others || []).length ? `; also bound to this Mod Organizer folder, not read: ${d.others.map((o) => `<span class="mono">${esc(o)}</span>`).join(", ")}` : ""}.</p></div>
-        ${gapRows ? `<div class="panel"><h3>Gaps</h3><table><tbody>${gapRows}</tbody></table>${(g.capture_off || []).length ? `<p class="small muted">Concord Capture was off ${plural(g.capture_off.length, "time")}.</p>` : ""}</div>` : d.gaps_error ? `<div class="panel small">${badge("grey", "Gaps not checked")} ${esc(d.gaps_error)}</div>` : ""}
+        ${gapRows ? `<div class="panel"><h3>Gaps</h3><table><tbody>${gapRows}</tbody></table>${(g.capture_off || []).length ? `<p class="small muted">Concord Capture was off ${plural(g.capture_off.length, "time")}.</p>` : ""}</div>` : d.gaps_error ? `<div class="panel small">${badge("grey", "Not compared yet")} ${esc(d.gaps_error)}</div>` : ""}
         ${ST().CREDIT}` });
   }
 

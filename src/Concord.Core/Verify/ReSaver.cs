@@ -90,10 +90,23 @@ public static partial class ReSaver
     {
         Directory.CreateDirectory(dir);
         var copy = Path.Combine(dir, Path.GetFileName(ess));
+        // the copy is removed after the run: it must never be the save itself
+        if (File.Exists(copy) && SameFile(ess, copy))
+            throw new InvalidOperationException($"{ess} lies in the folder Concord makes its copies in. Move the save to another folder first");
         AtomicFile.Copy(ess, copy);
         var skse = Path.ChangeExtension(ess, ".skse");
         if (File.Exists(skse)) AtomicFile.Copy(skse, Path.ChangeExtension(copy, ".skse"));
         return copy;
+    }
+
+    /// <summary>Two paths to one file: the same path, or (a folder link, a short name) one that cannot be opened for writing
+    /// while the other is held. When in doubt it is the same file.</summary>
+    private static bool SameFile(string a, string b)
+    {
+        if (Path.GetFullPath(a).Equals(Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase)) return true;
+        using var held = new FileStream(a, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try { using var w = new FileStream(b, FileMode.Open, FileAccess.Write, FileShare.ReadWrite); return false; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
     }
 
     /// <summary>ReSaver++'s analysis of a COPY of the save (made in workDir): counts, findings, floods, the thread tables.

@@ -106,6 +106,38 @@ public static class ChronicleCompactTests
     }
 
     [Test]
+    public static void Compact_put_and_the_mirror_search_find_the_folder_the_installer_made()
+    {
+        // 0.2.0 review, LATER 3: the installer writes into houseCARL's folder; only "Concord Chronicle" was looked for
+        const string rel = "SKSE/Plugins/Concord/Chronicle/";
+        foreach (var folder in new[] { "houseCARL - Concord Chronicle", "Concord Chronicle" })
+        {
+            using var s = new Sandbox();
+            s.Write($"mods/{folder}/Concord Chronicle.esp", "x");
+            s.Write($"mods/{folder}/{rel}ABC123.json", "{}");
+            s.Write("profiles/Concord Test/modlist.txt", $"+{folder}\n+Config Mod\n+Dll Mod\n");
+            s.Write("profiles/Concord Test/plugins.txt", "*Concord Chronicle.esp\n");
+            s.Write("profiles/Concord Test/" + Concord.Core.Deliver.Installer.Marker, "test");
+            var mod = Path.Combine(s.Root, "mods", folder);
+            Assert.Equal(1, ChronicleCompact.Mirrors(new Concord.Core.Mo2.Instance(s.Root)).Count, folder + ": the mirror file is found once");
+            var file = Path.Combine(s.Root, "plan.json");
+            Concord.Core.Util.Json.Write(file, Written());
+            var was = Concord.Cli.Program.InstallBlockers;
+            try
+            {
+                Concord.Cli.Program.InstallBlockers = () => [];
+                var (code, text) = s.Run("chronicle", "compact", "put", file, "--to", "Concord Test");
+                Assert.Equal(0, code, folder + ": " + text);
+                Assert.Contains(mod, text, "written into that folder");
+                s.Write("profiles/Concord Test/modlist.txt", $"-{folder}\n+Config Mod\n+Dll Mod\n");
+                (code, text) = s.Run("chronicle", "compact", "put", file, "--to", "Concord Test");
+                Assert.True(code != 0 && text.Contains("not installed and enabled"), "a disabled one is refused: " + text);
+            }
+            finally { Concord.Cli.Program.InstallBlockers = was; }
+        }
+    }
+
+    [Test]
     public static void Compact_put_refuses_while_MO2_or_the_game_runs()
     {
         using var s = new Sandbox();

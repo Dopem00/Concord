@@ -48,8 +48,9 @@ public sealed class LedgerEntry
 /// them to say what changed between two sessions.</summary>
 public static partial class Ledger
 {
-    /// <summary>save-clean: a cleaned copy of a save that 'concord saves clean' made (M19).</summary>
-    public static readonly string[] Kinds = ["deploy", "update", "setting", "mo2", "revert", "save-clean", "tool"];
+    /// <summary>save-clean: a cleaned copy of a save that 'concord saves clean' made (M19). patch: a patch plugin Concord had
+    /// houseCARL write into a new mod folder (fixit links).</summary>
+    public static readonly string[] Kinds = ["deploy", "update", "setting", "mo2", "revert", "save-clean", "tool", "patch"];
     /// <summary>Whose word: user | reviewer | lead, plus the reviewer names a private pack sets (setting reviewer_names,
     /// ';'-separated: an entry made on a named reviewer's word keeps that name, lowercase). No person's name is in code.</summary>
     public static string[] Sources => ["user", "reviewer", "lead", .. Names("reviewer_names", null).Select(n => n.ToLowerInvariant())];
@@ -334,6 +335,13 @@ public static partial class Ledger
         for (var i = 40; i < s.Length - 1; i++)
             if ((s[i] == ';' || s[i] == '.' && s[i + 1] == ' ') && !spans.Any(q => i > q.Index && i < q.End)) { cut = i; break; }
         s = s[..cut].Trim();
+        return s.Length > max ? s[..max].TrimEnd() + "..." : s;
+    }
+
+    /// <summary>Concord's own words for an entry: the names in quotes stay (Clean is for a user's or a note's words).</summary>
+    public static string Own(string text, int max)
+    {
+        var s = text.ReplaceLineEndings(" ").Trim();
         return s.Length > max ? s[..max].TrimEnd() + "..." : s;
     }
 

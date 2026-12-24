@@ -46,7 +46,7 @@ window.Concord = window.Concord || {};
         ${fp.state !== "match" ? `<p class="small muted">The other checks are enough to install. The Nexus comparison only adds "this is the file the author uploaded".</p>` : ""}`,
         `<button class="btn ghost" id="no" data-close>Cancel</button><button class="btn primary" data-close="install">Install</button>`],
       update: () => [`Update ${esc(v.tool)} ${esc(v.old.version)} to ${esc(v.version)}?`, `<ul class="checks">${ok(`The zip is ${esc(v.tool)} ${esc(v.version)} (the same checks as a new install).`)}${fpRow}</ul>
-        <ol class="small" data-fs="m-6px-0-8px-18px"><li>Concord stops the ${esc(v.tool)} it started (if one runs).</li><li>Your ${esc(v.old.version)} is moved aside to <span class="mono">${esc(v.old.kept_as)}</span>, not deleted.</li><li>${esc(v.version)} moves in, and Concord starts it once to check it answers.</li><li>It works: the old copy goes to the Recycle Bin. It does not: ${esc(v.version)} is taken out, ${esc(v.old.version)} is put back, and you are told why.</li></ol>`,
+        <ol class="small" data-fs="m-6px-0-8px-18px"><li>Concord stops the ${esc(v.tool)} it started (if one runs).</li><li>Your ${esc(v.old.version)} is moved aside to <span class="mono">${esc(v.old.kept_as)}</span>, not deleted.</li><li>${esc(v.version)} moves in, and Concord starts it once to check it answers.</li><li>It works: the old copy goes to the Recycle Bin (a drive without one: it stays beside the new one). It does not: ${esc(v.version)} is taken out, ${esc(v.old.version)} is put back, and you are told why.</li></ol>`,
         `<button class="btn ghost" id="no" data-close>Cancel</button><button class="btn primary" data-close="install">Update</button>`],
       wrong: () => [`This doesn't look like ${esc(v.tool)}`, `<div class="pathbox">${esc(leaf(v.file))}</div>
         <ul class="checks">${no(`There is no <span class="mono">${esc(leaf(v.expect))}</span> in it.`)}</ul>
@@ -67,23 +67,25 @@ window.Concord = window.Concord || {};
         <p class="small">Unpacking${v.done ? `: ${esc(v.done)} of ${esc(v.files)} files` : ""}. Into a temporary folder first; <span class="mono">tools\\${esc(v.tool)}</span> gets it in one step when everything is unpacked and checked, so a stop half-way leaves nothing behind.</p>`,
         `<button class="btn ghost" id="no" data-close="stop">Stop</button>`],
       done: () => [`${esc(v.tool)}${v.version ? " " + esc(v.version) : ""} is installed`, `<ul class="checks">${ok(`In <span class="mono">tools\\${esc(v.tool)}</span>.`)}${ok(`Concord started it once: it answered${v.profile ? ` (${esc(v.profile)})` : ""}.`)}</ul>
+        ${v.old_stays ? `<p>The old copy was not deleted. It is in <span class="mono">${esc(v.old_stays)}</span>; delete it yourself when you no longer want it.</p>` : ""}
         <p>The ${esc(v.tool)} row now says Found.${v.tool === "houseCARL" ? " The plugin check and your MCM menus' hotkeys are on." : ""}</p>`,
         `<button class="btn ghost" data-open-tools="${esc(v.tool)}">&#x1F4C2; Open folder</button><button class="btn primary" id="no" data-close>Done</button>`],
       rollback: () => [`The new ${esc(v.tool)} did not start, so the old one is back`, `<p>The new ${esc(v.tool)}${v.version ? " " + esc(v.version) : ""} stopped with an error when Concord tried it. ${v.old && v.old.version !== "the installed copy" ? `Your ${esc(v.old.version)}` : "Your copy from before"} is back in <span class="mono">tools\\${esc(v.tool)}</span> and works as before${v.cli_state ? "; the new files were taken out again" : `. The ${esc(v.version)} files went to the Recycle Bin`}.</p>
         <details><summary class="small muted" data-fs="cursor-pointer">Technical detail</summary><div class="logtail" data-fs="mt-6px-ws-normal">${esc(v.error)}</div></details>`,
-        `<button class="btn ghost" data-act="copy" data-text="${esc(v.error)}">Copy details</button><button class="btn primary" id="no" data-close>OK</button>`],
+        `<button class="btn ghost" data-act="copy" data-text="${esc(C.util.share.anonymize(v.error))}">Copy details</button><button class="btn primary" id="no" data-close>OK</button>`],
       unreadable: () => [`Concord cannot read this file`, `<div class="pathbox">${esc(leaf(v.file))}</div><p>${esc(v.message || "It is not a zip, 7z or rar that opens, or it is damaged.")} Nothing was unpacked. Download it again from the tool's own page.</p>`,
         `${v.page ? `<a class="btn ghost" href="${esc(v.page)}" data-ext="1">${esc(v.tool)}'s page &#x2197;</a>` : ""}<button class="btn primary" id="no" data-close>OK</button>`],
       failed: () => [`${esc(v.tool)} was not installed`, `<p>${v.first ? "Concord unpacked it and started it once to check it, and it did not answer. The new files were taken out again, so nothing is installed." : esc(v.message || "A step stopped half way.")} ${v.first ? "" : `Concord put the tools folder back as it was${v.old && v.old.version !== "the installed copy" ? `, with your ${esc(v.old.version)}` : ""}.`}</p>
         ${v.first && v.message ? `<p class="small muted">${esc(v.message)}</p>` : ""}
         ${v.notes && v.notes.length ? `<details><summary class="small muted" data-fs="cursor-pointer">Technical detail</summary><div class="logtail" data-fs="mt-6px-ws-normal">${v.notes.map(esc).join("<br>")}</div></details>` : ""}`,
-        `<button class="btn ghost" data-act="copy" data-text="${esc(v.error || v.message || "")}">Copy details</button><button class="btn primary" id="no" data-close>OK</button>`],
+        `<button class="btn ghost" data-act="copy" data-text="${esc(C.util.share.anonymize(v.error || v.message || ""))}">Copy details</button><button class="btn primary" id="no" data-close>OK</button>`],
       stopped: () => [`Installing ${esc(v.tool)} was stopped`, `<p>You stopped it before it finished. Whatever it left half-done (an unfinished unpack, or an update's old copy moved aside) is put right the next time Concord lists its tools, which this page does now. The ${esc(v.tool)} row shows what is installed.</p>`,
         `<button class="btn primary" id="no" data-close>OK</button>`],
       removed: () => [`${esc(v.tool)} is in the Recycle Bin`, `<p>${esc(v.message || "")}</p>`, `<button class="btn primary" id="no" data-close>OK</button>`],
-      remove: () => [`Remove ${esc(v.tool)}?`, `<p>The folder <span class="mono">tools\\${esc(v.tool)}</span> goes to the Recycle Bin, so you can still get it back. Concord forgets it; the cards that need it are greyed out and say what still works.</p>
+      kept: () => [`${esc(v.tool)} is removed, its files are kept`, `<p>${esc(v.message || "")}</p>`, `<button class="btn primary" id="no" data-close>OK</button>`],
+      remove: () => [`Remove ${esc(v.tool)}?`, `<p>The folder <span class="mono">tools\\${esc(v.tool)}</span> goes to the Recycle Bin, so you can still get it back. On a drive without a Recycle Bin the folder stays, under a new name. Concord forgets it; the cards that need it are greyed out and say what still works.</p>
         <p class="small muted">Remove is only offered for tools inside Concord's tools folder. A file you picked somewhere else is only forgotten (Clear), never deleted.</p>`,
-        `<button class="btn ghost" id="no" data-close>Cancel</button><button class="btn primary" data-close="remove">Move to Recycle Bin</button>`],
+        `<button class="btn ghost" id="no" data-close>Cancel</button><button class="btn primary" data-close="remove">Remove</button>`],
       loose: () => [`${esc(v.tool)} is loose in the tools folder`, `<p>Concord found <span class="mono">tools\\${esc(leaf(v.exe))}</span> and uses it. That works. Tip: move it, with the files that came with it, into its own folder <span class="mono">tools\\${esc(v.tool)}</span>, so another tool's files can never overwrite its files.</p>`,
         `<button class="btn ghost" data-open-tools="${esc(v.tool)}">&#x1F4C2; Open tools folder</button><button class="btn primary" id="no" data-close>OK</button>`]
     };
@@ -144,7 +146,9 @@ window.Concord = window.Concord || {};
     if (r !== "remove") return;
     const j = await F.write(ctx, "Remove " + tool, ["tools", "remove", nameOf(tool), "--json"], { id: "remove" });
     const res = j && F.lastJson(j.stdout);
-    if (res && res.state === "removed") F.toast(`&#x2714; ${esc(tool)} is in the Recycle Bin.`);
+    // no Recycle Bin on that drive: the folder stays, so say where until the user closes it
+    if (res && res.state === "removed" && res.kept) await ctx.openModal(dialogHtml({ state: "kept", tool, message: res.message }, "ask"));
+    else if (res && res.state === "removed") F.toast(`&#x2714; ${esc(tool)} is in the Recycle Bin.`);
     else if (res && res.state === "busy") F.toast(`&#x2716; ${esc(tool)} is in use: close the program that uses it, then try again.`);
     else if (res) F.toast(esc(res.message || ""));
     if (F.ctx && F.ctx.rerender) F.ctx.rerender();

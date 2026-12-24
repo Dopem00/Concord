@@ -29,7 +29,7 @@ window.Concord = window.Concord || {};
     wham: [
       { kind: "pair", tool: "WHAM nexus-api-tool by Cecell (the method)", why: "Concord's two Nexus lookups follow its search-files and dependents",
         quote: "GraphQL needs no key.", source: "https://github.com/cecell/wham-nexus-api-tool", date: "2026-12-22",
-        note: "From WHAM's usage text (src/main.cpp). Concord does both lookups itself, keyless, since 0.2.0; WHAM's own program is needed only to compare answers on the command line (concord patches wham --use-wham-exe)." },
+        note: "From WHAM's usage text (src/main.cpp). Concord does both lookups itself, keyless, since 0.2.0; WHAM's own program is not needed." },
     ],
     ric: [
       { kind: "needs", tool: "Mod Organizer 2", why: "it is a Mod Organizer plugin", quote: "Mod Organizer 2 – v2.4.4 and v2.5.2 are supported", source: RIC, date: "2025-03-27" },

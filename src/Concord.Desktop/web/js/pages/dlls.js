@@ -69,7 +69,8 @@
     const rows = m.bad.map((x) => {
       const f = fixOf(x);
       return `<tr data-dll="${esc(x.file)}"><td><b>${esc(x.mod)}</b></td><td class="mono">${esc(x.file)}</td><td>${verdictBadge(x)}</td><td class="small">${esc(x.why)}${x.log ? `<br><span class="muted">SKSE's log: ${esc(x.log)}</span>` : ""}</td>
-        <td class="small">${f ? `&#x2605; Install <b>${esc(f.name)}</b>: ${esc(f.line)}. ${ext(f.url, "Page")}` : x.verdict === "unknown" ? "Concord cannot tell from the file. Start the game once; SKSE's log then says." : "Get the version for your game from the mod's page, or disable the mod."}</td></tr>`;
+        <td class="small">${f ? `&#x2605; Install <b>${esc(f.name)}</b>: ${esc(f.line)}. ${ext(f.url, "Page")}` : x.verdict === "unknown" ? "Concord cannot tell from the file. Start the game once; SKSE's log then says." : "Get the version for your game from the mod's page, or disable the mod."}
+        <div class="row"><button class="btn ghost small" data-action="copy-help" data-card="dlls" data-key="${esc(x.file)}">&#x2398; Copy for help</button><span class="copied small" role="status"></span></div></td></tr>`;
     }).join("");
     // no SKSE log where the check looked (log_file null, log_looked: where): say so, with the setting
     const noLog = !d.log_file && d.log_looked ? `<div class="panel" data-part="no-skse-log"><p class="small">SKSE's log of your last start was not found, so the table judges each plugin from its file only.</p>${ui.logsHint(d.log_looked)}</div>` : "";
@@ -89,7 +90,19 @@
     return lines.join("\n");
   }
 
+  // copy for help (0.2.1): one SKSE plugin that will not load, as a ready text for Reddit or Discord
+  function helpText(m, key, ctx) {
+    const x = m.state === "ok" && m.bad.find((d) => d.file === key);
+    if (!x) return "";
+    const f = fixOf(x);
+    return C.util.share.finding({
+      title: `the SKSE plugin ${x.file} (mod ${x.mod}) ${x.verdict === "unknown" ? "may not load" : "does not load"}`,
+      cause: x.why, fix: f ? `${f.name}${f.url ? ` (${f.url})` : ""}: ${f.line}` : "",
+      details: [x.log ? `SKSE's log: ${x.log}` : ""],
+    }, Object.assign(C.util.share.versions(ctx), { game: m.d.runtime ? "Skyrim " + m.d.runtime : "", skse: m.d.skse || "" }));
+  }
+
   const plan = () => ({ title: "SKSE plugins", steps: [{ id: "dlls", label: "SKSE plugins for your game version", args: ["dlls"] }] });
 
-  K.register({ id: "dlls", title: "SKSE plugins", icon: "&#x2699;", order: 2, load, tile, page, text, plan });
+  K.register({ id: "dlls", title: "SKSE plugins", icon: "&#x2699;", order: 2, load, tile, page, text, plan, helpText });
 })(window.Concord);

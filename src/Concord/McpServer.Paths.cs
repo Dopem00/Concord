@@ -6,7 +6,8 @@ namespace Concord.Cli;
 /// <summary>Where an AI may point a file Concord writes (review C2). From the command line the user names the path
 /// themselves; through this server the AI does, so a path that could land on any file is kept to where it belongs:
 /// release check out= inside the workspace or a folder it checks, as a new .md / .txt file or over an earlier report, mo2 lock= a *.lock file, library export to= inside the
-/// workspace or the MO2 instance folder.</summary>
+/// workspace or the MO2 instance folder, --out of catalog, author, patches, installs and plugin a new file or folder inside
+/// the workspace (review M1: patches --out wrote over an MO2 plugins.txt).</summary>
 public static partial class McpServer
 {
     /// <summary>The refusal for a call whose report / lock / export path lies outside where it belongs; null when it is fine
@@ -15,9 +16,14 @@ public static partial class McpServer
     {
         string? Opt(string name)
         {
-            // the last one, as the program reads it (review S2: mods=["--to", WORKSPACE] hid the real to=)
-            var i = Array.LastIndexOf(cmd, name);
-            return i >= 0 && i + 1 < cmd.Length ? cmd[i + 1] : null;
+            // the last one, as the program reads it (review S2: mods=["--to", WORKSPACE] hid the real to=); --out=F counts too,
+            // and so does --OUT
+            for (var i = cmd.Length - 1; i >= 0; i--)
+            {
+                if (cmd[i].Equals(name, StringComparison.OrdinalIgnoreCase)) return i + 1 < cmd.Length ? cmd[i + 1] : null;
+                if (cmd[i].StartsWith(name + "=", StringComparison.OrdinalIgnoreCase)) return cmd[i][(name.Length + 1)..];
+            }
+            return null;
         }
         switch (cmd)
         {
@@ -32,10 +38,17 @@ public static partial class McpServer
                 return $"out= '{outFile}' is outside the workspace and the release folders this check reads, so nothing was " +
                        "written. Leave out= away (the report goes into the workspace's state folder) or name a file inside one of them.";
             }
+            case ["catalog" or "author" or "patches" or "installs" or "plugin", ..] when Opt("--out") is { Length: > 0 } made:
+                return workspace is { Length: > 0 } && Inside(made, workspace)
+                    ? File.Exists(made) ? $"--out '{made}' exists already, so nothing was written. Name a new file." : null
+                    : $"--out '{made}' is outside the workspace, so nothing was written. Name a new file or folder inside it" +
+                      (workspace is { Length: > 0 } ? $" ({workspace})." : "; no workspace was found (concord init makes one).") +
+                      " The user can name any folder from the command line.";
             case ["mo2", ..] when Opt("--lock") is { Length: > 0 } lockFile:
-                return lockFile.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) ? null
-                    : $"lock= '{lockFile}' is not a .lock file, so nothing was done. Leave lock= away (MO2_WRITE.lock in the instance " +
-                      "folder, or the user's CONCORD_MO2_LOCK) or name the lock file the user's sessions use.";
+                return Concord.Core.Verify.Mo2Lock.Known(lockFile, Environment.GetEnvironmentVariable("CONCORD_MO2_LOCK"), PrivatePack.Setting("mo2_lock")) ? null
+                    : $"lock= '{lockFile}' is {(lockFile.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) ? "no MO2 lock Concord knows" : "not a .lock file")}, so nothing was done. " +
+                      "Leave lock= away (MO2_WRITE.lock in the instance folder, or the user's CONCORD_MO2_LOCK) or name the lock file the user's " +
+                      "sessions use: one named MO2_WRITE.lock, or one there now that starts with FREE or HELD by.";
             case ["library", "export", ..] or ["library", "decisions", "export", ..] when Opt("--to") is { Length: > 0 } to:
             {
                 var allowed = new List<string>();

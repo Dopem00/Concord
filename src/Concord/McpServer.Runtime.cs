@@ -51,7 +51,10 @@ public static partial class McpServer
             if (own != null) return (new Call(name, action, null, own, detail, false, null, confirm), null);
             var (resolved, ownArgs, problem) = Resolve(name, args);
             if ((problem ?? OptionText(ownArgs)) is { } wrongCall) return (null, $"{name} action={action}: {wrongCall}");
-            var cmd = resolved!.Tool.Args(ownArgs);
+            // a command's own refusal of its arguments (patches --tool, a missing args=) is a bad call, not a server error
+            string[] cmd;
+            try { cmd = resolved!.Tool.Args(ownArgs); }
+            catch (ArgumentException e) { return (null, $"{name} action={action}: {e.Message}"); }
             return (new Call(resolved.Tool.Name, $"{name} {action}", cmd, null, detail,
                 background ?? BackgroundByDefault.Contains(resolved.Command), OutsideWrite(resolved.Command, ownArgs), confirm), null);
         }
@@ -63,20 +66,25 @@ public static partial class McpServer
         foreach (var (k, kind) in new[] { ("detail", "summary|full"), ("background", "boolean"), ("confirm", "string") })
             if (args[k] is { } v && Invalid(Schema((k, kind, k, false)), new JsonObject { [k] = v.DeepClone() }) is { } wrong) return (null, $"{name}: {wrong}");
         if ((Invalid(tool.Schema, rest) ?? Unmet(tool, rest) ?? OptionText(rest)) is { } p) return (null, $"{name}: {p}");
-        var c = tool.Args(rest);
+        string[] c;
+        try { c = tool.Args(rest); }
+        catch (ArgumentException e) { return (null, $"{name}: {e.Message}"); }
         return (new Call(tool.Name, name, c, null, detail, background ?? false, OutsideWrite(c[0], rest), confirm), null);
     }
 
     /// <summary>The refusal for a text that the command line would read as an option of its own: one that starts with
     /// "--". The question to the user is decided from the arguments, so a text must never add an option to the command
-    /// (review S1: skse_logs="--apply", saves=[..., "--yes"]). args= (catalog, installs, author) is the command's own
-    /// words, options included: none of the three is a command the user is asked about.</summary>
+    /// (review S1: skse_logs="--apply", saves=[..., "--yes"]). args= is the command's own words, options included, but
+    /// never the word that means the user said yes: that one comes only from apply=true, which the user is asked about.</summary>
     internal static string? OptionText(JsonObject args)
     {
         static bool Option(JsonNode? n) => Text(n) is { } s && s.StartsWith("--", StringComparison.Ordinal);
         foreach (var (k, v) in args)
             if (k != "args" && (v is JsonArray list ? list.Any(Option) : Option(v)))
                 return $"{k}: a value may not start with '--' (nothing was run). An option of the command is an argument of this tool, if the tool has it.";
+        if (args["args"] is JsonArray words && words.Select(Text).FirstOrDefault(w => w != null &&
+                w.Split('=')[0].ToLowerInvariant() is "--yes" or "--apply" or "--launch") is { } yes)
+            return $"args: {yes} is not taken here (nothing was run). A write is asked for with the tool's own apply=true, if the tool has it.";
         return null;
     }
 
@@ -385,6 +393,45 @@ public static partial class McpServer
         ("perf", "on") => PerfOnWhat + " until Performance mode is turned off",
         ("perf", "next game") => PerfOnWhat + " for the next game only (it ends when the game exits)",
         ("perf", "off") => "turn Performance mode OFF: stop its watcher and put the game's and the helper programs' cores and priority back",
+        ("mo2", "set") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
+            $"CHANGE the MO2 profile's lists: {(Text(own["mod"]) is { } m ? $"the mod '{m}'" : $"the plugin '{Text(own["plugin"])}'")} " +
+            (own["on"]?.GetValueKind() == JsonValueKind.True ? "on" : own["on"]?.GetValueKind() == JsonValueKind.False ? "off"
+                : Text(own["after"]) is { } af ? $"moved after '{af}'" : $"moved before '{Text(own["before"])}'") +
+            " (backed up first; undo in one step; MO2 and the game must be closed)",
+        ("mo2", "undo") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
+            $"UNDO the MO2 change {Text(own["id"])}: put modlist.txt / plugins.txt / loadorder.txt back as they were before it (MO2 and the game must be closed)",
+        ("fixit", "links") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
+            "WRITE a new patch plugin through houseCARL into a NEW mod folder in MO2's mods: the broken links of the last preview removed or pointed " +
+            "elsewhere (the original plugins are not changed; the mod stays off until turned on in MO2; undo moves the folder out; MO2 and the game must be closed)",
+        ("plugin", _) when own["apply"]?.GetValueKind() == JsonValueKind.True && own["args"] is JsonArray { Count: > 0 } pa && Text(pa[0]) == "write" =>
+            pa.Any(x => Text(x) == "--in-place")
+                ? $"REWRITE the plugin {(pa.Count > 1 ? Text(pa[1]) : "?")} IN PLACE with the update's records (backed up first; undo puts it back; MO2 and the game must be closed)"
+                : $"WRITE a new patch plugin for {(pa.Count > 1 ? Text(pa[1]) : "?")} into a NEW mod folder in MO2's mods (our copy is not changed; undo moves the folder out; MO2 and the game must be closed)",
+        ("plugin", _) when own["apply"]?.GetValueKind() == JsonValueKind.True && own["args"] is JsonArray { Count: > 0 } ua && Text(ua[0]) == "undo" =>
+            $"UNDO the plugin update {(ua.Count > 1 ? Text(ua[1]) : "(the last)")}: its patch folder moves into Concord's backups, or the plugin is put back from its backup (MO2 and the game must be closed)",
+        ("clashes_fix", _) when own["apply"]?.GetValueKind() == JsonValueKind.True => own["args"] is not JsonArray { Count: > 0 } ca
+            ? "WRITE Concord's record choices patch anew from every choice made so far (undo gives the one before back; MO2 and the game must be closed)"
+            : Text(ca[0]) switch
+            {
+                "changes" => null,
+                "undo" => $"UNDO the record choices patch {(ca.Count > 1 ? Text(ca[1]) : "?")}{(ca.Contains("--all") ? " and every write before it" : "")}: its mod folder moves into Concord's backups (MO2 and the game must be closed)",
+                _ => $"{(ca.Any(x => Text(x) == "--drop") ? "TAKE BACK a choice in" : "WRITE a choice into")} Concord's record choices patch, a mod folder of its own in MO2's mods: " +
+                     $"{string.Join(" ", ca.Select(Text))} (the other mods are not changed; undo gives the patch before back; MO2 and the game must be closed)",
+            },
+        ("fixit", "undo") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
+            $"UNDO the link patch {Text(own["id"])}: its mod folder moves out of MO2's mods into Concord's backups (then it is turned off if it is on; MO2 and the game must be closed)",
+        ("redo", "apply") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
+            "WRITE the lost hand edits of the last redo preview into the mods' own config files (backed up first, read back) and GLOB / GMST " +
+            "values into a NEW patch plugin (off until turned on in MO2); undo in one step; MO2 and the game must be closed",
+        ("redo", "undo") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
+            $"UNDO the redo apply {Text(own["id"])}: its files back from the backups, its patch folder out of MO2's mods (MO2 and the game must be closed)",
+        ("recipe", "apply") => "WRITE the previewed SPID / KID / SkyPatcher recipe files into Concord's own mod folder in MO2's mods (backed up first; " +
+                               "undo takes it back; MO2 and the game must be closed)",
+        ("recipe", "undo") =>
+            $"UNDO the recipe apply {Text(own["id"]) ?? "(the last)"}: its files removed or put back as they were (MO2 and the game must be closed)",
+        ("mo2", "queue") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
+            $"INSTALL the archives of the queue '{Text(own["file"])}' through MO2's own installer into NEW mod folders, enable them and tick their plugins " +
+            "(one MO2 change window, stops at the first error; rollback / undo with MO2 closed moves the folders out)",
         ("mo2", "rollback") => "RESTORE the MO2 profile's modlist.txt / plugins.txt / loadorder.txt from the 'mo2 begin' backup (MO2 and the game must be closed)",
         ("saves", "clean") => own["saves"] is JsonArray { Count: 1 } one
             ? $"write a CLEANED COPY of the save '{Text(one[0])}' with ReSaver++ (into the workspace; the original save is never touched)"

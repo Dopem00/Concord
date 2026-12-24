@@ -252,6 +252,7 @@ public static class Connect
         bool HasTable(string text) =>
             Tomlyn.Toml.ToModel(text) is { } m && m.TryGetValue("mcp_servers", out var s) && s is Tomlyn.Model.TomlTable t && t.ContainsKey(table);
         var key = $"codex:{r.Part}";
+        if (NotUtf8(file) is { } encoding) return Done(r, "failed", 2, encoding);
         if (r.Action == "add")
         {
             var (_, text, _) = ReadText(file);
@@ -299,6 +300,7 @@ public static class Connect
     private static ConnectResult AddBlock(ConnectResult r, AppEnv env, string key, string file, string start, string end, List<string> body,
         Func<string, string?> validateAfter, string after, bool record = true)
     {
+        if (NotUtf8(file) is { } encoding) return Done(r, "failed", 2, encoding);
         var (bom, text, existed) = ReadText(file);
         var nl = text.Contains("\r\n") ? "\r\n" : text.Contains('\n') ? "\n" : "\r\n";
         if (Markers(text, start, end).Count > 0)
@@ -330,6 +332,7 @@ public static class Connect
     {
         var rec = LoadRecord(env, key)?.Deserialize<BlockRecord>(Util.Json.Options);
         if (!File.Exists(file)) return Forget(r, env, key, "not-added", 0, $"{file} is not there; nothing to undo");
+        if (NotUtf8(file) is { } encoding) return Done(r, "failed", 2, encoding);
         var (bom, text, _) = ReadText(file);
         var found = Markers(text, start, end);
         if (found.Count == 0) return Forget(r, env, key, "not-added", 0, $"Concord's block is not in {file}; nothing to undo");
@@ -378,12 +381,22 @@ public static class Connect
         return list;
     }
 
+    /// <summary>The words when a file is not UTF-8 text (saved as ANSI or UTF-16): writing it back would turn its letters
+    /// into replacement characters, so Concord leaves it alone. Null when it is UTF-8 or not there.</summary>
+    private static string? NotUtf8(string file)
+    {
+        try { return ReadText(file).Text.Contains('\0') ? Words() : null; }
+        catch (DecoderFallbackException) { return Words(); }
+        string Words() => $"{file} is not saved as UTF-8, so Concord cannot change it without damaging its letters; nothing was written. " +
+                          "Open it in Notepad, choose Save as with the encoding UTF-8, and try again";
+    }
+
     private static (byte[] Bom, string Text, bool Existed) ReadText(string file)
     {
         if (!File.Exists(file)) return ([], "", false);
         var bytes = File.ReadAllBytes(file);
         var bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? bytes[..3] : [];
-        return (bom, new UTF8Encoding(false).GetString(bytes, bom.Length, bytes.Length - bom.Length), true);
+        return (bom, new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes, bom.Length, bytes.Length - bom.Length), true);
     }
 
     private static byte[] Bytes(byte[] bom, string text) => [.. bom, .. new UTF8Encoding(false).GetBytes(text)];
@@ -435,7 +448,8 @@ public static class Connect
             foreach (var d in (rec?.Dirs ?? []).OrderByDescending(d => d.Length))
                 if (!r.DryRun && Directory.Exists(d) && !Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d);
             r.Notes.AddRange(changed.Select(c => $"changed since Concord copied it, left in place: {c}"));
-            var noteDone = File.Exists(agentsMd) && Markers(ReadText(agentsMd).Text, noteStart, noteEnd).Count > 0
+            var noteDone = File.Exists(agentsMd) && (NotUtf8(agentsMd) != null ? LoadRecord(env, "codex:agents-note") != null
+                    : Markers(ReadText(agentsMd).Text, noteStart, noteEnd).Count > 0)
                 ? RemoveBlock(new ConnectResult { App = r.App, Part = r.Part, Action = "undo", DryRun = r.DryRun }, env, "codex:agents-note", agentsMd, noteStart, noteEnd, null)
                 : null;
             if (noteDone != null) { r.Changes.AddRange(noteDone.Changes); if (noteDone.Exit != 0) r.Notes.Add(noteDone.Message); }
@@ -484,10 +498,11 @@ public static class Connect
                     [.. AgentsNote], _ => null, "");
                 r.Changes.AddRange(note.Changes);
                 r.Backup = note.Backup;
+                if (note.Exit != 0) r.Notes.Add($"the note was not added to AGENTS.md: {note.Message}");
             }
         }
         if (r.DryRun)
-            return Done(r, "dry-run", 0, $"would copy {plan.Count} files (skills to {skillsTo}, helpers to {agentsTo}){(note != null ? " and add the note to AGENTS.md" : "")}");
+            return Done(r, "dry-run", 0, $"would copy {plan.Count} files (skills to {skillsTo}, helpers to {agentsTo}){(note is { Exit: 0 } ? " and add the note to AGENTS.md" : "")}");
         var record = new GuideRecord();
         foreach (var (to, content) in plan)
         {

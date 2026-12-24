@@ -61,8 +61,47 @@ window.Concord = window.Concord || {};
   S.writes.push({ write: true, match: (a) => a[0] === "update" && a[1] === "accept",
     apply: (a, f) => { const e = E("acc" + Date.now().toString(36), "2026-12-20T09:46:00", "mo2", "accepted the list as it is", opt(a, "--why"), null); addLine(f, e);
       f.files["state\\update-status.json"].baseline = { id: e.id, when: e.when, why: e.why }; return { exit_code: 0, stdout: ["accepted"] }; } });
+  // redo apply (lane w021-redo): the preview (--dry-run --json, RedoPlan in snake_case) and the write of exactly it
+  S.calls.push({ match: (a) => a[0] === "redo" && a[1] === "apply" && !a.includes("--yes"), answer: () => ({ exit_code: 0, stderr: "", stdout: JSON.stringify({ applied: false,
+    summary: "redo apply: 1 file(s) to write, 0 record(s) into a new patch plugin, 0 by hand; 1 still applied", plan: { taken: "2026-12-20T09:40:00", applied: 1, notes: [], items: [
+      { id: "r2", mod: "Northern Roads Overhaul", file: "NRO.ini", path: "C:\\Games\\MO2\\mods\\Northern Roads Overhaul\\NRO.ini", state: "lost", action: "write",
+        sets: [{ kind: "key", key: "Map.bShowMarkers", value: "0" }], diff: ["  [Map]", "- bShowMarkers=1", "+ bShowMarkers=0"] }] } }) }) });
+  S.writes.push({ write: true, match: (a) => a[0] === "redo" && a[1] === "apply" && a.includes("--yes"),
+    apply: (a, f) => { (f.files["state\\decisions.json"].items || []).forEach((x) => { if (x.kind === "redo" && x.state === "lost") x.state = "applied"; });
+      return { exit_code: 0, stdout: ["Done (redo apply 20261220-094100-ab12): 1 file(s) written and read back."] }; } });
   // read-only steps the pages run (bisect writes only its own report)
   S.writes.push({ write: false, match: (a) => ["bisect", "redo", "pin", "which", "hotkeys", "update"].includes(a[0]), apply: () => ({ exit_code: 0, stdout: [] }) });
+
+  // `ledger since-good --json` (SinceGoodReport, snake_case; lane concord_desktop_wave2_ui): from the last crash-free
+  // session, or from the newest good mark once `ledger mark-good` wrote one (ledger\good.jsonl); nothing written down yet:
+  // no anchor
+  S.sinceGood = {
+    anchor: { kind: "session", id: "2026-12-19_19-00", when: "2026-12-19T20:36:00", label: "last crash-free run, session 2026-12-19_19-00" },
+    now: "2026-12-20T09:30:00", list_source: "lists", baseline: ["modlist.txt", "plugins.txt", "loadorder.txt"],
+    mods: [{ name: "Frost Armour Pack - Patch Hub", change: "added", off: false }, { name: "Old Map Markers", change: "removed" }, { name: "Better Hearth Lighting", change: "reordered" }],
+    plugins: [{ name: "FrostArmourHub.esp", change: "added", off: false }, { name: "OldMapMarkers.esp", change: "removed" }],
+    installs: [{ kind: "update", what: "Frost Armour Pack 2.0.4 -> 2.1.0", files: ["FrostArmourPack.dll"], times: 1, first: "2026-12-20T09:05:00", last: "2026-12-20T09:05:00", entries: ["d802"] }],
+    settings: [{ kind: "setting", what: "Quiet Camp Followers: follower limit 4", files: [], times: 2, first: "2026-12-20T09:12:00", last: "2026-12-20T09:14:00", entries: ["e113", "f5a2"] }],
+    reverts: [], saves: [], back_as_before: ["NRO.ini (changed 2 times)"],
+    crashes: [{ signature: "EXCEPTION_ACCESS_VIOLATION at FrostArmourPack.dll+0003A2C", count: 2, before: 0, new: true, first: "2026-12-20T08:41:00", last: "2026-12-20T08:52:00", files: [] }],
+    entries: 4, notes: [], summary: "Since the last crash-free run: 2 mods and 2 plugins added or removed, 1 moved, 1 update, 1 setting; 2 crashes, 1 kind never seen before."
+  };
+  S.calls.push({ match: (a) => a[0] === "ledger" && a[1] === "since-good", answer: (a, ad) => {
+    const marks = (ad.files["ledger\\good.jsonl"] || "").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const r = JSON.parse(JSON.stringify(S.sinceGood));
+    if (marks.length) {
+      const m = marks[marks.length - 1];
+      Object.assign(r, { anchor: { kind: "mark", id: m.id, when: m.when, label: "marked good" + (m.note ? ": " + m.note : "") }, mods: [], plugins: [], installs: [], settings: [], crashes: [],
+        back_as_before: [], entries: 0, summary: "Nothing changed since the good mark." });
+    } else if (!ad.files["ledger\\changes.jsonl"]) {
+      Object.assign(r, { anchor: undefined, list_source: "none", baseline: [], mods: [], plugins: [], installs: [], settings: [], crashes: [], back_as_before: [], entries: 0,
+        summary: "", notes: ["no anchor: no good mark and no game session that ended without a crash ('concord ledger mark-good' marks now as good; --since TIME|SESSION|ENTRY picks one)"] });
+    }
+    return { exit_code: 0, stderr: "", stdout: JSON.stringify(r, null, 2) };
+  } });
+  S.writes.push({ write: true, match: (a) => a[0] === "ledger" && a[1] === "mark-good",
+    apply: (a, f) => { f.files["ledger\\good.jsonl"] = (f.files["ledger\\good.jsonl"] || "") + JSON.stringify({ id: "g" + Date.now().toString(36), when: "2026-12-20T09:50:00", note: opt(a, "--note"), source: "user" }) + "\n";
+      return { exit_code: 0, stdout: ["marked good"] }; } });
 
   S.scenarios.old = (S.scenarios.old || []).concat((files) => { delete files["state\\decisions.json"]; });
   S.scenarios.empty = (S.scenarios.empty || []).concat((files) => {

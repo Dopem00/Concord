@@ -48,6 +48,8 @@ public static partial class Program
             return int.TryParse(v, out var n) && n >= 0 ? n : throw new InvalidOperationException($"--{key} needs a whole number (got '{v}')");
         }
 
+        // said before the minutes of reading, not after them (review M1)
+        if (o.TryGetValue("out", out var given) && File.Exists(given)) return Fail($"--out {given} exists already, so nothing was written. Name a new file");
         var inst = new Instance(ws.Config.Instance);
         var profile = o.GetValueOrDefault("profile") ?? ws.Config.Profile;
         var ignored = ws.IgnoredMods();

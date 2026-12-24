@@ -64,7 +64,7 @@ public static class PatchTrack
         return path;
     }
 
-    public sealed record CaptureResult(string Folder, string Plan, string? Snapshot, int Rounds, int Calls, JsonObject? Pending, JsonObject? Doc);
+    public sealed record CaptureResult(string Folder, string Plan, string? Snapshot, int Rounds, int Calls, JsonObject? Pending, JsonObject? Doc);   // Doc: the snapshot without its records
 
     /// <summary>Plan, then ask houseCARL every owed call round by round until none is owed, save its load order status,
     /// and collect the observation. A capture that still owes calls after MaxRounds stops with the owed calls written
@@ -76,13 +76,14 @@ public static class PatchTrack
         var planPath = Path.Combine(folder, "plan.json");
         WriteNew(planPath, plan);
         var calls = plan["housecarl_records"]!.AsArray().Select(c => (JsonObject)c!.DeepClone()).ToList();
+        var spills = new Dictionary<string, PatchCapture.Spill>(StringComparer.OrdinalIgnoreCase);
         var asked = 0;
         var rounds = 0;
         while (calls.Count > 0)
         {
             if (rounds == MaxRounds)
             {
-                var owed = new PatchCapture.Collection(planPath);
+                var owed = new PatchCapture.Collection(planPath, spills);
                 owed.Collect();
                 var requests = owed.Requests();
                 WriteNew(Path.Combine(folder, "requests.json"), requests);
@@ -96,17 +97,17 @@ public static class PatchTrack
                 reader.Records(call);
                 asked++;
             }
-            var collection = new PatchCapture.Collection(planPath);
+            var collection = new PatchCapture.Collection(planPath, spills);
             collection.Collect();
             calls = collection.Pending.Select(c => (JsonObject)c!.DeepClone()).ToList();
         }
         var statusPath = Path.Combine(folder, "status.txt");
         Require(!File.Exists(statusPath), "status.txt already exists in the capture folder");
         File.WriteAllText(statusPath, reader.Status(), new System.Text.UTF8Encoding(false));
-        var final = new PatchCapture.Collection(planPath);
+        var final = new PatchCapture.Collection(planPath, spills);
         final.Collect();
-        var snapshot = final.Snapshot(statusPath);
-        var snapPath = Write(Path.Combine(folder, "snapshot.json"), snapshot);
+        var snapPath = Path.Combine(folder, "snapshot.json");
+        var snapshot = final.Snapshot(statusPath, snapPath);
         return new CaptureResult(folder, planPath, snapPath, rounds, asked, null, snapshot);
     }
 

@@ -17,7 +17,7 @@ window.Concord = window.Concord || {};
       this.files = clone(S.files);
       (S.scenarios[this.scenario] || []).forEach((f) => f(this.files));
       this.handlers = {};
-      this.jobList = [];
+      this.jobList = clone((S.startJobs || {})[this.scenario]) || []; // a scenario may open with a job under way
       this.tokens = new Set();
       this.log = []; // every call / run, for the page tests
     }
@@ -53,7 +53,9 @@ window.Concord = window.Concord || {};
       this.log.push({ run: plan, opts: opts || {} });
       const writes = plan.steps.map((s) => S.writes.find((w) => w.match(s.args, this)));
       // the host refuses a write command without the one-time token of a confirm dialog (DESIGN 8)
-      if (writes.some((w) => w && w.write) && !(opts && opts.token && this.tokens.delete(opts.token)))
+      // (the shell's startPlan hands it over by step id, as the real host takes it)
+      const tokens = opts ? [opts.token, ...Object.values(opts.tokens || {})].filter(Boolean) : [];
+      if (writes.some((w) => w && w.write) && !tokens.some((t) => this.tokens.delete(t)))
         return Promise.reject({ code: "no-token", message: "a write command needs the confirm dialog's token" });
       const id = "job-" + (this.jobList.length + 1);
       const job = { id, title: plan.title, state: "running", started: "2026-12-20T09:40:00", steps: plan.steps.map((s) => ({ id: s.id, label: s.label, state: "wait" })), log: [], stdout: [] };
@@ -83,6 +85,14 @@ window.Concord = window.Concord || {};
     openFolder(path) { this.log.push({ openFolder: path }); return Promise.resolve({}); }
     openFile(path) { this.log.push({ openFile: path }); return Promise.resolve({}); }
     openExternal(url) { this.log.push({ openExternal: url }); return Promise.resolve({}); }
+    // the file dialog: this.pick[kind] when set (null: closed), else a made-up file of the kind
+    pickFile(opts) {
+      const kind = (opts && opts.kind) || "";
+      this.log.push({ pickFile: kind });
+      const d = "C:\\Users\\you\\Downloads\\", sample = { recipe: d + "bandit recipes.json", plugin: d + "Snowy Paths.esp", map: d + "Snowy Paths map.csv" };
+      const p = this.pick && kind in this.pick ? this.pick[kind] : sample[kind];
+      return Promise.resolve(p ? { path: p } : null);
+    }
     copyText(text) { this.log.push({ copyText: text }); this.copied = text; return Promise.resolve({}); }
     settings() {
       const ls = (k, d) => { try { const v = localStorage.getItem("concord.full." + k); return v == null ? d : JSON.parse(v); } catch { return d; } };

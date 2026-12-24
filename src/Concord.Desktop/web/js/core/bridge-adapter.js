@@ -314,6 +314,11 @@ window.Concord = window.Concord || {};
       const r = await this.b.call("pickFolder", { target: (opts && opts.target) || "none" });
       return r && r.cancelled ? null : r;
     }
+    // the native file picker for a recipe | plugin | map file; { path }, null when closed
+    async pickFile(opts) {
+      const r = await this.b.call("pickFile", { kind: opts && opts.kind });
+      return r && r.cancelled ? null : r;
+    }
     async pickTool(tool) {
       const r = await this.b.call("settings.pickTool", { tool: tool === "resaverpp" ? "resaver" : tool });
       if (r && r.cancelled) return null;
@@ -325,6 +330,8 @@ window.Concord = window.Concord || {};
     // the kept checks of the list just picked (hello reads them only when a list was set at start; Grok p357 (2))
     async useWorkspace(w) {
       const r = await this.b.call("workspace.use", { instance: w.instance, profile: w.profile });
+      // another list: what the pages kept of the one before goes
+      if (C.B && C.B.forgetSetup) C.B.forgetSetup(); if (C.full && C.full.forgetCall) C.full.forgetCall(); if (C.full && C.full.recordclashes) C.full.recordclashes.forget();
       await this.loadHistory();
       return Object.assign({ root: r.workspace && r.workspace.root }, r);
     }

@@ -38,13 +38,18 @@ internal static class McpAnnotations
         ["concord_dossier"] = R("Mapping page for a mod"),
         ["concord_controls"] = R("Settings, rolls and actions from code"),
         ["concord_loot"] = R("LOOT masterlist findings", openWorld: true),
+        ["concord_lightid"] = R("IDs that do not fit a light master"),
         ["concord_hccheck"] = R("houseCARL check over the mod plugins"),
         ["concord_dlls"] = R("SKSE plugin load check"),
+        // links / undo with apply=true write a mod folder (asked first): not read-only
+        ["concord_fixit"] = W("What to fix, with its page; the link patch", destructive: true),
         ["concord_audio"] = R("Sound files the game may not play"),
         ["concord_papyrus"] = R("Papyrus log triage"),
         ["concord_cosave"] = R("Read a save's SKSE co-save"),
         ["concord_nexus"] = R("Nexus facts per mod", openWorld: true),
-        ["concord_patches"] = R("Patches already on this PC"),
+        // local / pool / fomod read; search, wham, age and tracking (args) write new records of their own, and search and wham
+        // may ask Nexus: not read-only, open world (concordquick2_1221). wham = the two Nexus lookups (concord_lookup)
+        ["concord_patches"] = W("Patches on this PC; search, age, tracking", openWorld: true),
         // asks Nexus (keyless) and saves a new answer file of its own (decisions\patch-search\wham); offline it only reads.
         // Read-only like concord_nexus, which also asks Nexus and keeps its answers: it changes nothing of the user's, and as a
         // write it would take concord_scan out of the groups Codex runs without asking (setup020's Codex note; rc020b)
@@ -73,14 +78,21 @@ internal static class McpAnnotations
         ["concord_hooks"] = R("Hook map of SKSE DLLs"),
         ["concord_session"] = R("One play session's report"),
         ["concord_logs_where"] = R("Where the log readers look"),
+        ["concord_health"] = W("Health check summary", idempotent: true),
+        ["concord_logging"] = W("Logging check; its fix writes Concord's own MO2 mod"),
         // saves clean writes a cleaned copy into staging (the save itself is only read): not read-only (Grok p181 4)
         ["concord_saves"] = W("Save health; clean writes a cleaned copy"),
         ["concord_updates"] = R("Nexus update plan", openWorld: true),
         ["concord_release"] = R("Release check: privacy, licences, zip, DLL = source"),
-        ["concord_redo"] = W("Hand edits an update undoes: record, check, import"),
+        ["concord_redo"] = W("Hand edits an update undoes: record, check, import, write again", destructive: true),
+        ["concord_plugin"] = W("Plugin copy vs its update; the write half", destructive: true),
         ["concord_skyrimnet_budget"] = R("SkyrimNet prompt budget"),
         ["concord_papyrus_lint"] = R("Papyrus lint over the winning scripts"),
         ["concord_assets"] = R("Winning-asset budget"),
+        ["concord_eslifier"] = R("Plugin slots, ESLifier picks and its after-check"),
+        ["concord_navmesh"] = R("Navmesh bake stamps and patch status"),
+        ["concord_clashes"] = R("Who overwrites a mod's records"),
+        ["concord_clashes_fix"] = W("Put a mod's lost values back in a patch", destructive: true),
         ["concord_deploy"] = R("Deploy list and MO2-write guard checks"),
         ["concord_mo2"] = W("Safe MO2 change window (lock, backup, ledger, rollback)", destructive: true),
         ["concord_upstream"] = W("Upstream findings tracker", openWorld: true),
@@ -88,10 +100,13 @@ internal static class McpAnnotations
         ["concord_catalog"] = W("Nexus page catalogue", openWorld: true),
         // writes only the new evidence folder named by --out; never the catalogue, the instance or the game
         ["concord_author"] = W("Author reading"),
-        // show / gaps / choices read the capture folder (gaps and show write only state\installs*.md)
-        ["concord_installs"] = R("Installation history"),
+        // show / gaps / choices read the capture folder (gaps and show write only state\installs*.md); join appends to the
+        // change ledger, import-ric writes a new record (concordquick2_1221)
+        ["concord_installs"] = W("Installation history"),
         // these can write MO2's profile / mods folder or the running game
         ["concord_deliver"] = W("Build and install the delivery", destructive: true),
+        // apply / undo write Concord's own recipe mod folder in MO2's mods (plan, list: preview and read)
+        ["concord_recipe"] = W("SPID / KID / SkyPatcher recipe files", destructive: true),
         ["concord_bridge"] = W("SkyrimNet bridges", destructive: true),
         ["concord_chronicle"] = W("Chronicle catalogue and save compaction", destructive: true),
         ["concord_live"] = W("MCM menus in the running game", destructive: true),

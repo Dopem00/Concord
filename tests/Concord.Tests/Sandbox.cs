@@ -16,6 +16,8 @@ public sealed class Sandbox : IDisposable
     /// <param name="mods">Extra files, "mods/&lt;mod&gt;/&lt;path&gt;" -> text; each mod named is enabled.</param>
     public Sandbox(IReadOnlyDictionary<string, string>? mods = null)
     {
+        // a sandbox has no game: a Skyrim open on the test machine must not stop the log copies
+        Concord.Core.Verify.LogCopies.Running = () => false;
         Root = Directory.CreateTempSubdirectory("concord-test-").FullName;
         var game = Path.Combine(Root, "game");
         Directory.CreateDirectory(Path.Combine(game, "Data"));
@@ -64,6 +66,17 @@ public sealed class Sandbox : IDisposable
         Console.SetOut(sw);
         Console.SetError(sw);
         try { return (Concord.Cli.Program.Dispatch([.. args, "--workspace", Ws]), sw.ToString()); }
+        finally { Console.SetOut(o); Console.SetError(e); }
+    }
+
+    /// <summary>One command on the sandbox workspace with stdout and stderr apart (a --json answer is stdout alone).</summary>
+    public (int Code, string Out, string Err) RunSplit(params string[] args)
+    {
+        var (so, se) = (new StringWriter(), new StringWriter());
+        var (o, e) = (Console.Out, Console.Error);
+        Console.SetOut(so);
+        Console.SetError(se);
+        try { return (Concord.Cli.Program.Dispatch([.. args, "--workspace", Ws]), so.ToString(), se.ToString()); }
         finally { Console.SetOut(o); Console.SetError(e); }
     }
 

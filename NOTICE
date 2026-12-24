@@ -23,5 +23,10 @@ Concord's two Nexus lookups (src/Concord.Core/Steward/Wham/NexusLookup.cs: `conc
 `concord nexus dependents`) are ported from WHAM nexus-api-tool by Cecell (https://github.com/cecell/wham-nexus-api-tool,
 GPL-3.0), its search-files and dependents commands; the file says so at its top. WHAM's program is not included.
 
+`concord xfix` rebuilds the checks of nicktheduke's Sloppy xEdit Utility Package (Nexus 197466: Missing Assets,
+Stacked Duplicates, Clean Invalid Keywords, NPC Gear Duplicates, Relevel Gear), used as its page allows, with
+credit. The page credits ElminsterAU and the xEdit team, and UESP for the material tables. No script file is shipped. `concord xfix z-range` follows the z-range rule of Rob's Bug Fixes
+- Our xEdit Scripts (robertgk2017, research with Kojak; Nexus 66652), with credit to both. See THIRD-PARTY-NOTICES.md.
+
 Skyrim, The Elder Scrolls and Bethesda are trademarks of their owners; Concord is not made or endorsed by them.
 Mod Organizer 2, SKSE, MCM Bridge, houseCARL, SkyrimNet and the other tools named are the work of their authors.

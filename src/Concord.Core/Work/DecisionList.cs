@@ -3,7 +3,7 @@ using Concord.Core.Util;
 namespace Concord.Core.Work;
 
 /// <summary>One decision kept in the workspace, in one shape for every kind (the History page's Decisions view, M11).
-/// Kind: crash-verdict | pin | redo | setting | job | upstream | ignore. State is the kind's own word (a crash verdict,
+/// Kind: crash-verdict | pin | redo | setting | job | upstream | record-conflict | ignore. State is the kind's own word (a crash verdict,
 /// a pin's same / DRIFT / gone, a redo edit's applied / lost / gone / changed / unhashed, a job decision's status, an
 /// upstream finding's sent state).</summary>
 public sealed class DecisionItem
@@ -41,7 +41,7 @@ public sealed class DecisionList
 /// written to state\decisions.json. Reads only; the pins' and redo edits' states are checked against the files now.</summary>
 public static class DecisionLists
 {
-    public static readonly string[] Kinds = ["crash-verdict", "pin", "redo", "setting", "job", "upstream", "ignore"];
+    public static readonly string[] Kinds = ["crash-verdict", "pin", "redo", "setting", "job", "upstream", "record-conflict", "ignore"];
 
     public static string FileFor(Workspace ws) => Path.Combine(ws.StateDir, "decisions.json");
 
@@ -123,6 +123,25 @@ public static class DecisionLists
                         State = j.Status, By = j.DecidedBy.Length > 0 ? j.DecidedBy : null, When = j.DecidedAt, Source = f,
                     });
                 });
+
+        var clashes = Clash.ClashDecisions.FileFor(ws);
+        Try(clashes, () =>
+        {
+            foreach (var c in Clash.ClashDecisions.Load(ws).Items)
+            {
+                if (c.Id.Split('|') is not [var mod, var record, var later]) continue;
+                l.Items.Add(new DecisionItem
+                {
+                    Kind = "record-conflict", Id = c.Id, State = c.Value, Value = c.Value, Now = c.Now, Mod = mod, When = c.When, By = "user", Source = clashes,
+                    What = $"{record}, changed by {later}: " + c.Value switch
+                    {
+                        Clash.ClashDecisions.Mine => $"put the values of {mod} back",
+                        Clash.ClashDecisions.Fine => "this is fine",
+                        _ => "ask me later",
+                    },
+                });
+            }
+        });
 
         var upstream = Deliver.Upstream.FileFor(ws.DecisionsDir);
         Try(upstream, () =>

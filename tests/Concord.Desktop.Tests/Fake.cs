@@ -71,6 +71,13 @@ public static class Fake
                 Console.Error.WriteLine("waiting for another Concord command that writes this workspace to finish: concord extract (pid 1)");
                 Console.Error.WriteLine("error: another Concord command has been writing this workspace for 30 min (concord extract) (state\\.write.lock in X); let it finish or stop it, then run this again");
                 return 1;
+            case "nodotnet":
+                // the .NET apphost without its runtime: its own text on stderr, a host status code (FrameworkMissingFailure)
+                Console.Error.WriteLine("You must install or update .NET to run this application.");
+                Console.Error.WriteLine("");
+                Console.Error.WriteLine("Framework: 'Microsoft.NETCore.App', version '10.0.0' (x64)");
+                Console.Error.WriteLine("https://aka.ms/dotnet-core-applaunch?framework=Microsoft.NETCore.App&framework_version=10.0.0");
+                return unchecked((int)0x80008096);
             case "flood":
                 // 10 MB on each stream, interleaved: a reader of only one would fill the other's pipe and hang
                 var chunk = new string('x', 1000);

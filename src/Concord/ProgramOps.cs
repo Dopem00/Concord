@@ -149,8 +149,8 @@ public static partial class Program
     /// update undoes (decisions\redo.json). check: applied / lost (stock again) / gone / changed -> state\redo-check.md.</summary>
     private static int RunRedo(Workspace ws, List<string> a, Dictionary<string, string> o)
     {
-        const string usage = "usage: concord redo add --mod M --file F --change TEXT [--why TEXT] [--how TEXT] [--stock FILE | --stock-sha SHA] [--id ID] " +
-                             "| show [MOD|ID...] | check [MOD|ID...] | list | import FILE | drop ID";
+        const string usage = "usage: concord redo add --mod M --file F --change TEXT [--set \"KEY=VALUE;...\"] [--why TEXT] [--how TEXT] [--stock FILE | --stock-sha SHA] [--id ID] " +
+                             "| show [MOD|ID...] | check [MOD|ID...] | list | import FILE | drop ID | apply [MOD|ID...] [--dry-run|--yes] [--overwrite] [--json] | undo [ID] [--yes]";
         var inst = new Instance(ws.Config.Instance);
         var file = RedoRecords.FileFor(ws.DecisionsDir);
         var data = RedoRecords.Load(file);
@@ -185,6 +185,12 @@ public static partial class Program
                     Id = id, Mod = mod, File = rel, Change = change, Why = o.GetValueOrDefault("why"), How = o.GetValueOrDefault("how"),
                     Sha256 = RedoRecords.Sha256(full), StockSha256 = stock, Added = DateTime.Now.ToString("yyyy-MM-dd"),
                 };
+                if (o.GetValueOrDefault("set") is { Length: > 0 } setText)
+                {
+                    // the values exactly, checked against the edited file now: each key (or GLOB / GMST) must hold its value
+                    try { e.Sets = RedoAddSets(full, setText); }
+                    catch (Exception x) when (x is InvalidOperationException or IOException or InvalidDataException) { return Fail("--set: " + x.Message); }
+                }
                 data.Edits.Add(e);
                 RedoRecords.Save(file, data);
                 Console.WriteLine($"redo: {e.Id} recorded for {mod}: {rel} (sha256 {e.Sha256![..12]}{(stock != null ? $", stock {stock[..12]}" : "; no stock sha256 - --stock FILE tells a lost edit from a new version")})");
@@ -228,9 +234,183 @@ public static partial class Program
                 Console.WriteLine($"-> {md}");
                 return states.Any(RedoRecords.Owed) ? 1 : 0;
             }
+            case "apply":
+                return RunRedoApply(ws, inst, file, data, a.Skip(1).ToList(), o);
+            case "undo":
+                return RunRedoUndo(ws, file, data, a, o);
             default:
                 return Fail($"unknown: concord redo {sub}\n{usage}");
         }
+    }
+
+    /// <summary>redo add --set: the values against the edited file as it is now (a config key holding the value, or a
+    /// plugin's GLOB / GMST of that EditorID holding it).</summary>
+    private static List<RedoSet> RedoAddSets(string full, string text)
+    {
+        var sets = RedoApply.ParseSets(text);
+        if (RedoApply.IsPluginFile(full))
+        {
+            var forms = RedoApply.PluginForms(full);
+            foreach (var set in sets)
+            {
+                if (!forms.TryGetValue(set.Key, out var f)) throw new InvalidOperationException($"{Path.GetFileName(full)} has no GLOB or GMST '{set.Key}'");
+                set.Kind = f.Form.Kind;
+                if (!ConfigPatcher.Equivalent(f.Form.Value, RedoApply.AsRead(set.Value)))
+                    throw new InvalidOperationException($"{set.Key} is {f.Form.Value} in the file, not {set.Value}: record it after the edit");
+            }
+            return sets;
+        }
+        var ext = Path.GetExtension(full).TrimStart('.').ToLowerInvariant();
+        var body = Concord.Core.Extract.ExtractContext.ReadText(full);
+        var keys = Concord.Core.Extract.ConfigExtractor.Keys(ext, body, lists: false);
+        foreach (var set in sets)
+        {
+            if (set.Kind != "key") throw new InvalidOperationException($"{set.Kind.ToUpperInvariant()} {set.Key}: the file is no plugin");
+            var key = RedoApply.ResolveKey(ext, body, set.Key, out var why) ?? throw new InvalidOperationException(why!);
+            var now = keys.LastOrDefault(k => k.Key.Equals(key, StringComparison.OrdinalIgnoreCase))?.Value;
+            if (now == null || !ConfigPatcher.Equivalent(now, set.Value))
+                throw new InvalidOperationException($"'{key}' is {(now == null ? "not in the file" : $"'{now}'")}, not '{set.Value}': record it after the edit");
+            set.Key = key;
+        }
+        return sets;
+    }
+
+    /// <summary>houseCARL's apply for redo apply: (patch name, ops, dry run) -> its reply. Tests put their own here.</summary>
+    internal static Func<string, System.Text.Json.Nodes.JsonArray, bool, string> RedoHouseCarl = (patch, ops, dry) =>
+    {
+        using var hc = Concord.Core.HouseCarl.HouseCarlClient.Start();
+        return hc.CallTool("housecarl_apply", new System.Text.Json.Nodes.JsonObject { ["ops"] = ops.DeepClone(), ["patch"] = patch, ["dry_run"] = dry, ["format"] = "json" },
+            TimeSpan.FromMinutes(dry ? 10 : 20));
+    };
+
+    /// <summary>concord redo apply [MOD|ID...] [--dry-run | --yes] [--overwrite] [--json] [--source S]: the lost edits written
+    /// again (RedoApply). Without --yes a preview (state\redo-apply.json + .md, a diff per file); --yes makes the plan again,
+    /// checks it equals the preview, and writes it (MO2 and the game closed).</summary>
+    private static int RunRedoApply(Workspace ws, Instance inst, string store, RedoFile data, List<string> only, Dictionary<string, string> o)
+    {
+        var yes = o.ContainsKey("yes");
+        if (yes && o.ContainsKey("dry-run")) return Fail("redo apply: --dry-run or --yes, not both");
+        var json = o.ContainsKey("json");
+        if (only.Count > 0 && RedoRecords.CheckAll(data, inst.ModsDir, only).Count == 0) return Fail($"no edit of {string.Join(", ", only)} ('concord redo list')");
+        var running = RunningNow();
+        if (yes)
+            try { RedoApply.RefuseWhileRunning(running, "written"); }
+            catch (InvalidOperationException e) { return Fail(e.Message); }
+        // which copy of each file the game reads: MO2's overwrite folder wins over every mod
+        Func<string, string?> winnerOf;
+        try
+        {
+            var vdata = VirtualData.Build(ws.OpenProfile(inst), new RunLog { Quiet = true });
+            winnerOf = rel => vdata.Winner(rel)?.Layer;
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            return Fail($"redo apply: cannot tell which copy of each file the game reads ({e.Message}); nothing planned");
+        }
+        var plan = RedoApply.Plan(data, inst.ModsDir, only, winnerOf, o.ContainsKey("overwrite"), DateTime.Now);
+        // the GLOB / GMST values: houseCARL's own dry run says whether it takes them
+        foreach (var it in plan.Items.Where(i => i.Action == "patch"))
+        {
+            string? refused;
+            try { refused = DryRunRefusal(RedoHouseCarl(RedoApply.PatchName, it.Ops!, true)); }
+            catch (Exception e) when (e is InvalidOperationException or IOException or TimeoutException or System.ComponentModel.Win32Exception)
+            { refused = "houseCARL is not reachable: " + e.Message.Split('\n')[0]; }
+            if (refused == null) continue;
+            it.Action = "manual";
+            it.Why = $"houseCARL's dry run refused it ({refused}): do it by hand";
+        }
+        var md = Path.Combine(ws.StateDir, "redo-apply.md");
+        var planFile = RedoApply.PlanFile(ws.StateDir);
+        if (!yes)
+        {
+            Json.Write(planFile, plan);
+            AtomicFile.WriteAllText(md, RedoApply.Render(plan, null));
+            if (json) { Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { applied = false, summary = RedoApply.Summary(plan), plan }, Json.Options)); return 0; }
+            Console.WriteLine("Preview: nothing has changed yet.");
+            Console.WriteLine("  " + RedoApply.Summary(plan));
+            foreach (var it in plan.Items)
+            {
+                Console.WriteLine($"  {it.Id} {it.Mod}: {it.File} [{it.State}] - {RedoApply.ActionWords(it.Action)}");
+                if (it.Winner != null) Console.WriteLine($"    note: the game reads {it.Winner}'s copy of this file");
+                if (it.Why != null) Console.WriteLine("    " + it.Why);
+                foreach (var l in it.Diff.Take(12)) Console.WriteLine("    " + l);
+                if (it.Diff.Count > 12) Console.WriteLine($"    ... {it.Diff.Count - 12} more line(s) in the report");
+            }
+            if (plan.Writes > 0) Console.WriteLine("  write it: concord redo apply --yes (MO2 and the game closed); undo: concord redo undo ID --yes");
+            Console.WriteLine($"-> {md}");
+            return 0;
+        }
+        var saved = File.Exists(planFile) ? Json.Read<RedoPlan>(planFile) : null;
+        if (saved == null) return Fail("no preview yet: run concord redo apply (without --yes) first and look at it");
+        if (RedoApply.Fingerprint(saved) != RedoApply.Fingerprint(plan))
+        {
+            Json.Write(planFile, plan);
+            AtomicFile.WriteAllText(md, RedoApply.Render(plan, null));
+            return Fail($"nothing written: the plan is not the one previewed (a file or a record changed since). The new preview is in {md}; look at it and run --yes again");
+        }
+        if (plan.Writes == 0) return Fail("nothing to write: " + RedoApply.Summary(plan) + (plan.Items.Any(i => i.Action == "manual") ? $" (the manual steps are in {md})" : ""));
+        RedoSession s;
+        try
+        {
+            s = RedoApply.Apply(plan, data, inst.ModsDir, ws.StateDir, Ledger.FileFor(ws.Root), Path.Combine(ws.BackupsDir, "redo"), running,
+                (patch, ops) => RedoHouseCarl(patch, ops, false), o.GetValueOrDefault("source") ?? "user", DateTime.Now);
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { return Fail(e.Message); }
+        RedoRecords.Save(store, data);
+        File.Delete(planFile);
+        AtomicFile.WriteAllText(md, RedoApply.Render(plan, s));
+        var wrote = s.Files.Count + (s.PatchPlugin != null ? 1 : 0);
+        if (json)
+        {
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { applied = wrote > 0, id = s.Id, session = s, plan }, Json.Options));
+            return s.Failed.Count > 0 ? 1 : 0;
+        }
+        if (wrote > 0)
+            Console.WriteLine($"Done (redo apply {s.Id}): {s.Files.Count} file(s) written and read back" +
+                              (s.PatchPlugin != null ? $"; {s.PatchPlugin} in the new mod folder '{Path.GetFileName(s.PatchDir)}' (NOT on in MO2 yet: turn it on there)" : "") + ".");
+        foreach (var f in s.Files) Console.WriteLine($"  {f.Id}: {f.Path} (backup {f.Backup}; ledger {f.LedgerId})");
+        foreach (var f in s.Failed) Console.WriteLine("  NOT WRITTEN: " + f);
+        foreach (var it in plan.Items.Where(i => i.Action == "manual")) Console.WriteLine($"  by hand: {it.Id} {it.Mod}: {it.File} - {it.Why}");
+        if (wrote > 0) Console.WriteLine($"  the records' sha256 are updated; undo: concord redo undo {s.Id} --yes");
+        Console.WriteLine($"-> {md}");
+        return s.Failed.Count > 0 ? 1 : 0;
+    }
+
+    /// <summary>concord redo undo [ID] [--yes]: without an id the applies written; with one a preview, --yes puts the
+    /// backups back and moves a patch folder into backups\redo (nothing deleted).</summary>
+    private static int RunRedoUndo(Workspace ws, string store, RedoFile data, List<string> a, Dictionary<string, string> o)
+    {
+        var all = RedoApply.Changes(ws.StateDir);
+        if (a.Count < 2 || !all.Any(x => x.Id.Equals(a[1], StringComparison.OrdinalIgnoreCase))) SayDamaged<RedoSession>(RedoApply.SessionsDir(ws.StateDir));
+        if (a.Count < 2)
+        {
+            if (all.Count == 0) { Console.WriteLine("no redo apply written in this workspace"); return 0; }
+            foreach (var x in all)
+                Console.WriteLine($"  {x.Id}  {x.When}  {x.Files.Count} file(s){(x.PatchPlugin != null ? $" + {x.PatchPlugin}" : "")}  {x.Outcome ?? "in place - undo: concord redo undo " + x.Id + " --yes"}");
+            return 0;
+        }
+        var s = all.FirstOrDefault(x => x.Id.Equals(a[1], StringComparison.OrdinalIgnoreCase));
+        if (s == null) return Fail($"no redo apply {a[1]} in this workspace ('concord redo undo' lists them)");
+        if (s.Outcome == null && RedoApply.Far(ws.StateDir, s) is { } far) return Fail($"redo apply {s.Id} cannot be undone: {far}");
+        if (!o.ContainsKey("yes"))
+        {
+            Console.WriteLine($"Preview: nothing has changed yet. Undo {s.Id}: " + (s.Outcome != null ? $"not possible - it was {s.Outcome} already." :
+                $"{s.Files.Count} file(s) back as the update left them (from the backups)" +
+                (s.PatchPlugin != null ? $", the patch folder '{Path.GetFileName(s.PatchDir)}' out of MO2's mods into Concord's backups" : "") + "; the records' sha256 as they were."));
+            foreach (var f in s.Files) Console.WriteLine($"  {f.Path}");
+            if (s.Outcome == null) Console.WriteLine($"  run it: concord redo undo {s.Id} --yes  (MO2 and the game closed)");
+            return s.Outcome == null ? 0 : 2;
+        }
+        try
+        {
+            var (_, done, left) = RedoApply.Undo(ws.StateDir, data, Path.Combine(ws.BackupsDir, "redo"), Ledger.FileFor(ws.Root), s.Id, RunningNow(),
+                o.GetValueOrDefault("source") ?? "user", DateTime.Now);
+            RedoRecords.Save(store, data);
+            Console.WriteLine($"Undone {s.Id}: {done.Count} file(s) back.");
+            foreach (var l in left) Console.WriteLine("  LEFT: " + l);
+            return left.Count > 0 ? 1 : 0;
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { return Fail(e.Message); }
     }
 
     /// <summary>The redo store's edits with their state now (empty without a store): update status and updates plan read it.</summary>
@@ -349,8 +529,9 @@ public static partial class Program
     /// the report goes to --out or %TEMP%. No workspace needed.</summary>
     private static int RunPlugin(List<string> a, Dictionary<string, string> o)
     {
+        if (a.Count > 0 && a[0] is "update" or "write" or "changes" or "undo") return RunPluginUpdate(a, o);
         if (a is not ["diff", var oldPath, var newPath])
-            return Fail("usage: concord plugin diff OLD NEW [--map CSV] [--out FILE]");
+            return Fail(PluginUsage);
         foreach (var f in new[] { oldPath, newPath }.Concat(o.GetValueOrDefault("map") is { } m ? [m] : []))
             if (!File.Exists(f)) return Fail($"no such file: {f}");
         var r = Concord.Core.Formats.PluginDiff.Compare(oldPath, newPath, o.GetValueOrDefault("map"));

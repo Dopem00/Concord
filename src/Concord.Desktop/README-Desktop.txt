@@ -6,17 +6,23 @@ plugin check and updates, each with what it is, why it matters and what to do. I
 command line, and your AI app if you use one) works the same without it.
 
 Install
-- It is in the Concord download, beside concord.exe. The download holds one Concord folder: drag it wherever you like and keep its files together.
+- It is in the Concord download, beside concord.exe. The download holds one Concord folder: unzip it first, drag that folder wherever you like and keep its files together.
+  Do not start it from inside the zip: nothing happens then.
+- Keep it outside your Mod Organizer 2 folder. Your notes go into a Concord folder there,
+  and the two should not be one folder.
 - Start ConcordDesktop.exe. The first start asks how you use Concord, finds your Mod Organizer 2 and its profiles, and
   lists what Concord needs and what each optional tool adds.
 
 What it needs
 - Windows 10 or 11, 64-bit.
-- .NET 10 Desktop Runtime. Windows says so with a download link if it is missing.
-- Microsoft Edge WebView2 Runtime. It comes with Windows 11; the window says so with a link if it is missing.
+- .NET: nothing to install, it is inside the download.
+- Microsoft Edge WebView2 Runtime. It comes with Windows 11 and is usually there on Windows 10. If it is missing, the
+  window says so with a link.
 - concord.exe of the same Concord release in the same folder. An older one: the window says so and links the page.
-Without the two runtimes the window does not start, and nothing else is affected: your AI app (Claude Code, Codex)
-and the command line use concord.exe, which needs only the .NET 10 Runtime.
+Without WebView2 the window does not start, and nothing else is affected: your AI app (Claude Code, Codex) and the
+command line use concord.exe, which does not need it.
+If double-clicking concord.exe only flashes a black box, files are missing beside it: unzip the whole download again
+and keep the folder together.
 
 What it does and does not do
 - Every check is a concord.exe command; the window shows the command when you turn on Settings > Show commands.

@@ -7,6 +7,9 @@
 // Changes from the original: argparse to Concord's own reader (concord patches wham); --out is optional inside a
 // workspace (decisions\patch-search\wham); WHAM's state defaults to one per-user Concord folder (--state); --offline and
 // CONCORD_OFFLINE refuse before WHAM is looked for or started; a read verb checks a saved record; text or json answers.
+// 0.2.1: by default Concord answers both questions itself (Steward/Wham/NexusLookup.cs, WHAM's method by Cecell ported,
+// keyless GraphQL); offline it serves the newest saved answer to the same question with its date. WHAM's own program runs
+// only with --use-wham-exe, for a comparison. concord nexus find-file / dependents are the plainer names.
 // 0.2.0: by default Concord answers both questions itself (Steward/Wham/NexusLookup.cs, WHAM's method by Cecell ported,
 // keyless GraphQL); offline it serves the newest saved answer to the same question with its date. WHAM's own program runs
 // only with --use-wham-exe, for a comparison. concord nexus find-file / dependents are the plainer names.
