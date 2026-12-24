@@ -1,6 +1,6 @@
 # Concord
 
-![Concord: a window app, no AI needed](docs/images/concord-020-banner.png)
+![Concord, new in 0.2.1: it can do many fixes, with a preview and Undo. A window app, no AI needed](docs/images/concord-banner.png)
 
 **The whole picture of your Skyrim modlist, in plain words.**
 
