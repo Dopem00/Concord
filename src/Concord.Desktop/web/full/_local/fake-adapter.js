@@ -89,7 +89,7 @@ window.Concord = window.Concord || {};
     pickFile(opts) {
       const kind = (opts && opts.kind) || "";
       this.log.push({ pickFile: kind });
-      const d = "C:\\Users\\you\\Downloads\\", sample = { recipe: d + "bandit recipes.json", plugin: d + "Snowy Paths.esp", map: d + "Snowy Paths map.csv" };
+      const d = "C:\\Users\\you\\Downloads\\", sample = { recipe: d + "bandit recipes.json", plugin: d + "Snowy Paths.esp", map: d + "Snowy Paths map.csv", settings: d + "their settings.json" };
       const p = this.pick && kind in this.pick ? this.pick[kind] : sample[kind];
       return Promise.resolve(p ? { path: p } : null);
     }

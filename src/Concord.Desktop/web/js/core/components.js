@@ -84,8 +84,8 @@ window.Concord = window.Concord || {};
       <div class="row mt10">${x.actions.map((a) => (ACTION_BUTTONS[a] || (() => ""))(o.card, o.job)).join("")}</div></div>`;
   }
 
-  const STEP_ICON = { done: "&#x2714;", running: "&#x25B6;", wait: "&#x25CB;", failed: "&#x2716;", stopped: "&#x25A0;", skipped: "&#x2013;" };
-  const STEP_WORD = { done: "done", running: "running", wait: "waiting", failed: "failed", stopped: "stopped by you", skipped: "did not run" };
+  const STEP_ICON = { done: "&#x2714;", running: "&#x25B6;", wait: "&#x25CB;", failed: "&#x2716;", stopped: "&#x25A0;", skipped: "&#x2013;", left: "&#x2013;" };
+  const STEP_WORD = { done: "done", running: "running", wait: "waiting", failed: "failed", stopped: "stopped by you", skipped: "did not run", left: "left out" };
 
   // ---------- how far a check is: by time, not by count ----------
   // The lead's test on the owner's list (22 Dec): 73 % after 4 s, then nothing for 85 s, then 99 % for the last step's
@@ -164,7 +164,7 @@ window.Concord = window.Concord || {};
   }
   // a step's own bar: how far the whole step is, not its part (the words beside it have the part's count); never full
   // while it runs
-  function stepPct(s) { return s.state === "done" ? 100 : s.state === "running" ? Math.min(99, Math.floor(100 * stepShare(s, expected(s)))) : s.total ? Math.min(100, Math.round(100 * s.done / s.total)) : 0; }
+  function stepPct(s) { return s.state === "done" || s.state === "left" ? 100 : s.state === "running" ? Math.min(99, Math.floor(100 * stepShare(s, expected(s)))) : s.total ? Math.min(100, Math.round(100 * s.done / s.total)) : 0; }
   // the overall % of a running job never goes back (no-AI re-test 21 Dec: 23 % -> 5 % -> 23 % on the first check), nor
   // does a step's: the highest shown so far stays until the job ends.
   const highest = new Map();
@@ -202,7 +202,15 @@ window.Concord = window.Concord || {};
   }
 
   // Concord's newest log line without its time stamp ("[  108.8s] fingerprinted 4100/4225 mods" -> "fingerprinted ...")
-  const lastLine = (job) => String((job.log || []).filter((l) => String(l).trim()).slice(-1)[0] || "").replace(/^\[\s*[\d.]+s\]\s*/, "").slice(0, 160);
+  // the step's own line where the page keeps it: two steps of a job can run at once
+  const lastLine = (job, s) => String((s && s.last) || (job.log || []).filter((l) => String(l).trim()).slice(-1)[0] || "").replace(/^\[\s*[\d.]+s\]\s*/, "").slice(0, 160);
+
+  // what a waiting step waits for: the host's words for a run of this window ("waiting for the plugin check to finish"), the
+  // command for another Concord ("... to finish: concord extract (pid 1, since 03:10:00)")
+  function waitWords(s) {
+    const other = /^waiting for another .* to finish(?:: (.+?)(?: \(pid .*)?)?$/.exec(s.waiting || "");
+    return !other ? s.waiting : other[1] ? `waiting for ${other[1]} in another Concord to finish` : "waiting for another Concord to finish";
+  }
 
   function progressRows(job, opts) {
     const o = opts || {};
@@ -213,11 +221,11 @@ window.Concord = window.Concord || {};
       <div class="bar overall" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Overall progress"><i data-pct="${pct}"></i></div>
       ${job.steps.map((s, i) => {
         // a step waiting for another Concord (the workspace lock, or the window's queue) says so in its row
-        const right = s.state === "done" ? `done in ${secs(s.elapsed_s)}` : s.waiting && (s.state === "running" || s.state === "wait") ? "waiting for another Concord to finish"
+        const right = s.state === "done" ? (s.note ? esc(s.note) : `done in ${secs(s.elapsed_s)}`) : s.waiting && (s.state === "running" || s.state === "wait") ? esc(waitWords(s))
           : s.state === "running" ? runningWords(s) : STEP_WORD[s.state];
         // the running step shows Concord's newest line under its label, so a long step without counts (records, the
         // last parts of the plugin check) still shows that it works (test_noai finding 9 d, e)
-        const line = s.state === "running" && !s.waiting ? lastLine(job) : "";
+        const line = s.state === "running" && !s.waiting ? lastLine(job, s) : "";
         // the line names the part the count belongs to
         const last = line && s.part && !line.startsWith(s.part) ? `${s.part} - ${line}` : line;
         return `<div class="prog" data-step="${esc(s.id)}" data-state="${esc(s.state)}"><span aria-hidden="true" class="state-${esc(s.state)}">${STEP_ICON[s.state] || ""}</span><span>${esc(s.label)} ${cmd((s.args || []).join(" "))}${last ? `<span class="small muted mono lastline" data-part="last-line">${esc(last)}</span>` : ""}</span>
@@ -255,5 +263,5 @@ window.Concord = window.Concord || {};
       <a href="#settings" data-part="logs-setting">Set the game logs folder in Settings</a>.</p>`;
   }
 
-  C.ui = { LEVEL, cardTile, detailFrame, knownFixes, emptyState, errorPanel, progressRows, jobPct, jobPctText, stepEta, stepPct, runningWords, openModal, closeModal, modalOpen, STEP_WORD, logsHint };
+  C.ui = { LEVEL, cardTile, detailFrame, knownFixes, emptyState, errorPanel, progressRows, jobPct, jobPctText, stepEta, stepPct, runningWords, waitWords, openModal, closeModal, modalOpen, STEP_WORD, logsHint };
 })(window.Concord);

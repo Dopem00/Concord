@@ -58,7 +58,7 @@ public static partial class LeanCrashHelper
     public static string Line(LeanExplain e, int max = 400)
     {
         var s = e.Short + (e.PointsTo.Count > 0 ? $" Points to: {string.Join(", ", e.PointsTo)}." : "") +
-                (e.Changed != null ? $" Changed just before its first crash: {e.Changed}" : "");
+                (e.Changed != null ? $" Changed shortly before its first crash (this can be chance, it is no proof): {e.Changed}" : "");
         return s.Length > max ? s[..max] + "..." : s;
     }
 

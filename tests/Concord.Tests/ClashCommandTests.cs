@@ -219,6 +219,74 @@ public static class ClashCommandTests
         finally { Concord.Cli.Program.RunningNow = keep; }
     }
 
+    /// <summary>--yes writes what was looked at, so a --yes nobody looked before writes nothing, however often it is run.</summary>
+    [Test]
+    public static void Clashes_fix_yes_without_a_look_never_writes()
+    {
+        using var t = new List();
+        t.Ok("--mod", "Sharp Swords");
+        string[] one = ["fix", "--mod", "Sharp Swords", "--record", "000801:Base.esm"], two = ["fix", "--mod", "Sharp Swords", "--record", "000802:Base.esm"];
+        var keep = Concord.Cli.Program.RunningNow;
+        try
+        {
+            Concord.Cli.Program.RunningNow = () => [];
+            for (var i = 0; i < 2; i++)
+            {
+                var r = t.Run([.. one, "--yes"]);
+                Assert.Equal(1, r.Code, $"try {i + 1} is refused");
+                Assert.Contains("without --yes first", r.Err, "and says what to do");
+            }
+            t.Ok(one);
+            for (var i = 0; i < 2; i++)
+            {
+                var r = t.Run([.. two, "--yes"]);
+                Assert.Equal(1, r.Code, $"another choice than the one looked at, try {i + 1}");
+                Assert.Contains("without --yes", r.Err, "and says what to do");
+            }
+            Assert.True(t.Read("status")["patch"] == null, "nothing written");
+            t.Ok(one);
+            t.Ok([.. one, "--yes"]);
+            Assert.True(t.Read("status")["patch"] != null, "looked at, then written");
+        }
+        finally { Concord.Cli.Program.RunningNow = keep; }
+    }
+
+    /// <summary>An undone patch leaves its line in the plugin list until MO2 is opened: the next patch gets the plain name,
+    /// and nothing that is not in the game is called turned on.</summary>
+    [Test]
+    public static void Clashes_fix_after_an_undo_does_not_trip_over_the_old_line()
+    {
+        using var t = new List();
+        t.Ok("--mod", "Sharp Swords");
+        string[] one = ["fix", "--mod", "Sharp Swords", "--record", "000801:Base.esm"];
+        var profile = Path.Combine(t.Dir, "profiles", "Test");
+        const string mod = "Concord - Record Choices Patch";
+        var keep = Concord.Cli.Program.RunningNow;
+        try
+        {
+            Concord.Cli.Program.RunningNow = () => [];
+            t.Ok(one);
+            var id = (string)t.Read([.. one, "--yes"])["id"]!;
+            File.WriteAllText(Path.Combine(profile, "modlist.txt"), $"+{mod}\n" + File.ReadAllText(Path.Combine(profile, "modlist.txt")));
+            foreach (var (file, star) in new[] { ("plugins.txt", "*"), ("loadorder.txt", "") }) File.AppendAllText(Path.Combine(profile, file), star + mod + ".esp\n");
+            Assert.True((bool)t.Read("status")["patch"]!["on"]!, "turned on");
+            var ticked = File.ReadAllText(Path.Combine(profile, "plugins.txt"));
+            Assert.Equal(0, Concord.Cli.Program.Dispatch(["xfix", "undo", id, "--apply", "--workspace", t.Root]), "undo");
+            Assert.False(Directory.Exists(Path.Combine(t.Dir, "mods", mod)), "its folder is gone");
+            // MO2 open meanwhile: its own save keeps the line and the tick
+            File.WriteAllText(Path.Combine(profile, "plugins.txt"), ticked);
+
+            var p = t.Read(one)["preview"]!["patch"]!;
+            Assert.Equal(mod, (string?)p["mod_name"], "the plain name again");
+            Assert.False(p["notes"]!.AsArray().Any(n => ((string)n!).Contains("Turn it off")), "nothing to turn off");
+            t.Ok([.. one, "--yes"]);
+            Assert.False((bool)t.Read("status")["patch"]!["on"]!, "the line alone does not put it in the game");
+            File.WriteAllText(Path.Combine(profile, "modlist.txt"), File.ReadAllText(Path.Combine(profile, "modlist.txt")).Replace("-" + mod, "+" + mod));
+            Assert.True((bool)t.Read("status")["patch"]!["on"]!, "its mod turned on: now it is");
+        }
+        finally { Concord.Cli.Program.RunningNow = keep; }
+    }
+
     /// <summary>"Undo all" after three writes: one press takes every write out, and each undo says which files are where.</summary>
     [Test]
     public static void Clashes_undo_all_takes_back_every_write_and_the_words_match_the_files()

@@ -195,6 +195,6 @@ public static class LightIdTests
         Assert.Equal(0, again, deps);
         Assert.Contains("light IDs:", deps, "deps runs it too");
         var (_, health) = sb.Run("health");
-        Assert.Contains("IDs too high for a light master", health, "health check");
+        Assert.Contains("IDs too high for a light plugin (light master)", health, "health check");
     }
 }

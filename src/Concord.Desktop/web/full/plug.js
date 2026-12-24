@@ -14,12 +14,16 @@ window.Concord = window.Concord || {};
     // record clashes (lane w022-clash-page): what a mod lost to plugins loaded later, record by record
     ["card/recordclashes", "Record clashes", "&#x1F500;", ["record-clashes"]],
     ["card/hotkeys", "Hotkeys", "&#x2328;", ["hotkeys-summary"]],
+    // every setting of every mod (lane w023-settings)
+    ["full/allsettings", "All settings", "&#x2699;", ["settings-page"]],
     ["card/changes", "What changed", "&#x2195;", ["update-status-json"]],
     ["history", "History", "&#x1F4D6;", ["decisions-json"]],
     ["full/devbench", "Run a test", "&#x25B6;", ["devbench"]],
     ["full/perf", "Performance mode", "&#x23E9;", ["perf-status-json"]],
     // Fix it (lane concordwrite1221): what to install, and load order changes with a preview and an undo
     ["full/fixit", "Fix it", "&#x1F527;", ["fixit"]],
+    // MO2's mods and plugins, each with an on/off button (lane fix022)
+    ["full/switch", "Mods on or off", "&#x2611;", ["mo2-list"]],
     // Maintenance (lane concord_desktop_wave2_ui): plugin slots (ESLifier), dark faces, ITM cleaned copies
     ["full/maintain", "Maintenance", "&#x1F9F9;", ["eslifier-slots", "darkface", "itm-json"]],
     // the navmesh doctor, the long-distance routes and the bake pre-flight (lane concordnav1221, onto concord-next by lane
@@ -53,6 +57,7 @@ window.Concord = window.Concord || {};
   // ---------- the dialog: resolves with the data-close value of the button pressed (null: Esc, Cancel, closed) ----------
   let pending = null;
   function openModal(html, bind) {
+    F.toastEnd();
     if (pending) { const p = pending; pending = null; p(null); }
     return new Promise((resolve) => {
       pending = resolve;
@@ -73,6 +78,15 @@ window.Concord = window.Concord || {};
     if (p) p(v === undefined ? null : v);
   }
 
+  // a question belongs to the page it was asked on. Concord looks first at what a change would do, which takes ten seconds
+  // on a big list; whoever has gone to another page by then must not meet "Turn this mod off?" there (24 Dec). It is
+  // dropped like Cancel. stays: what came out of a change that was made, which is told on any page
+  const askOn = (page) => (html, bind, stays) => {
+    if (stays || page.route.test(location.hash.replace(/^#/, ""))) return openModal(html, bind);
+    F.toast("You left the page, so Concord did not ask. Nothing was changed.");
+    return Promise.resolve(null);
+  };
+
   // ---------- routes ----------
   // main.js asks: is "<name>/<parts>" a full page? -> { route (for the nav), render(ctx), mount(root, ctx) }
   F.match = function (name, parts) {
@@ -85,7 +99,7 @@ window.Concord = window.Concord || {};
     if (screen && !allowed(screen[3])) return null;
     return {
       route: screen ? screen[0] : h,
-      render: (ctx) => { Object.assign(ctx, { openModal, closeModal }); F.ctx = ctx; return page.render(ctx, segs); },
+      render: (ctx) => { Object.assign(ctx, { openModal: askOn(page), closeModal }); F.ctx = ctx; return page.render(ctx, segs); },
       // a page's bind may return a function that ends what it started (a job listener): run when the page is left
       mount: (root, ctx) => {
         const off = page.bind ? page.bind(root, ctx, segs) : null;
@@ -98,12 +112,18 @@ window.Concord = window.Concord || {};
   C.navExtra = () => SCREENS.filter(([, , , need]) => allowed(need)).map(([r, t, ic]) => [r, ic, t]);
   C.navTools = () => TOOLS.filter(([, , , need]) => allowed(need)).map(([r, t, ic]) => [r, ic, t]);
 
-  // Home: the full cards after the slim ones, in their order
+  // Home: the full cards after the slim ones, in their order. The patch and page cards that have nothing to say yet stand in
+  // one folded line at the end: a first look at Home meets the cards that found something, not a row of "Not checked yet"
+  const LATER = /^steward-/, quiet = (h) => /class="badge b-grey"/.test(h) && !/class="card (urgent|warn|good)/.test(h);
   C.homeExtra = async (ctx) => {
     Object.assign(ctx, { openModal, closeModal });
     const cards = F.homeCards.filter((c) => allowed(HOME_NEEDS[c.id] ? [HOME_NEEDS[c.id]] : [])).sort((p, q) => p.order - q.order);
     const html = await Promise.all(cards.map((c) => c.render(ctx).catch(() => "")));
-    return html.filter(Boolean).join("");
+    const fold = html.filter((h, i) => h && LATER.test(cards[i].id) && quiet(h));
+    if (fold.length < 2) return html.filter(Boolean).join("");
+    const names = fold.map((h) => (h.match(/<h3>(.*?)<\/h3>/) || ["", ""])[1]).filter(Boolean).join(" &middot; ");
+    return html.filter((h) => h && !fold.includes(h)).join("") + `<details class="homemore" data-navgroup="homemore"${C.app && C.app.navOpen && C.app.navOpen.homemore ? " open" : ""}>
+      <summary><b>${fold.length} more, for when you need them</b> <span class="small muted">${names}</span></summary><div class="cards">${fold.join("")}</div></details>`;
   };
 
   // ---------- drops on a tool row (route B: the host gives the page the path it kept) ----------
@@ -111,6 +131,7 @@ window.Concord = window.Concord || {};
     const a = C.app && C.app.a;
     if (!a || F._dropsHooked) return;
     F._dropsHooked = true;
+    if (C.B && C.B.dropAnywhere) C.B.dropAnywhere(a); // a helper program dropped on any page (tooldrop_1224)
     a.on("drop", (d) => { if (d && /^tool:/.test(d.target || "") && F.install) F.install.onDrop(d); });
   }
   const t = setInterval(() => { if (C.app && C.app.a) { clearInterval(t); hookDrops(); } }, 200);

@@ -51,10 +51,14 @@ public sealed class HouseCarlClient : IDisposable
     public static string FindServer(string home, string? configDir, string currentDir) => Found(Locate(home, configDir, currentDir));
 
     private static string Found(Setup.ToolFinder.Found f) =>
-        f.Path ?? throw new FileNotFoundException(string.Concat(f.Notes.Select(n => n + "; ")) + NotFound);
+        f.Path ?? throw new FileNotFoundException(f.Where == SwitchedOff ? OffText : string.Concat(f.Notes.Select(n => n + "; ")) + NotFound);
 
     /// <summary>"houseCARL not found" and what to do: one text for the error and the setup row.</summary>
     public static string NotFound => "houseCARL not found: " + Setup.ToolFinder.Missing("housecarl") + " (AI app users: or add it to your AI app)";
+
+    /// <summary>Found.Where when the person switched houseCARL off (concord tools off housecarl).</summary>
+    public const string SwitchedOff = "switched off";
+    public const string OffText = "houseCARL is switched off (Do not use houseCARL). Switch it on in Concord's Settings, or with: concord tools on housecarl";
 
     /// <summary>The home folder: USERPROFILE first (a shell or a test can hide the real one), else the shell folder.</summary>
     public static string Home() =>
@@ -63,7 +67,8 @@ public sealed class HouseCarlClient : IDisposable
     public static Setup.ToolFinder.Found Locate() =>
         Locate(Home(), Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"), Environment.CurrentDirectory);
 
-    /// <summary>Where housecarl-mcp.exe is, in this order: the CONCORD_HOUSECARL environment variable when set (an explicit
+    /// <summary>Nowhere while the person has switched houseCARL off (ToolFinder.IsOff: it wins over every place, the pin too).
+    /// Else where housecarl-mcp.exe is, in this order: the CONCORD_HOUSECARL environment variable when set (an explicit
     /// pin: to compare two houseCARL releases on the same load order, and the tests' fake server; a pin that names no file
     /// is an error, never passed over); the path set with `concord tools set housecarl`; Concord's tools folder; a houseCARL
     /// folder next to Concord's folder; Claude Code's config (.claude.json under CLAUDE_CONFIG_DIR or the home folder:
@@ -71,6 +76,12 @@ public sealed class HouseCarlClient : IDisposable
     /// skill install, a Claude Code plugin install; Codex's config.toml (CODEX_HOME, else the home folder's .codex:
     /// [mcp_servers.housecarl] command) and houseCARL's own Codex install (%LOCALAPPDATA%\houseCARL\server).</summary>
     public static Setup.ToolFinder.Found Locate(string home, string? configDir, string currentDir)
+    {
+        if (Setup.ToolFinder.IsOff("housecarl")) return new(null, SwitchedOff, [OffText]);
+        return Anywhere(home, configDir, currentDir);
+    }
+
+    private static Setup.ToolFinder.Found Anywhere(string home, string? configDir, string currentDir)
     {
         if (Environment.GetEnvironmentVariable("CONCORD_HOUSECARL") is { Length: > 0 } pinned)
             return File.Exists(pinned) ? new(pinned, "CONCORD_HOUSECARL", [])
@@ -80,6 +91,21 @@ public sealed class HouseCarlClient : IDisposable
             ("Claude Code's houseCARL", () => InClaudeCode(home, configDir, currentDir)),
             ("Codex's houseCARL", () => InCodex(home, Util.UserFolders.LocalAppData())));
     }
+
+    /// <summary>The setup row's words while houseCARL is switched off: a copy on this PC that Concord did not install is named,
+    /// with the way to delete it (houseCARL's own setup program leaves one in the home folder, and Concord finds it again).</summary>
+    public static string OffDetail()
+    {
+        var copy = Anywhere(Home(), Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"), Environment.CurrentDirectory);
+        return "switched off by you; nothing was deleted" + (copy.Path == null ? ""
+            : copy.Path.StartsWith(Setup.ToolFinder.ToolsDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ? $". The copy in Concord's tools folder stays there, not used: {copy.Path}"
+            : $". Not used: {copy.Path} (found in {copy.Where}). {NotOurs(copy)}");
+    }
+
+    /// <summary>A copy Concord did not install: said so, with the way to delete it. AI apps' copies come from houseCARL's own
+    /// setup program, which also takes them out again.</summary>
+    public static string NotOurs(Setup.ToolFinder.Found copy) => "Concord did not put it there, so it stays. To delete it, " +
+        (copy.Where.EndsWith("'s houseCARL", StringComparison.Ordinal) ? "run houseCARL-Setup.exe and choose [4] Uninstall" : "delete that folder yourself");
 
     /// <summary>Codex: [mcp_servers.housecarl] command in CODEX_HOME's (else home\.codex) config.toml, read only; else
     /// houseCARL's Codex install folder.</summary>
@@ -158,7 +184,8 @@ public sealed class HouseCarlClient : IDisposable
 
     /// <param name="profileIndependent">true for calls that read nothing from the load order (houseCARL's Nexus lookups):
     /// the selected-profile check is skipped.</param>
-    public static HouseCarlClient Start(string? exe = null, bool profileIndependent = false)
+    /// <param name="patience">How long its first answer may take (null: 2 minutes).</param>
+    public static HouseCarlClient Start(string? exe = null, bool profileIndependent = false, TimeSpan? patience = null)
     {
         if (!profileIndependent && Expected is { } want)
         {
@@ -170,13 +197,17 @@ public sealed class HouseCarlClient : IDisposable
                     "for a workspace of that profile)");
         }
         exe ??= FindServer();
+        // without its .NET it ends at once with a message nobody sees: said here (tooldrop_1224)
+        if (Setup.DotNet.For("houseCARL", exe) is { State: "missing" } net) throw new InvalidOperationException(net.Text);
         var psi = new ProcessStartInfo(exe)
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             UseShellExecute = false, CreateNoWindow = true,
             StandardOutputEncoding = new UTF8Encoding(false), StandardInputEncoding = new UTF8Encoding(false),
         };
-        foreach (var (k, v) in ChildEnvironment(Expected)) psi.Environment[k] = v;
+        foreach (var (k, v) in ChildEnvironment(Expected, exe)) psi.Environment[k] = v;
+        // Concord's own .NET, for this one program only
+        foreach (var (k, v) in Setup.DotNet.Environs(exe)) psi.Environment[k] = v;
         var p = Process.Start(psi) ?? throw new InvalidOperationException("could not start houseCARL");
         var c = new HouseCarlClient(p);
         // drain stderr so it never blocks; its last lines go into a failed call's message
@@ -191,12 +222,18 @@ public sealed class HouseCarlClient : IDisposable
             Interlocked.Exchange(ref c._lastOutput, Environment.TickCount64);
         };
         p.BeginErrorReadLine();
-        var init = c.Request("initialize", new JsonObject
+        JsonNode? init;
+        // no answer: the caller never gets this client, so the process is ended here
+        try
         {
-            ["protocolVersion"] = "2025-06-18",
-            ["capabilities"] = new JsonObject(),
-            ["clientInfo"] = new JsonObject { ["name"] = "concord", ["version"] = Live.CompanionPackage.ConcordVersion() },
-        }, TimeSpan.FromMinutes(2));
+            init = c.Request("initialize", new JsonObject
+            {
+                ["protocolVersion"] = "2025-06-18",
+                ["capabilities"] = new JsonObject(),
+                ["clientInfo"] = new JsonObject { ["name"] = "concord", ["version"] = Live.CompanionPackage.ConcordVersion() },
+            }, patience ?? TimeSpan.FromMinutes(2));
+        }
+        catch { c.Dispose(); throw; }
         c.ServerInfo = init?["serverInfo"]?.ToJsonString() ?? "";
         c.Send(new JsonObject { ["jsonrpc"] = "2.0", ["method"] = "notifications/initialized" });
         // houseCARL serves ONE MO2 instance (its own setting), whatever instance this workspace is for: MO2's selected profile
@@ -216,6 +253,12 @@ public sealed class HouseCarlClient : IDisposable
             for (var attempt = 0; attempt < 2 && status == null; attempt++)
                 try { status = c.CallTool("housecarl_load_order_status", new JsonObject { ["max_chars"] = 400 }, TimeSpan.FromMinutes(2)); }
                 catch (Exception e) when (e is InvalidOperationException or TimeoutException) { failure = e.Message; }
+            if (status == null && NoProfileSelected(expected.Instance))
+            {
+                c.Dispose();
+                throw new InvalidOperationException($"houseCARL reads the profile MO2 has selected, and MO2 has none selected yet - open Mod Organizer, " +
+                                                    $"select '{expected.Profile}', close it and run this again");
+            }
             if ((status == null ? StatusFailed(failure) : BindingProblem(status, expected.Instance, expected.Profile)) is { } problem)
             {
                 c.Dispose();
@@ -232,6 +275,10 @@ public sealed class HouseCarlClient : IDisposable
         return c;
     }
 
+    // a Mod Organizer that was never opened names no profile in its ini, and houseCARL fails on that
+    private static bool NoProfileSelected(string instance) =>
+        string.IsNullOrEmpty(Mo2.IniFile.Load(Path.Combine(instance, "ModOrganizer.ini")).Get("General", "selected_profile"));
+
     /// <summary>Where passed binding checks are kept across processes (tests point it elsewhere).</summary>
     public static string BindingCacheFile { get; set; } =
         Path.Combine(Util.UserFolders.LocalAppData(), "Concord", "housecarl-binding.json");
@@ -244,10 +291,18 @@ public sealed class HouseCarlClient : IDisposable
 
     /// <summary>What houseCARL's process gets on top of Concord's environment (that process only): the workspace's MO2
     /// instance as HouseCarl__Mo2InstanceDir, so a houseCARL never set up by an AI app reads the workspace's instance with
-    /// no Windows setting. houseCARL's own houseCARL.user.json wins over the variable (checked with houseCARL 2.2.3), so
-    /// an instance chosen there stays; the binding check in Start remains the guard either way.</summary>
-    public static Dictionary<string, string> ChildEnvironment((string Instance, string Profile)? want) =>
-        want is { } w ? new() { ["HouseCarl__Mo2InstanceDir"] = Path.GetFullPath(w.Instance) } : [];
+    /// no Windows setting. houseCARL's own houseCARL.user.json wins over the variable (checked with houseCARL 2.2.3): when
+    /// it names another instance, this process gets a settings folder of Concord's (HOUSECARL_DATA_DIR) and reads the
+    /// workspace's; the person's own file is never changed. The binding check in Start remains the guard either way.</summary>
+    public static Dictionary<string, string> ChildEnvironment((string Instance, string Profile)? want, string? exe = null)
+    {
+        if (want is not { } w) return [];
+        var env = new Dictionary<string, string> { ["HouseCarl__Mo2InstanceDir"] = Path.GetFullPath(w.Instance) };
+        if (exe != null && Setup.Preflight.HouseCarlOwnInstance(exe) is { } own && !Setup.Preflight.SamePath(own, w.Instance))
+            try { env["HOUSECARL_DATA_DIR"] = Directory.CreateDirectory(Path.Combine(Util.UserFolders.LocalAppData(), "Concord", "housecarl-data")).FullName; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // then the binding check says it
+        return env;
+    }
 
     /// <summary>What a binding check depends on, as one key: the wanted instance and profile, houseCARL's exe and every
     /// *.json and *.dll beside it (houseCARL.user.json holds its MO2 instance) by size and time, the BindingEnv values and
@@ -269,7 +324,7 @@ public sealed class HouseCarlClient : IDisposable
             // houseCARL started as a plugin takes its instance and its data folder (houseCARL.user.json) from the environment,
             // which houseCARL inherits from this process (or gets from ChildEnvironment): their values, and the settings in
             // that folder, are part of the key
-            var child = ChildEnvironment(want);
+            var child = ChildEnvironment(want, exe);
             foreach (var v in BindingEnv)
             {
                 var value = child.GetValueOrDefault(v) ?? Environment.GetEnvironmentVariable(v);
@@ -500,9 +555,15 @@ public sealed class HouseCarlClient : IDisposable
 
     private static string Span(TimeSpan t) => t.TotalMinutes >= 1 ? $"{t.TotalMinutes:0.#} min" : $"{t.TotalSeconds:0} s";
 
+    public const string NeedsDotNet = "houseCARL needs the .NET 10 Runtime, and this PC does not have it. Install it from " +
+                                      "Microsoft (.NET Runtime 10, x64): https://dotnet.microsoft.com/download/dotnet/10.0 - then check again";
+
     /// <summary>A failed process's exception, with houseCARL's last stderr lines.</summary>
     private HouseCarlFailedException Failed(string what, Exception? inner = null)
     {
+        // its exe ended before houseCARL's own code ran: Windows' .NET host says so with 0x80008081 to 0x800080FF
+        if (_proc.WaitForExit(500) && (uint)_proc.ExitCode is >= 0x80008081 and <= 0x800080FF)
+            return new HouseCarlFailedException($"{NeedsDotNet} (exit code 0x{(uint)_proc.ExitCode:X8})", inner) { Retry = false };
         string tail;
         lock (_stderr) tail = string.Join(" | ", _stderr.TakeLast(4));
         return new HouseCarlFailedException(what + (tail.Length > 0 ? $"; houseCARL's last log lines: {tail}" : ""), inner);
@@ -527,6 +588,7 @@ public sealed class HouseCarlClient : IDisposable
             {
                 hc?.Dispose();
                 hc = null;
+                if (!e.Retry) throw;
                 if (first != null)
                     throw new InvalidOperationException($"houseCARL {tool} failed twice for {what}: {first}; then on a fresh process: {e.Message} - " +
                                                         "nothing of this call was kept; run the command again (CONCORD_HC_PROCS=1 runs one process at a time)", e);
@@ -552,4 +614,8 @@ public sealed class HouseCarlClient : IDisposable
 
 /// <summary>The houseCARL process of a call died, stopped working or ran past its time: nothing was answered, and the same
 /// call may be asked again on a fresh process (HouseCarlClient.CallFresh).</summary>
-public sealed class HouseCarlFailedException(string message, Exception? inner = null) : InvalidOperationException(message, inner);
+public sealed class HouseCarlFailedException(string message, Exception? inner = null) : InvalidOperationException(message, inner)
+{
+    /// <summary>False when a fresh process would end the same way (no .NET on the PC).</summary>
+    public bool Retry { get; init; } = true;
+}

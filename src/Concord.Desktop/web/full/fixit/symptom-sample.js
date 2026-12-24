@@ -1,0 +1,34 @@
+// Made-up answers of `symptom` for the browser preview (web/full/preview.html). The texts are those of rules\symptoms.json.
+window.Concord = window.Concord || {};
+(function (C) {
+  const S = C.fullSample;
+  if (!S) return;
+  const J = (o) => ({ exit_code: 0, stderr: "", stdout: JSON.stringify(o) });
+  const about = { id: "npc-no-attack", title: "NPCs don't attack", describe: "NPCs draw their weapons and move back and forth, but they do not strike." };
+  const find = (rule, title, say, what, source, evidence) =>
+    ({ rule, title, say, do: what, source, total: evidence.length, evidence: evidence.map(([mod, file, proof]) => ({ mod, file, proof })) });
+  S.calls.push({ match: (a) => a[0] === "symptom" && a[1] === "list", answer: () => J({ schema: 1, symptoms: [Object.assign({
+    words: ["npcs don't attack", "not attacking", "no attack", "never attack", "stand", "stand still", "circle", "circling", "block only", "only block", "back and forth"] }, about)] }) });
+  S.calls.push({ match: (a) => a[0] === "symptom" && a[1] === "npc-no-attack", answer: () => J(Object.assign({ schema: 1, profile: "Frostfall Odyssey", taken: "2026-12-22T09:30:00",
+    found: [find("animation-data", "Attacks missing from the animation data file",
+      "The file your game uses has lost attack animations that the game's own file has. A body without them can walk and block, but cannot strike.",
+      "Run Pandora or Nemesis again with the patches of all your combat mods ticked, and let its output win over all other mods. If Nemesis makes the same file again, try Pandora.",
+      "https://github.com/ShikyoKira/Project-New-Reign---Nemesis-Main/issues/369",
+      [["Old Combat Pack", "meshes\\animationdatasinglefile.txt", "DefaultMale has 5 attack animations here. The game's own file has 171."]])],
+    possible: [
+      find("circling-one", "A mod that makes enemies wait or circle",
+        "This mod lets enemies wait or circle on purpose. That the mod is there is no fault. Some players wrote that their enemies only circled with it.",
+        "Fight one single enemy. If that one attacks and a group does not, switch this mod off in Mod Organizer and try the same group again.",
+        "https://www.nexusmods.com/skyrimspecialedition/mods/65091 (comments)", [["Wait Your Turn", "meta.ini", "Wait Your Turn, version 1.0"]]),
+      find("combat-style", "A combat style that never attacks",
+        "A plugin sets one of the two numbers for the wish to attack to 0. NPCs with this style may hold back.",
+        "If only some kinds of enemies do not attack, switch this mod off and try one of them again.",
+        "https://geck.uesp.net/wiki/CombatStyle", [["Bandits <b>Heavy</b>", "Heavy Bandits.esp", "csHumanMeleeLvl1: attack in a group is 0. It was 1 before."]])],
+    fine: ["No start-up command switches the NPCs off.", "No setting file allows 0 attackers.", "No mod known to stop tired NPCs from attacking.", "The core animation files come from one place.",
+      "No known combat plugin is refused by your game.", "No plugin takes the attacks away from a race."].map((text) => ({ rule: "", text })),
+    unchecked: [],
+    unseen: [
+      { text: "A command typed in the game's console (tcai or tai switches the fighting off).", do: "Close the game completely and start it again. That ends it." },
+      { text: "Settings kept in your save, such as the menu of a combat mod.", do: "Try a new game, or an old save from before the problem." },
+      { text: "Scripts and spells that hold an NPC back.", do: "Fight a plain bandit far away from any quest. If that one attacks, it is only some NPCs." }] }, about)) });
+})(window.Concord);

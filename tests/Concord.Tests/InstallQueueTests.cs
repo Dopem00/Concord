@@ -543,6 +543,21 @@ public static class InstallQueueTests
         Assert.False(Directory.Exists(Path.Combine(sb.Root, "mods", "New A")), "the folder MO2 made moved out: " + text);
     });
 
+    /// <summary>Windows refuses a file or folder in the middle (review 22 Dec, C): the run stops like at any other error.</summary>
+    [Test]
+    public static void Access_denied_stops_the_queue_with_its_record() => WithQueue((sb, fake, q, lockFile) =>
+    {
+        Concord.Cli.Program.AgentFor = (i, c) => (new Spy(fake, cmd => { if (cmd == "set_mods") throw new UnauthorizedAccessException("Access to the path is denied."); }), "");
+        var (code, text) = sb.Run("mo2", "queue", q, "--apply", "--lock", lockFile, "--floor", "0");
+        Assert.Equal(2, code, "stopped: " + text);
+        Assert.Contains("STOPPED at 1. New A: Access to the path is denied.", text, "where and why");
+        Assert.Contains("concord mo2 rollback", text, "and the way back");
+        Assert.Equal("stopped", InstallQueue.Open(sb.State(""))!.Outcome, "on record");
+        (code, text) = sb.Run("mo2", "rollback", "--lock", lockFile);
+        Assert.Equal(0, code, "rolled back: " + text);
+        Assert.False(Directory.Exists(Path.Combine(sb.Root, "mods", "New A")), "the folder moved out");
+    });
+
     /// <summary>A folder somebody else made since the preview is not the queue's to move.</summary>
     [Test]
     public static void A_folder_that_appeared_since_the_preview_stays() => WithQueue((sb, fake, q, lockFile) =>

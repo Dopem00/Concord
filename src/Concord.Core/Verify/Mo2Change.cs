@@ -116,6 +116,9 @@ public sealed class Mo2ChangeSession
     /// <summary>Each list's sha256 when the window ended (null = no such file): 'mo2 undo' takes a change back only while
     /// the lists still hold this, so it never throws away a later edit.</summary>
     public Dictionary<string, string?> After { get; set; } = [];
+    /// <summary>Each list's sha256 as Concord last wrote it or showed it (mo2 check) in this window. A list that is neither
+    /// this nor the backup was changed since: a rollback says so before it throws that away.</summary>
+    public Dictionary<string, string?> Seen { get; set; } = [];
 }
 
 public sealed class Mo2Diff
@@ -149,6 +152,10 @@ public static class Mo2Change
 {
     public static readonly string[] Lists = ["modlist.txt", "plugins.txt", "loadorder.txt"];
     public static readonly string[] Game = ["SkyrimSE", "SkyrimVR", "SkyrimSELauncher", "skse64_loader"];
+
+    /// <summary>Who holds a change when nobody is named. Not the Windows user: the lock, the session and the ledger get
+    /// shared in bug reports (review 22 Dec, C). A name in older files stays and is read like any other.</summary>
+    public const string DefaultHolder = "Concord";
 
     public static string SessionFile(string stateDir) => Path.Combine(stateDir, "mo2-change.json");
 
@@ -365,9 +372,40 @@ public static class Mo2Change
         return (d, e);
     }
 
-    /// <summary>The lists that are not as they were when the change began: a rollback puts the old ones over them.</summary>
-    public static List<string> ChangedSince(Mo2ChangeSession s) => Lists.Where(f => s.Sha.GetValueOrDefault(f) is { } sha &&
-        (File.Exists(Path.Combine(s.ProfileDir, f)) ? Ledger.Sha256(Path.Combine(s.ProfileDir, f)) : null) != sha).ToList();
+    /// <summary>Why a change cannot be taken back from this workspace: it was made in another MO2 folder (this one is a copy of
+    /// it, or the folder was moved). Null when it was made in this one.</summary>
+    public static string? MadeElsewhere(Mo2ChangeSession s, string profileDir) => Work.Workspace.SameFolder(s.ProfileDir, profileDir) ? null
+        : $"it was made in another MO2 folder ({s.ProfileDir}), not in this one ({profileDir})";
+
+    /// <summary>Puts on record what the open window's lists hold now (planned: what Concord is about to write into them).</summary>
+    public static void Saw(string stateDir, Mo2ChangeSession s, IReadOnlyDictionary<string, byte[]>? planned = null)
+    {
+        foreach (var f in Lists)
+        {
+            var live = Path.Combine(s.ProfileDir, f);
+            s.Seen[f] = planned == null ? File.Exists(live) ? Ledger.Sha256(live) : null
+                : planned.TryGetValue(f, out var b) ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(b)).ToLowerInvariant() : s.Sha.GetValueOrDefault(f);
+        }
+        Json.Write(SessionFile(stateDir), s);
+    }
+
+    /// <summary>The lists a rollback would put back over changes nobody has looked at: not the backup's, and not what Concord
+    /// last wrote or showed.</summary>
+    public static List<string> ChangedSince(Mo2ChangeSession s) => Lists.Where(f =>
+        s.Sha.GetValueOrDefault(f) is { } was && Path.Combine(s.ProfileDir, f) is var live && File.Exists(live) &&
+        Ledger.Sha256(live) is var now && now != was && now != s.Seen.GetValueOrDefault(f)).ToList();
+
+    /// <summary>What went wrong with a write, once its lists are back; when they cannot be put back either, both, the write's
+    /// own error first (a full disk stops both), and how to put them back later.</summary>
+    internal static Exception PutBack(string stateDir, string ledgerFile, Mo2ChangeSession s, ISet<string> running, string source, DateTime now, Exception why)
+    {
+        try { Rollback(stateDir, ledgerFile, s, running, source, now); return why; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return new IOException($"{why.Message.TrimEnd('.')}. The lists could not be put back either ({e.Message.TrimEnd('.')}). They are safe in {s.BackupDir}. " +
+                                   "Once that is solved, with MO2 closed: 'concord mo2 rollback' puts them back.", why);
+        }
+    }
 
     /// <summary>Puts the three files back from the backup. MO2 must be closed (it rewrites the lists on exit and on a
     /// refresh) and so must the game. The files as they were go to BACKUP\before-rollback first; a second try after one that

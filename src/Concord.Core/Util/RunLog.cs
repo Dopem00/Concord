@@ -64,19 +64,46 @@ public sealed partial class RunLog
 
     /// <summary>While the returned handle lives, line() is printed whenever nothing else was printed for every
     /// (default HeartbeatEvery), so a long wait shows it is still working and how far it got.</summary>
-    public IDisposable Heartbeat(Func<string> line, TimeSpan? every = null)
+    public IDisposable Heartbeat(Func<string> line, TimeSpan? every = null) => new Wait(this, line, (long)(every ?? HeartbeatEvery).TotalMilliseconds);
+
+    private sealed class Wait : IDisposable
     {
-        var gap = (long)(every ?? HeartbeatEvery).TotalMilliseconds;
-        var tick = Math.Clamp(gap / 4, 10, 1000);
-        return new Timer(_ =>
+        private readonly RunLog _log;
+        private readonly Func<string> _line;
+        private readonly long _gap;
+        private readonly Timer _timer;
+        private readonly object _gate = new();
+        private bool _over;
+
+        internal Wait(RunLog log, Func<string> line, long gap)
         {
-            if (Environment.TickCount64 - Interlocked.Read(ref _lastLine) < gap) return;
+            (_log, _line, _gap) = (log, line, gap);
+            var tick = Math.Clamp(gap / 4, 10, 1000);
+            _timer = new Timer(_ => Beat(), null, tick, tick);
+        }
+
+        private bool Silent => Environment.TickCount64 - Interlocked.Read(ref _log._lastLine) >= _gap;
+
+        private void Beat()
+        {
+            if (!Silent) return;
             // a part being counted says so itself (its own heartbeat): the same news twice read as "records: still working -
             // houseCARL reading quests" under a line that said it already
             if (Volatile.Read(ref Meter._speaker) is { } m && m.Prints) return;
-            try { Info(line()); }
-            catch (Exception) { Interlocked.Exchange(ref _lastLine, Environment.TickCount64); } // a progress line never stops the run
-        }, null, tick, tick);
+            try
+            {
+                var text = _line();
+                // the timer may still be at work when the wait ends: its line would come after the next step's
+                lock (_gate) if (!_over && Silent) _log.Info(text);
+            }
+            catch (Exception) { Interlocked.Exchange(ref _log._lastLine, Environment.TickCount64); } // a progress line never stops the run
+        }
+
+        public void Dispose()
+        {
+            lock (_gate) _over = true;
+            _timer.Dispose();
+        }
     }
 
     public void Warn(string msg) => Info("WARNING: " + msg);

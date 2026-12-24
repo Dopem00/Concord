@@ -17,17 +17,18 @@ public static class Protocol
     /// <summary>Every request type the host answers. Anything else gets the error "unknown-type".</summary>
     public static readonly IReadOnlySet<string> Types = new HashSet<string>
     {
-        "hello", "settings.get", "settings.set", "settings.pickTool", "settings.clearTool", "workspace.use",
+        "hello", "settings.get", "settings.set", "settings.pickTool", "settings.clearTool", "settings.toolOff", "workspace.use",
         "run", "run.preview", "stop", "runs.current", "runs.history", "runs.remember", "confirm.request",
         "read", "list", "openExternal", "openPath", "pickFolder", "drop.route", "mo2.selectedProfile", "tools.open",
         "logs.where", "logs.pick", "logs.reset", "pickFile",
+        "own.show", "own.do", "own.close",
     };
 
     /// <summary>Every event the host sends without being asked.</summary>
     public static readonly IReadOnlySet<string> Events = new HashSet<string>
     {
         "run.started", "run.output", "run.progress", "run.waiting", "run.exit", "files.changed", "settings.changed",
-        "drag.over", "drag.leave", "drop",
+        "drag.over", "drag.leave", "drop", "open",
     };
 
     public static readonly JsonSerializerOptions Json = new()

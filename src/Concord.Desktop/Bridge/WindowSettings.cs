@@ -23,6 +23,8 @@ public sealed class WindowSettings
     /// <summary>ReSaver++ folder picked by the user: --resaver for every saves command.</summary>
     public string? ReSaver { get; set; }
     public bool ShowCommands { get; set; }
+    /// <summary>The light look; the dark one is Concord's own and the default.</summary>
+    public bool LightTheme { get; set; }
     public bool LargerText { get; set; }
     public bool ReduceMotion { get; set; }
     public bool CheckOnStart { get; set; } = true;
@@ -145,6 +147,7 @@ public sealed class WindowSettings
         if (HouseCarl == d.HouseCarl) HouseCarl = file.HouseCarl;
         if (ReSaver == d.ReSaver) ReSaver = file.ReSaver;
         if (ShowCommands == d.ShowCommands && !_set.Contains("showCommands")) ShowCommands = file.ShowCommands;
+        if (LightTheme == d.LightTheme && !_set.Contains("lightTheme")) LightTheme = file.LightTheme;
         if (LargerText == d.LargerText && !_set.Contains("largerText")) LargerText = file.LargerText;
         if (ReduceMotion == d.ReduceMotion && !_set.Contains("reduceMotion")) ReduceMotion = file.ReduceMotion;
         if (CheckOnStart == d.CheckOnStart && !_set.Contains("checkOnStart")) CheckOnStart = file.CheckOnStart;
@@ -182,6 +185,7 @@ public sealed class WindowSettings
                     Internet = i;
                     break;
                 case "showCommands": ShowCommands = Flag(key, value); break;
+                case "lightTheme": LightTheme = Flag(key, value); break;
                 case "largerText": LargerText = Flag(key, value); break;
                 case "reduceMotion": ReduceMotion = Flag(key, value); break;
                 case "checkOnStart": CheckOnStart = Flag(key, value); break;

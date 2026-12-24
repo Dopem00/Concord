@@ -23,6 +23,8 @@ public sealed class EslPlugin
     public List<string> Masters { get; set; } = [];
     public int NewRecords { get; set; }
     public int MaxNewId { get; set; }
+    /// <summary>The lowest new record number (0 without new records).</summary>
+    public int MinNewId { get; set; }
     public int NewNpcs { get; set; }
     public bool NewCell { get; set; }
     public bool NewWorldspace { get; set; }
@@ -57,6 +59,11 @@ public sealed class EslSlotsReport
     public int NotEligible { get; set; }
     public int Generators { get; set; }
     public bool SkyrimNet { get; set; }
+    /// <summary>The game's version (SkyrimSE.exe), null when it cannot be read.</summary>
+    public string? Game { get; set; }
+    /// <summary>The game takes light plugins of up to 4,096 new records (1.6.1130 and newer, or an older one with Backported
+    /// Extended ESL Support); without, 2,048 numbered from 800 on.</summary>
+    public bool WideLight { get; set; }
     /// <summary>The newest save read.</summary>
     public string? Save { get; set; }
     /// <summary>Every save read, newest first.</summary>
@@ -70,11 +77,12 @@ public sealed class EslSlotsReport
 /// ESLifier by MaskPlague, Nexus 145168, and never ports or ships it). Full plugins against the 254 slots, light ones
 /// against 4,096, and every full plugin judged by ESLifier's own published rules: new records counted by master byte,
 /// cap 4096 (2048 when it or a dependent that lists it first lacks Skyrim.esm), flag-only when every new record number
-/// is at most 0xFFF. Concord's own warnings come on top: generator output, every save read that uses the plugin,
+/// is at most 0xFFF. On a game before 1.6.1130 without Backported Extended ESL Support the cap is 2048 and the numbers
+/// start at 0x800; below that a plugin also needs the header version 1.71. Concord's own warnings come on top: generator output, every save read that uses the plugin,
 /// SkyrimNet's people kept by record number, SKSE DLLs that name the plugin, new worldspaces and weathers.</summary>
 public static class EslSlots
 {
-    public const int FullLimit = 254, LightLimit = 4096, MaxLightId = 0xFFF;
+    public const int FullLimit = 254, LightLimit = 4096, MaxLightId = 0xFFF, MinLightId = 0x800;
     /// <summary>The card turns amber at or under these free slots.</summary>
     public const int TightFull = 10, TightLight = 200;
 
@@ -160,14 +168,16 @@ public static class EslSlots
         Scan(profile, savePlugins == null ? null : [(saveName ?? "(no name)", savePlugins)], readDlls);
 
     /// <summary>The whole report. saves: the plugin lists of the saves read, newest first (null: none read). readDlls: also
-    /// look for each pick's name inside the winning SKSE DLLs.</summary>
-    public static EslSlotsReport Scan(Profile profile, IReadOnlyList<(string Save, IReadOnlyCollection<string> Plugins)>? saves = null, bool readDlls = true)
+    /// look for each pick's name inside the winning SKSE DLLs. game: the game's version instead of the installed one's.</summary>
+    public static EslSlotsReport Scan(Profile profile, IReadOnlyList<(string Save, IReadOnlyCollection<string> Plugins)>? saves = null, bool readDlls = true, string? game = null)
     {
         var r = new EslSlotsReport { Taken = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), Profile = profile.Name,
             Save = saves is { Count: > 0 } ? saves[0].Save : null, Saves = saves?.Select(x => x.Save).ToList() ?? [] };
         var (winners, dlls) = Winners(profile);
         var active = VirtualData.ActivePluginsInOrder(profile).Where(p => winners.ContainsKey(p) || !BaseMasters.Contains(p, StringComparer.OrdinalIgnoreCase)).ToList();
         r.SkyrimNet = dlls.ContainsKey("SkyrimNet.dll");
+        r.Game = game ?? Deps.SkseDlls.Versions(profile.Instance).Runtime;
+        r.WideLight = TakesWide(r.Game, dlls.Keys);
         var headers = new Dictionary<string, EspHeader>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in active)
         {
@@ -191,7 +201,7 @@ public static class EslSlots
             if (light) { r.Light++; continue; }
             r.Full++;
             if (BaseMasters.Contains(p, StringComparer.OrdinalIgnoreCase)) continue;
-            var row = Judge(p, winners[p].Layer, winners[p].Path, h, firstMasterOfNoGame.Contains(p));
+            var row = Judge(p, winners[p].Layer, winners[p].Path, h, firstMasterOfNoGame.Contains(p), r.WideLight);
             row.Dependents = dependents.GetValueOrDefault(p) ?? [];
             if (saveSets != null)
             {
@@ -223,13 +233,21 @@ public static class EslSlots
         // flag-only first, then by how little can go wrong
         r.Plugins = r.Plugins.OrderBy(x => x.Pick switch { "flag-only" => 0, "needs-compacting" => 1, "not-eligible" => 2, _ => 3 })
             .ThenBy(x => x.Warnings.Count).ThenBy(x => x.NewRecords).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        if (r.Game == null)
+            r.Notes.Add("the game's version could not be read, so the picks go by the stricter rule of the games before 1.6.1130: at most 2,048 new records, numbered from 800 on (hexadecimal)");
+        else if (!r.WideLight)
+            r.Notes.Add($"your game is {r.Game}: a light plugin holds at most 2,048 new records there, numbered from 800 on (hexadecimal). Game 1.6.1130 and newer take 4,096, and so does an older one with the mod Backported Extended ESL Support (Nexus mod 106441)");
         if (saves == null) r.Notes.Add("no save was read: whether the current playthrough uses a plugin is not known");
         return r;
     }
 
-    /// <summary>One plugin by ESLifier's rules: its new records (master byte at or past the master count), the highest new
-    /// record number, the cap.</summary>
-    public static EslPlugin Judge(string name, string layer, string path, EspHeader h, bool dependentWithoutGame)
+    /// <summary>Whether the game takes 4,096 new records in a light plugin: 1.6.1130 and newer, or with BEES (its DLL).</summary>
+    private static bool TakesWide(string? game, IEnumerable<string> dlls) =>
+        Version.TryParse(game, out var v) && v >= new Version(1, 6, 1130) || dlls.Any(d => d.StartsWith("BackportedESL", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>One plugin by ESLifier's rules: its new records (master byte at or past the master count), the lowest and
+    /// highest new record number, the cap. wide: see EslSlotsReport.WideLight.</summary>
+    public static EslPlugin Judge(string name, string layer, string path, EspHeader h, bool dependentWithoutGame, bool wide = true)
     {
         var row = new EslPlugin { Name = name, Mod = layer, Esm = h.MasterFlag || name.EndsWith(".esm", StringComparison.OrdinalIgnoreCase),
             HeaderVersion = h.Version, Masters = h.Masters };
@@ -240,6 +258,7 @@ public static class EslSlots
             return row;
         }
         var limiters = new List<string>();
+        if (!wide) limiters.Add("the game is older than 1.6.1130");
         if (h.Masters.Count == 0) limiters.Add("it has no masters");
         if (h.Masters.Count > 0 && !h.Masters.Contains("Skyrim.esm", StringComparer.OrdinalIgnoreCase)) limiters.Add("it does not have Skyrim.esm as a master");
         if (dependentWithoutGame) limiters.Add("a plugin that lists it first has no Skyrim.esm master");
@@ -254,17 +273,19 @@ public static class EslSlots
             row.Why = e.Message;
             return row;
         }
-        var off = 24 + (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4));
+        var off = data.Length < 24 ? 0 : 24 + EspRecords.Size(data.AsSpan(4));
+        var min = int.MaxValue;
         while (off + 24 <= data.Length)
         {
             var sig = data.AsSpan(off, 4);
             if (sig.SequenceEqual("GRUP"u8)) { off += 24; continue; }
-            var size = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(off + 4));
+            var size = EspRecords.Size(data.AsSpan(off + 4));
             if (data[off + 15] >= mc)
             {
                 row.NewRecords++;
                 var id = data[off + 12] | data[off + 13] << 8 | data[off + 14] << 16;
                 if (id > row.MaxNewId) row.MaxNewId = id;
+                if (id < min) min = id;
                 if (sig.SequenceEqual("NPC_"u8)) row.NewNpcs++;
                 else if (sig.SequenceEqual("CELL"u8)) row.NewCell = true;
                 else if (sig.SequenceEqual("WRLD"u8)) row.NewWorldspace = true;
@@ -272,6 +293,14 @@ public static class EslSlots
             }
             off += 24 + size;
         }
+        if (off != data.Length)
+        {
+            row.Pick = "unreadable";
+            row.Why = "the file breaks off or a size in it is wrong: install the mod again";
+            return row;
+        }
+        row.MinNewId = row.NewRecords == 0 ? 0 : min;
+        var below = row.NewRecords > 0 && min < MinLightId;
         if (row.NewRecords > row.Cap)
         {
             row.Pick = "not-eligible";
@@ -283,13 +312,24 @@ public static class EslSlots
             row.Why = $"{Records(row.NewRecords)} {(row.NewRecords == 1 ? "fits" : "fit")}, but {(row.NewRecords == 1 ? "its number goes" : "their numbers go")} up to {row.MaxNewId:X6}: " +
                       $"ESLifier must renumber {(row.NewRecords == 1 ? "it" : "them")} (compact) and patch every file that points at {(row.NewRecords == 1 ? "it" : "them")}";
         }
+        else if (!wide && below)
+        {
+            row.Pick = "needs-compacting";
+            row.Why = $"{Records(row.NewRecords)} {(row.NewRecords == 1 ? "fits" : "fit")}, but {(row.NewRecords == 1 ? "its number is" : "their numbers start at")} {row.MinNewId:X6}, and on this game " +
+                      $"a light plugin's numbers start at 000800: ESLifier must renumber {(row.NewRecords == 1 ? "it" : "them")} (compact) and patch every file that points at {(row.NewRecords == 1 ? "it" : "them")}";
+        }
         else
         {
             row.Pick = "flag-only";
             row.Why = $"{Records(row.NewRecords)}, all numbered within the light range: ESLifier only sets the flag, no number changes";
         }
+        if (row.Pick is "flag-only" or "needs-compacting" && wide && (below && row.Pick == "flag-only" || row.NewRecords > MaxLightId + 1 - MinLightId) && !(h.Version >= 1.71f))
+            row.Warnings.Add($"Record numbers below 800 (hexadecimal) work in a light plugin only with the plugin version 1.71 in its header, and this one says {Shown(h.Version)}. " +
+                             "After ESLifier ran, check that it says 1.71; without it the game can mix these records up with its own.");
         return row;
     }
+
+    private static string Shown(float? version) => version?.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) ?? "none";
 
     private static string Records(int n) => n == 1 ? "1 new record" : $"{n:N0} new records";
 
@@ -348,7 +388,7 @@ public static class EslSlots
         if (r.Saves.Count > 1) sb.AppendLine().AppendLine($"Saves read: {r.Saves.Count:N0} (newest {r.Save}); a plugin any of them uses is warned about.");
         else if (r.Save != null) sb.AppendLine().AppendLine($"Save read: {r.Save}.");
         foreach (var (pick, title) in new[] { ("flag-only", "Can be made light as they are"), ("needs-compacting", "Only by renumbering (compacting)"),
-                     ("not-eligible", "Cannot be made light"), ("generator", "Generator output (run the tool again instead)") })
+                     ("not-eligible", "Cannot be made light"), ("generator", "Generator output (run the tool again instead)"), ("unreadable", "Could not be read") })
         {
             var rows = r.Plugins.Where(p => p.Pick == pick).ToList();
             if (rows.Count == 0) continue;

@@ -36,7 +36,7 @@ public static class ConfigExtractor
             if (f.Rel.EndsWith("_distr.ini") || f.Rel.EndsWith("_kid.ini") || f.Rel.StartsWith("skse/plugins/skypatcher/")) continue;
             if (f.Rel.Contains("/storageutildata/") && f.Size > MaxParseBytes) continue; // save-like data, not settings
             var wins = ctx.Wins(mod, f.Rel);
-            List<ConfigKey>? keys = null;
+            ConfigKeys? keys = null;
             string? error = null;
             if (f.Size <= MaxParseBytes)
             {

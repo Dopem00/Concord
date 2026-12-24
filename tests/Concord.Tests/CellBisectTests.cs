@@ -455,6 +455,27 @@ public static class CellBisectTests
     }
 
     [Test]
+    public static void Cli_reads_the_masters_from_the_profile()
+    {
+        using var s = new Sandbox(new Dictionary<string, string> { ["mods/Town/Town.esp"] = "", ["mods/Patch/Town Patch.esp"] = "" });
+        static byte[] Plugin(params string[] masters)
+        {
+            var subs = masters.SelectMany(m => "MAST"u8.ToArray().Concat(BitConverter.GetBytes((ushort)(m.Length + 1))).Concat(System.Text.Encoding.ASCII.GetBytes(m + "\0"))).ToArray();
+            return [.. "TES4"u8, .. BitConverter.GetBytes(subs.Length), .. new byte[16], .. subs];
+        }
+        File.WriteAllBytes(Path.Combine(s.Root, "mods/Town/Town.esp"), Plugin("Skyrim.esm"));
+        File.WriteAllBytes(Path.Combine(s.Root, "mods/Patch/Town Patch.esp"), Plugin("Skyrim.esm", "Town.esp"));
+        var (code, text) = s.Run("bisect", "cell", "init", "--cell", "Tamriel:5,-1", "--candidates", "Town.esp;Town Patch.esp");
+        Assert.Equal(0, code, "init: " + text);
+        var state = File.ReadAllText(Path.Combine(s.Ws, "state", "bisect", "cell.json"));
+        Assert.True(state.Contains("\"Town Patch.esp\": [", StringComparison.OrdinalIgnoreCase), "the patch's master is known, so it never runs without it: " + state[..Math.Min(900, state.Length)]);
+        s.Run("bisect", "cell", "abort");
+        (code, text) = s.Run("bisect", "cell", "init", "--cell", "Tamriel:5,-1", "--candidates", "Town.esp;Twon.esp");
+        Assert.Equal(1, code, "a name with a slip");
+        Assert.Contains("not in this profile: Twon.esp", text, "names it");
+    }
+
+    [Test]
     public static void Cli_skip_switches_do_not_swallow_values()
     {
         var dir = Temp("sw");

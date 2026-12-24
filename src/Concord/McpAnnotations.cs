@@ -41,6 +41,7 @@ internal static class McpAnnotations
         ["concord_lightid"] = R("IDs that do not fit a light master"),
         ["concord_hccheck"] = R("houseCARL check over the mod plugins"),
         ["concord_dlls"] = R("SKSE plugin load check"),
+        ["concord_symptom"] = R("Likely causes of a symptom"),
         // links / undo with apply=true write a mod folder (asked first): not read-only
         ["concord_fixit"] = W("What to fix, with its page; the link patch", destructive: true),
         ["concord_audio"] = R("Sound files the game may not play"),
@@ -72,7 +73,7 @@ internal static class McpAnnotations
         ["concord_skyrimnet"] = W("SkyrimNet audits and world verdicts"),
         ["concord_library"] = W("Reuse maps and decisions across lists"),
         ["concord_update"] = W("Update runs and baseline", openWorld: true),
-        ["concord_settings"] = W("Find a setting; stage a change"),
+        ["concord_settings"] = W("Find a setting; stage a change; change one with undo", destructive: true),
         ["concord_ledger"] = W("Change ledger (append-only)"),
         ["concord_bisect"] = R("Changes between a good and a bad session"),
         ["concord_hooks"] = R("Hook map of SKSE DLLs"),

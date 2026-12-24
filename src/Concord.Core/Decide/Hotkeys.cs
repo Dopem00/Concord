@@ -67,12 +67,16 @@ public static partial class Hotkeys
                     list.Add(new Binding(256 + code, Name(256 + code), s.Mod, r.Id, r.Key, $"`{r.File}`", "mouse button", code, r.User != null, r.Help, family, [r.Key]));
                     continue;
                 }
+                // "0 - untouched; 1 - blocked; 2 - ...": a list of choices, not a key
+                if (code <= 9 && help != null && ChoiceList.IsMatch(help)) continue;
                 // a value of 1 in a key-named setting is a flag far more often than a binding to Esc (which Skyrim reserves)
                 if (code == 1 || code > 281) continue;
                 list.Add(new Binding(code, Name(code), s.Mod, r.Id, r.Key, $"`{r.File}`", "SKSE", null, r.User != null, r.Help, family, [r.Key]));
             }
         return list;
     }
+
+    private static readonly Regex ChoiceList = new(@"\b0\s*[-=:]\s*[a-z].*\b1\s*[-=:]\s*[a-z]", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant);
 
     /// <summary>SkyrimNet's native hotkeys (config\Hotkey.yaml): every key is a binding stored as a Windows virtual-key code
     /// (its dashboard's VK_CODES table, polled with GetAsyncKeyState by its HotkeyManager); -1 or 0 = unset. They are live
@@ -139,7 +143,7 @@ public static partial class Hotkeys
     /// <summary>Contexts that keep bindings apart: none "always", all different.</summary>
     public static bool Apart(List<string> contexts) => !contexts.Contains("always") && contexts.Distinct().Count() == contexts.Count;
 
-    public static string Render(List<Binding> all)
+    public static string Render(List<Binding> all, IEnumerable<int>? taken = null)
     {
         var sb = new StringBuilder();
         var clashes = Clashes(all);
@@ -168,7 +172,7 @@ public static partial class Hotkeys
             }
         }
         sb.AppendLine().AppendLine("## Free keys (common ones nobody binds)");
-        var used = all.Select(b => b.Code).ToHashSet();
+        var used = all.Select(b => b.Code).Concat(taken ?? []).ToHashSet();
         sb.AppendLine(string.Join(", ", Common.Where(c => !used.Contains(c)).Select(c => $"{Name(c)} ({c})")));
         sb.AppendLine().AppendLine("## Every binding");
         foreach (var b in all.OrderBy(b => b.Code).ThenBy(b => b.Mod))
@@ -181,7 +185,7 @@ public static partial class Hotkeys
     /// probably-no-clash (contexts differ by their words) | judge (the same context by their words: a person decides) - and
     /// the common keys nobody binds. With rows (HotkeyHomes) it also lists every binding with where it lives and whether
     /// Concord can change it.</summary>
-    public static System.Text.Json.Nodes.JsonObject Summary(List<Binding> all, IReadOnlyList<HotkeyRow>? rows = null, HotkeyChanges? changes = null)
+    public static System.Text.Json.Nodes.JsonObject Summary(List<Binding> all, IReadOnlyList<HotkeyRow>? rows = null, HotkeyChanges? changes = null, IReadOnlyList<HotkeyRow>? more = null)
     {
         var clashes = Clashes(all);
         var list = new System.Text.Json.Nodes.JsonArray();
@@ -204,7 +208,10 @@ public static partial class Hotkeys
             });
         }
         var used = all.Select(b => b.Code).ToHashSet();
-        var taken = (rows ?? []).Select(r => r.Pending ?? r.B.Code).Concat(used).ToHashSet();
+        var others = (more ?? []).Where(r => r.Home.Kind != HotkeyHomes.GameKind).ToList();
+        // the game's own control map, where Concord could read it: what this list really has on a key
+        var game = (more ?? []).Except(others).GroupBy(r => r.B.Code).ToDictionary(g => g.Key, g => string.Join(", ", g.Select(r => r.B.Label)));
+        var taken = (rows ?? []).Concat(others.Where(r => r.B.Code > 0 || r.Pending != null)).Select(r => r.Pending ?? r.B.Code).Concat(used).ToHashSet();
         var o = new System.Text.Json.Nodes.JsonObject
         {
             ["format"] = "concord-hotkeys-summary/1",
@@ -212,15 +219,22 @@ public static partial class Hotkeys
             ["settled"] = clashes.Count(g => Settled(g)),
             ["clashes"] = list,
             ["free_keys"] = new System.Text.Json.Nodes.JsonArray(Common.Where(c => !taken.Contains(c))
-                .Select(c => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject { ["code"] = c, ["name"] = Name(c), ["game"] = GameUse(c) }).ToArray()),
+                .Select(c => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject { ["code"] = c, ["name"] = Name(c), ["game"] = GameUse(c) ?? game.GetValueOrDefault(c) }).ToArray()),
         };
         if (rows == null) return o;
-        o["all"] = System.Text.Json.JsonSerializer.SerializeToNode(rows.OrderBy(r => r.B.Mod, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.B.Label, StringComparer.OrdinalIgnoreCase).Select(r => new
+        static System.Text.Json.Nodes.JsonNode? List(IEnumerable<HotkeyRow> l) => System.Text.Json.JsonSerializer.SerializeToNode(l.OrderBy(r => r.B.Mod, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.B.Label, StringComparer.OrdinalIgnoreCase).Select(r => new
         {
-            mod = r.B.Mod, label = r.B.Label, where = r.B.Where, setting = r.B.Setting, code = r.B.Code, key_name = r.B.KeyName, kind = r.Home.Kind, file = r.Home.File, key = r.Home.Key,
+            mod = r.B.Mod, label = r.B.Label, where = r.B.Where, setting = r.B.Setting, code = r.B.Code > 0 ? r.B.Code : (int?)null, key_name = r.B.KeyName, kind = r.Home.Kind, file = r.Home.File, key = r.Home.Key,
             can_change = r.Home.CanChange, why = r.Home.Why, how = r.Home.How, blocked = r.Blocked, pending = r.Pending is { } p ? Name(p) : null, codes = r.Home.Codes, mouse_and_pad = r.Home.MouseAndPad,
+            verdict = r.Verdict?.Id, verdict_name = r.Verdict?.Name, verdict_why = r.Verdict?.Reason, verdict_do = r.Verdict?.Do, verdict_when = r.Verdict?.When, see = r.Verdict?.See,
         }));
-        o["mod"] = System.Text.Json.JsonSerializer.SerializeToNode(new { name = HotkeyChanges.ModName, there = changes != null && Directory.Exists(changes.ModDir), on = changes?.ModOn ?? false });
+        o["all"] = List(rows);
+        // keys beside the bindings: no number now, a number Concord cannot read, a key a script registers itself, the game's controls
+        o["more"] = List(more ?? []);
+        o["verdicts"] = System.Text.Json.JsonSerializer.SerializeToNode(HotkeyVerdict.All.Select(v => new
+            { id = v, name = HotkeyVerdict.NameOf(v), bindings = rows.Count(r => r.Verdict?.Id == v), more = others.Count(r => r.Verdict?.Id == v) }));
+        o["not_known"] = others.Count(r => r.B.Code <= 0 && r.B.KeyName == HotkeyHomes.NotKnown);
+        o["mod"] = System.Text.Json.JsonSerializer.SerializeToNode(new { name = HotkeyChanges.ModName, there = changes != null && Directory.Exists(changes.ModDir), on = changes?.ModOn ?? false, changes = changes?.All().Count(c => c.Outcome == null) ?? 0 });
         o["stale"] = System.Text.Json.JsonSerializer.SerializeToNode((changes?.Stale() ?? []).Select(x => new { file = x.File, mod = x.Mod, keys = x.Keys, can_reapply = x.CanReapply, why = x.Why }));
         return o;
     }

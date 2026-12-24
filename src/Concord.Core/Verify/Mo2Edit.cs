@@ -26,14 +26,11 @@ public sealed class Mo2EditPlan
 /// wrote (After), so an undo never throws away a later edit.</summary>
 public sealed record Mo2ChangeRow(string Id, string Started, string Reason, string Holder, string? Outcome, string BackupDir, bool CanUndo, string Why);
 
-/// <summary>One mod or plugin of the profile and whether it is ticked (mo2 list).</summary>
-public sealed record Mo2ListRow(string Name, bool On);
-
 /// <summary>Concord's own writes to modlist.txt / plugins.txt / loadorder.txt (mo2 set, mo2 undo), each inside the safe
 /// change window (Mo2Change: lock, backup, check, ledger) and only while MO2 and the game are closed: MO2 rewrites the
 /// lists when it exits or refreshes, so a write beside a running MO2 is lost or undone. The files are edited line by line
 /// as bytes: every line Concord does not touch stays byte for byte as it was (encoding, BOM, line ends).</summary>
-public static class Mo2Edit
+public static partial class Mo2Edit
 {
     /// <summary>A list file as lines of bytes, each with its own line end; Bom = the file started with a UTF-8 BOM.</summary>
     private sealed class RawList
@@ -95,6 +92,13 @@ public static class Mo2Edit
             Lines.RemoveAt(i);
             if (wasLast && Lines.Count > 0 && Lines[^1] is var prev && (prev.Length == 0 || prev[^1] != '\n')) Lines[^1] = Ended(prev);
             if (i < anchor) anchor--;
+            Insert(anchor, after, line);
+        }
+
+        /// <summary>Puts a line just before (after=false) or just after (after=true) line anchor.</summary>
+        public void Insert(int anchor, bool after, byte[] line)
+        {
+            line = Ended(line);
             var at = after ? anchor + 1 : anchor;
             if (at > 0 && at == Lines.Count && Lines[^1] is var last && (last.Length == 0 || last[^1] != '\n')) Lines[^1] = Ended(last);
             Lines.Insert(at, line);
@@ -138,8 +142,11 @@ public static class Mo2Edit
         return kind == "mod" ? PlanMod(profileDir, p, on, after != null, mastersOf, pluginsOfMod) : PlanPlugin(profileDir, p, on, after != null, mastersOf);
     }
 
+    private static InvalidOperationException Already(string mod, bool on) => new($"the mod \"{mod}\" is already {(on ? "on" : "off")}: nothing to change");
+
+    /// <param name="maySit">a mod whose tick box is right already is no refusal: its plugins may still change</param>
     private static Mo2EditPlan PlanMod(string profileDir, Mo2EditPlan p, bool? on, bool after, Func<string, IReadOnlyList<string>?>? mastersOf,
-        Func<string, IReadOnlyList<string>>? pluginsOfMod)
+        Func<string, IReadOnlyList<string>>? pluginsOfMod, bool maySit = false)
     {
         var file = Path.Combine(profileDir, "modlist.txt");
         if (!File.Exists(file)) throw new InvalidOperationException($"no modlist.txt in {profileDir}: not an MO2 profile folder");
@@ -153,7 +160,12 @@ public static class Mo2Edit
         {
             if (text[0] == '*') throw new InvalidOperationException($"\"{p.Name}\" is not managed by MO2 (game DLC or Creation Club content): it cannot be turned on or off here");
             if (separator) throw new InvalidOperationException($"\"{p.Name}\" is a separator (a heading in MO2's left pane), not a mod");
-            if (text[0] == (on.Value ? '+' : '-')) throw new InvalidOperationException($"the mod \"{p.Name}\" is already {(on.Value ? "on" : "off")}: nothing to change");
+            if (text[0] == (on.Value ? '+' : '-'))
+            {
+                if (!maySit) throw Already(p.Name, on.Value);
+                p.Lines.Add($"The mod \"{p.Name}\" is {(on.Value ? "on" : "off")} already.");
+                return p;
+            }
             list.SetMark(i, 0, 1, on.Value ? "+" : "-");
             p.Lines.Add($"Turn the mod \"{p.Name}\" {(on.Value ? "on" : "off")} (its tick box in MO2's left pane).");
             p.Changes.Add("modlist.txt");
@@ -248,7 +260,18 @@ public static class Mo2Edit
                 var lo = RawList.Read(order);
                 var li = lo.Find(t => PluginName(t) is { } n && Same(n, p.Name));
                 var la = lo.Find(t => PluginName(t) is { } n && Same(n, p.Anchor));
-                if (li >= 0 && la >= 0 && !(after ? li == la + 1 : li == la - 1))
+                if (la < 0)
+                    p.Warnings.Add($"MO2's loadorder.txt does not name \"{p.Anchor}\", so only plugins.txt changes. Start MO2 afterwards and check that \"{p.Name}\" loads where you want it.");
+                else if (li < 0)
+                {
+                    // MO2 has not listed it there yet: a move in plugins.txt alone could be put back by MO2
+                    lo.Insert(la, after, Encoding.UTF8.GetBytes(p.Name));
+                    p.Files["loadorder.txt"] = lo.Bytes();
+                    p.Source["loadorder.txt"] = lo.Sha!;
+                    p.Changes.Add("loadorder.txt");
+                    p.Lines.Add($"MO2's loadorder.txt did not name \"{p.Name}\" yet: it is added there at the same place.");
+                }
+                else if (!(after ? li == la + 1 : li == la - 1))
                 {
                     lo.Move(li, la, after);
                     p.Files["loadorder.txt"] = lo.Bytes();
@@ -264,16 +287,6 @@ public static class Mo2Edit
 
     /// <summary>A plugin MO2 loads without a plugins.txt line (the game's masters, Creation Club content in the game folder).</summary>
     private static bool IsImplicit(string plugin, ISet<string> listed) => !listed.Contains(plugin) && plugin.StartsWith("cc", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>Every mod (the left pane from top to bottom, without separators and the game's own entries) and every plugin
-    /// of the profile, with its tick: what 'mo2 set' can be asked to change.</summary>
-    public static (List<Mo2ListRow> Mods, List<Mo2ListRow> Plugins) Lists(string profileDir)
-    {
-        var mods = File.ReadAllLines(Path.Combine(profileDir, "modlist.txt"))
-            .Where(l => l.Length > 1 && l[0] is '+' or '-' && !l.TrimEnd().EndsWith("_separator", StringComparison.OrdinalIgnoreCase))
-            .Select(l => new Mo2ListRow(ModName(l), l[0] == '+')).Reverse().ToList();
-        return (mods, Mo2Change.ReadPlugins(Path.Combine(profileDir, "plugins.txt")).Select(x => new Mo2ListRow(x.Name, x.On)).ToList());
-    }
 
     private static List<string> Plugins(string profileDir) => Mo2Change.ReadPlugins(Path.Combine(profileDir, "plugins.txt")).Select(x => x.Name).ToList();
 
@@ -322,11 +335,12 @@ public static class Mo2Edit
         }
         try
         {
+            Mo2Change.Saw(stateDir, s, p.Files);
             foreach (var (f, bytes) in p.Files) Util.AtomicFile.WriteAllBytes(Path.Combine(profileDir, f), bytes);
         }
-        catch
+        catch (Exception e)
         {
-            Mo2Change.Rollback(stateDir, ledgerFile, s, running, source, now);
+            if (Mo2Change.PutBack(stateDir, ledgerFile, s, running, source, now, e) is var said && said != e) throw said;
             throw;
         }
         var d = Mo2Change.Check(s, running);
@@ -422,9 +436,9 @@ public static class Mo2Edit
                 restored.Add(f);
             }
         }
-        catch
+        catch (Exception e)
         {
-            Mo2Change.Rollback(stateDir, ledgerFile, u, running, source, now);
+            if (Mo2Change.PutBack(stateDir, ledgerFile, u, running, source, now, e) is var said && said != e) throw said;
             throw;
         }
         var d = Mo2Change.Check(u, running);

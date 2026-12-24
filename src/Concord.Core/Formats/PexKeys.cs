@@ -7,8 +7,9 @@ namespace Concord.Core.Formats;
 /// ("StruggleKey", "iKey:General", a global's name, "code:48"; "?" = a value Concord cannot name), empty = no key test
 /// encloses it; Guards = the checks it runs under: "menu" / "scene" / "dialogue" (only there), "!menu" ... (never there);
 /// Unknown = an if no rule reads encloses it (a call Concord does not know, an or of checks); Calls = a function of this
-/// script it calls (its own checks count too); Registers = the key source a RegisterForKey call registers.</summary>
-public sealed record PexKeyStep(List<string> Keys, List<string> Guards, bool Unknown, string? Calls = null, string? Registers = null);
+/// script it calls (its own checks count too); Registers = the key source a RegisterForKey call registers; Other = a function of
+/// another script it calls, "script.function" by the type the code declares ("parent.x" = the parent script's).</summary>
+public sealed record PexKeyStep(List<string> Keys, List<string> Guards, bool Unknown, string? Calls = null, string? Registers = null, string? Other = null);
 
 /// <summary>A function's steps (only functions that do something are kept). State null = the default state.</summary>
 public sealed record PexKeyFunction(string? State, string Name, List<PexKeyStep> Steps);
@@ -106,7 +107,7 @@ public static partial class Pex
         }
 
         var steps = new List<PexKeyStep>();
-        var stepAt = new List<(int At, string? Calls, string? Registers)>();
+        var stepAt = new List<(int At, string? Calls, string? Registers, string? Other)>();
         for (var i = 0; i < code.Count; i++)
         {
             var (op, a, x) = code[i];
@@ -119,7 +120,7 @@ public static partial class Pex
                 {
                     var f = FactOf(a[1]);
                     Set(a[0], f is null ? null : op == 10 ? f with { Neg = !f.Neg } : f, op == 10 ? null : NameOf(a[1]), op != 10 && IsKey(a[1]));
-                    if (op == 13 && Id(a[0]) is { } to && !locals.ContainsKey(to) && vars.ContainsKey(to)) stepAt.Add((i, null, null));
+                    if (op == 13 && Id(a[0]) is { } to && !locals.ContainsKey(to) && vars.ContainsKey(to)) stepAt.Add((i, null, null, null));
                     break;
                 }
                 case >= 1 and <= 9 or 11 or 12 or 27 or 30 or 31 or 32: // arithmetic, negate, strcat, arrays: dest first
@@ -147,7 +148,7 @@ public static partial class Pex
                     Set(a[2], null, a[0].Value as string);
                     break;
                 case OpPropSet:
-                    stepAt.Add((i, null, null));
+                    stepAt.Add((i, null, null, null));
                     break;
                 case OpCallMethod or OpCallStatic or OpCallParent:
                 {
@@ -157,11 +158,12 @@ public static partial class Pex
                     var dest = op switch { OpCallMethod => a[2], OpCallStatic => a[2], _ => a[1] };
                     var name = fn.StartsWith("GetValue", Oic) && target != null ? NameOf(a[1]) : Key(x) is { } k ? k : null;
                     Set(dest, op == OpCallParent ? new("unknown", fn) : Check(cls, target, fn, x), name);
-                    if (fn.Equals("RegisterForKey", Oic)) { stepAt.Add((i, null, x.Count > 0 ? NameOf(x[0]) ?? "?" : "?")); break; }
+                    if (fn.Equals("RegisterForKey", Oic)) { stepAt.Add((i, null, x.Count > 0 ? NameOf(x[0]) ?? "?" : "?", null)); break; }
                     if (fn.StartsWith("Get", Oic) || fn.StartsWith("Is", Oic) || fn.StartsWith("Has", Oic) || fn.StartsWith("Find", Oic) ||
                         fn.StartsWith("Trace", Oic) || fn.StartsWith("Wait", Oic) || fn.StartsWith("Unregister", Oic) || RandomFns.Contains(fn)) break;
                     var self = op == OpCallMethod ? IsSelf(target) : op == OpCallStatic && string.Equals(cls, s.Name, Oic);
-                    stepAt.Add((i, self ? fn.ToLowerInvariant() : null, null));
+                    var on = self ? null : op == OpCallParent ? "parent" : cls ?? (target != null ? TypeOf(target) : null);
+                    stepAt.Add((i, self ? fn.ToLowerInvariant() : null, null, on == null ? null : $"{on}.{fn}".ToLowerInvariant()));
                     break;
                 }
                 case OpJmpT or OpJmpF when a[1].Value is int off && off > 1:
@@ -208,13 +210,13 @@ public static partial class Pex
             var end = blocks.Where(b => b.Start <= jump && jump < b.End).Select(b => b.End).DefaultIfEmpty(code.Count).Min();
             if (after < end) regions.Add((after, end, part));
         }
-        foreach (var (at, calls, registers) in stepAt)
+        foreach (var (at, calls, registers, other) in stepAt)
         {
             var around = regions.Where(g => g.Start <= at && at < g.End).ToList();
             var keys = around.Where(g => g.Part.Keys != null).OrderBy(g => g.End - g.Start).Select(g => g.Part.Keys!).FirstOrDefault() ?? [];
             var step = new PexKeyStep(keys, around.SelectMany(g => g.Part.Guards).Distinct(Cmp).Order(StringComparer.Ordinal).ToList(),
-                around.Any(g => g.Part.Unknown), calls, registers);
-            if (!steps.Any(o => o.Calls == step.Calls && o.Registers == step.Registers && o.Unknown == step.Unknown &&
+                around.Any(g => g.Part.Unknown), calls, registers, other);
+            if (!steps.Any(o => o.Calls == step.Calls && o.Registers == step.Registers && o.Other == step.Other && o.Unknown == step.Unknown &&
                                 o.Keys.SequenceEqual(step.Keys) && o.Guards.SequenceEqual(step.Guards)))
                 steps.Add(step);
         }

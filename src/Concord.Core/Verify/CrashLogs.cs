@@ -30,6 +30,13 @@ public sealed class CrashLog
     public List<string> SksePlugins { get; set; } = [];
     /// <summary>Lean Crash Helper NG's explanation from its crash-&lt;time&gt;.html beside the log, one line; null = none.</summary>
     public string? Explained { get; set; }
+    /// <summary>The objects near the crash by name, nearest first (0.2.2): reference, base record, mesh, cell.</summary>
+    public List<CrashObject> Near { get; set; } = [];
+    /// <summary>A load of a placed object was waiting in the engine's queue when it crashed.</summary>
+    public bool QueuedLoad { get; set; }
+    /// <summary>Where the log was read: the game's folder, or Concord's own copy of a log the game's folder no longer has.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string FullPath { get; set; } = "";
 }
 
 /// <summary>Crashes with the same signature (exception + where it crashed).</summary>
@@ -61,6 +68,13 @@ public sealed class CrashGroup
     public string? VerdictNote { get; set; }
     /// <summary>Fixed, but crashed again after the verdict.</summary>
     public bool Reopened { get; set; }
+    /// <summary>When the verdict was written, and how many of the crashes came after it, whatever it says (0.2.2);
+    /// CameBackAt is the first of them.</summary>
+    public DateTime? VerdictAt { get; set; }
+    public int AfterNote { get; set; }
+    public DateTime? CameBackAt { get; set; }
+    /// <summary>"came back 44 min after your note of 2026-12-22 23:04; 2 crashes since", or null.</summary>
+    public string? CameBackSay { get; set; }
     /// <summary>Weighs on Mod's stability score: put on a mod, not harmless or fixed (unless reopened), and at least one
     /// of its crashes from a session of this workspace's profile (or of an unknown one).</summary>
     public bool Counts { get; set; }
@@ -80,6 +94,13 @@ public sealed class CrashGroup
     /// <summary>The published fixes made for this signature (rules\knownfixes.json; M4): the same ones crashes.md names
     /// under "Known fixes first".</summary>
     public List<KnownFixRef> KnownFixes { get; set; } = [];
+    /// <summary>Known causes of this signature that have no fix mod (rules\knownfixes.json "causes"): to check, not a verdict.</summary>
+    public List<KnownCauseRef> KnownCauses { get; set; } = [];
+    /// <summary>The objects nearest the group's newest crash, up to three.</summary>
+    public List<CrashObject> Near { get; set; } = [];
+    /// <summary>For two crashes or more: what every log has near the crash, and what is another one each time.</summary>
+    public List<string> Shared { get; set; } = [];
+    public List<string> Differs { get; set; } = [];
     /// <summary>The game and crash logger of the newest crash of the group (its log's header), for Copy for help.</summary>
     public string? Game { get; set; }
     public string? Logger { get; set; }
@@ -132,12 +153,12 @@ public sealed class CrashReport
 /// crash, not a verdict: the player record, for one, sits on nearly every stack.</summary>
 public static class CrashLogs
 {
-    private static readonly Regex Exception = new(@"^Unhandled exception ""(?<exc>[^""]+)"" at 0x[0-9A-F]+ (?<mod>\S+?)\+(?<off>[0-9A-F]+)(?:\s+(?<ins>.+))?$", RegexOptions.Compiled);
+    private static readonly Regex Exception = new(@"^Unhandled exception ""(?<exc>[^""]+)"" at 0x[0-9A-F]+ (?<mod>\S+?|[^\t+\[\]]+?\.(?:dll|exe))\+(?<off>[0-9A-F]+)(?:\s+(?<ins>.+))?$", RegexOptions.Compiled);
     /// <summary>An exception at an address in no module (a bad code pointer was called): located at the first stack frame
     /// that names a module.</summary>
     private static readonly Regex NoModule = new(@"^Unhandled exception ""(?<exc>[^""]+)"" at (?<addr>0x[0-9A-F]+)\s*$", RegexOptions.Compiled);
     /// <summary>Trainwreck's probable call stack: "[0 ] 0x7FF6... SkyrimSE.exe+026FDD3 [function]".</summary>
-    private static readonly Regex TwFrame = new(@"^\s*\[\s*(?<n>\d+)\s*\]\s+0x[0-9A-F]+\s+(?<mod>\S+?)\+(?<off>[0-9A-F]+)\b", RegexOptions.Compiled);
+    private static readonly Regex TwFrame = new(@"^\s*\[\s*(?<n>\d+)\s*\]\s+0x[0-9A-F]+\s+(?<mod>\S+?|[^\t+\[\]]+?\.(?:dll|exe))\+(?<off>[0-9A-F]+)\b", RegexOptions.Compiled);
     /// <summary>The time in a crash log's file name: crash-2026-12-18-02-00-15.log (Crash Logger) or 2024-06-19-00-32-32.log
     /// (Trainwreck).</summary>
     private static readonly Regex FileTime = new(@"^(?:crash-)?(?<t>\d{4}-\d\d-\d\d-\d\d-\d\d-\d\d)\.log$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -145,10 +166,16 @@ public static class CrashLogs
     public const string TrainwreckFolder = "Crashlogs";
     /// <summary>A Crash Logger frame: module+offset, then anywhere on the line the Address Library id "-> 13663+0x1F", right
     /// after the offset or after the instruction / "| Symbol" Crash Logger writes between them.</summary>
-    private static readonly Regex Frame = new(@"^\s*\[\s*\d+\]\[(?<k>[PS])\]\s+0x[0-9A-F]+\s+(?<mod>\S+?)\+(?<off>[0-9A-F]+)(?:.*?\s->\s*(?<id>\d+)\+0x[0-9A-F]+\b)?", RegexOptions.Compiled);
+    private static readonly Regex Frame = new(@"^\s*\[\s*\d+\]\[(?<k>[PS])\]\s+0x[0-9A-F]+\s+(?<mod>\S+?|[^\t+\[\]]+?\.(?:dll|exe))\+(?<off>[0-9A-F]+)(?:.*?\s->\s*(?<id>\d+)\+0x[0-9A-F]+\b)?", RegexOptions.Compiled);
     private static readonly Regex Obj = new(@"^\s*\S+:\s+\((?<type>[^)]*?)\*?(?:\s+0x[0-9A-F]+)?\)(?<rest>.*)$", RegexOptions.Compiled);
     private static readonly Regex Plugin = new(@"\(""(?<p>[^""]+\.(?:esp|esm|esl))""\)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex Uptime = new(@"Process Uptime: (?<t>\d+:\d\d:\d\d)", RegexOptions.Compiled);
+
+    internal static bool IsGame(string module) =>
+        module.Equals("SkyrimSE.exe", StringComparison.OrdinalIgnoreCase) || module.Equals("SkyrimVR.exe", StringComparison.OrdinalIgnoreCase);
+    /// <summary>skse64_1_6_1170.dll, sksevr_1_4_15.dll.</summary>
+    internal static bool IsSkse(string module) =>
+        module.StartsWith("skse64", StringComparison.OrdinalIgnoreCase) || module.StartsWith("sksevr", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Windows, DirectX, audio and driver modules: on many stacks, never a mod's fault by themselves.</summary>
     internal static readonly HashSet<string> SystemModules = new(StringComparer.OrdinalIgnoreCase)
@@ -203,7 +230,8 @@ public static class CrashLogs
 
     public static CrashLog Parse(string file)
     {
-        var log = new CrashLog { File = Path.GetFileName(file) };
+        var log = new CrashLog { File = Path.GetFileName(file), FullPath = file };
+        var near = new CrashObjectReader();
         string section = "";
         var objects = new List<string>();
         string? noModule = null;      // the address of an exception in no module, until a frame names one
@@ -250,8 +278,10 @@ public static class CrashLogs
             }
             else if (topFrame && section == "PROBABLE CALL STACK:" && line.Trim() is { Length: > 0 } ins && !ins.StartsWith('['))
                 log.Instruction = ins;
+            else if (section is "STACK:" or "REGISTERS:") near.Detail(line);
             else if (section == "POSSIBLE RELEVANT OBJECTS:" && Obj.Match(line) is { Success: true } o)
             {
+                near.Row(line);
                 var type = o.Groups["type"].Value.Replace("FormID", "").Trim();
                 type = (type.Contains("->") ? type[(type.IndexOf("->") + 2)..] : type).Trim().TrimEnd('*');
                 if (!log.ObjectTypes.Contains(type)) log.ObjectTypes.Add(type);
@@ -264,6 +294,7 @@ public static class CrashLogs
             }
         }
         log.Objects = objects.Distinct().ToList();
+        (log.Near, log.QueuedLoad) = (near.Build(), near.Queued);
         // Trainwreck writes no CRASH TIME line: both name the file by the time
         log.Time ??= NameTime(file);
         // Lean Crash Helper NG writes its page beside the log, same name
@@ -303,11 +334,11 @@ public static class CrashLogs
         report.UnparsedExplained = logs.Where(l => l.Location.Length == 0 && l.Explained != null)
             .Select(l => $"{Path.ChangeExtension(l.File, ".html")}: {l.Explained}").ToList();
         string Owner(string dll) =>
-            dll.Equals("SkyrimSE.exe", StringComparison.OrdinalIgnoreCase) ? "the game" :
+            IsGame(dll) ? "the game" :
             dll.StartsWith("usvfs", StringComparison.OrdinalIgnoreCase) ? "MO2's virtual file system" :
-            dll.StartsWith("skse64", StringComparison.OrdinalIgnoreCase) ? "SKSE" :
+            IsSkse(dll) ? "SKSE" :
             SystemModules.Contains(dll) ? "Windows / DirectX / driver" :
-            data?.Winner($"skse/plugins/{dll}") is { } w ? $"mod '{w.Layer}'" : "a DLL this list does not have (not in its SKSE\\Plugins)";
+            data?.Winner($"skse/plugins/{dll}") is { } w ? $"mod '{w.Layer}'" : "a DLL no mod of this list has";
         // the player record and the script VM sit near most crashes: shown, but not as a lead
         // newest first: a crash of two years ago on another game version must not stand above yesterday's
         foreach (var g in parsed.GroupBy(l => $"{l.Exception} at {l.Location}").OrderByDescending(g => g.Max(l => l.Time)).ThenByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
@@ -316,7 +347,7 @@ public static class CrashLogs
             var first = list[0];
             int Share(Func<CrashLog, IEnumerable<string>> pick, string item) => list.Count(l => pick(l).Contains(item, StringComparer.OrdinalIgnoreCase));
             var dlls = list.SelectMany(l => l.Stack).Distinct(StringComparer.OrdinalIgnoreCase)
-                .Where(d => !d.Equals("SkyrimSE.exe", StringComparison.OrdinalIgnoreCase) && !SystemModules.Contains(d))
+                .Where(d => !IsGame(d) && !SystemModules.Contains(d))
                 .Select(d => (d, n: Share(l => l.Stack, d))).OrderByDescending(x => x.n).ThenBy(x => x.d, StringComparer.OrdinalIgnoreCase)
                 .Select(x => $"{x.d} ({Owner(x.d)}) in {x.n} of {list.Count}").ToList();
             var plugins = list.SelectMany(l => l.Plugins).Distinct(StringComparer.OrdinalIgnoreCase)
@@ -345,8 +376,20 @@ public static class CrashLogs
             group.NoSymbols = codeMod != null && data?.Winner($"skse/plugins/{Path.ChangeExtension(module, ".pdb")}") == null;
             group.Verdict = v?.Verdict;
             group.VerdictNote = v?.Note;
-            if (v?.Verdict == "fixed" && DateTime.TryParse(v.At, CultureInfo.InvariantCulture, DateTimeStyles.None, out var fixedAt))
-                group.Reopened = list.Any(l => l.Time > fixedAt);
+            if (v != null && DateTime.TryParse(v.At, CultureInfo.InvariantCulture, DateTimeStyles.None, out var notedAt))
+            {
+                var after = list.Where(l => l.Time > notedAt).ToList();
+                (group.VerdictAt, group.AfterNote) = (notedAt, after.Count);
+                group.Reopened = v.Verdict == "fixed" && after.Count > 0;
+                if (after.Count > 0)
+                {
+                    group.CameBackAt = after[0].Time;
+                    group.CameBackSay = $"came back {Span(after[0].Time!.Value - notedAt)} after your note of {notedAt:yyyy-MM-dd HH:mm}; " +
+                                        $"{after.Count} {(after.Count == 1 ? "crash" : "crashes")} since";
+                }
+            }
+            group.Near = list[^1].Near.Take(NearShown).ToList();
+            if (list.Count > 1) (group.Shared, group.Differs) = Compare(list);
             if (profileOf != null)
             {
                 var of = list.Select(l => profileOf(l) ?? "?").ToList();
@@ -366,6 +409,38 @@ public static class CrashLogs
             report.Groups.Add(group);
         }
         return report;
+    }
+
+    private const int NearShown = 3;
+
+    private static string Span(TimeSpan t) => t.TotalMinutes < 1 ? "less than a minute" : t.TotalMinutes < 90 ? $"{t.TotalMinutes:0} min"
+        : t.TotalHours < 48 ? $"{t.TotalHours:0} hours" : $"{t.TotalDays:0} days";
+
+    /// <summary>What every log of a signature has near its crash (a mesh, a base record, a cell, a waiting load), and what is
+    /// another one each time. Only the nearest objects of each log count.</summary>
+    private static (List<string> Shared, List<string> Differs) Compare(List<CrashLog> list)
+    {
+        var near = list.Select(l => l.Near.Take(NearShown).ToList()).ToList();
+        if (near.Any(o => o.Count == 0)) return ([], []);
+        List<string> InAll(Func<CrashObject, string?> pick) => near[^1].Select(pick).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(x => near.All(os => os.Any(o => x.Equals(pick(o), StringComparison.OrdinalIgnoreCase)))).ToList();
+        var (shared, differs) = (new List<string>(), new List<string>());
+        var (mesh, based, reference, cell) = (InAll(o => o.Mesh), InAll(o => o.BaseSay), InAll(o => o.Reference), InAll(o => o.CellSay));
+        shared.AddRange(mesh.Select(m => $"mesh {m}"));
+        shared.AddRange(based.Select(b => $"base record {b}"));
+        shared.AddRange(reference.Select(x => $"reference {x}"));
+        shared.AddRange(cell);
+        if (list.All(l => l.QueuedLoad)) shared.Add("an object waiting to be loaded (QueuedReference)");
+        // the same object by its mesh or base record, under another reference number in each log
+        var ids = near.Select(os => os.FirstOrDefault(o => o.Reference != null && (o.Mesh != null && mesh.Contains(o.Mesh, StringComparer.OrdinalIgnoreCase) ||
+                                                                                 o.BaseSay != null && based.Contains(o.BaseSay, StringComparer.OrdinalIgnoreCase))))
+            .OfType<CrashObject>().ToList();
+        if (ids.Select(o => o.Reference!).Distinct().ToList() is { Count: > 1 } numbers && !numbers.Any(reference.Contains))
+            differs.Add($"the reference number ({string.Join(", ", numbers.Take(6))}{(numbers.Count > 6 ? ", ..." : "")})" +
+                        (ids.All(o => o.MadeWhilePlaying) ? ": made while playing, so it is a new number each time" : ""));
+        if (cell.Count == 0 && near.Select(os => os[0].CellSay).OfType<string>().Distinct().ToList() is { Count: > 1 } cells)
+            differs.Add($"the place ({string.Join(", ", cells.Take(4))}{(cells.Count > 4 ? ", ..." : "")})");
+        return (shared, differs);
     }
 
     /// <summary>Each group's crash family (rules\session.json): the first family whose pattern matches its location,
@@ -391,15 +466,21 @@ public static class CrashLogs
                       "listed. A signature that repeats is the one to look at. Code puts a crash on a mod only when it happened in " +
                       "that mod's own DLL (not Engine Fixes' memory manager, tbbmalloc or Crash Logger, where other mods' faults " +
                       "surface); a verdict (`concord crashes verdict N harmless|understood|fixed|open [--mod MOD] [--note TEXT]`) " +
-                      "settles the rest.").AppendLine();
+                      "settles the rest. A log gives a placed object and its base record in two entries; Concord puts them together by " +
+                      "plugin, kind, cell and order (a good guess, not a fact of the log).").AppendLine();
         foreach (var g in r.Groups)
         {
             sb.AppendLine($"## {g.Number}. {g.Files.Count}x {g.Location}{(g.AddressId != null ? $" (Address Library id {g.AddressId})" : "")} - in {g.Where}" +
                           $"{(g.Family != null ? $" - family {g.Family} ({g.FamilyLabel})" : "")}");
             sb.AppendLine($"- verdict: {(g.Verdict ?? "none")}{(g.Reopened ? " - REOPENED: it crashed again after" : "")}" +
+                          $"{(g.CameBackSay != null ? $"{(g.Reopened ? "," : " -")} {g.CameBackSay}" : "")}" +
                           $"{(g.VerdictNote is { Length: > 0 } vn ? $" ({vn})" : "")}; put on: {g.Mod ?? "no mod"}" +
                           $"{(g.Counts ? " - counts against its stability" : "")}");
+            foreach (var c in g.KnownCauses) sb.AppendLine($"- {c.Line}");
             sb.AppendLine($"- {g.Exception}{(g.Instruction != null ? $", instruction `{g.Instruction}`" : "")}");
+            for (var i = 0; i < g.Near.Count; i++) sb.AppendLine($"- {(i == 0 ? "nearest object" : "also near")}: {g.Near[i].Say}");
+            if (g.Shared.Count > 0) sb.AppendLine($"- the same in all {g.Files.Count} logs: {string.Join("; ", g.Shared)}");
+            if (g.Differs.Count > 0) sb.AppendLine($"- different each time: {string.Join("; ", g.Differs)}");
             if (g.NoSymbols)
                 sb.AppendLine($"- no {Path.ChangeExtension(g.Location.Split('+')[0], ".pdb")} beside the DLL: the log names no function, only the offset; " +
                               "an update of that DLL moves every offset, so a verdict covers this build - send the log to its author as it is");

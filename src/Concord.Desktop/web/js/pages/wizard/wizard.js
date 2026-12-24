@@ -46,7 +46,7 @@ window.Concord = window.Concord || {};
       <p class="b-lead">Concord reads your whole MO2 list: every mod, plugin, SKSE plugin, crash log and save. Then it tells you in plain words what is wrong, which mod is behind it and what to do about it. If a fix mod exists for a crash you have, it names that fix first.</p>
       <div class="grid2 b-promises">
         <div class="panel"><h3>&#x2714; Safe by default</h3><p class="muted">Checks only read. A fix that changes your list or a mod shows you the change first, asks you, and keeps a backup so you can undo it.</p></div>
-        <div class="panel"><h3>&#x2714; Offline</h3><p class="muted">Everything runs on this PC. Nothing is uploaded. Only the Nexus lookups (such as newer versions, and the daily facts on your mods' pages) ask the internet, with no account and no key, and this window asks you first. The command line and an AI app ask Nexus by themselves unless you choose Never in Settings &gt; Internet, which lists what each lookup sends.</p></div>
+        <div class="panel"><h3>&#x2714; Your list stays on this PC</h3><p class="muted">Everything runs on this PC. Nothing is uploaded. Only the Nexus lookups (such as newer versions of your mods) use the internet, with no account and no key, and this window asks you first. An AI app or the command line asks Nexus by itself, unless you choose Never in Settings &gt; Internet.</p></div>
       </div>
       <p class="muted small b-mt22 b-mb12">Prefer the command line? The same checks run as <code>concord.exe</code> commands. Using an AI app such as Claude Code or Codex? The next step can add Concord to it too. This window runs the same commands either way.</p>`,
       `<a class="btn primary" href="#setup/mode">Set up Concord &#x2192;</a>`);
@@ -66,18 +66,18 @@ window.Concord = window.Concord || {};
       <p class="muted">Both ways use the same checks and the same notes. You can change this later in Settings.</p>
       ${choices(sel, found, pre)}
       <div class="panel"><h3>AI apps on this PC</h3>
-        ${found.length ? `<p class="small muted">Concord only looked at each app's own settings file. It changes nothing until you click a button on the next pages.</p>
+        ${found.length ? `<p class="small muted">Concord only looked where each app keeps its settings and its program. It changes nothing until you click a button on the next pages.</p>
         <table><tbody>${apps.map((x) => `<tr><td class="tname"><b>${esc(x.name)}</b></td><td>${x.found ? badge("green", "Found") : badge("grey", "Not found")}</td>
           <td class="small">${!x.found ? "" : B.oneClick(x) ? "Concord can add itself to it for you, with your click, and remove itself again."
             : x.id === "codex" ? "Concord shows you the lines to add. After setup, Tools &gt; Concord in Codex can add them for you, with your click."
             : "Concord shows you the lines to add in its settings. It does not change this app's settings for you."}
-          ${x.found ? `<br><span class="muted mono b-mono12">Found by: ${B.pathBreaks(x.found_by)}</span>`
+          ${x.found ? `<details class="small"><summary class="muted pointer">Where Concord found it</summary><div class="muted mono b-mono12">${B.pathBreaks(x.found_by)}</div></details>`
             : `<details class="small"><summary class="muted pointer">Where Concord looked</summary><div class="muted mono b-mono12">${B.pathBreaks(x.looked_in || x.found_by || "")}</div></details>`}</td></tr>`).join("")}</tbody></table>
         <fieldset class="appset" ${sel === "ai" ? "" : "disabled hidden"}><legend class="small">Window and AI app: add Concord to</legend>
-          ${found.map((x) => `<label><input type="checkbox" name="app" value="${esc(x.id)}" ${picked.includes(x.id) ? "checked" : ""}> ${esc(x.name)}${B.oneClick(x) ? "" : ' <span class="muted">(lines to copy)</span>'}</label>`).join(" ")}</fieldset>`
+          ${found.map((x) => `<label><input type="checkbox" name="app" value="${esc(x.id)}" ${picked.includes(x.id) ? "checked" : ""}> ${esc(x.name)}${B.oneClick(x) ? "" : ' <span class="muted">(you paste the lines yourself)</span>'}</label>`).join(" ")}</fieldset>`
         : `<p>No AI app found. Concord looked for ${apps.map((x) => esc(x.name)).join(", ").replace(/, ([^,]*)$/, " and $1")}, each in its own settings file. That is fine: everything in this window works on its own.</p>
         <p class="small muted">Install an AI app later? Settings &gt; How you use Concord adds it then.</p>`}</div>
-      <div class="panel small" data-part="both"${sel === "ai" ? "" : " hidden"}>${badge("grey", "Both at once")} With "Window and AI app (both)" this window works exactly as in "Window only", and your AI app runs the same checks too. Your AI app and this window share Concord's notes, and only one of them writes at a time, so they never mix up.</div>
+      <div class="panel small" data-part="both"${sel === "ai" ? "" : " hidden"}>${badge("grey", "Both at once")} This window works exactly as in "Window only". Your AI app runs the same checks and shares Concord's notes with it. Only one of them writes at a time, so they never mix up.</div>
       ${cmd("setup --json --apps-only")}`,
       `${back("welcome")}<a class="btn primary" href="#setup/mo2" data-b-next>Next &#x2192;</a>`);
   }
@@ -165,7 +165,7 @@ window.Concord = window.Concord || {};
     const bad = x.check && !B.isGood(x.check), name = x.title || B.name(x.path);
     const prof = x.profiles.length ? `${x.profiles.length} profile${x.profiles.length > 1 ? "s" : ""}: ${x.profiles.map(esc).join(", ")}` : "no profiles";
     const why = bad ? (typeof PROBLEM[x.check] === "function" ? PROBLEM[x.check](x) : PROBLEM[x.check] || "Concord cannot use this folder.") : "";
-    return `<label class="pick${on ? " on" : ""}${bad ? " off" : ""}"><input type="radio" name="inst" value="${esc(x.path)}" ${on ? "checked" : ""} ${bad ? "disabled" : ""}><b>${esc(x.found_by.includes("global") ? x.game || name : name)}</b> &middot; ${esc(x.kind || "")}<br><span class="mono muted small">${esc(x.path)}</span><br>
+    return `<label class="pick${on ? " on" : ""}${bad ? " off" : ""}"><input type="radio" name="inst" value="${esc(x.path)}" ${on ? "checked" : ""} ${bad ? "disabled" : ""}><b>${esc(name)}</b>${x.kind === "portable" ? " &middot; portable" : x.game && x.game !== name ? ` &middot; ${esc(x.game)}` : ""}<br><span class="mono muted small">${esc(x.path)}</span><br>
       ${bad ? `<span class="small">${badge("amber", "Can't use yet")} ${esc(why)}</span>` : `<span class="small muted">${prof}</span>`}<br>
       <span class="small muted">Found in: ${esc(x.found_by.map((f) => FOUND_BY[f] || f).join(" and "))}</span></label>`;
   }
@@ -253,7 +253,8 @@ window.Concord = window.Concord || {};
       const done = () => { clearInterval(tick); stop(); };
       try {
         if (!a.useWorkspace) throw new Error("This window cannot open a workspace yet");
-        await a.useWorkspace({ instance: st.instance, profile: st.profile });
+        const used = await a.useWorkspace({ instance: st.instance, profile: st.profile });
+        if (used && used.known) await C.own.known(used.known);
         const { job_id } = await a.run({ title: "Set up Concord for " + st.profile, steps: [{ id: "init", label: "Concord's notes for this profile", args: ["init", "--instance", st.instance, "--profile", st.profile, "--no-default"] }] }, {});
         stop = a.on("job", (d) => { const j = d && (d.job || d); if (j && j.id === job_id) { const l = (j.log || []).filter((x) => String(x).trim()).pop(); if (l && l !== last) { last = String(l); draw(); } } });
         B.watchJob(a, job_id, (j) => {
@@ -288,26 +289,27 @@ window.Concord = window.Concord || {};
     // recommended rows (houseCARL: recommended, not required; the user 21 Dec) get their own panel above the suggested ones
     const req = rows.filter((x) => x.need === "required"), rec = rows.filter((x) => x.need !== "required" && x.recommended && !x.app),
       sug = rows.filter((x) => x.need !== "required" && !rec.includes(x));
+    // for people who write mods, or with no download of their own: folded, a first-time user needs none of them
+    const RARE = ["papyrus_compiler", "pitfalls", "creation_kit", "mcm_memory", "live_menus"], rare = sug.filter((x) => RARE.includes(x.id) && x.status === "missing");
     // two rows never lock the way on (first-user test 23 Dec): MO2 with another profile selected (Concord reads the list
     // all the same), and SKSE, which some mods put into the game folder only when the game starts
     const left = req.filter((x) => x.status !== "ok" && !B.isNote(x)), noSkse = left.length === 1 && left[0].id === "skse";
-    const app = (l) => l.filter((x) => x.app), base = (l) => l.filter((x) => !x.app);
-    const tctx = { apps, mode: m };
+    const app = (l) => l.filter((x) => x.app), base = (l) => l.filter((x) => !x.app && !rare.includes(x));
+    const tctx = { apps, mode: m, internet: s.internet };
     ctx.state = { apps };
     const mods = (d.hidden || []).length ? `<p class="small muted mt8">Not shown: ${d.hidden.map(esc).join(", ")}. Only an AI app uses them. <a href="#tools">Your tools</a> lists every tool.</p>` : "";
-    return frame("ready", `<h1>Get ready</h1>
-      <p class="muted">${m === "ai" ? "Window and AI app (both)" : "Window only"} &middot; <a href="#setup/mode">change</a>. What Concord found for <b>${esc(d.profile || pick().profile || "")}</b>. Concord needs the required items; recommended and suggested ones each add something, and you can skip them.</p>
+    return frame("ready", `<div data-drop="settool:any" data-part="ready-page"><h1>Get ready</h1>
+      <p class="muted">${m === "ai" ? "Window and AI app (both)" : "Window only"} &middot; <a href="#setup/mode">change</a>. This is what Concord found for the profile <b>${esc(d.profile || pick().profile || "")}</b>. Only the required part must be there. Everything below it adds something, and you can get it later.</p>
       <div class="panel"><h2>Required <span class="small muted">(${req.length - left.length} of ${req.length} done)</span></h2>
         ${B.ckTable(base(req), tctx)}
         ${app(req).length ? `<h3 class="b-mt14">For your AI app</h3><p class="small muted" data-part="app-note">The AI apps you ticked on the first page. Don't want Concord in one of them? <a href="#setup/mode">Untick it there</a>, or pick Window only.</p>${B.ckTable(app(req), tctx)}` : ""}</div>
       ${rec.length ? `<div class="panel" data-part="recommended"><h2>Recommended <span class="small muted">(not required)</span></h2>
-        <p class="small muted">Concord runs without ${rec.length === 1 ? "it" : "them"}; each adds checks the rest cannot do.</p>${B.ckTable(rec, tctx)}</div>` : ""}
+        <p class="small muted">Concord runs without ${rec.length === 1 ? "it" : "them"}, but ${rec.length === 1 ? "it adds" : "they add"} checks the rest cannot do.</p>${B.ckTable(rec, tctx)}</div>` : ""}
       <div class="panel"><h2>Suggested</h2>
-        <p class="small muted" data-part="skip-note">You can go on without any of these. Skip only marks a row as seen on this page; nothing is installed or changed either way.</p>
+        <p class="small muted" data-part="skip-note">You can go on without any of these. Skip only greys a row out on this page.</p>
         ${app(sug).length ? `<h3>For your AI app</h3>${B.ckTable(app(sug), tctx)}<h3 class="b-mt14">For Concord</h3>` : ""}
-        <p class="small muted">${badge("grey", "Where tools go")} Programs that are not mods go into Concord's tools folder, one folder each (<span class="mono">tools\\houseCARL</span>, <span class="mono">tools\\ReSaver++</span>), so their files never mix. Tools that are mods (Crash Logger, Address Library and the like) go through Mod Organizer as usual.</p>
-        ${B.ckTable(base(sug), tctx)}${mods}</div>
-      ${cmd(`setup --json --mode ${m}`)}`,
+        ${B.ckTable(base(sug), tctx)}${B.ckFold("Mostly for people who make mods:", rare, tctx, "rare")}${mods}</div>
+      ${B.toolDropMsg("any")}${cmd(`setup --json --mode ${m}`)}</div>`,
       `${back("profile")}
         ${noSkse ? `<a class="btn primary" href="#setup/first" data-part="go-anyway" aria-describedby="leftnote">Go on anyway &#x2192;</a><span class="small" id="leftnote">${badge("amber", "SKSE not found")} Does a mod put SKSE into the game folder when the game starts? Then all is well. If not, install SKSE first: mods that need it will not work. <button class="btn ghost" data-b-recheck>&#x21BB; Check again</button></span>`
           : left.length ? `<button class="btn primary" disabled aria-disabled="true" aria-describedby="leftnote">Next &#x2192;</button><span class="small" id="leftnote">${badge("red", left.length + " required left")} Next unlocks when ${left.length === 1 ? "it is" : "they are"} done. <button class="btn ghost" data-b-recheck>&#x21BB; Check again</button></span>`
@@ -315,17 +317,20 @@ window.Concord = window.Concord || {};
   }
   function mountReady(root, ctx) {
     B.wireRows(root, ctx.adapter, { apps: (ctx.state || {}).apps || [] }, () => ctx.rerender());
+    return B.wireToolDrop(root, ctx.adapter, () => ctx.rerender());
   }
 
   // ---------- 6. First check ----------
   // Rough first-run estimates from Concord's measured numbers (DESIGN 7): 4,222 mods / 3,688 plugins took about 4.5 min
   // to read, 1.5 for records, 7-10 for the plugin check. Labelled "rough" until this PC has its own run.
+  // Fix it reads what the checks wrote: filled by the first check too, or "Start with Fix it" opens on an empty page
+  const FIX = [["fixit", "What to install (Fix it)", ["fixit"]], ["health-plan", "Your fix plan", ["health", "plan", "--json"]]];
   const PLAN = {
     quick: [["extract", "Reading the list (mods, files, archives)", ["extract"]], ["crashes", "Crashes and known fixes", ["crashes"]], ["dlls", "SKSE plugins for your game version", ["dlls"]],
-      ["saves", "Newest save", ["saves"]], ["loot", "LOOT's notes", ["loot"]], ["conflicts", "Which mod wins", ["which", "--conflicts"]]],
+      ["saves", "Newest save", ["saves"]], ["loot", "LOOT's notes", ["loot"]], ["conflicts", "Which mod wins", ["which", "--conflicts"]], ...FIX],
     full: [["extract", "Reading the list (mods, files, archives)", ["extract"]], ["records", "Plugin records through houseCARL", ["records"]], ["hccheck", "Every plugin checked (houseCARL)", ["hccheck"]],
       ["crashes", "Crashes and known fixes", ["crashes"]], ["dlls", "SKSE plugins for your game version", ["dlls"]], ["saves", "Newest save", ["saves"]],
-      ["loot", "LOOT's notes", ["loot"]], ["conflicts", "Which mod wins", ["which", "--conflicts"]]],
+      ["loot", "LOOT's notes", ["loot"]], ["conflicts", "Which mod wins", ["which", "--conflicts"]], ...FIX],
   };
   function estimate(counts, depth) {
     if (!counts || !counts.mods) return depth === "quick" ? "about 1 minute" : "several minutes the first time";
@@ -337,7 +342,7 @@ window.Concord = window.Concord || {};
     const a = ctx.adapter, s = await B.settings(a, true), m = s.mode === "ai" ? "ai" : "solo";
     const r = await B.setupRecent(a, m);
     const d = r.ok ? r.data : {}, counts = d.counts, hc = (d.checks || []).find((x) => x.id === "housecarl");
-    const noHc = !hc || hc.status !== "ok";
+    const noHc = !hc || hc.status !== "ok", off = !!hc && hc.status === "off";
     // another profile selected in MO2: the plugin check would refuse, so the quick look is the one ticked first
     const other = (d.checks || []).some((x) => x.id === "mo2" && x.status === "warn");
     const depth = noHc ? "quick" : pick().depth || (other ? "quick" : "full");
@@ -349,9 +354,9 @@ window.Concord = window.Concord || {};
       <h1>First check</h1>
       <p class="muted">${counts ? `Your list: <b>${n(counts.mods)}</b> mods, <b>${n(counts.plugins)}</b> plugins. ` : ""}Pick how deep the first look goes. You can run the rest later.</p>
       <label class="pick${depth === "quick" ? " on" : ""}"><input type="radio" name="depth" value="quick" ${depth === "quick" ? "checked" : ""}><b>Quick look</b> <span class="badge b-grey">${estimate(counts, "quick")}</span><br><span class="muted small">Crashes and known fixes, your newest save, SKSE plugins for your game version, LOOT's notes, which mod wins.</span></label>
-      <label class="pick${depth === "full" ? " on" : ""}${noHc ? " off" : ""}"><input type="radio" name="depth" value="full" ${depth === "full" ? "checked" : ""} ${noHc ? "disabled" : ""}><b>Full check</b> <span class="badge b-gold">recommended</span> <span class="badge b-grey">${estimate(counts, "full")}</span>${counts ? ' <span class="badge b-grey">a rough guess</span>' : ""}<br><span class="muted small">Everything above, plus every plugin checked through houseCARL (broken references, missing masters, dark faces). After this, a re-check of an unchanged list takes about 20 seconds.</span>
-        ${noHc ? `<br><span class="small">${badge("amber", "Needs houseCARL")} houseCARL is recommended, not required: ${ext("https://www.nexusmods.com/skyrimspecialedition/mods/181738", "get houseCARL")} and set it up on the <a href="#setup/ready">Get ready</a> page, or start with the quick look, which runs without it.</span>` : ""}</label>
-      ${noHc ? "" : `<div class="panel small"><b>Before the full check:</b> ${other ? `select <b>${esc(d.profile || pick().profile || "this profile")}</b> in MO2. Another profile is selected there right now, and houseCARL reads the selected one. The quick look works either way.` : `keep MO2 open on <b>${esc(d.profile || pick().profile || "this profile")}</b> (houseCARL reads the profile MO2 has selected).`} Concord checks this before the plugin step and stops with a plain message if it changed. The game can stay closed or open.</div>`}
+      ${off ? `<p class="small" data-part="first-off">${badge("grey", "Switched off")} The plugin check is left out: you switched houseCARL off. <a href="#setup/ready">Change</a></p>` : `<label class="pick${depth === "full" ? " on" : ""}${noHc ? " off" : ""}"><input type="radio" name="depth" value="full" ${depth === "full" ? "checked" : ""} ${noHc ? "disabled" : ""}><b>Full check</b> <span class="badge b-gold">recommended</span> <span class="badge b-grey">${estimate(counts, "full")}</span>${counts ? ' <span class="badge b-grey">a rough guess</span>' : ""}<br><span class="muted small">Everything above, plus every plugin checked through houseCARL (broken references, missing masters, faces that turn dark in the game). After this, a re-check of an unchanged list takes about 20 seconds.</span>
+        ${noHc ? `<br><span class="small">${badge("amber", "Needs houseCARL")} ${hc && hc.status !== "missing" ? `houseCARL is on this PC but not ready for this list. The <a href="#setup/ready">Get ready</a> page says why.` : `houseCARL is recommended, not required: ${ext("https://www.nexusmods.com/skyrimspecialedition/mods/181738", "get houseCARL")} and set it up on the <a href="#setup/ready">Get ready</a> page.`} You can start with the quick look, which runs without it.</span>` : ""}</label>`}
+      ${noHc ? "" : `<div class="panel small"><b>Before the full check:</b> ${other ? `select <b>${esc(d.profile || pick().profile || "this profile")}</b> in MO2. Another profile is selected there right now, and houseCARL reads the selected one. The quick look works either way.` : `keep MO2 open on <b>${esc(d.profile || pick().profile || "this profile")}</b> (houseCARL reads the profile MO2 has selected).`} Concord checks this before the plugin step and, if it changed, leaves that step out and says so. The game can stay closed or open.</div>`}
       <div class="panel small">${badge("grey", net)} Reading the list also looks up your mods' Nexus pages once a day (still online, removed files, missing requirements). ${(s.internet || "ask") === "ask" ? "On a first check that would ask Nexus, so the window asks you before it starts." : s.internet === "never" ? "With Never, the check runs offline and the Nexus lines say so." : "With Allow, the check asks Nexus without a question."} <a href="#settings">Change in Settings</a>.</div>
       ${had ? `<div class="panel small" data-part="had-results">Concord has results for this list from an earlier check. <b>Go to Home</b> shows them. A new check brings them up to date.</div>` : ""}
       <div id="b-start"></div>
@@ -440,7 +445,8 @@ window.Concord = window.Concord || {};
     if (!job || job.state === "running") return `<h1>Checking your list&hellip;</h1>`;
     const k = (st) => job.steps.filter((x) => x.state === st).length;
     const took = job.started && job.ended ? C.util.secs((C.util.toDate(job.ended) - C.util.toDate(job.started)) / 1000) : "";
-    const line = job.state === "done" ? `${badge("green", "Done")} All ${n(job.steps.length)} steps finished${took ? ` in ${took}` : ""}. Home shows what Concord found.`
+    const line = job.state === "done" && job.left ? `${badge("green", "Done")} Done without the plugin check${took ? `, in ${took}` : ""}. ${C.noHc.reason(job.left.error)}</p><p>${C.noHc.button(job)}`
+      : job.state === "done" ? `${badge("green", "Done")} All ${n(job.steps.length)} steps finished${took ? ` in ${took}` : ""}. Home shows what Concord found.`
       : job.state === "stopped" ? `${badge("amber", "Stopped by you")} ${n(k("done"))} of ${n(job.steps.length)} steps finished and keep their results. Run the rest from the Running page.`
       : `${badge("red", "Not all of it worked")} ${n(k("done"))} of ${n(job.steps.length)} steps finished; ${n(k("failed"))} failed. The Running page says what happened and offers Try again.`;
     return `<h1>${job.state === "done" ? "Your list is checked" : job.state === "stopped" ? "The check was stopped" : "The check has ended"}</h1><p data-part="checking-result" role="status">${line}</p>`;

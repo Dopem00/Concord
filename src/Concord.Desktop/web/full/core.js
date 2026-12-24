@@ -22,12 +22,55 @@ window.Concord = window.Concord || {};
       ${body}`;
   }
 
-  function toast(text) {
+  // a refusal stays until it is closed, or until the next line takes its place: four seconds are too short to read one.
+  // waits: the line stays while Concord works out a question (toastEnd when the question opens; a minute at the most)
+  function toast(text, waits) {
     let t = document.getElementById("fulltoast");
     if (!t) { t = document.createElement("div"); t.id = "fulltoast"; t.className = "toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
-    t.innerHTML = text;
-    clearTimeout(t._h); t._h = setTimeout(() => t.remove(), 4000);
+    const stays = /^&#x2716;/.test(text);
+    t.innerHTML = text + (stays ? ` <button class="btn ghost" data-toast-close>Close</button>` : "");
+    if (t.setAttribute) t.setAttribute("role", stays ? "alert" : "status");
+    t.onclick = (e) => { if (e.target.closest("[data-toast-close]")) t.remove(); };
+    clearTimeout(t._h);
+    t._waits = !!waits;
+    if (!stays) t._h = setTimeout(() => t.remove(), waits ? 60000 : 4000);
   }
+  const toastEnd = () => { const t = document.getElementById("fulltoast"); if (t && t._waits) { clearTimeout(t._h); t.remove(); } };
+
+  // what a search finds, the best match first: the name itself, a name that starts with it, a word in the name that does,
+  // a name with it inside, then what only matched elsewhere (a mod by its plugin). Among equals the shorter name first
+  function bestFirst(items, q, nameOf) {
+    const find = String(q || "").trim().toLowerCase();
+    if (!find) return items.slice();
+    const words = (t) => " " + t.split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" "), part = words(find);
+    const rank = (name) => name === find ? 0 : name.startsWith(find) ? 1 : !name.includes(find) ? 4 : words(name).includes(part) ? 2 : 3;
+    return items.map((x) => { const name = String(nameOf(x)).toLowerCase(); return { x, name, k: rank(name) }; })
+      .sort((a, b) => a.k - b.k || a.name.length - b.name.length || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).map((o) => o.x);
+  }
+
+  // names of mods and plugins offered while typing one: <input data-names="mod|plugin"> (or data-names-from: the select
+  // that says which). The names are MO2's own lists; without them the box is a plain one
+  const NAMES = 12;
+  function namesFor(lists, kind, q) {
+    const find = String(q || "").trim().toLowerCase(), all = ((lists || {})[kind === "plugin" ? "plugins" : "mods"] || []).map((x) => x.name);
+    return bestFirst(all.filter((x) => x.toLowerCase().includes(find)), find, (x) => x).slice(0, NAMES);
+  }
+  async function offerNames(input) {
+    if (!F.ctx || !F.mo2Lists || F.shell && F.shell.allowed && !F.shell.allowed(["mo2-list"])) return;
+    const from = input.dataset.namesFrom && document.querySelector(input.dataset.namesFrom);
+    const lists = await F.mo2Lists(F.ctx.adapter).catch(() => null);
+    if (!lists || !input.isConnected) return;
+    let list = document.getElementById("f-names");
+    if (!list) { list = document.createElement("datalist"); list.id = "f-names"; document.body.appendChild(list); }
+    list.innerHTML = namesFor(lists, from ? from.value : input.dataset.names, input.value).map((x) => `<option value="${esc(x)}"></option>`).join("");
+    input.setAttribute("list", "f-names");
+  }
+  ["focusin", "input"].forEach((ev) => document.addEventListener(ev, (e) => {
+    if (e.target && e.target.matches && e.target.matches("input[data-names]")) offerNames(e.target);
+  }));
+
+  // a new or changed mod folder: MO2 lists it when it starts, or after F5 when it is open
+  const MO2_SHOW = "Start Mod Organizer 2 (if it is already open, press F5 in it)";
 
   // a plan through the window's own start (C.app.startPlan: the Internet question, the Running page, the toast) when
   // the full pages sit in web A's shell; the bare adapter in the preview. Resolves the job id (null: not started).
@@ -82,21 +125,25 @@ window.Concord = window.Concord || {};
   const LEDGER_LINE = /\bledger(?: entry|:)\s+([0-9a-f]{12})\b/i;
   const ledgerOf = (lines) => { for (const l of lines || []) { const m = LEDGER_LINE.exec(String(l)); if (m) return m[1]; } return null; };
   const plainLines = (lines) => (lines || []).map(String).filter((l) => l.trim() && !/^\s*[{}[\]"]/.test(l) && !/^\[\d\d:\d\d:\d\d\]/.test(l));
+  // the ledger id, the backup's path and the command to undo stay in the job's log: the dialog has the link and Undo in words
+  const saidLines = (lines) => lines.map((l) => l.replace(/;?[ ]*undo: concord .*$/, "").replace(/;?[ ]*ledger(?: entry|:)[ ]+(?:[0-9a-f]{12}|written)[ ]*$/i, "")
+    .replace(/the lists as they were: .+$/, "Concord kept a copy of the lists as they were.").replace(/^Done [(]change [^)]*[)]:$/, "Done:")
+    .replace(/^Undone [0-9][^:]*: /, "Undone: ").replace(/ The undo is change .*$/, "")).filter((l) => l.trim());
   async function result(ctx, title, j, o) {
     if (!j) return null;
     const opt = o || {}, done = j.state === "done";
-    const lines = (opt.lines || plainLines(j.stdout)).slice(-12);
+    const lines = (opt.lines || (done ? saidLines(plainLines(j.stdout)) : plainLines(j.stdout))).slice(-12);
     // ledger: false - the step wrote nothing down (the ESLifier hand-off changes nothing itself)
     const id = done && opt.ledger !== false ? opt.ledger || ledgerOf(j.stdout) : null;
     const why = !done ? (j.error && j.error.first_line) || "The step did not finish." : "";
     const r = await ctx.openModal(`<h2 id="modal-title">${done ? "&#x2714; " : "&#x2716; Not done: "}${esc(title)}</h2>
       ${done ? "" : `<div class="err" role="alert"><p class="small">${lineHtml(why)}</p><p class="small">Concord changed nothing it did not say above; a step it refuses leaves everything as it was.</p></div>`}
-      ${lines.length ? `<div class="logtail" data-result data-fs="max-height-220px-overflow-auto">${lines.map(esc).join("\n")}</div>` : ""}
+      ${lines.length ? `<ul class="small" data-result data-fs="max-height-220px-overflow-auto">${lines.map((l) => `<li>${esc(l.trim())}</li>`).join("")}</ul>` : ""}
       ${done && opt.next ? `<p class="small">${opt.next}</p>` : ""}
       ${done && opt.undo ? `<p class="small" data-result-undo><b>To take it back:</b> ${opt.undo}</p>` : ""}
       <p class="small">${id ? `<a href="#history/entry/${encodeURIComponent(id)}" data-close="history" data-ledger-link="${esc(id)}">Written down in History (entry ${esc(id)})</a>`
         : done && opt.ledger !== false ? `<a href="#history" data-close="history" data-ledger-link="">See it in History</a>` : "Nothing new in History."}</p>
-      <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn primary" data-close>Close</button></div>`);
+      <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn primary" data-close>Close</button></div>`, null, true);
     return r;
   }
 
@@ -105,14 +152,34 @@ window.Concord = window.Concord || {};
   // differs. forgetCall() after a change the page made itself (no-AI re-test 21 Dec, B10)
   const callCache = new Map();
   let callAge = 0;   // up by one at each forgetCall: an answer asked for before it is not kept
-  async function cachedCall(a, args, then) {
+  // setup --json: exit 2 (something required is missing) is an answer too; and before a window's first one, the answer the
+  // last check left in the workspace (up to a day old; anyMode: the caller reads only what no mode changes) stands in
+  // while the fresh one is read. Used once per call, never after forgetCall; then() also runs when the fresh check gave no answer
+  const savedTried = new Set();   // the calls that had their turn; "all" after forgetCall
+  async function savedSetup(a, args, anyMode) {
+    const key = JSON.stringify(args);
+    if (args[0] !== "setup" || savedTried.has("all") || savedTried.has(key)) return null;
+    savedTried.add(key);
+    const d = await a.read("state\\checklist.json").catch(() => null);
+    return d && d.rows && (anyMode || d.mode === args[args.indexOf("--mode") + 1]) && Date.now() - Date.parse(d.taken) < 86400000 ? d : null;
+  }
+  const untimed = (d) => JSON.stringify({ ...d, taken: "" });
+  async function cachedCall(a, args, then, anyMode) {
     const key = JSON.stringify(args), hit = callCache.get(key), age = callAge;
-    const fresh = () => a.call(args).then((r) => { if (age !== callAge) return r; if (r && r.exit_code === 0) callCache.set(key, { r, at: Date.now() }); else callCache.delete(key); return r; });
-    if (!hit || Date.now() - hit.at > 600000) return fresh();
+    const fresh = () => a.call(args).then((r) => { if (age !== callAge) return r; if (r && (r.exit_code === 0 || (args[0] === "setup" && lastJson(r.stdout)))) callCache.set(key, { r, at: Date.now() }); else callCache.delete(key); return r; });
+    if (!hit || Date.now() - hit.at > 600000) {
+      const d = hit ? null : await savedSetup(a, args, anyMode);
+      if (!d) return fresh();
+      fresh().then((r) => { if (then && untimed(lastJson(r && r.stdout)) !== untimed(d)) then(r); }).catch(() => { if (then) then(null); });
+      return { exit_code: 0, stdout: JSON.stringify(d) };
+    }
     if (Date.now() - hit.at > 15000) fresh().then((r) => { if (then && r && r.stdout !== hit.r.stdout) then(r); }).catch(() => null);
     return hit.r;
   }
-  const forgetCall = () => { callCache.clear(); callAge++; };
+  const forgetCall = () => { callCache.clear(); savedTried.add("all"); callAge++; };
+  // another list was picked: a page that keeps something of the list shown pushes a function here that drops it
+  F.forgets = [];
+  const forgetList = () => { forgetCall(); F.forgets.forEach((f) => f()); };
 
   // the last JSON object a step printed on stdout (tools install --json, connect --json, perf status --json)
   function lastJson(lines) {
@@ -125,7 +192,9 @@ window.Concord = window.Concord || {};
   // houseCARL is recommended, not required (the user 21 Dec): a part that needs it says so in one line with its page
   // (the main window's errors.js says the same for a failed check)
   const HOUSECARL_PAGE = "https://www.nexusmods.com/skyrimspecialedition/mods/181738";
-  const needsHouseCarl = () => `This part needs houseCARL, which is recommended, not required: ${C.util.ext(HOUSECARL_PAGE, "get houseCARL")}.`;
+  const hcOff = () => !!(C.noHc && C.noHc.isOff(C.app && C.app.setup));
+  const noHcBadge = () => hcOff() ? C.util.badge("grey", "houseCARL switched off") : C.util.badge("amber", "houseCARL not installed");
+  const needsHouseCarl = () => hcOff() ? `This part needs houseCARL, which you switched off. <a href="#settings">Settings</a> has the switch.` : `This part needs houseCARL, which is recommended, not required: ${C.util.ext(HOUSECARL_PAGE, "get houseCARL")}.`;
   // a refusal or error line as HTML: houseCARL not found becomes that line (without its full stop), anything else escaped
   const lineHtml = (line) => /houseCARL( server)? not found/.test(String(line || "")) ? needsHouseCarl().slice(0, -1) : C.util.esc(windowWords(line));
   // the command line's own sentences name commands; in the window they name what to press (review 22 Dec)
@@ -156,7 +225,8 @@ window.Concord = window.Concord || {};
   // which --conflicts: state\conflicts.summary.json (concord-conflicts-summary/1)
   R.conflicts = (s) => !s ? null : s.real != null ? s : {
     taken: s.taken, paths: s.paths || 0, real: s.differ || 0, identical: s.identical || 0, unknown: s.unknown || 0,
-    pairs: (s.pairs || []).map((p) => ({ winner: p.winner, loser: p.loser, n: p.paths != null ? p.paths : p.n, own_archive: !!p.own_archive })).slice(0, 10)
+    // a mod's loose file over its own archive is no mod over another
+    pairs: (s.pairs || []).filter((p) => !p.own_archive && p.winner !== p.loser).map((p) => ({ winner: p.winner, loser: p.loser, n: p.paths != null ? p.paths : p.n, own_archive: !!p.own_archive })).slice(0, 10)
   };
 
   // hotkeys: state\hotkeys-summary.json (concord-hotkeys-summary/1). Concord's verdict words -> the page's three:
@@ -168,7 +238,7 @@ window.Concord = window.Concord || {};
       bindings: (c.bindings || []).map((b) => ({ mod: b.mod, label: b.label, where: b.where, setting: b.setting || "", context: b.context || null, proven: !!b.proven, user_set: !!b.user_set, why: b.why || null })) })),
     free: (s.free_keys || s.free || []).map((k) => ({ code: k.code, key_name: k.key_name || k.name, game: k.game || null })),
     // where each key lives and whether Concord can change it (lane w022-hotkeychange); null = an older concord.exe
-    all: s.all || null, mod: s.mod || null, stale: s.stale || []
+    all: s.all || null, more: s.more || [], not_known: s.not_known || 0, mod: s.mod || null, stale: s.stale || []
   };
 
   // decide show --json: state\decisions.json (concord-decisions/1); "when" is the page's "at"
@@ -243,5 +313,5 @@ window.Concord = window.Concord || {};
   // session --list --json
   R.sessions = (o) => ((o && o.sessions) || []).map((s) => Object.assign({}, s, { crashed: s.crashed != null ? s.crashed : /crash|ctd|froze|freeze/i.test(s.ended_note || "") }));
 
-  Object.assign(F, { detail, toast, start, runRead, redraw, write, ended, result, ledgerOf, lastJson, firstLine, needsHouseCarl, lineHtml, HOUSECARL_PAGE, read: R, MB, cachedCall, forgetCall });
+  Object.assign(F, { detail, toast, toastEnd, bestFirst, namesFor, MO2_SHOW, start, runRead, redraw, write, ended, result, ledgerOf, lastJson, firstLine, needsHouseCarl, noHcBadge, lineHtml, HOUSECARL_PAGE, read: R, MB, cachedCall, forgetCall, forgetList });
 })(window.Concord);

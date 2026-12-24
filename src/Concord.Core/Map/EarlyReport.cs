@@ -100,9 +100,11 @@ public static class EarlyReport
             var missing = Deps.NexusFacts.Missing(nx, "required").Concat(Deps.NexusFacts.Missing(nx, "offsite")).ToList();
             var unasked = nx.Mods.Count(m => m.Verdict == "not-asked");
             if (unasked > 0) sb.AppendLine($"- Nexus: {unasked} of {nx.Mods.Count} linked mod(s) not looked up yet (Concord was offline).");
-            if (bad.Count + missing.Count > 0 || unasked == 0) sb.AppendLine(bad.Count + missing.Count == 0
+            var unanswered = nx.Mods.Count(m => m.Verdict == "not-answered");
+            if (unanswered > 0) sb.AppendLine($"- Nexus: {unanswered} of {nx.Mods.Count} linked mod(s) not looked up yet (Nexus answered with an error; the next check asks again).");
+            if (bad.Count + missing.Count > 0 || unasked + unanswered == 0) sb.AppendLine(bad.Count + missing.Count == 0
                 ? $"- Nexus ({Deps.NexusFacts.Day(nx)}): every linked file is current and every Nexus requirement is installed (state\\nexus.md)."
-                : $"- Nexus ({Deps.NexusFacts.Day(nx)}): {bad.Count} installed file(s) retired for a newer one or withdrawn, {missing.Count} requirement(s) not installed (all of it: state\\nexus.md):");
+                : $"- Nexus ({Deps.NexusFacts.Day(nx)}): {bad.Count} installed file(s) retired for a newer one or withdrawn, {missing.Select(x => x.Req.Name).Distinct().Count()} requirement(s) not installed (all of it: state\\nexus.md):");
             foreach (var m in bad.OrderBy(m => m.Verdict != "removed").ThenBy(m => m.Mod, StringComparer.OrdinalIgnoreCase).Take(20))
                 sb.AppendLine($"  - {m.Mod}: {m.Verdict}{(m.Newest != null ? $" - newest {m.Newest}" : "")}");
             foreach (var (mod, q) in missing.Take(20))

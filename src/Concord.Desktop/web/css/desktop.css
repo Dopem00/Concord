@@ -29,9 +29,9 @@ body:not(:has(.app)) { overflow-y: auto; }
 .wizard { padding-top: 0; padding-bottom: 0; min-height: 100vh; display: flex; flex-direction: column; }
 .wizard::after { content: ""; order: 1; flex: 1 0 18px; }
 .wizard > .wiz-nav { order: 2; margin-top: 0; }
-.wizard > .steps, .wizard > .wiz-nav { position: sticky; z-index: 6; background: #0c1427; box-shadow: 0 0 0 100vmax #0c1427; clip-path: inset(0 -100vmax); }
-.wizard > .steps { top: 0; margin: 0 0 22px; padding-top: 18px; padding-bottom: 6px; border-bottom: 1px solid #1b2744; }
-.wizard > .wiz-nav { bottom: 0; padding: 12px 0 14px; border-top: 1px solid #1b2744; }
+.wizard > .steps, .wizard > .wiz-nav { position: sticky; z-index: 6; background: var(--navy-10); box-shadow: 0 0 0 100vmax var(--navy-10); clip-path: inset(0 -100vmax); }
+.wizard > .steps { top: 0; margin: 0 0 22px; padding-top: 18px; padding-bottom: 6px; border-bottom: 1px solid var(--navy-19); }
+.wizard > .wiz-nav { bottom: 0; padding: 12px 0 14px; border-top: 1px solid var(--navy-19); }
 /* the start splash (index.html; the window's native one looks the same until the page has drawn) */
 .splash { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 20px; text-align: center; }
 .splash img { width: 96px; height: 96px; border-radius: 18px; }
@@ -42,17 +42,17 @@ body:not(:has(.app)) { overflow-y: auto; }
 @keyframes splash-move { from { left: -35%; } to { left: 100%; } }
 @media (prefers-reduced-motion: reduce) { .splash .bar > i { animation: none; left: 0; width: 100%; opacity: .5; } }
 .content:focus { outline: none; }
-.empty { border: 1px dashed var(--line); border-radius: var(--radius); background: #111a2e; padding: 18px 20px; margin-bottom: 14px; }
+.empty { border: 1px dashed var(--line); border-radius: var(--radius); background: var(--navy-12); padding: 18px 20px; margin-bottom: 14px; }
 .loading { color: var(--muted); padding: 30px 0; }
 .toast.run { bottom: 110px; }
 .toast .row b { flex: 1; }
 .state-done { color: var(--teal); }
 .state-failed { color: var(--red); }
 .state-stopped { color: var(--gold); }
-.state-wait, .state-skipped { color: var(--muted); }
+.state-wait, .state-skipped, .state-left { color: var(--muted); }
 .copied { color: var(--teal); font-size: 13px; }
 .livelog { max-height: 260px; overflow-y: auto; white-space: pre-wrap; }
-.adapter-note { position: fixed; left: 12px; bottom: 6px; font-size: 11px; color: #8796b3; pointer-events: none; }
+.adapter-note { position: fixed; left: 12px; bottom: 6px; font-size: 11px; color: var(--navy-62); pointer-events: none; }
 .larger-text { font-size: 17px; }
 .reduce-motion * { transition: none !important; animation: none !important; }
 
@@ -79,9 +79,9 @@ body:not(:has(.app)) { overflow-y: auto; }
 /* fix lane guifixweb1221 (test_noai 7, 8, 9, 13; test_ai 8) */
 /* a page that takes a while says so at once, with a moving mark and the seconds (9) */
 .loading-panel { display: flex; gap: 14px; align-items: flex-start; margin-top: 18px; }
-.spin { flex: none; width: 18px; height: 18px; margin-top: 2px; border-radius: 50%; border: 2px solid #2a3b5f; border-top-color: var(--blue); animation: spin 0.9s linear infinite; }
+.spin { flex: none; width: 18px; height: 18px; margin-top: 2px; border-radius: 50%; border: 2px solid var(--navy-27); border-top-color: var(--blue); animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .spin { animation: none; border-top-color: #2a3b5f; } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; border-top-color: var(--navy-27); } }
 /* a long unbroken save or file name wraps inside its card and never pushes Home sideways (7) */
 .card { min-width: 0; }
 .card .big, .card .small, .card .fix, .card .foot > span:first-child { min-width: 0; overflow-wrap: anywhere; }
@@ -98,7 +98,9 @@ table.ck td:nth-child(3) { min-width: 180px; }
 .pc-kinds .btn.on { border-color: var(--blue); }
 .pc-pager { display: flex; gap: 8px; align-items: center; margin: 10px 0; }
 .item > summary .badge { flex: none; }
-.item > summary .t { min-width: 0; overflow-wrap: anywhere; }
+/* two badges on a narrow window: they go to a second line, the title keeps its room */
+.item > summary { flex-wrap: wrap; }
+.item > summary .t { flex: 1 1 8em; min-width: 0; overflow-wrap: anywhere; }
 /* the stop that is under way (13) */
 [data-part="stopping"] .btn[disabled] { opacity: .8; cursor: progress; }
 [hidden] { display: none !important; }
@@ -110,5 +112,34 @@ table.updates td.u-ver { min-width: 7ch; }
 table.updates td.u-mod { width: 24%; min-width: 14ch; }
 table.updates td.u-care { width: 1%; white-space: nowrap; }
 table.updates td.u-why { min-width: 28ch; }
+/* one long word (a file name, a link in a changelog) breaks instead of pushing the table out of its panel */
+table.updates td:not(.u-care):not(.u-ver) { overflow-wrap: anywhere; }
+@media (max-width: 1100px) {
+  table.updates td.u-mod { min-width: 10ch; }
+  table.updates td.u-care { white-space: normal; }
+  table.updates td.u-why { min-width: 14ch; }
+}
+/* the box of a running check sits at the foot of the menu: at the bottom right it covered the cards */
+body:has(.side) #runtoast { left: 12px; right: auto; bottom: 12px; width: 208px; padding: 10px 12px; }
+body:has(#runtoast) .side { padding-bottom: 172px; }
+body:has(#runtoast) .side .offline { display: none; }
+/* the end of a check in the same box; with the next check already running under it the box is higher */
+#runtoast [data-part="check-ended"] p { margin: 0 0 6px; overflow-wrap: anywhere; }
+#runtoast [data-part="check-ended"]:not(:last-child) { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 8px; }
+body:has(#runtoast [data-part="check-ended"]:not(:last-child)) .side { padding-bottom: 290px; }
+#runtoast .row { flex-wrap: wrap; gap: 2px 8px; }
+#runtoast .row > * { overflow-wrap: anywhere; }
+/* a wide window: the page uses the room instead of leaving the right half empty; a line of text stays readable */
+@media (min-width: 1600px) {
+  .content { max-width: 1640px; }
+  .content > p, .content .panel > p { max-width: 110ch; }
+}
 a.stat { display: block; color: inherit; text-decoration: none; }
 a.stat:hover, a.stat:focus-visible { border-color: var(--blue); }
+
+/* what you see in the game (Fix it): the long paths of files wrap, and each list sits under its line */
+[data-part=symptom] li { overflow-wrap: anywhere; margin-bottom: 6px; }
+#sy-q { width: 260px; max-width: 100%; }
+#sy-hits { margin-top: 10px; }
+#sy-answer section { margin-top: 18px; }
+[data-part=symptom] ol, [data-part=symptom] ul { padding-left: 22px; margin: 6px 0 12px; }

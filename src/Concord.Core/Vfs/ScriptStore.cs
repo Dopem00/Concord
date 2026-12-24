@@ -4,10 +4,13 @@ using Concord.Core.Formats;
 namespace Concord.Core.Vfs;
 
 /// <summary>Reads and caches the WINNING compiled copy of a script by name (loose file or inside a loaded archive).
-/// Names that resolve to nothing are remembered too, so "missing" is answered once per name.</summary>
-public sealed class ScriptStore(VirtualData v)
+/// Names that resolve to nothing are remembered too, so "missing" is answered once per name. The scripts read last stay;
+/// an older one is let go when nobody uses it and read again when asked for (a big list has 60,000, 600 MB parsed).</summary>
+public sealed class ScriptStore(VirtualData v, int keep = 4096)
 {
-    private readonly ConcurrentDictionary<string, PexScript?> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, WeakReference<PexScript>?> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly PexScript?[] _last = new PexScript?[keep];
+    private int _reads;
     private readonly ConcurrentDictionary<string, Bsa> _archives = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _failures = new(StringComparer.OrdinalIgnoreCase);
 
@@ -20,7 +23,18 @@ public sealed class ScriptStore(VirtualData v)
 
     public bool Exists(string name) => v.Winner($"scripts/{name}.pex") != null;
 
-    public PexScript? Get(string name) => _cache.GetOrAdd(name, Load);
+    public PexScript? Get(string name)
+    {
+        if (_cache.TryGetValue(name, out var known))
+        {
+            if (known == null) return null;
+            if (known.TryGetTarget(out var kept)) return kept;
+        }
+        var s = Load(name);
+        _cache[name] = s == null ? null : new WeakReference<PexScript>(s);
+        if (s != null) _last[(uint)Interlocked.Increment(ref _reads) % _last.Length] = s;
+        return s;
+    }
 
     /// <summary>The winning compiled bytes, and the file's path when it is loose (null when it sits in an archive).</summary>
     public (byte[] Bytes, string? LoosePath)? Raw(string name)

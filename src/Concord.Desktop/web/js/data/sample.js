@@ -34,7 +34,7 @@ window.Concord = window.Concord || {};
     // CrashLogs.cs CrashReport (concord crashes). known_fixes (M4), explain (M6) and recorders (M5) are M-items.
     "state\\crashes.json": {
       folder: "C:\\Users\\you\\Documents\\My Games\\Skyrim Special Edition\\SKSE",
-      logs: 9, parsed: 9, unparsed: [], unparsed_explained: [],
+      logs: 12, parsed: 12, unparsed: [], unparsed_explained: [],
       // log copies (0.2.1): the game sessions Concord kept the logs of
       kept_folder: ROOT + "\\logs", kept_sessions: 12, kept_bytes: 48234496,
       groups: [
@@ -66,6 +66,8 @@ window.Concord = window.Concord || {};
           first: "2026-12-19T18:02:56", last: "2026-12-20T08:41:19", shortest_uptime: "00:00:41", longest_uptime: "00:03:12",
           dlls: ["FrostArmourPack.dll"], plugins: ["Frost Armour Pack.esp"], object_types: ["TESObjectARMO"],
           reopened: true, counts: true, profiles: ["Main playthrough"], family: "skse", family_label: "SKSE plugin", explained: [],
+          verdict_at: "2026-12-18T20:02:00", after_note: 3, came_back_at: "2026-12-19T18:02:56",
+          came_back_say: "came back 22 hours after your note of 2026-12-18 20:02; 3 crashes since",
           verdict: "fixed", verdict_note: "updated the mod", mod: "Frost Armour Pack", known_fixes: [],
           explain: "The crash happens inside this mod's own DLL, within the first minutes of play. You marked it fixed on 18 Dec, and it came back three times since." },
         { number: 4, signature: "EXCEPTION_ACCESS_VIOLATION@SkyrimSE.exe+0D2B1F0", exception: "EXCEPTION_ACCESS_VIOLATION",
@@ -74,7 +76,27 @@ window.Concord = window.Concord || {};
           dlls: ["d3d11.dll"], plugins: [], object_types: ["BSTriShape"],
           reopened: false, counts: false, profiles: ["Main playthrough"], family: "gpu", family_label: "GPU / driver",
           explained: ["Seen once, a week ago, in the graphics driver. One crash like this is usually not worth chasing. Watch whether it comes back."],
-          known_fixes: [] }
+          known_fixes: [] },
+        // the object by name and a known cause without a fix mod (0.2.2: near, shared, differs, known_causes)
+        { number: 5, signature: "EXCEPTION_ACCESS_VIOLATION@SkyrimSE.exe+09DCF89", exception: "EXCEPTION_ACCESS_VIOLATION",
+          location: "SkyrimSE.exe+09DCF89", where: "The game",
+          files: ["crash-2026-12-10-19-40-49.log", "crash-2026-12-10-20-29-21.log", "crash-2026-12-11-18-48-17.log"],
+          first: "2026-12-10T19:40:49", last: "2026-12-11T18:48:17", shortest_uptime: "00:14:20", longest_uptime: "00:24:08",
+          dlls: [], plugins: ["Skyrim.esm"], object_types: ["TESObjectREFR", "BSFadeNode"],
+          reopened: false, counts: false, profiles: ["Main playthrough"], explained: [], known_fixes: [],
+          verdict: "open", verdict_note: "looking into it", verdict_at: "2026-12-10T20:04:00", after_note: 2, came_back_at: "2026-12-10T20:29:21",
+          came_back_say: "came back 25 min after your note of 2026-12-10 20:04; 2 crashes since",
+          near: [{ type: "TESObjectREFR", name: "MarkerX", mesh: "MarkerX.nif", reference: "FF00116B", made_while_playing: true, base: "00003B", base_plugin: "Skyrim.esm",
+            base_name: "XMarker", inferred: true, cell: "The Bannered Mare", cell_id: "0001605E",
+            say: "MarkerX (mesh MarkerX.nif), reference FF00116B (made while playing, so no plugin has it), base record XMarker 00003B in Skyrim.esm, in The Bannered Mare (cell 0001605E)" }],
+          shared: ["mesh MarkerX.nif", "base record XMarker 00003B in Skyrim.esm", "The Bannered Mare (cell 0001605E)"],
+          differs: ["the reference number (FF00119C, FF001178, FF00116B): made while playing, so it is a new number each time"],
+          known_causes: [{ id: "marker-holder-count", title: "A marker whose holder count ran over", head: "known cause, check if you have both mods",
+            say: "The game counts how many of its parts hold an object, and that count only goes up to 1023. Dynamic Candles NG 1.3 leaves one holder behind each time a marker moves. Dynamic Footprints moves one marker at every step. After about a thousand steps the count runs over, and the game crashes on that marker.",
+            do: "If you have both, turn one of them off and play as long as it took before. If the crash stays away, tell the author of Dynamic Candles NG.",
+            have: "Dynamic Candles NG: in your list; Dynamic Footprints: not in this list", source: "four crash logs of one list and a measurement in the running game",
+            mods: [{ name: "Dynamic Candles NG", version: "1.3", url: "https://www.nexusmods.com/skyrimspecialedition/mods/197182", in: "Dynamic Candles NG" },
+              { name: "Dynamic Footprints", version: "3.0", url: "https://www.nexusmods.com/skyrimspecialedition/mods/175254" }] }] }
       ],
       recorders: [{ tool: "BlackBox", kind: "freeze", at: "2026-12-19T22:02:10", note: "the game stopped responding for 41 s on a loading screen" }]
     },

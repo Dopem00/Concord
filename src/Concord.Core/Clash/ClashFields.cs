@@ -43,8 +43,9 @@ public sealed class ClashVersion
 /// write come from <see cref="XfixFieldLayout"/>. Safe to use from several threads.</summary>
 public sealed class ClashFields(IClashSource source)
 {
-    /// <summary>Goes into the key of every cached verdict: raise it when a mask, a layout or a comparison changes.</summary>
-    public const int Version = 3;
+    /// <summary>Goes into the key of every cached verdict: raise it when a mask, a layout, a comparison or
+    /// the words for a value change.</summary>
+    public const int Version = 4;
 
     /// <summary>The whole value differs, not single words of it (<see cref="Diff"/>).</summary>
     public const int Whole = -1;
@@ -173,7 +174,58 @@ public sealed class ClashFields(IClashSource source)
         ["LAND:VTXT"] = "Ground texture strength", ["LAND:VCLR"] = "Ground color", ["QUST:CNAM"] = "Journal text",
         ["QUST:NNAM"] = "Objective text", ["QUST:INDX"] = "Stages", ["QUST:QSTA"] = "Objective targets", ["QUST:ALST"] = "Quest roles",
         ["QUST:ALLS"] = "Quest places", ["QUST:ALID"] = "Role names", ["MGEF:DNAM"] = "Effect text", ["WEAP:DATA"] = "Value, weight, damage",
-        ["ARMO:DATA"] = "Value and weight", ["WEAP:CRDT"] = "Critical hits", ["ARMO:DNAM"] = "Armor rating", ["CELL:LTMP"] = "Light template",
+        ["ARMO:DATA"] = "Value and weight", ["LLCT"] = "Number of entries", ["COCT"] = "Number of items", ["SPCT"] = "Number of spells",
+        ["PRKZ"] = "Number of perks", ["KSIZ"] = "Number of keywords", ["CITC"] = "Number of conditions", ["XLRL"] = "Place marker",
+        ["XALP"] = "See-through", ["XPRM"] = "Box around it", ["XRGD"] = "Pose", ["XPOD"] = "Portal", ["XLRT"] = "Kind of place marker",
+        ["XEZN"] = "Enemy zone", ["XLIB"] = "Leveled object", ["XCNT"] = "How many", ["XRNK"] = "Owner's rank", ["XAPR"] = "Switched on by",
+        ["XPWR"] = "Water shown in it", ["XLRM"] = "Room", ["OBND"] = "Size of the box around it", ["MODT"] = "File checks of the model",
+        ["MODS"] = "Swapped textures", ["MO2S"] = "Swapped textures", ["MO3S"] = "Swapped textures", ["MO4S"] = "Swapped textures",
+        ["MO5S"] = "Swapped textures", ["MHDT"] = "Height map", ["TVDT"] = "Map data", ["OFST"] = "Map data", ["XCMO"] = "Music",
+        ["XCAS"] = "Sound of the place", ["XCCM"] = "Sky", ["XCIM"] = "Look of the picture", ["XCWT"] = "Water", ["XCLC"] = "Place on the map",
+        ["ICON"] = "Picture", ["MICO"] = "Picture", ["DEST"] = "What happens when it breaks", ["SPIT"] = "Cost and casting",
+        ["EFIT"] = "Strength of the effect", ["ENIT"] = "Value and use", ["LVLD"] = "Chance of nothing", ["LVLF"] = "How entries are picked",
+        ["LVLG"] = "Chance setting", ["YNAM"] = "Pick-up sound", ["ZNAM"] = "Put-down sound", ["ETYP"] = "Worn on or held in",
+        ["BIDS"] = "Block sound", ["BAMT"] = "Material when blocking", ["BOD2"] = "Kind and body slots", ["BODT"] = "Kind and body slots",
+        ["EAMT"] = "Charge", ["CELL:DATA"] = "Settings", ["WRLD:DATA"] = "Settings", ["LTMP"] = "Light template",
+        ["WEAP:DNAM"] = "Speed, reach and settings", ["WEAP:CNAM"] = "Made from", ["WEAP:INAM"] = "Impact", ["ARMO:TNAM"] = "Made from",
+        ["ARMO:MODL"] = "Worn models", ["ARMO:RNAM"] = "Race", ["AMMO:DATA"] = "Damage, value and weight", ["MISC:DATA"] = "Value and weight",
+        ["KEYM:DATA"] = "Value and weight", ["SLGM:DATA"] = "Value and weight", ["INGR:DATA"] = "Value and weight", ["ALCH:DATA"] = "Weight",
+        ["BOOK:DATA"] = "Value, weight and what it teaches", ["CONT:DATA"] = "Weight and settings", ["LIGH:DATA"] = "Light",
+        ["LIGH:FNAM"] = "Brightness", ["MGEF:DATA"] = "How the effect works", ["FACT:DATA"] = "Settings", ["FACT:CRVA"] = "Bounties",
+        ["FACT:XNAM"] = "Relations with other factions", ["LGTM:DATA"] = "Light", ["DALC"] = "Light from each side",
+        ["WTHR:NAM0"] = "Colors of the sky", ["WTHR:PNAM"] = "Colors of the clouds", ["WTHR:JNAM"] = "Thickness of the clouds",
+        ["WTHR:FNAM"] = "Fog", ["WTHR:DATA"] = "Wind, sun and thunder", ["WTHR:IMSP"] = "Look of the picture", ["WTHR:SNAM"] = "Sounds",
+        ["NPC_:QNAM"] = "Skin color", ["NPC_:NAM6"] = "Height", ["NPC_:NAM7"] = "Weight", ["NPC_:NAM8"] = "Loudness", ["NPC_:NAM9"] = "Face shape",
+        ["NPC_:NAMA"] = "Face shape", ["NPC_:HCLF"] = "Hair color", ["NPC_:FTST"] = "Face texture", ["NPC_:WNAM"] = "Skin",
+        ["NPC_:SOFT"] = "Sleeping clothes", ["NPC_:ZNAM"] = "Fighting style", ["NPC_:INAM"] = "Items when dead", ["NPC_:CRIF"] = "Crime faction",
+        ["NPC_:DPLT"] = "Default schedules", ["NPC_:GNAM"] = "Gift list", ["NPC_:ATKR"] = "Attacks of race", ["NPC_:TINI"] = "Face paint",
+        ["NPC_:TINC"] = "Face paint color", ["NPC_:TINV"] = "Face paint strength", ["NPC_:TIAS"] = "Face paint choice",
+        ["PACK:PLDT"] = "Where", ["PACK:PTDA"] = "With what or whom", ["PACK:PKCU"] = "Built on schedule", ["PACK:CNAM"] = "Value",
+        ["PACK:ANAM"] = "Kind of value", ["PACK:UNAM"] = "Number of the value", ["PACK:PNAM"] = "Step of the schedule", ["PACK:QNAM"] = "Quest",
+        ["PACK:IDLA"] = "Idle moves", ["PACK:IDLC"] = "Number of idle moves", ["PACK:IDLF"] = "How idle moves are picked",
+        ["PACK:IDLT"] = "Time between idle moves", ["PACK:TPIC"] = "Topic", ["PERK:DATA"] = "What the perk does", ["PERK:PRKE"] = "Kind of rule",
+        ["PERK:PRKC"] = "Conditions are for", ["PERK:EPFT"] = "Kind of value", ["PERK:EPFD"] = "Value", ["PERK:PRKF"] = "End of a rule",
+        ["PERK:NNAM"] = "Next rank", ["PERK:EPF2"] = "Button text", ["PERK:EPF3"] = "Button settings", ["LCTN:PNAM"] = "Lies in",
+        ["LCTN:MNAM"] = "Map marker", ["LCTN:FNAM"] = "Crime faction", ["LCTN:NAM1"] = "Music", ["QUST:DNAM"] = "Settings",
+        ["QUST:ALFR"] = "Person of a quest role", ["QUST:ALUA"] = "Person of a quest role", ["QUST:FNAM"] = "Settings",
+        ["DIAL:PNAM"] = "Order", ["INFO:PNAM"] = "Follows line", ["INFO:ENAM"] = "Settings", ["INFO:TRDT"] = "Mood of the line",
+        ["INFO:NAM2"] = "Notes for the actor", ["GMST:DATA"] = "Value", ["GLOB:FLTV"] = "Value", ["COBJ:CNAM"] = "Made item",
+        ["LCTN:ACSR"] = "Special places in it", ["LCTN:LCSR"] = "Special places in it", ["LCTN:RCSR"] = "Special places taken out",
+        ["LCTN:ACPR"] = "People who can be in it", ["LCTN:LCPR"] = "People who can be in it", ["LCTN:RCPR"] = "People taken out",
+        ["LCTN:ACUN"] = "People of its own", ["LCTN:LCUN"] = "People of its own", ["LCTN:RCUN"] = "People of its own taken out",
+        ["LCTN:ACEP"] = "What switches on and off in it", ["LCTN:LCEP"] = "What switches on and off in it", ["LCTN:ACID"] = "Objects off at the start",
+        ["LCTN:LCID"] = "Objects off at the start", ["LCTN:ACEC"] = "Map squares of its people", ["LCTN:LCEC"] = "Map squares of its people",
+        ["REFR:LNAM"] = "Light of the room", ["REFR:XRMR"] = "Linked rooms", ["REFR:XMBO"] = "Size of the room", ["REFR:XACT"] = "How it is used",
+        ["REFR:ONAM"] = "Opens by default", ["IMGS:HNAM"] = "Brightness and glow", ["WTHR:HNAM"] = "Light through the fog",
+        ["WTHR:NAM1"] = "Cloud layers switched off", ["WTHR:QNAM"] = "Speed of the clouds", ["WTHR:RNAM"] = "Speed of the clouds",
+        ["WRLD:CNAM"] = "Climate", ["WRLD:PNAM"] = "What it takes from the larger world", ["AVIF:XNAM"] = "Place in the perk tree",
+        ["AVIF:YNAM"] = "Place in the perk tree", ["AVIF:HNAM"] = "Place in the perk tree", ["AVIF:VNAM"] = "Place in the perk tree",
+        ["AVIF:PNAM"] = "Perks of the tree", ["AVIF:FNAM"] = "Lines of the perk tree", ["AVIF:CNAM"] = "Lines of the perk tree",
+        ["AVIF:INAM"] = "Number in the perk tree", ["AVIF:SNAM"] = "Skill of the perk tree", ["PACK:XNAM"] = "End of the inputs",
+        ["PACK:BNAM"] = "Name of an input", ["PACK:FNAM"] = "Settings of a step", ["PACK:PKC2"] = "Input of a step", ["PACK:PRCB"] = "Order of the steps",
+        ["DIAL:TIFC"] = "Number of lines", ["EFSH:DATA"] = "Look of the effect", ["WEAP:NAM9"] = "Draw sound", ["WEAP:NAM8"] = "Put-away sound",
+        ["NAVI:NVPP"] = "Walking paths between places", ["NAVI:NVMI"] = "Walking paths between places",
+        ["COBJ:BNAM"] = "Made at", ["COBJ:NAM1"] = "How many are made", ["WEAP:CRDT"] = "Critical hits", ["ARMO:DNAM"] = "Armor rating", ["CELL:LTMP"] = "Light template",
     };
 
     /// <summary>The field in plain words; a field without a name of its own shows its group, and unknown data says so.</summary>
@@ -647,7 +699,7 @@ public sealed class ClashFields(IClashSource source)
     public string Show(int plugin, string type, string field, IReadOnlyList<ClashItem> items)
     {
         if (field == "DATA" && type is "REFR" or "ACHR" && items is [{ Data.Length: 24 }]) return Place(items[0].Data);
-        var s = string.Join(" | ", items.Take(8).Select(i => Show(plugin, i)));
+        var s = string.Join(" | ", items.Take(8).Select(i => Show(plugin, type, field, i)));
         return items.Count > 8 ? $"{s} | and {items.Count - 8} more" : s;
     }
 
@@ -656,28 +708,33 @@ public sealed class ClashFields(IClashSource source)
     private static string Place(byte[] d)
     {
         float At(int o) => BitConverter.UInt32BitsToSingle(Word(d, o));
-        string Turn(int o) => Num(MathF.Round(At(o) * 180 / MathF.PI, 1));
+        string Turn(int o) => Num(MathF.Round(At(o) * 180 / MathF.PI, 1) + 0f); // + 0: no "-0"
         return $"x {Num(At(0))}, y {Num(At(4))}, z {Num(At(8))}, turned {Turn(12)} / {Turn(16)} / {Turn(20)}";
     }
 
-    private string Show(int plugin, ClashItem item)
+    private string Show(int plugin, string type, string field, ClashItem item)
     {
         if (item.Text is { } words) return words.Length > 70 ? words[..70] + "..." : words;
         if (item.Name is { } script)
         {
             if (item.Data.Length <= 1) return script;
-            if (item.Fids.Length > 0) return $"{script} = {string.Join(", ", item.Fids.Take(4).Select(o => ShowFid(plugin, Word(item.Data, o))))}";
+            if (item.Fids.Length > 0) return $"{script} = {string.Join(", ", item.Fids.Take(4).Select(o => ShowRecord(plugin, Word(item.Data, o))))}";
             return item.UnknownFrom == 0 ? script : $"{script} = {PropertyValue(item.Data)}";
         }
+        if (ClashWords.Show(type, field, item.Data, raw => ShowRecord(plugin, raw)) is { } said) return said;
         if (item.Fids.Length > 0)
         {
-            var id = ShowFid(plugin, Word(item.Data, item.Fids[0]));
-            if (item.Data.Length <= 4) return id;
-            return item.Data.Length <= 24 ? $"{id} ({Convert.ToHexString(item.Data)})" : $"{id} ({item.Data.Length} bytes)";
+            var ids = string.Join(", ", item.Fids.Take(4).Select(o => ShowRecord(plugin, Word(item.Data, o))));
+            return 4 * item.Fids.Length == item.Data.Length && item.Fids.Length <= 4 ? ids : $"{ids}, {ClashWords.Unreadable(item.Data)}";
         }
         if (IsPath(item.Data)) return Encoding.ASCII.GetString(item.Data).TrimEnd('\0');
-        if (item.Data.Length == 4) return ShowWord(plugin, Word(item.Data, 0), item.IsFid(0));
-        return item.Data.Length > 40 ? $"{item.Data.Length} bytes" : Convert.ToHexString(item.Data);
+        return item.Data.Length switch
+        {
+            1 => item.Data[0].ToString(CultureInfo.InvariantCulture),
+            2 => BinaryPrimitives.ReadUInt16LittleEndian(item.Data).ToString(CultureInfo.InvariantCulture),
+            4 => ShowNamed(plugin, Word(item.Data, 0), item.IsFid(0)),
+            _ => ClashWords.Unreadable(item.Data),
+        };
     }
 
     /// <summary>A script property without FormIDs: type byte, status byte, value.</summary>
@@ -687,7 +744,9 @@ public sealed class ClashFields(IClashSource source)
         3 when d.Length >= 6 => ((int)Word(d, 2)).ToString(CultureInfo.InvariantCulture),
         4 when d.Length >= 6 => Num(BitConverter.UInt32BitsToSingle(Word(d, 2))),
         5 when d.Length >= 3 => d[2] != 0 ? "true" : "false",
-        _ => $"{d.Length} bytes",
+        0 => "empty",
+        > 10 when d.Length >= 6 => $"a list of {Word(d, 2):N0}",
+        _ => ClashWords.Unreadable(d),
     };
 
     private string ShowFid(int plugin, uint raw)
@@ -696,7 +755,33 @@ public sealed class ClashFields(IClashSource source)
         return raw == 0 ? "none" : key == XfixLoadOrder.None ? $"unknown {raw:X8}" : source.Id(key);
     }
 
-    /// <summary>One word of a field with one value, for the page.</summary>
+    /// <summary>The player as an object in the world: the game makes it, no plugin holds a record of it.</summary>
+    private const string Player = "000014:Skyrim.esm";
+
+    /// <summary>What a placed object or person is, by the name of the record it was placed from. It has no name of its own.</summary>
+    public string? PlacedName(ClashVersion v) =>
+        v.Type is "REFR" or "ACHR" && v["NAME"] is { Count: > 0 } n && n[0].Data.Length == 4 && source.Resolve(v.Plugin, Word(n[0].Data, 0)) is var key && key != XfixLoadOrder.None
+            ? source.Name(key) : null;
+
+    /// <summary>ShowFid with the name of the record in front, where it has one. For the page only.</summary>
+    private string ShowRecord(int plugin, uint raw)
+    {
+        var id = ShowFid(plugin, raw);
+        if (id == Player) return $"the player ({id})";
+        return raw != 0 && source.Resolve(plugin, raw) is var key && key != XfixLoadOrder.None && source.Name(key) is { Length: > 0 } name ? $"{name} ({id})" : id;
+    }
+
+    private string ShowNamed(int plugin, uint word, bool? fid) => fid == true ? ShowRecord(plugin, word) : ShowWord(plugin, word, fid);
+
+    /// <summary>What the word at offset of a field with one value means, in words where the field has any.</summary>
+    public string ShowSpot(ClashVersion v, string field, int offset)
+    {
+        var item = v[field][0];
+        if (offset >= item.BytesFrom) return ShowWord(v, field, offset);
+        return ClashWords.Spot(v.Type, field, item.Data, offset, raw => ShowRecord(v.Plugin, raw)) ?? ShowNamed(v.Plugin, WordAt(v, field, offset), item.IsFid(offset));
+    }
+
+    /// <summary>One word of a field with one value, as it stands.</summary>
     public string ShowWord(ClashVersion v, string field, int offset)
     {
         var item = v[field][0];

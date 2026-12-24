@@ -24,6 +24,17 @@ public static class FakeHouseCarl
             File.WriteAllText(Environment.GetEnvironmentVariable(MarkVar)!, Environment.GetEnvironmentVariable("HouseCarl__Mo2InstanceDir") ?? "<unset>");
             mode = "ok";
         }
+        // "no-dotnet": how houseCARL's exe ends on a PC without .NET (its own code never runs)
+        if (mode == "no-dotnet")
+        {
+            File.AppendAllText(Environment.GetEnvironmentVariable(MarkVar)!, "started ");
+            Console.Error.WriteLine("You must install .NET to run this application.");
+            return unchecked((int)0x80008083);
+        }
+        // "bound": answers which MO2 instance it reads, as houseCARL 2.2.3 does: its settings folder first, then the variable
+        var reads = Environment.GetEnvironmentVariable("HOUSECARL_DATA_DIR") is { Length: > 0 } data && File.Exists(Path.Combine(data, "houseCARL.user.json"))
+            ? JsonNode.Parse(File.ReadAllText(Path.Combine(data, "houseCARL.user.json")))!["Mo2InstanceDir"]!.GetValue<string>()
+            : Environment.GetEnvironmentVariable("HouseCarl__Mo2InstanceDir");
         string? line;
         while ((line = Console.In.ReadLine()) != null)
         {
@@ -31,6 +42,11 @@ public static class FakeHouseCarl
             var id = msg?["id"];
             var method = msg?["method"]?.GetValue<string>();
             if (id == null) continue;
+            if (method == "initialize" && mode == "deaf")
+            {
+                File.WriteAllText(Environment.GetEnvironmentVariable(MarkVar)!, Environment.ProcessId.ToString());
+                Thread.Sleep(Timeout.Infinite);
+            }
             if (method == "initialize") { Answer(id, new JsonObject { ["serverInfo"] = new JsonObject { ["name"] = "fake" } }); continue; }
             var m = mode;
             if (m == "hang-first")
@@ -44,6 +60,12 @@ public static class FakeHouseCarl
             {
                 case "hang": Thread.Sleep(Timeout.Infinite); break;
                 case "busy": for (var x = 0L; ; x++) if (x == long.MaxValue) Console.Write(""); // never answers
+                case "bound":
+                    Answer(id, new JsonObject { ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = $"load order status - profile 'Test'\ninstance: {reads}" }) });
+                    break;
+                case "no-profile":
+                    Answer(id, new JsonObject { ["isError"] = true, ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "InvalidOperationException: capture this in a bug report" }) });
+                    break;
                 case "close": Console.Error.WriteLine("fake houseCARL: Unhandled exception. System.OutOfMemoryException"); return 3;
                 default:
                     if (msg?["params"]?["arguments"]?["to_file"]?.GetValue<string>() is { } to) File.WriteAllText(to, "{\"family\":\"errors\"}\n");
@@ -138,6 +160,41 @@ public static class HangTests
     }
 
     [Test]
+    public static void A_houseCARL_that_never_answers_its_start_is_ended()
+    {
+        FakeHouseCarl.With("deaf", 30, dir =>
+        {
+            var said = "";
+            try { HouseCarlClient.Start(null, true, TimeSpan.FromSeconds(4)).Dispose(); }
+            catch (Exception e) when (e is TimeoutException or InvalidOperationException) { said = e.Message; }
+            Assert.True(said != "", "the start says that it failed");
+            var pid = int.Parse(File.ReadAllText(Path.Combine(dir, "mark")));
+            var gone = false;
+            try { using var p = System.Diagnostics.Process.GetProcessById(pid); gone = p.WaitForExit(3000); if (!gone) p.Kill(); }
+            catch (ArgumentException) { gone = true; }
+            Assert.True(gone, "no houseCARL is left behind");
+        });
+    }
+
+    [Test]
+    public static void A_houseCARL_without_NET_says_what_to_install()
+    {
+        string? started = null;
+        var error = "";
+        FakeHouseCarl.With("no-dotnet", 30, dir =>
+        {
+            HouseCarlClient? hc = null;
+            try { HouseCarlClient.CallFresh(ref hc, "housecarl_check", [], TimeSpan.FromMinutes(1), "part 1 of 1 (A.esp)"); }
+            catch (InvalidOperationException e) { error = e.Message; }
+            finally { hc?.Dispose(); }
+            started = File.ReadAllText(Path.Combine(dir, "mark"));
+        });
+        Assert.True(error.StartsWith("houseCARL needs the .NET 10 Runtime, and this PC does not have it", StringComparison.Ordinal), "the reason first: " + error);
+        Assert.Contains("https://dotnet.microsoft.com/download/dotnet/10.0", error, "and where it is");
+        Assert.Equal("started ", started, "a second try would end the same way");
+    }
+
+    [Test]
     public static void A_busy_houseCARL_stops_at_the_part_timeout()
     {
         var (error, _, s) = Call("busy", 300, TimeSpan.FromSeconds(4));
@@ -217,14 +274,22 @@ public static class HangTests
         WithProcs(3, () =>
         {
             // three sweeps (facegen, dialogue, changed) of three workers each, as the reuse path starts them
+            // (threads of their own, and a slot is held until three are taken: on a busy PC the thread pool ran only two of
+            // the nine at a time, 23 Dec)
             var done = 0;
-            var sweeps = Enumerable.Range(0, 3).Select(_ => Task.Run(() =>
-                Task.WaitAll(Enumerable.Range(0, 3).Select(_ => Task.Run(() =>
+            using var three = new CountdownEvent(3);
+            var workers = Enumerable.Range(0, 9).Select(_ => new Thread(() =>
+            {
+                using (HcCheck.Slot())
                 {
-                    using (HcCheck.Slot()) Thread.Sleep(60);
-                    Interlocked.Increment(ref done);
-                })).ToArray()))).ToArray();
-            Assert.True(Task.WaitAll(sweeps, TimeSpan.FromSeconds(30)), "every worker got a slot in the end");
+                    lock (three) if (!three.IsSet) three.Signal();
+                    three.Wait(20_000);
+                    Thread.Sleep(60);
+                }
+                Interlocked.Increment(ref done);
+            }) { IsBackground = true }).ToList();
+            workers.ForEach(t => t.Start());
+            Assert.True(workers.All(t => t.Join(TimeSpan.FromSeconds(30))), "every worker got a slot in the end");
             Assert.Equal(9, done, "all nine ran");
             Assert.Equal(3, HcCheck.PeakSlots, "never more than 3 processes at once, not 9");
         });

@@ -21,12 +21,12 @@ public static class EspVmad
         if (index < 0) index = header.Masters.Count;   // the file's own record
         var local = ((uint)index << 24) | obj;
         var data = File.ReadAllBytes(path);
-        var pos = 24 + (int)BitConverter.ToUInt32(data, 4);   // past the TES4 record
+        var pos = 24 + EspRecords.Size(data.AsSpan(4));   // past the TES4 record
         var sig = Encoding.ASCII.GetBytes(type);
         while (pos + 24 <= data.Length)
         {
-            var size = (int)BitConverter.ToUInt32(data, pos + 4);
-            if (!data.AsSpan(pos, 4).SequenceEqual("GRUP"u8)) return null;
+            var size = EspRecords.Size(data.AsSpan(pos + 4));
+            if (!data.AsSpan(pos, 4).SequenceEqual("GRUP"u8) || size < 24 || pos + size > data.Length) return null;
             if (data.AsSpan(pos + 8, 4).SequenceEqual(sig) && BitConverter.ToInt32(data, pos + 12) == 0)
                 return Find(data, pos + 24, pos + size, sig, local);
             pos += size;
@@ -38,13 +38,15 @@ public static class EspVmad
     {
         while (pos + 24 <= end)
         {
-            var size = (int)BitConverter.ToUInt32(data, pos + 4);
-            if (data.AsSpan(pos, 4).SequenceEqual("GRUP"u8)) { pos += size; continue; }   // child groups (none for quests)
+            var size = EspRecords.Size(data.AsSpan(pos + 4));
+            if (data.AsSpan(pos, 4).SequenceEqual("GRUP"u8)) { pos += Math.Max(24, size); continue; }   // child groups (none for quests)
+            if (pos + 24 + size > end) return null;   // the file breaks off
             if (data.AsSpan(pos, 4).SequenceEqual(sig) && BitConverter.ToUInt32(data, pos + 12) == local)
             {
                 var body = data.AsSpan(pos + 24, size).ToArray();
                 if ((BitConverter.ToUInt32(data, pos + 8) & 0x00040000) != 0)   // compressed: u32 size + zlib
                 {
+                    if (body.Length < 4) return null;
                     using var z = new ZLibStream(new MemoryStream(body, 4, body.Length - 4), CompressionMode.Decompress);
                     using var ms = new MemoryStream();
                     z.CopyTo(ms);
@@ -59,23 +61,79 @@ public static class EspVmad
 
     /// <summary>The script names of the VMAD subrecord in a record body (subrecords: 4-byte type, u16 size; XXXX = the
     /// next one's u32 size).</summary>
-    public static List<string>? Vmad(byte[] body)
+    public static List<string>? Vmad(byte[] body) => Section(body) is var v && !v.IsEmpty ? ScriptNames(v, out _) : null;
+
+    private static ReadOnlySpan<byte> Section(ReadOnlySpan<byte> body)
     {
         for (int p = 0, big = -1; p + 6 <= body.Length;)
         {
-            var size = big >= 0 ? big : BitConverter.ToUInt16(body, p + 4);
+            var size = big >= 0 ? big : BitConverter.ToUInt16(body[(p + 4)..]);
             big = -1;
-            if (body.AsSpan(p, 4).SequenceEqual("XXXX"u8)) { big = (int)BitConverter.ToUInt32(body, p + 6); p += 6 + 4; continue; }
-            if (body.AsSpan(p, 4).SequenceEqual("VMAD"u8)) return ScriptNames(body.AsSpan(p + 6, Math.Min(size, body.Length - p - 6)));
+            if (body.Slice(p, 4).SequenceEqual("XXXX"u8) && p + 10 <= body.Length) { big = EspRecords.Size(body[(p + 6)..]); p += 6 + 4; continue; }
+            if (body.Slice(p, 4).SequenceEqual("VMAD"u8)) return body.Slice(p + 6, Math.Min(size, body.Length - p - 6));
             p += 6 + size;
         }
-        return null;
+        return default;
     }
 
-    private static List<string> ScriptNames(ReadOnlySpan<byte> v)
+    /// <summary>Every script class the plugin's records carry (quest aliases' too), sorted, each once. After a quest's own
+    /// script list come its fragments and its aliases' scripts, which are read loosely: every length-prefixed word there
+    /// that could be a class name counts, so a name too many is possible and one too few is not. Null when the file is no
+    /// plugin this walk can read.</summary>
+    public static List<string>? Classes(string path)
+    {
+        try
+        {
+            var data = File.ReadAllBytes(path);
+            if (data.Length < 24 || !data.AsSpan(0, 4).SequenceEqual("TES4"u8)) return null;
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (var pos = 24L + BitConverter.ToUInt32(data, 4); pos + 24 <= data.Length;)
+            {
+                var at = (int)pos;
+                var size = BitConverter.ToUInt32(data, at + 4);
+                if (data.AsSpan(at, 4).SequenceEqual("GRUP"u8)) { pos += 24; continue; }   // its records follow
+                if (pos + 24 + size > data.Length) return null;
+                pos += 24 + size;
+                ReadOnlySpan<byte> body = data.AsSpan(at + 24, (int)size);
+                if ((BitConverter.ToUInt32(data, at + 8) & 0x00040000) != 0)
+                {
+                    if (size < 4) return null;
+                    using var z = new ZLibStream(new MemoryStream(data, at + 28, (int)size - 4), CompressionMode.Decompress);
+                    using var ms = new MemoryStream();
+                    z.CopyTo(ms);
+                    body = ms.ToArray();
+                }
+                var v = Section(body);
+                if (v.IsEmpty) continue;
+                names.UnionWith(ScriptNames(v, out var end));
+                // a quest, or a script list this walk cannot read to its end
+                if (end < 0 || data.AsSpan(at, 4).SequenceEqual("QUST"u8)) Words(v[Math.Max(0, end)..], names);
+            }
+            return names.Order(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { return null; }
+    }
+
+    /// <summary>Every length-prefixed word of the bytes that could be a Papyrus class name.</summary>
+    private static void Words(ReadOnlySpan<byte> v, HashSet<string> names)
+    {
+        for (var i = 0; i + 3 <= v.Length; i++)
+        {
+            int n = BitConverter.ToUInt16(v[i..]);
+            if (n is < 1 or > 255 || i + 2 + n > v.Length) continue;
+            var w = v.Slice(i + 2, n);
+            var fits = true;
+            foreach (var b in w) fits &= char.IsAsciiLetterOrDigit((char)b) || b is (byte)'_' or (byte)':';
+            if (fits) names.Add(Encoding.Latin1.GetString(w));
+        }
+    }
+
+    /// <param name="end">Where the script list ends; -1 when it could not be read to its end.</param>
+    private static List<string> ScriptNames(ReadOnlySpan<byte> v, out int end)
     {
         var names = new List<string>();
         var p = 0;
+        end = -1;
         try
         {
             var version = BitConverter.ToInt16(v[p..]); p += 4;   // version, object format
@@ -102,6 +160,7 @@ public static class EspVmad
                     };
                 }
             }
+            if (p <= v.Length) end = p;
         }
         catch (Exception e) when (e is ArgumentOutOfRangeException or InvalidDataException or IndexOutOfRangeException) { }
         return names;   // the names read before any damage

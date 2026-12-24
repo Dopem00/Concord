@@ -311,6 +311,43 @@ public static class EslifierTests
     }
 
     [Test]
+    public static void Slots_know_the_game_version_and_the_header()
+    {
+        using var sb = ListWithPlugins();
+        var m = Path.Combine(sb.Root, "mods");
+        var low = Plugin(["Skyrim.esm"], [("MISC", 0x0100), ("MISC", 0x0900)]);
+        Put(m, "Dep Mod/Low.esp", low);
+        BitConverter.GetBytes(1.70f).CopyTo(low, 30);   // HEDR, the version
+        Put(m, "Dep Mod/LowOld.esp", low);
+        Put(m, "Dep Mod/Many.esp", Plugin(["Skyrim.esm"], Enumerable.Range(0, 2049).Select(i => ("MISC", 0x700 + i)).ToArray()));
+        const string all = "BigMod.esp SmallMod.esp Low.esp LowOld.esp Many.esp";
+        sb.Write("profiles/Test/plugins.txt", string.Concat(all.Split(' ').Select(p => $"*{p}\n")));
+        sb.Write("profiles/Test/loadorder.txt", "Skyrim.esm\nUpdate.esm\n" + all.Replace(' ', '\n') + "\n");
+        EslSlotsReport At(string? game) => EslSlots.Scan(EslSlotsProfile(sb), null, true, game);
+        string Picks(EslSlotsReport r) => string.Join(" ", new[] { "SmallMod.esp", "Low.esp", "LowOld.esp", "Many.esp" }.Select(n => r.Plugins.First(p => p.Name == n).Pick));
+
+        // a new game: the wide range, but only with the header 1.71
+        var now = At("1.6.1170.0");
+        Assert.Equal("flag-only flag-only flag-only flag-only", Picks(now), "1.6.1170 takes 4,096 records from 000 on");
+        Assert.Contains("this one says 1.70", string.Join(" | ", now.Plugins.First(p => p.Name == "LowOld.esp").Warnings), "the old header");
+        Assert.False(now.Plugins.First(p => p.Name == "Low.esp").Warnings.Any(w => w.Contains("1.71")), "the header is 1.71 already");
+        Assert.False(now.Plugins.First(p => p.Name == "SmallMod.esp").Warnings.Any(w => w.Contains("1.71")), "no number below 800");
+
+        // an older one: 2,048 records from 800 on
+        var old = At("1.5.97.0");
+        Assert.Equal("flag-only needs-compacting needs-compacting not-eligible", Picks(old), "1.5.97");
+        Assert.Contains("on this game a light plugin's numbers start at 000800", old.Plugins.First(p => p.Name == "Low.esp").Why, "why");
+        Assert.Contains("the game is older than 1.6.1130", old.Plugins.First(p => p.Name == "Many.esp").Why, "why 2,048");
+        Assert.True(old.Notes.Any(n => n.Contains("your game is 1.5.97.0")), "the note names the version");
+        Assert.Equal(Picks(old), Picks(At(null)), "version not known: the stricter rule");
+        Assert.True(At(null).Notes.Any(n => n.Contains("version could not be read")), "and it says so");
+
+        // the older one with Backported Extended ESL Support
+        Put(m, "Dep Mod/SKSE/Plugins/BackportedESLSupport.dll", Encoding.ASCII.GetBytes("MZ"));
+        Assert.Equal(Picks(now), Picks(At("1.5.97.0")), "with the mod, as on a new game");
+    }
+
+    [Test]
     public static void SkyrimNet_warning_says_may()
     {
         using var sb = ListWithPlugins();

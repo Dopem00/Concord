@@ -91,6 +91,13 @@ public static class GuiFixHostTests
             var busy = (await Ask(h, "runs.current"))["data"]!["busy"]!;
             Assert.Equal("busy: concord extract (pid 42, since 03:00:00)", busy["line"]!.GetValue<string>(), "says who");
         }
+        // a check that shares the lock: held all the same, and named by its own line
+        using (new FileStream(Path.Combine(state, ".hccheck.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        using (new FileStream(Path.Combine(state, ".write.lock"), FileMode.OpenOrCreate, FileAccess.Read, FileShare.Read))
+        {
+            File.WriteAllText(Path.Combine(state, ".hccheck.lock.who"), "concord hccheck (pid 43, since 03:05:00)");
+            Assert.Equal("busy: concord hccheck (pid 43, since 03:05:00)", (await Ask(h, "runs.current"))["data"]!["busy"]!["line"]!.GetValue<string>(), "a shared holder");
+        }
         Assert.True((await Ask(h, "runs.current"))["data"]!["busy"] is null, "free again");
         h.Dispose();
     }

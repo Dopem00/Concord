@@ -38,8 +38,13 @@ window.Concord = window.Concord || {};
         <div class="foot"><span>Fix it</span><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("fixit")}</a>`;
       const items = r.items || [];
       // nothing to install, but the fix plan on the page has steps: the card says so instead of a green tick
-      const plan = items.length ? null : await ctx.adapter.read(PLAN).catch(() => null), todo = ((plan || {}).actions || []).filter((q) => q.severity !== "Info").length;
-      if (todo) return `<a class="card warn" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${badge("amber", `${n(todo)} to fix`)}</div>
+      const plan = await ctx.adapter.read(PLAN).catch(() => null), todo = ((plan || {}).actions || []).filter((q) => q.severity !== "Info").length;
+      // a missing master stops the game at its start: it comes before a mod to install
+      const first = items.length && ((plan || {}).actions || []).find((q) => q.id === "fixit-masters");
+      if (first) return `<a class="card urgent" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${badge("red", `${n(todo)} to fix`)}</div>
+        <div class="big">${esc(first.title)}.</div><div class="small muted">Then: ${esc(items[0].do)} Plan made ${esc(day(plan.taken))}.</div>
+        <div class="foot"><span>Fix it</span><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("fixit")}</a>`;
+      if (todo && !items.length) return `<a class="card warn" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${badge("amber", `${n(todo)} to fix`)}</div>
         <div class="big">Your fix plan has ${plural(todo, "thing")} to fix.</div><div class="small muted">Nothing to install. Plan made ${esc(day(plan.taken))}.</div>
         <div class="foot"><span>Fix it</span><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("fixit")}</a>`;
       return `<a class="card ${items.length ? "warn" : "good"}" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${items.length ? badge("amber", plural(items.length, "step")) : badge("green", "Nothing to install")}</div>
@@ -62,7 +67,7 @@ window.Concord = window.Concord || {};
   const changeLine = (c) => `<p class="small" data-part="made">${badge("green", "Changed")} ${esc(plain(c.reason))} <span class="muted">${when(c.started)}</span>
       ${c.can_undo ? `<button class="btn ghost" data-undo="${esc(c.id)}" data-reason="${esc(c.reason)}">Undo&hellip;</button> <span class="muted">${UNTIL}</span>` : `<span class="muted">${c.outcome === "undone" ? "Undone." : "Too late to undo here: MO2 has saved its lists since. Change it back in MO2."}</span>`}</p>`;
 
-  function itemHtml(i, done) {
+  function itemHtml(i, files, done) {
     const [tone, word] = KIND[i.kind] || ["grey", i.kind];
     const crash = i.kind === "known-fix" || i.kind === "check";
     const why = i.kind === "masters" ? "The game does not start while a file it needs is missing."
@@ -70,7 +75,7 @@ window.Concord = window.Concord || {};
         : crash && i.crashes ? `The game crashed ${plural(i.crashes, "time")} at the spot this mod repairs.` : plain(i.why);
     return `<div class="item-row" data-part="fix-item"><p>${badge(tone, word)} <b>${esc(plain(i.do))}</b></p>
       <p class="small">${esc(why)}${i.have ? ` You have version ${esc(i.have)}.` : ""}</p>
-      ${i.url ? `<p class="small">${ext(i.url, "Open its Nexus page")}</p>` : i.kind === "save" || i.kind === "masters" ? "" : `<p class="small muted">Concord knows no page for it. Look it up by its name.</p>`}${action(i, done)}
+      ${i.url ? `<p class="small">${ext(i.url, "Open its Nexus page")}</p>` : i.kind === "save" || i.kind === "masters" ? "" : `<p class="small muted">Concord knows no page for it. Look it up by its name.</p>`}${F.fixitFiles.stepHtml(files, i)}${action(i, done)}
       ${crash ? authors(`<p>${esc(plain(i.why))}</p>`) : ""}</div>`;
   }
 
@@ -93,7 +98,8 @@ window.Concord = window.Concord || {};
   // every mod and plugin with its tick, for the list to pick from
   async function modList(a) {
     const r = await a.call(["mo2", "list", "--json"]).catch(() => null);
-    return (r && r.exit_code === 0 && F.lastJson(r.stdout)) || null;
+    // a big list has thousands of rows: the command writes them into a file and prints only the counts
+    return (r && r.exit_code === 0 && await a.read("state\\mo2-list.json").catch(() => null)) || null;
   }
 
   async function patches(a) {
@@ -128,8 +134,7 @@ window.Concord = window.Concord || {};
   // ---------- the crash loop (lane concord_desktop_wave3_ui): did a tracked crash fix's crash come back? ----------
   // `crash loop status --json` reads decisions\crash-loop.json; "Did it come back?" runs `crash loop verify --json` (it
   // reads the crash logs and MO2's game sessions and writes back only the verdicts); "I played without a crash" runs
-  // `crash loop checkin` (a write: the dialog's token). `crash loop track` has no button here, so with nothing tracked the
-  // panel stays away: "I fixed it" on the Crashes page is the player's way.
+  // `crash loop checkin`, "Watch for it" `crash loop track` with a crash of the crash check (writes: the dialog's token).
   const can = (cap) => !F.shell || !F.shell.allowed || F.shell.allowed([cap]);
   const VERDICT = { Resolved: ["green", "It did not come back"], Recurred: ["red", "It came back"],
     PendingVerification: ["amber", "Not known yet"], Superseded: ["grey", "Replaced by a later fix"] };
@@ -138,31 +143,58 @@ window.Concord = window.Concord || {};
   async function crashLoop(a) {
     const r = await a.call(["crash", "loop", "status", "--json"]).catch((e) => ({ exit_code: 1, stderr: (e && e.message) || "" }));
     const j = r.exit_code === 0 ? F.lastJson(r.stdout) : null;
-    return j ? { fixes: j.fixes || [], checkIns: j.check_ins || [] } : { error: F.firstLine(r) || "Concord could not read the tracked crash fixes." };
+    const cr = await a.read("state\\crashes.json").catch(() => null);
+    const crashes = ((cr && cr.groups) || []).filter((g) => (g.files || []).length).sort((p, q) => String(q.last).localeCompare(String(p.last)));
+    return j ? { fixes: j.fixes || [], checkIns: j.check_ins || [], crashes } : { error: F.firstLine(r) || "Concord could not read the tracked crash fixes." };
   }
 
   function crashLoopPanel(s) {
     const head = `<h3>Crash fixes: did it come back?</h3><p class="small">You installed something against a crash. Concord watches whether the same crash happens again.</p>`;
     if (s.error) return `<div class="panel" data-part="crash-loop">${head}<p>${badge("grey", "Not read")} ${F.lineHtml(s.error)}</p></div>`;
-    if (!s.fixes.length) return "";
+    const crashes = (s.crashes || []).slice(0, 30);
+    const track = crashes.length ? `<div class="panel" data-part="crash-track"><h4>Did you just fix a crash?</h4>
+        <div class="row"><label class="small" for="cl-log">The crash</label><select id="cl-log">${crashes.map((g) => `<option value="${esc(g.files[g.files.length - 1])}">${when(g.last)}: ${esc(g.where || g.location)} (crash ${n(g.number)})</option>`).join("")}</select></div>
+        <div class="row b-mt4"><label class="small" for="cl-fix">What you did</label><input id="cl-fix" type="text" maxlength="300" size="44" autocomplete="off" placeholder="for example: updated Snowy Paths to 2.1">
+          <button class="btn primary" data-crash="track">Watch for it</button></div>
+        <p class="small muted">Concord then says after your next sessions whether this crash came back.</p></div>`
+      : "";
+    // nothing watched and no crash to watch for: the panel stays away
+    if (!s.fixes.length) return track ? `<div class="panel" data-part="crash-loop">${head}${track}</div>` : "";
     const live = s.fixes.filter((f) => f.status !== "Superseded"), old = s.fixes.length - live.length;
     const count = (st) => live.filter((f) => f.status === st).length;
     const pending = count("PendingVerification");
-    const rows = live.slice().sort((p, q) => String(q.tracked_at).localeCompare(String(p.tracked_at))).slice(0, 8).map((f) => {
+    const rows = live.slice().sort((p, q) => String(q.tracked_at).localeCompare(String(p.tracked_at))).map((f) => {
       const back = f.recurrences || [], other = f.other_crashes || [];
       return `<li data-part="crash-fix">${badge(...(VERDICT[f.status] || ["grey", f.status]))} <b>${esc(f.cause)}</b>
         <div class="small">Fix: ${esc(f.fix)} <span class="muted">(since ${when(f.tracked_at)})</span></div>
         <div class="small">${f.status === "Recurred" && back.length ? `It came back ${plural(back.length, "time")}, last on ${when(back[back.length - 1].at)}.`
           : `${plural(f.clean_runs || 0, "game session")} without it since then.`}${other.length ? ` ${plural(other.length, "other crash", "other crashes")} since, at another spot.` : ""}${f.checked_at ? ` <span class="muted">Checked ${when(f.checked_at)}.</span>` : ""}</div></li>`;
-    }).join("");
+    });
     return `<div class="panel" data-part="crash-loop">${head}
       <p>${count("Resolved") ? badge("green", `${count("Resolved")} solved`) : ""} ${count("Recurred") ? badge("red", `${count("Recurred")} came back`) : ""} ${pending ? badge("amber", `${pending} not known yet`) : ""}
           ${s.checkIns.length ? `<span class="small muted">${plural(s.checkIns.length, "game session")} without a crash marked by you.</span>` : ""}</p>
-        <ul>${rows}</ul>${live.length > 8 ? `<p class="small muted">${plural(live.length - 8, "more fix", "more fixes")} not shown here.</p>` : ""}
+        <ul>${rows.slice(0, 8).join("")}</ul>${rows.length > 8 ? `<details class="item"><summary><span class="t">${plural(rows.length - 8, "older fix", "older fixes")}</span></summary><div class="body"><ul>${rows.slice(8).join("")}</ul></div></details>` : ""}
         ${old ? `<p class="small muted">${plural(old, "older fix", "older fixes")} replaced by a later one for the same crash.</p>` : ""}
       <div class="row">${live.length ? `<button class="btn" data-act="check" data-title="Did the crashes come back?" data-args='["crash","loop","verify","--json"]'>&#x21BB; Did it come back?</button>` : ""}
         ${pending ? `<button class="btn ghost" data-crash="checkin">I played without a crash&hellip;</button>` : ""}</div>
-      ${authors(`<ul>${live.slice(0, 8).map((f) => `<li>${esc(f.fix)}: <span class="mono">${esc(f.signature)}</span>${f.address_id ? ` (Address Library id ${esc(f.address_id)})` : ""}</li>`).join("")}</ul>`)}</div>`;
+      ${track}${authors(`<ul>${live.map((f) => `<li>${esc(f.fix)}: <span class="mono">${esc(f.signature)}</span>${f.address_id ? ` (Address Library id ${esc(f.address_id)})` : ""}</li>`).join("")}</ul>`)}</div>`;
+  }
+
+  async function crashTrack(ctx, root) {
+    const sel = root.querySelector("#cl-log"), log = sel.value, fix = root.querySelector("#cl-fix").value.trim();
+    if (!fix) { F.toast("&#x2716; Say in a few words what you did about it."); return; }
+    if (fix.startsWith("--")) { F.toast("&#x2716; Start with a word, not with --."); return; }
+    const args = ["crash", "loop", "track", "--crash-log", log, "--fix", fix];
+    const ok = await ctx.openModal(`<h2 id="modal-title">Watch for this crash?</h2>
+      <p><b>${esc(sel.options[sel.selectedIndex].text)}</b></p><p>What you did: ${esc(fix)}</p>
+      <p class="small muted">Concord writes the crash's fingerprint into its own notes for this list (decisions\\crash-loop.json). Nothing in the game or in MO2 changes.</p>
+      <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-close="ok">Watch for it</button></div>
+      ${cmd(`crash loop track --crash-log "${log}" --fix "${fix}"`)}`);
+    if (ok !== "ok") return;
+    const j = await F.write(ctx, "Watch for a crash", args, { id: "crash-loop" });
+    if (j && j.state === "done") F.toast("&#x2714; Noted. After your next sessions press Did it come back?");
+    else if (j) F.toast(`&#x2716; ${esc((j.error && j.error.first_line) || "Not noted.")}`);
+    if (F.ctx && F.ctx.rerender) F.ctx.rerender();
   }
 
   async function crashCheckIn(ctx) {
@@ -199,8 +231,8 @@ window.Concord = window.Concord || {};
       act: (x, m) => m.links ? jump("links", "Show the repair") : `<div class="row"><button class="btn" data-links="preview">See what Concord would repair</button></div>`,
       undo: "The repairs go into one new mod. An Undo button for it then appears on this page." },
     "fixit-masters": { why: "The game does not start while a file that a plugin needs is missing. Install what is missing, or turn the plugin off.",
-      act: (x, m) => (x.steps || []).map((t) => String(t).match(/^(.+?\.es[pml])\b.*?needs (.+?)(?:: install|$)/i)).filter(Boolean).slice(0, 10)
-        .map((t) => `<p class="small"><b>${esc(t[1])}</b> needs ${esc(t[2])}.</p>${offButton("plugin", t[1], m.done)}`).join("") },
+      act: (x, m) => (x.steps || []).map((t) => String(t).match(/^(.+?\.es[pml])\b.*?needs (.+?)(?: \(not active: the (mod ".+?") has it, but (that mod|the plugin) is switched off\).*|: install.*|$)/i)).filter(Boolean).slice(0, 10)
+        .map((t) => `<p class="small"><b>${esc(t[1])}</b> needs ${esc(t[2])}.${t[3] ? ` You already have it, in the ${esc(t[3])}, but ${esc(t[4])} is switched off. Turn it on: <a href="#full/switch">Mods on or off</a>.` : ""}</p>${offButton("plugin", t[1], m.done)}`).join("") },
     "darkface-plan": { why: "Their head comes from one mod and their skin colour from another. Often that is fine: a hair mod changes only the head. Sometimes the face looks dark or grey. Do this only if you saw such a face in the game. Concord then copies a head and a skin colour that belong together into a new mod. The catch: if a hair mod gave this person a new hair, that hair is lost and the old one comes back. You see the names first, then you decide. Afterwards you open MO2 and turn the new mod on in the left list.",
       act: () => `<div class="row"><button class="btn" data-face="plan">Show me these faces&hellip;</button></div>`, undo: "Do you want the old faces back? The Maintenance page has an Undo for it." },
     "itm-stale": { title: (x) => `${(String(x.title || "").match(/^\d+/) || ["Some"])[0]} cleaned plugin copies need a look`, why: "You cleaned these plugins earlier. The mods behind them have changed since, so the cleaned copy may hide an update.", act: () => go("#full/maintain", "Open Maintenance") },
@@ -288,11 +320,15 @@ window.Concord = window.Concord || {};
   }
 
   let lists = null;
+  F.forgets.push(() => { lists = null; planError = ""; Object.assign(hand, { q: "", name: "", q2: "", other: "" }); });
   async function view(ctx) {
     const a = ctx.adapter;
-    const [r, done, lp, written, cl, hp, jobs, ml] = await Promise.all([a.read(FILE).catch(() => null), changes(a), a.read(LINKS).catch(() => null), patches(a),
-      can("crash-loop-json") ? crashLoop(a) : null, can("health-plan-json") ? a.read(PLAN).catch(() => null) : null, Promise.resolve(a.jobs ? a.jobs() : []).catch(() => []), can("mo2-list") ? modList(a) : null]);
+    const [r, done, lp, written, cl, hp, jobs, ml, found] = await Promise.all([a.read(FILE).catch(() => null), changes(a), a.read(LINKS).catch(() => null), patches(a),
+      can("crash-loop-json") ? crashLoop(a) : null, can("health-plan-json") ? a.read(PLAN).catch(() => null) : null, Promise.resolve(a.jobs ? a.jobs() : []).catch(() => []), can("mo2-list") ? modList(a) : null,
+      can("fixit-files") ? F.fixitFiles.load(a) : null, can("symptom") ? F.symptom.load(a) : null]);
     lists = ml;
+    // files found for another game version are no longer the right ones
+    const files = found && r && found.runtime === r.runtime ? found : null;
     const m = { done, links: !!lp, busy: (jobs || []).some((j) => j.state === "running" && isPlan(j)) };
     // the link repair has its own panel, and the plan its step
     const items = ((r && r.items) || []).filter((i) => i.kind !== "links");
@@ -301,7 +337,7 @@ window.Concord = window.Concord || {};
     const missing = ((r && r.missing) || []).filter((t) => !/broken-link plan/.test(t)).map(plain).filter(Boolean);
     const inst = `<div class="panel" data-part="install"><h3>What to install</h3>${!r
       ? `<p role="status">${badge("grey", "Not checked yet")} Press Check for problems again. Concord looks at your SKSE mods and your crash logs, then says what to install.</p>`
-      : `${items.length ? `<p class="small">Get each file from its page and install it with MO2 as usual. Concord installs nothing by itself.</p>${items.map((i) => itemHtml(i, done)).join("")}`
+      : `${can("fixit-files") ? F.fixitFiles.panel(files, items) : ""}${items.length ? `<p class="small">Get each file from its page and install it with MO2 as usual. Concord installs nothing by itself.</p>${items.map((i) => itemHtml(i, files, done)).join("")}`
         : `<p role="status">${badge("green", "Nothing to install")} All your SKSE mods fit your game version${game ? ` (${esc(game)})` : ""}. Every crash fix Concord knows for you is installed.</p>`}
          ${missing.map((t) => `<p class="small muted">${esc(t)}</p>`).join("")}`}
       ${r ? authors(`<button class="btn ghost" data-act="report" data-path="state\\fixit.md">Full report as a text file</button>`) : ""}</div>`;
@@ -309,7 +345,7 @@ window.Concord = window.Concord || {};
       what: `<p>What Concord found wrong in your list, and how to put it right.</p>`,
       why: `<p>Some faults you see in the game, like a dark face. Others show up only later, as a crash. Concord looks for both.</p>`,
       todo: `<p>Start with the first step of the plan. Each step has a button. Concord always shows you a change first, and you can undo it.</p>`,
-      body: (can("health-plan-json") ? healthPanel(hp, m) : "") + inst + (cl ? crashLoopPanel(cl) : "")
+      body: (can("symptom") ? F.symptom.panel() : "") + (can("health-plan-json") ? healthPanel(hp, m) : "") + inst + (cl ? crashLoopPanel(cl) : "")
         + (!lp && !written.length && planLinks ? "" : linksPanel(lp, written, done)) + handHtml(ml, done) });
   }
 
@@ -344,7 +380,7 @@ window.Concord = window.Concord || {};
     const j = await F.write(ctx, "Write the repair mod", ["fixit", "links", "--apply"], { id: "linkfix" });
     if (F.ctx && F.ctx.rerender) F.ctx.rerender();
     // the result (lane w021-winwrite): Concord's own lines (the read-back), the ledger entry, the undo
-    await F.result(ctx, "Write the repair mod", j, { next: "Refresh MO2 (F5) and turn the new mod on.",
+    await F.result(ctx, "Write the repair mod", j, { next: `${F.MO2_SHOW} and turn the new mod on.`,
       undo: "Press Undo under Broken links, on this page." });
   }
 
@@ -355,7 +391,7 @@ window.Concord = window.Concord || {};
     if (ok !== "ok") return;
     const j = await F.write(ctx, "Undo the repair mod", ["fixit", "undo", id, "--apply"], { id: "linkfix" });
     if (F.ctx && F.ctx.rerender) F.ctx.rerender();
-    await F.result(ctx, "Undo the repair mod", j, { next: "Refresh MO2 (F5).", undo: "Look at the broken links again and write a new repair mod." });
+    await F.result(ctx, "Undo the repair mod", j, { next: `${F.MO2_SHOW}.`, undo: "Look at the broken links again and write a new repair mod." });
   }
 
   async function cleanSave(ctx, save) {
@@ -409,6 +445,8 @@ window.Concord = window.Concord || {};
   F.pages.push({
     route: /^full\/fixit(\/|$)/, render: view,
     bind(root, ctx) {
+      F.fixitFiles.bind(root, ctx);
+      F.symptom.bind(root, ctx);
       const once = (b, busy, f) => async () => {
         if (b.disabled) return;
         const label = b.innerHTML;
@@ -428,6 +466,7 @@ window.Concord = window.Concord || {};
       $$("[data-undo]", root).forEach((b) => b.addEventListener("click", () => undo(ctx, b.dataset.undo, b.dataset.reason)));
       $$("[data-undo-links]", root).forEach((b) => b.addEventListener("click", () => linksUndo(ctx, b.dataset.undoLinks, b.dataset.plugin)));
       $$("[data-clean]", root).forEach((b) => b.addEventListener("click", () => cleanSave(ctx, b.dataset.clean)));
+      $$('[data-crash="track"]', root).forEach((b) => b.addEventListener("click", () => crashTrack(ctx, root)));
       $$('[data-crash="checkin"]', root).forEach((b) => b.addEventListener("click", () => crashCheckIn(ctx)));
       $$("[data-links]", root).forEach((b) => b.addEventListener("click", once(b, b.dataset.links === "apply" ? "" : "Looking at the broken links&hellip;", () => b.dataset.links === "apply" ? linksApply(ctx) : linksPreview(ctx))));
       // a check or the plan of this page began or ended: draw the page again (the owner's plan was made and the page kept
@@ -480,5 +519,5 @@ window.Concord = window.Concord || {};
       }
     });
   }
-  F.fixit = { view, setArgs, preview, undo, linksPreview, linksApply, linksUndo, cleanSave, crashLoop, crashLoopPanel, crashCheckIn, healthPanel, plain, hand, handHtml, found, modList };
+  F.fixit = { view, setArgs, preview, undo, linksPreview, linksApply, linksUndo, cleanSave, crashLoop, crashLoopPanel, crashCheckIn, crashTrack, healthPanel, plain, hand, handHtml, found, modList };
 })(window.Concord);

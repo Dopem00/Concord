@@ -83,6 +83,9 @@ public sealed class RedoSession
     public bool PatchBack { get; set; }
     public List<string> Failed { get; set; } = [];
     public string? Outcome { get; set; }
+    /// <summary>The Concord process at work on it, on record before anything is written and gone when it was done: still
+    /// there later, it was stopped half way.</summary>
+    public int? Writing { get; set; }
 }
 
 /// <summary>`concord redo apply`: the hand edits an update lost, written again from their redo records (DESIGN §51 writing
@@ -346,7 +349,14 @@ public static class RedoApply
     {
         RefuseWhileRunning(running, "written");
         if (plan.Writes == 0) throw new InvalidOperationException("nothing to write: no lost edit in the plan can be written (the manual steps are listed)");
-        var s = new RedoSession { Id = now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..4], When = now.ToString("s") };
+        var s = new RedoSession { Id = now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..4], When = now.ToString("s"), Writing = Environment.ProcessId };
+        // one stopped before anything was written: what this one writes is not that one's
+        foreach (var old in Changes(stateDir).Where(o => o.Writing != null && o.Outcome == null && !Directory.Exists(o.PatchDir) &&
+                                                         o.Files.All(f => File.Exists(f.Path) && RedoRecords.Sha256(f.Path) == f.Before)))
+        {
+            (old.Outcome, old.Writing) = (LinkFix.NeverWritten, null);
+            SaveSession(stateDir, old);
+        }
         var today = now.ToString("yyyy-MM-dd");
         foreach (var it in plan.Items.Where(i => i.Action == "write"))
         {
@@ -395,6 +405,7 @@ public static class RedoApply
                 catch (Exception x) when (x is InvalidOperationException or IOException or UnauthorizedAccessException or TimeoutException)
                 { s.Failed.AddRange(patches.Select(i => $"{i.Id} {i.File}: {First(x.Message)}")); }
         }
+        s.Writing = null;
         if (s.Files.Count > 0 || s.PatchDir != null) SaveSession(stateDir, s);
         else if (Directory.Exists(SessionsDir(stateDir))) File.Delete(System.IO.Path.Combine(SessionsDir(stateDir), s.Id + ".json"));
         return s;
@@ -434,7 +445,15 @@ public static class RedoApply
     {
         var before = Directory.Exists(modsDir) ? Directory.GetDirectories(modsDir).Select(System.IO.Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase) : [];
         var ops = new JsonArray(items.SelectMany(i => i.Ops!.Select(o => o!.DeepClone())).ToArray());
-        var reply = apply(PatchName, ops);
+        // on record before houseCARL writes, under the name its folder gets; an older patch of that name is not this one
+        if (!before.Contains("houseCARL - " + PatchName))
+        {
+            (s.PatchDir, s.PatchPlugin) = (System.IO.Path.Combine(modsDir, "houseCARL - " + PatchName), PatchName + ".esp");
+            SaveSession(stateDir, s);
+        }
+        string reply;
+        try { reply = apply(PatchName, ops); }
+        finally { if (s.PatchDir != null && !Directory.Exists(s.PatchDir)) s.PatchDir = s.PatchPlugin = null; }
         var made = (Directory.Exists(modsDir) ? Directory.GetDirectories(modsDir) : []).Where(d => !before.Contains(System.IO.Path.GetFileName(d)))
             .Select(d => (Dir: d, Plugin: Directory.GetFiles(d, "*.esp").FirstOrDefault())).Where(x => x.Plugin != null).ToList();
         if (made.Count != 1)
@@ -482,6 +501,13 @@ public static class RedoApply
             s.PatchRecords.Add(new RedoWritten { Id = e.Id, Path = it.Path, Before = it.Before, After = it.Before, Was = was });
         }
     }
+
+    /// <summary>What a stop left half done of this apply, in plain words; null when nothing is.</summary>
+    public static string? HalfDone(RedoSession s) => s.Writing != null && s.Outcome == null && (s.Files.Count > 0 || Directory.Exists(s.PatchDir))
+        ? "Concord was stopped while it put your lost edits back. Some of them may be in place, others not"
+        : null;
+
+    public static string FileOf(string stateDir, string id) => System.IO.Path.Combine(SessionsDir(stateDir), id + ".json");
 
     public static List<RedoSession> Changes(string stateDir)
     {
@@ -541,8 +567,10 @@ public static class RedoApply
         if (s.PatchDir != null && !s.PatchBack)
         {
             var plugin = System.IO.Path.Combine(s.PatchDir, s.PatchPlugin!);
-            if (!File.Exists(plugin)) left.Add($"{plugin}: gone already");
-            else if (Ledger.Sha256(plugin) != s.PatchSha) left.Add($"{plugin}: changed since it was written - remove its mod folder by hand");
+            var half = s.PatchSha == null;   // stopped before Concord had read what houseCARL wrote
+            if (half && !Directory.Exists(s.PatchDir)) s.PatchBack = true;
+            else if (!half && !File.Exists(plugin)) left.Add($"{plugin}: gone already");
+            else if (!half && Ledger.Sha256(plugin) != s.PatchSha) left.Add($"{plugin}: changed since it was written - remove its mod folder by hand");
             else
             {
                 var kept = System.IO.Path.Combine(keptRoot, s.Id, System.IO.Path.GetFileName(s.PatchDir));
@@ -566,6 +594,7 @@ public static class RedoApply
             }
         }
         s.Outcome = stuckAt.Count > 0 ? null : left.Count == 0 ? $"undone {now:s}" : $"partly undone {now:s}";
+        if (s.Outcome != null) s.Writing = null;
         Util.Json.Write(file, s);
         return (s, done, left);
     }

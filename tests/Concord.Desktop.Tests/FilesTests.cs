@@ -111,8 +111,8 @@ public static class FilesTests
         var path = Path.Combine(Temp.Dir("settings"), "settings.json");
         var s = WindowSettings.Load(path);
         Assert.Equal("ask", s.Internet, "default Internet: Ask me each time");
-        Assert.True(s.CheckOnStart && !s.ShowCommands, "defaults");
-        s.Apply(Json.Parse("""{"mode":"solo","internet":"never","showCommands":true,"largerText":true}"""));
+        Assert.True(s.CheckOnStart && !s.ShowCommands && !s.LightTheme, "defaults");
+        s.Apply(Json.Parse("""{"mode":"solo","internet":"never","showCommands":true,"lightTheme":true,"largerText":true}"""));
         s.HouseCarl = @"D:\hc\housecarl-mcp.exe";
         s.Workspace = WorkspaceChoice.For(@"C:\MO2", "Main");
         s.PickedFolders.Add(@"D:\Lists\Big");
@@ -122,7 +122,7 @@ public static class FilesTests
         var back = WindowSettings.Load(path);
         back.Save(path);
         var again = WindowSettings.Load(path);
-        Assert.Equal("solo|never|True|True", $"{again.Mode}|{again.Internet}|{again.ShowCommands}|{again.LargerText}", "values");
+        Assert.Equal("solo|never|True|True|True", $"{again.Mode}|{again.Internet}|{again.ShowCommands}|{again.LightTheme}|{again.LargerText}", "values");
         Assert.Equal(@"C:\MO2\Concord\Main", again.Workspace!.Root, "workspace");
         Assert.Equal(@"D:\Lists\Big", again.PickedFolders.Single(), "picked folders");
         Assert.Contains("futureKey", File.ReadAllText(path), "unknown keys kept");

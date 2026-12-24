@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Concord.Core.Decide;
 using Concord.Core.Extract;
+using Concord.Core.SkyrimNet;
 using Concord.Core.Vfs;
 
 namespace Concord.Core.Deliver;
@@ -343,6 +344,13 @@ public static class Builders
             var rel = rel0;
             var provs = v.Files.GetValueOrDefault(rel) ?? [];
             var basisProv = provs.LastOrDefault(p => !p.Layer.Equals(opt.ConfigModName, StringComparison.OrdinalIgnoreCase));
+            // a file of SkyrimNet that holds a password or a key is never copied into the delivery
+            if (SnFiles.Under(rel) && (SnFiles.FileProblem(rel, basisProv) ?? (g.Any(i => SnFiles.LooksSecret(i.S.Final)) ? SnFiles.HoldsSecret : null)) is { } closed)
+            {
+                foreach (var i in g) res.Failed.Add((i, closed));
+                if (g.Count == 0) res.Notes.Add($"{rel}: {closed}");
+                continue;
+            }
             string outRel = rel;
             // empty: a file nothing ships yet (an MCM Helper user ini); archived: the patched copy goes out loose at the same path
             var basis = basisProv == null ? [] : ExtractContext.ReadBytes(basisProv);

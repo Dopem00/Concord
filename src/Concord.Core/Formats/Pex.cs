@@ -158,6 +158,7 @@ public static partial class Pex
     private static readonly HashSet<string> Prims = new(StringComparer.OrdinalIgnoreCase)
         { "", "none", "int", "float", "bool", "string", "var" };
     private static readonly HashSet<string> GlobalSetters = new(StringComparer.OrdinalIgnoreCase) { "SetValue", "SetValueInt", "Mod" };
+    private static readonly HashSet<string> KeyWords = new(StringComparer.OrdinalIgnoreCase) { "OnKeyDown", "OnKeyUp", "RegisterForKey", "OnPlayerLoadGame", "OnGameReload" };
     private static readonly HashSet<string> RandomFns = new(StringComparer.OrdinalIgnoreCase) { "RandomInt", "RandomFloat" };
 
     /// <summary>The key a getter's string arguments name: an MCM Helper setting ("iChance:General") first, else the first
@@ -202,8 +203,9 @@ public static partial class Pex
             }
         }
         for (int i = 0, n = r.U16(); i < n; i++) { r.U16(); r.U8(); } // user flags
-        // a script with a key handler: every function's steps are read for the hotkey contexts (KeySteps)
-        var keyScript = st.Any(x => x.Equals("OnKeyDown", StringComparison.OrdinalIgnoreCase) || x.Equals("OnKeyUp", StringComparison.OrdinalIgnoreCase));
+        // a script that handles or registers keys, or runs at a load: every function's steps are read (KeySteps), for the hotkey
+        // contexts and for "does it register this key again at every load"
+        var keyScript = st.Any(x => KeyWords.Contains(x));
 
         var vars = new Dictionary<string, string>(Cmp);   // script variable (incl. "::X_var" auto-property backing) -> type
         var setters = new Dictionary<string, HashSet<int>>(Cmp);   // function -> parameters it sets as a global

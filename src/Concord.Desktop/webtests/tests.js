@@ -20,7 +20,7 @@
 
   // the full pages' sample lists (web/full/*/sample.js, from disk only) added to web A's fake list
   async function clicksSample() {
-    for (const f of ["whichwins", "hotkeys", "history", "tips", "install", "codex", "devbench", "perf", "steward", "fixit", "maintain", "navmesh", "recordclashes"])
+    for (const f of ["whichwins", "hotkeys", "allsettings", "history", "tips", "install", "codex", "devbench", "perf", "steward", "switch", "fixit", "maintain", "navmesh"])
       await new Promise((res, rej) => { const s = document.createElement("script"); s.src = `full/${f}/sample.js`; s.onload = res; s.onerror = () => rej(new Error("no " + s.src)); document.head.appendChild(s); });
     const S = C.fullSample, fake = a();
     for (const [k, v] of Object.entries(S.files)) if (!(k in fake.files)) fake.files[k] = JSON.parse(JSON.stringify(v));
@@ -104,9 +104,9 @@
       await H.go("settings");
       const netPanel = await H.waitFor(() => $$(".panel").find((p) => /^Internet/.test(p.textContent.trim())), 3000);
       const netText = netPanel ? netPanel.textContent : "";
-      ok(["Nexus facts", "The update check", "Ask Nexus", "Saved Nexus pages", "Tracked mods", "Compare with Nexus"].every((s) => netText.includes(s)) && $$("li", netPanel).every((li) => /Sent: /.test(li.textContent)), "Settings > Internet names every lookup and what each sends");
+      ok(["Nexus facts", "The update check", "Ask Nexus", "Saved Nexus pages", "Tracked mods", "Compare with Nexus", "Install it for me"].every((s) => netText.includes(s)) && $$("li", netPanel).every((li) => /Sent: /.test(li.textContent)), "Settings > Internet names every lookup and what each sends");
       ok(!/mod ids only|both lookups|Two Concord lookups/.test(netText), "and no longer says there are two, or mod ids only");
-      ok(/numbers of the files you installed/.test(netText) && /checksum \(MD5\)/.test(netText) && /patches search/.test(netText), "the installed files' numbers, the checksum and patches search are named (review S6)");
+      ok(/numbers of the files you installed/.test(netText) && /checksum \(MD5\)/.test(netText) && /search for a patch/.test(netText), "the installed files' numbers, the checksum and the patch search are named (review S6)");
       ok(/The command line and your AI app ask Nexus by themselves, unless you choose Never/.test(netText), "and who asks without a question");
       await H.go("home");
 
@@ -114,6 +114,11 @@
       C.app.status = Object.assign({}, statusWas, { mods: 1, paths: 1 });
       await H.go("home");
       ok($$(".stat .l").some((x) => x.textContent === "mods read, 1 file"), "one file is 1 file, not 1 files");
+      ok(!$('[data-part="half-done"]'), "nothing half done: no word of it");
+      C.app.status = Object.assign({}, statusWas, { half_done: [{ text: "Concord was stopped while it wrote the patch 'A<b>'.", next: "concord xfix undo one --apply" }] });
+      await H.go("home");
+      const half = $('[data-part="half-done"]');
+      ok(half && half.textContent.includes("while it wrote the patch 'A<b>'.") && half.textContent.includes("concord xfix undo one --apply"), "what a stop left half done, with the next step");
       C.app.status = statusWas;
       await H.go("home");
 
@@ -305,8 +310,14 @@
       current = "crashes detail";
       await H.go("card/crashes");
       eq($$('[data-part="known-fixes"] tbody tr').length, 3, "three known fixes");
-      eq($$("details.item[data-crash]").length, 4, "four crashes");
+      eq($$("details.item[data-crash]").length, 5, "five crashes");
       ok(/Came back after you marked it fixed/.test($('[data-crash="3"]').textContent), "the reopened crash says so");
+      ok(/Came back 22 hours after your note of 2026-12-18 20:02/.test($('[data-crash="3"] [data-part="came-back"]').textContent), "and when, after which note");
+      ok(/Came back after your note/.test($('[data-crash="5"] summary').textContent), "an open note: it came back after it");
+      ok(/MarkerX \(mesh MarkerX\.nif\), reference FF00116B .*base record XMarker 00003B in Skyrim\.esm/.test($('[data-crash="5"] [data-part="near"]').textContent), "the object by reference and base record");
+      const kc = $('[data-crash="5"] [data-part="known-cause"]');
+      ok(/Known cause, check if you have both mods/.test(kc.textContent) && /Dynamic Candles NG .*in your list/.test(kc.textContent) && /Dynamic Footprints .*not in this list/.test(kc.textContent) && /Source: /.test(kc.textContent), "the known cause with its mods and source");
+      ok(!$('[data-crash="1"] [data-part="known-cause"]') && !$('[data-crash="1"] [data-part="near"]'), "nothing made up where a report has none");
       ok(/What this is/.test($(".wwd").textContent) && /What to do/.test($(".wwd").textContent), "What / Why / What to do");
       noStyle("crashes");
       $('[data-action="copy-card"]').click();
@@ -314,7 +325,7 @@
       ok(/Crash 1/.test(a().clipboard || "") && /Door Path Null Cell Fix/.test(a().clipboard || ""), "Copy as text");
 
       current = "copy for help (0.2.1)";
-      eq($$('[data-action="copy-help"][data-card="crashes"]').length, 4, "one Copy for help per crash");
+      eq($$('[data-action="copy-help"][data-card="crashes"]').length, 5, "one Copy for help per crash");
       $('[data-crash="1"] [data-action="copy-help"]').click();
       await H.sleep(50);
       const help = a().clipboard || "";
@@ -323,6 +334,8 @@
       ok(/Versions: Skyrim 1\.6\.1170, SKSE 2\.2\.6/.test(help), "the versions the status knows: " + (help.match(/Versions:.*/) || [""])[0]);
       ok(/Newest log: crash-2026-12-16-20-05-31\.log/.test(help) || /Newest log: crash-/.test(help), "the newest log's name");
       ok(!/\\Users\\you/i.test(help), "no user folder in the text");
+      eq(help.trim().split("\n").pop(), "(Made with Concord: https://www.nexusmods.com/skyrimspecialedition/mods/204041)", "the last line says where it came from");
+      eq(help.split("/mods/204041").length, 2, "with one link");
       eq(C.util.share.anonymize("C:\\Users\\you\\Documents\\x.log and D:/Users/Bob/y"), "%USERPROFILE%\\Documents\\x.log and %USERPROFILE%/y", "user folders become %USERPROFILE%");
       eq(C.util.share.anonymize("C:\\Users\\Jane Smith\\x.log"), "%USERPROFILE%\\x.log", "a user name with a space goes as a whole");
       ok(/^Nothing found in what was checked\. 1 part is not checked yet/.test(C.health.headline([{ level: "ok" }, { level: "ref" }])), "a part half checked is not All good: " + C.health.headline([{ level: "ok" }, { level: "ref" }]));
@@ -400,7 +413,7 @@
       noStyle("saves");
 
       current = "plugin check detail";
-      await H.go("card/plugins");
+      await H.go("card/plugins/hc/all/1");
       eq($$("details.item[data-plugin]").length, 4, "four plugins with problems");
       await H.go("card/plugins/lightid");
       eq($$("details.item[data-light]").length, 1, "one plugin with IDs too high for a light master");
@@ -408,6 +421,8 @@
       ok(/1 more with nothing to fix by hand/.test($("#content").textContent), "the quiet one is folded away");
       await H.go("card/plugins/loot");
       eq($$("#content table tbody tr").length, 2, "two LOOT notes");
+      ok(/^See <a href="https:..github.com.x.y"[^>]*>the page [^<]*<.a> &lt;b&gt;$/.test(C.cards.byId.plugins.noteHtml("See [the page](https://github.com/x/y) <b>").replace(/↗|&#x2197;/, "")), "a link in LOOT's note is a link, the rest stays text");
+      ok(C.cards.byId.plugins.noteHtml("Take one **OR** the **other <i>** now, 2 ** 3") === "Take one <b>OR</b> the <b>other &lt;i&gt;</b> now, 2 ** 3", "bold words in LOOT's note are bold, without the asterisks");
       await H.go("card/plugins/masters");
       eq($$('[data-part="master"]').length, 1, "one missing master");
       noStyle("plugins");
@@ -459,6 +474,15 @@
       await a().setSetting("show_commands", false);
       await H.sleep(30);
       ok(document.body.classList.contains("cmds-off"), "and off hides them again");
+      // the light look: on by the setting, and every colour of the dark list has a light one
+      const bg = () => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+      const darkBg = bg();
+      await a().setSetting("light_theme", true);
+      await H.sleep(30);
+      ok(document.documentElement.dataset.theme === "light" && bg() !== darkBg, "Light colors on: the light list of colours");
+      await a().setSetting("light_theme", false);
+      await H.sleep(30);
+      ok(bg() === darkBg, "and off: Concord's own dark look");
     },
 
     async clean() {
@@ -520,7 +544,7 @@
       eq(level("crashes"), "gone", "Crashes needs Crash Logger");
       eq(level("dlls"), "gone", "SKSE plugins needs SKSE");
       eq(level("plugins"), "needs", "Plugin check: a missing master needs you with or without houseCARL");
-      ok(/1 missing master: the game crashes/.test($('[data-card="plugins"]').textContent), "the missing master leads the tile");
+      ok(/1 missing master \([^)]+\): the game crashes/.test($('[data-card="plugins"]').textContent), "the missing master leads the tile");
       ok(!/Needs houseCARL$/.test($('[data-card="plugins"] .badge').textContent), "and the badge does not say Needs houseCARL");
       eq(C.cards.byId.plugins.tile({ state: "gone", level: "gone", noHouseCarl: true, masters: [], lootPlugins: [], loot: null, health: null, light: null }).badgeText, "Needs houseCARL", "without one it needs houseCARL");
       eq(level("updates"), "gone", "Updates with Internet = Never and no answers");
@@ -536,7 +560,16 @@
       eq(JSON.stringify(C.app.status.next), JSON.stringify(["hccheck"]), "status still names the houseCARL check");
       eq(C.app.dueNext(), null, "without houseCARL nothing else is due (the check on start stays quiet)");
       const fp = C.app.fullPlan().steps.map((s) => s.id).join(",");
-      eq(fp, "crashes,dlls,saves,deps", "Check again runs the whole slim check, never an empty plan");
+      eq(fp, "crashes,dlls,saves,deps,fixit,health-plan", "Check again runs the whole slim check, never an empty plan");
+      // a list with no save yet keeps Saves due for ever: pressed, Check again looked for a save and at nothing else
+      const jobsWas = C.app.jobs;
+      C.app.status = C.app.normStatus({ cards: { crashes: { last: "x" }, skse_dlls: { last: "x" }, saves: { last: null }, health: { last: "x" }, hccheck: { last: null } } });
+      eq(C.app.fullPlan().steps.map((s) => s.id).join(","), "saves", "a list never looked at for saves: only that is due");
+      C.app.jobs = [{ id: "nosave", title: "Check again", state: "done", ended: new Date().toISOString(), steps: [{ id: "saves", args: ["saves"], state: "done", note: "No saves yet" }] }].concat(jobsWas);
+      eq(C.app.fullPlan().steps.map((s) => s.id).join(","), "crashes,dlls,saves,deps,fixit,health-plan", "no save found last time: Check again checks the list, not only the empty saves folder");
+      eq(C.app.fullPlan({ start: true }).steps.map((s) => s.id).join(","), "saves", "the check on start still only looks for a first save");
+      eq(C.app.fullPlan({ start: true }).title, "Check again", "its name is what the button says");
+      C.app.jobs = jobsWas;
       C.app.status = stWas;
       eq(await C.app.startPlan({ title: "Nothing", steps: [] }), null, "an empty plan starts nothing");
       ok(/Everything is up to date/.test(($("#modal") || document.body).textContent) && !!$('[data-part="nothing-to-run"]'), "and says so");
@@ -549,7 +582,7 @@
       ok(/once LOOT has run once/.test(noMl.small) && !/LOOT's 0 notes/.test(noMl.small), "no masterlist: says LOOT has not run, never 0 notes: " + noMl.small);
       eq($('[data-card="plugins"]').getAttribute("href"), "#card/plugins/masters", "and opens the missing master");
       await H.go("card/plugins/loot");
-      ok(/LOOT's masterlist/.test($("#content").textContent), "LOOT's notes without houseCARL");
+      ok(/LOOT's list of known problems/.test($("#content").textContent), "LOOT's notes without houseCARL");
       await H.go("card/updates");
       ok(/Never/.test($('[data-part="online"]').textContent), "Updates says Internet is Never");
       await H.go("card/crashes");
@@ -584,7 +617,7 @@
       ok(!/<no data>|<empty>/.test(st), "no <no data> / <empty>");
       ok(/scripts the save keeps no name for/.test(st), "said in words instead");
       ok(!/\[387 active/.test($(".kv").closest(".panel").querySelector("p").textContent), "the verdict line has no [tech] bracket");
-      ok(/No string at or near the 4,096-byte limit\./.test(st), "the verdict line as a sentence");
+      ok(/Nothing in it is near the size that stops a save from loading\./.test(st) && !/4,?096/.test(st), "the verdict line as a sentence a player knows");
       ok(!!$('[data-part="save-tech"]') && /387 active/.test($('[data-part="save-tech"]').textContent), "the bracket is under Technical detail");
       await H.go("home");
       ok(!/\[387 active|4096 limit \[/.test($('[data-card="saves"]').textContent), "Home's Saves tile has no tech bracket either");
@@ -601,13 +634,18 @@
         findings: [{ family: "errors", class: "dangling", type: "REFR", editor_id: "RefA", target: "000ABC:Skyrim.esm" }] });
       for (let i = 0; i < 30; i++) rows.push({ plugin: `Quiet ${i}.esp`, mod: "Quiet", open: {}, settled: 25, advisory: 1, groups: [], findings: [] });
       rows.push({ plugin: "Scripts.esp", mod: "S", open: { unbound_object: 111 }, settled: 0, advisory: 0, groups: ["unbound_object zadequipscript.EquipConflictingDevices: 111 record(s), e.g. a, b"], findings: [] });
-      const openTotal = rows.reduce((t, r) => t + Object.values(r.open).reduce((x, v) => x + v, 0), 0);
+      const toDo = rows.reduce((t, r) => t + (r.open.dangling || 0), 0), openTotal = rows.reduce((t, r) => t + Object.values(r.open).reduce((x, v) => x + v, 0), 0);
       f["state\\hccheck.json"] = { taken: "2026-12-20T09:21:44", house_carl: "2.2.3", scripts: true, plugins: 3689, total: 192659, listed: 151, rows, unreadable: [], notes: [], faces: true, seeds: 0 };
       await H.go("home");
       const pc = $('[data-card="plugins"]').textContent;
-      ok(new RegExp(C.util.n(openTotal) + " open problems in 121 of 3,689 plugins").test(pc), "the headline counts open problems in plugins with one (not 192,659 in 151)");
+      ok(new RegExp(C.util.n(toDo) + " problems to look at in 40 of 3,689 plugins").test(pc), "the headline counts what a person can act on (not 192,659 in 151, not every open finding)");
+      ok(/Also noted: 240 faces to check only if one looks wrong in the game, and 111 findings for the mods' authors/.test(pc), "and says what else is there");
       ok(!/dark face/.test(pc), "no kind is called dark face");
       await H.go("card/plugins");
+      eq($$("details.item[data-plugin]").length, 40, "the first list: the plugins with something to act on");
+      ok($('[data-part="kinds"] [aria-current]').textContent.startsWith(`To look at (${toDo} in 40`), "its button is the pressed one");
+      await H.go("card/plugins/hc/all/1");
+      ok($('[data-part="kinds"] [aria-current]').textContent.includes(C.util.n(openTotal)), "everything found: all of it, one click away");
       eq($$("details.item[data-plugin]").length, 50, "50 plugins a page");
       eq($$("details.item[data-plugin][open]").length, 0, "every plugin row starts closed");
       ok(!$$("details.item[data-plugin]").some((d) => /^Quiet/.test(d.dataset.plugin)), "a plugin with nothing open has no row");
@@ -675,6 +713,13 @@
       const held = (await a().jobs()).find((j) => j.title === "Held for the toast");
       await H.go("home");
       ok(!!$("#runtoast"), "the toast on Home");
+      {
+        const box = $("#runtoast").getBoundingClientRect(), main = $("#main").getBoundingClientRect();
+        ok(box.right <= main.left && box.bottom <= innerHeight, "the running box is in the menu's column, it covers no card");
+        const last = [...$$(".side a, .side summary")].pop();
+        $(".side").scrollTop = 1e6;
+        ok(last.getBoundingClientRect().bottom <= box.top + 1, "the menu's last line can be scrolled above it", last.getBoundingClientRect().bottom + " / " + box.top);
+      }
       await H.go("setup/checking/" + held.id);
       ok(!$("#runtoast"), "no toast on the Checking page (it shows the same bars)");
       await a().stop(held.id);
@@ -781,7 +826,7 @@
         sentB.push([type, body]);
         if (type === "hello") return { app: "x", settings: { workspace: { root: "C:\\ws" } }, capabilities: [] };
         if (type === "runs.history") return { jobs: [{ id: "j1", title: "Full check", state: "done", started: "2026-12-20T08:00:00", ended: "2026-12-20T08:22:00", steps: [{ id: "extract", label: "x", args: ["extract"], state: "done", elapsed_s: 286 }] }],
-          unwatched: [{ runId: "r77", argv: ["hccheck"], steps: ["hccheck"], started: "2026-12-20T09:00:00", ended: "2026-12-20T09:12:00", outcome: "ended-unwatched" }] };
+          unwatched: [{ runId: "r77", argv: ["hccheck", "--workspace", "C:\Users\you\Concord\Default", "--progress", "jsonl"], steps: ["hccheck"], started: "2026-12-20T09:00:00", ended: "2026-12-20T09:12:00", outcome: "ended-unwatched" }] };
         if (type === "run") return { runId: "rr" + sentB.length };
         return {};
       } };
@@ -790,6 +835,7 @@
       const bj = await bb.jobs();
       ok(bj.some((j) => j.title === "Full check" && j.state === "done" && j.id !== "j1"), "a kept check comes back, with its own id");
       ok(bj.some((j) => j.unwatched && /hccheck/.test(j.title)), "a run that ended with no window watching is listed");
+      eq(bj.find((j) => j.unwatched).title, "Ended while the window was closed: concord hccheck", "by its name, without the folder and the options (Home shows this line)");
       const { job_id } = await bb.run({ title: "Kept", steps: [{ id: "dlls", label: "d", args: ["dlls"] }] }, {});
       await H.waitFor(() => sentB.some(([t]) => t === "run"), 1000);
       const runId = sentB.map(([t], i) => t === "run" ? "rr" + (i + 1) : null).filter(Boolean).pop();
@@ -862,7 +908,10 @@
       const bb = new C.BridgeAdapter(stub);
       await bb.info();
       ok(!sent.includes("runs.history"), "no list at start: nothing kept is read");
+      const heard = [];
+      bb.on("workspace", (x) => heard.push(x.profile));
       await bb.useWorkspace({ instance: "C:\\MO2", profile: "Main" });
+      eq(heard.join(), "Main", "the pages are told that the list changed");
       ok(sent.includes("runs.history") && (await bb.jobs()).some((j) => j.title === "Earlier check"), "after the list is picked its kept checks are there");
       noStyle("fold");
     },
@@ -901,6 +950,7 @@
       ok(/Nexus did not answer/.test(upS5) && !/Up to date|Page gone|ran offline/.test(upS5), "the tile says Nexus did not answer: " + upS5.trim().slice(0, 160));
       await H.go("card/updates");
       const pgS5 = $("#root").textContent;
+      ok(!/Nexus was not asked/.test(pgS5), "nor that Nexus was not asked");
       ok(/Nexus did not answer at the last check/.test(pgS5) && /3 mods were not looked up/.test(pgS5) && /No answer/.test(pgS5) && !$$("tr[data-mod]").some((r) => /Page gone/.test(r.textContent)) && /Page gone0|0Page gone/.test(($('[data-stat="pagegone"]') || { textContent: "0Page gone" }).textContent.replace(/\s+/g, "").replace("Pagegone", "Page gone")), "the page says how many mods were not looked up, and no page reads as gone");
 
       current = "LEAD 10: a card's own check, while it runs";
@@ -926,6 +976,29 @@
       ok(/Checking now/.test($("#content").textContent), "coming back while it runs: still so");
       for (const j of await a().jobs()) if (j.state === "running") await a().stop(j.id);
       ok(!!(await H.waitFor(() => /Not checked yet/.test($("#content").textContent) && btns().some((b) => !b.disabled), 3000)), "stopped: the offer and the button are back");
+      current = "F1: a card whose check could not run says why, not only Not checked yet";
+      const hcKeep = {}, hcFiles = Object.keys(f).filter((p) => /^state\\(hccheck|health|loot|light)/i.test(p));
+      for (const p of hcFiles) { hcKeep[p] = f[p]; f[p] = undefined; }
+      const lateJob = (over) => Object.assign({ id: "j-f1", title: "Plugin check", state: "failed", started: C.SAMPLE.NOW, ended: C.SAMPLE.NOW, exit_code: 1, log: [], stdout: [],
+        steps: [{ id: "hccheck", label: "Every plugin checked (houseCARL)", args: ["hccheck"], state: "failed", done: 0, total: 1, elapsed_s: 2, exit_code: 1 }],
+        error: { exit_code: 1, first_line: "error: houseCARL needs the .NET 10 Runtime, and this PC does not have it. Install it from Microsoft (.NET Runtime 10, x64): https://dotnet.microsoft.com/download/dotnet/10.0 - then check again (exit code 0x80008083)" } }, over);
+      const listKeep = a().jobList;
+      a().jobList = listKeep.concat(lateJob());
+      C.app.jobs = await a().jobs();
+      await H.go("home");
+      await H.go("card/plugins");
+      const f1 = $('#content [data-part="last-failed"]');
+      ok(!!f1 && /houseCARL needs \.NET/.test(f1.textContent) && /install/i.test(f1.textContent), "why: " + $("#content").textContent.slice(0, 300));
+      ok(!!f1 && !!$('a[href^="https://dotnet.microsoft.com/download"]', f1) && !/80008083/.test(f1.textContent), "with the page to get it from, without the raw code");
+      a().jobList = a().jobList.concat(lateJob({ id: "j-f1b", state: "done", exit_code: 0, error: undefined, steps: [{ id: "hccheck", label: "x", args: ["hccheck"], state: "done", done: 1, total: 1, elapsed_s: 2 }] }));
+      C.app.jobs = await a().jobs();
+      await H.go("home");
+      await H.go("card/plugins");
+      ok(!$('#content [data-part="last-failed"]'), "a later check that ran takes it away");
+      a().jobList = listKeep;
+      Object.assign(f, hcKeep);
+      C.app.jobs = await a().jobs();
+      await H.go("card/updates");
       a().speed = speedKeep;
       f["state\\updates-plan.json"] = upKeep;
       await a().setSetting("internet", netKeep);
@@ -984,6 +1057,7 @@
       await H.go("home");
       const more = $('.side details[data-navgroup="more"]');
       ok(!!more && !more.open, "the full screens are one closed group on Home");
+      ok(["full/fixit", "full/switch", "card/recordclashes", "full/allsettings"].every((x) => { const l = $(`.side a[href="#${x}"]`); return l && !l.closest("details") && l.offsetParent; }), "the pages for your mods are in view, outside the group");
       ok(!!$('.side a[href="#settings"]'), "Settings is in the menu");
       const s = $('.side a[href="#settings"]');
       ok(s && s.getBoundingClientRect().bottom <= window.innerHeight, "Settings is within the window's height");
@@ -999,6 +1073,60 @@
       const ctxApps = { apps: [{ id: "claude-code", name: "Claude Code" }] };
       ok(!/data-b-connect/.test(C.B.ckRow(own, ctxApps)) && /Your own entry/.test(C.B.ckRow(own, ctxApps)), "own entry: no Remove, said as yours");
       ok(/data-b-connect="claude-code\|housecarl\|undo"/.test(C.B.ckRow(mine, ctxApps)), "Concord's own entry: Remove");
+
+      current = "a button in Mod Organizer: shown first, added, removed";
+      {
+        await H.go("settings");
+        const add = $('[data-part="mo2-button"] [data-b-connect="mo2|button"]');
+        ok(!!add && /Add a button/.test(add.textContent), "Settings offers Add a button");
+        add.click();
+        await H.waitFor(() => !!$("#modal [data-b-go]"), 2000);
+        const m = $("#modal").textContent;
+        ok(/plugins\\concord\\button\.py/.test(m) && /concord_window\.json/.test(m), "the exact files are shown first");
+        ok(/start it again/.test(m), "says to restart Mod Organizer");
+        ok(!/Claude Code/.test(m), "nothing about Claude Code");
+        $("#modal [data-b-go]").click();
+        await H.waitFor(() => !!$('[data-part="mo2-button"] [data-b-connect="mo2|button|undo"]'), 8000);
+        const rem = $('[data-part="mo2-button"] [data-b-connect="mo2|button|undo"]');
+        ok(!!rem, "then Remove");
+        rem.click();
+        await H.waitFor(() => !!$("#modal [data-b-go]"), 2000);
+        ok(/deletes these files/.test($("#modal").textContent) && !/Claude Code/.test($("#modal").textContent), "Remove shows the files too");
+        $("#modal [data-b-go]").click();
+        await H.waitFor(() => !!$('[data-part="mo2-button"] [data-b-connect="mo2|button"]'), 8000);
+        const edited = { id: "mo2_button", need: "suggested", status: "warn", name: "A", detail: "changed", action: "connect mo2 --part button --undo" };
+        ok(/mo2\|button\|undo/.test(C.B.rowActions(edited, {})), "a changed file: only Remove");
+        ok(!/data-b-connect/.test(C.B.rowActions({ ...edited, action: null }, {})), "someone else's folder: nothing to press");
+      }
+
+      current = "Mod Organizer's button on an open window";
+      {
+        const was = C.app.info.workspace, use = C.app.a.useWorkspace, used = [];
+        C.app.a.useWorkspace = async (w) => { used.push(w.profile); return {}; };
+        C.app.a.emit("open", { instance: was.instance, profile: was.profile, ready: true, same: true, route: "card/crashes" });
+        await H.waitFor(() => location.hash === "#card/crashes", 3000);
+        eq(location.hash, "#card/crashes", "the crash page of the list shown");
+        C.app.a.emit("open", { instance: was.instance, profile: "Other", ready: true, same: false, route: null });
+        await H.waitFor(() => used.length && location.hash === "#home", 4000);
+        eq(used.join() + location.hash, "Other#home", "another list with notes: the window changes to it");
+        C.app.a.emit("open", { instance: was.instance, profile: "New", ready: false, same: false, route: null });
+        await H.waitFor(() => /^#setup/.test(location.hash), 4000);
+        ok(/^#setup/.test(location.hash) && used.length === 1, "a list without notes: the setup, and the list shown stays");
+        // the list's folder is gone: the window says so (review022b)
+        C.app.a.useWorkspace = async () => { throw new Error("The folder D:\\Oyunlar\\MO2 is not there."); };
+        C.app.a.emit("open", { instance: "D:\\Oyunlar\\MO2", profile: "Gone", ready: true, same: false, route: null });
+        await H.waitFor(() => !!$("#modal [data-part='open-failed']"), 3000);
+        ok(/could not open Gone/.test($("#modal").textContent) && /is not there/.test($("#modal").textContent), "a list that cannot be opened: said, not silent");
+        C.app.a.useWorkspace = use;
+        let told = 0;
+        const forget = C.full.forgetList;
+        C.full.forgetList = () => { told++; if (forget) forget(); };
+        C.app.a.emit("workspace", {});
+        C.full.forgetList = forget;
+        eq(told, 1, "a list change empties what the pages kept");
+        C.ui.closeModal();
+        await H.go("home");
+      }
 
       // rctest1221: no `claude` on PATH, Add said Done and added nothing; the dry run now says unavailable with the line
       current = "rctest1221: Add to Claude Code without the claude command";
@@ -1056,6 +1184,27 @@
         // houseCARL here, its check not run (MO2 was closed): not a green Fine
         const noHc = await model("plugins", { "state\\health.json": { missing_masters: [] }, "state\\loot.json": { entries: 900, plugins: [] } }, hcOk);
         ok(noHc.level !== "ok" && /has not run yet/.test(P.tile(noHc).big), `houseCARL check not run: not Fine (${noHc.level})`);
+        eq(C.ui.cardTile(P.tile(noHc)).includes("b-amber"), false, "no orange badge beside 'No master is missing'");
+        // only findings a player can do nothing with: fine, and still said
+        const quiet = await model("plugins", { "state\\hccheck.json": { plugins: 9, rows: [{ plugin: "A.esp", mod: "A", open: { unbound_object: 7, "facegen:bake_absent": 2 }, groups: [], findings: [] }] }, "state\\health.json": { missing_masters: [] } }, hcOk);
+        ok(quiet.level === "ok" && /Nothing for you to fix in 9 plugins/.test(P.tile(quiet).big) && /2 faces .* 7 findings for the mods' authors/.test(P.tile(quiet).small), "faces and empty script properties alone: Fine, and noted");
+        const lost = P.tile({ ...quiet, masters: [{ plugin: "B.esp" }, { plugin: "C.esp" }] }).big;
+        ok(/^2 missing masters/.test(lost) && !/Nothing/.test(lost), "missing masters are something to fix: " + lost);
+        ok(/data-plugin="A\.esp"/.test(P.page(quiet, { parts: ["card", "plugins"] }, "hc")), "they are still listed");
+        // crashes: the newest first, the numbers stay; a fix that went in after the crash is no "Needs you"
+        const K9 = C.cards.byId.crashes, fx = (o) => [Object.assign({ name: "Fix", line: "KNOWN FIX: Fix", url: "u", installed_in: "Fix", crashed_since: false }, o)];
+        const cg = (number, last, o) => Object.assign({ number, where: "w" + number, location: "x+" + number, files: ["a.log"], first: last, last, counts: true }, o);
+        const two = await model("crashes", { "state\\crashes.json": { logs: 9, groups: [cg(1, "2024-06-18T10:00:00", { known_fixes: fx() }), cg(2, "2026-12-23T01:00:00", { known_fixes: fx({ name: "New" }) })] } }, hcOk);
+        eq(two.groups.map((g) => g.number).join(), "2,1", "last night's crash first, with its number");
+        eq(two.level, "look", "every open crash is older than its fix: worth a look");
+        ok(/crash 2|Crash 2/.test(K9.tile(two).fix), "the tile speaks about the newest one");
+        eq((await model("crashes", { "state\\crashes.json": { logs: 9, groups: [cg(1, "2026-12-23T01:00:00", { known_fixes: fx({ crashed_since: true }) })] } }, hcOk)).level, "needs", "crashed again with the fix in: needs you");
+        // no SKSE plugin at all: not "All 0 SKSE plugins load"
+        const noDll = await model("dlls", { "state\\skse-dlls.json": { runtime: "1.7.104", skse: "2.3", dlls: [] } }, hcOk);
+        ok(/^No SKSE plugins in this list/.test(C.cards.byId.dlls.tile(noDll).big), "no SKSE plugins: says so");
+        // copy for help of an old log: today's SKSE on its own line
+        const st = C.util.share.crash(cg(1, "2024-06-18T10:00:00", { game: "Skyrim SSE v1.6.1170" }), { game: "Skyrim 1.7.104.0", skse: "2.3.1", concord: "0.2.2" });
+        ok(/Versions: Skyrim SSE v1\.6\.1170, Concord 0\.2\.2/.test(st) && /Now installed: Skyrim 1\.7\.104\.0, SKSE 2\.3\.1/.test(st), "an old log's versions and today's apart");
         // IDs too high for a light master: worth a look with everything else clean, and the card opens on them
         const clean = { "state\\hccheck.json": { plugins: 5, rows: [] }, "state\\health.json": { missing_masters: [] } };
         const lid = await model("plugins", Object.assign({ "state\\lightid.json": { look: 1, rows: [{ plugin: "A.esp", mod: "A", cause: "c", todo: "t", items: [{ kind: "replaces", look: true, id: "001800:B.esp", what: "placed object X", say: "It replaces a real object: Y." }] }] } }, clean), hcOk);
@@ -1066,10 +1215,16 @@
         ok(/No ID is too high/.test(P.page(lidNone, { parts: [] }, "lightid")), "says so on its tab");
         // no houseCARL, nothing read yet: no "0 notes and 0 missing masters"
         const fresh = await model("plugins", {}, hcGone);
-        ok(!/0 notes|0 missing/.test(P.tile(fresh).small) && /Check again/.test(P.tile(fresh).small), `nothing read: says to press Check again (${P.tile(fresh).small})`);
+        ok(!/0 notes|0 missing/.test(P.tile(fresh).small) && /Check now/.test(P.tile(fresh).small), `nothing read: says to press Check now (${P.tile(fresh).small})`);
         ok(!/No missing masters/.test(P.page(fresh, { parts: [] }, "masters")) && /not checked yet/.test(P.page(fresh, { parts: [] }, "masters")), "Missing masters tab: not checked, no all-clear");
         const read = await model("plugins", { "state\\health.json": { missing_masters: [] } }, hcGone);
         ok(/No missing masters/.test(P.page(read, { parts: [] }, "masters")), "masters read and none missing: the all-clear stays");
+        // the game codes the character's name into a save's name: Copy as text leaves it out
+        const SV = C.cards.byId.saves;
+        const copied = (save) => SV.text({ state: "ok", s: { save, written: "2026-12-20T08:39:02", verdict: "OK", verdict_line: "OK: no string at or near the 4096 limit", fixes: [] } });
+        const coded = copied("Save81_0A1B2C3D_0_41656C61_Tamriel_000102_20261220083902_1_1"), plain = copied("Save 212 - Aela  Whiterun  04.12.33");
+        ok(/Newest save: Save81 \(/.test(coded) && !/41656C61|0A1B2C3D/.test(coded), `Copy as text: no coded character name (${coded})`);
+        ok(/Newest save: Save 212 \(/.test(plain) && !/Aela/.test(plain), "nor a plain one");
         // crash logs there, none readable: not "No crash logs yet. That is good news."
         const CR = C.cards.byId.crashes;
         const unread = await model("crashes", { "state\\crashes.json": { logs: 2, groups: [], unparsed: ["crash-2026-12-20.log", "crash-2026-12-21.log"], folder: "C:\\SKSE" } }, hcOk);
@@ -1239,6 +1394,29 @@
         await H.go("card/hotkeys");
         await H.waitFor(() => btn(NRO), 3000);
         ok(!$("#root [data-hk-undo]"), "and the list is empty again");
+
+        // lane keys022: the answer for every key, the search, the copy that leads to its menu key, a first key for a setting
+        current = "keys022: every key";
+        const P = $('#root [data-part="hk-keys"]'), find = P.querySelector("[data-hk-find]"), shown = () => [...P.querySelectorAll("tbody tr")].map((x) => x.dataset.hkRow);
+        const type = (t) => { find.value = t; find.dispatchEvent(new Event("input", { bubbles: true })); };
+        const chip = (v) => P.querySelector(`[data-hk-verdict="${v}"]`);
+        await H.waitFor(() => { type("F6"); return shown().length === 2; }, 3000);
+        ok(shown().length === 2, "F6 shows its two users");
+        for (const v of ["here", "helper", "in-game", "fixed", "unsure"]) {
+          type(""); chip(v).click();
+          ok(shown().length === Number((chip(v).textContent.match(/\((\d+)\)/) || [])[1]) && chip(v).getAttribute("aria-pressed") === "true" && chip("").getAttribute("aria-pressed") === "false", `${v}: as many rows as its button says`);
+        }
+        P.querySelector("[data-hk-see]").click();
+        ok(shown().join() === "mcmhelper:FrostArmour|iEquipKey:Controls" && document.activeElement === find && chip("").getAttribute("aria-pressed") === "true", "Show the menu's key goes there");
+        type("F7");
+        ok(/no mod Concord can read uses it/.test(P.textContent), "F7 is free");
+        type("winter");
+        btn("mcmhelper:WinterCamps|FireKey").click();
+        await H.waitFor(() => $("#modal [data-keypress]"), 3000);
+        ok(/It has no key now/.test($("#modal").textContent), "a found row's button opens the dialog");
+        await shut();
+        noStyle("keys022 page");
+        type("");
         C.app.a = appA;
         await H.go("home");
       }
@@ -1256,7 +1434,8 @@
       current = "Settings: every tool row takes a drop and says so";
       for (const t of ["housecarl", "resaver"]) {
         ok(row(t) && row(t).dataset.drop === "settool:" + t, `${t}: the row is a drop zone`);
-        ok(row(t) && /Drop its folder or \.exe here/.test($('[data-part="tooldrop-hint"]', row(t)).textContent), `${t}: the visible hint`);
+        const w = $(`tr[data-ways-row="${t}"]`);
+        ok(w && w.dataset.drop === "settool:" + t && /Drop it anywhere on this window/.test($('[data-part="tooldrop-hint"]', w).textContent), `${t}: the visible hint, in a row of its own that takes the drop too`);
       }
       const panel = $('[data-part="tools-panel"]');
       ok(panel && panel.dataset.drop === "settool:any", "the rest of the tools panel: any tool");
@@ -1302,10 +1481,10 @@
       await H.go("tools");
       for (const id of ["housecarl", "resaverpp", "ffmpeg", "papyrus_pitfalls", "seven_zip", "wham"]) {
         const tr = $(`tr[data-tool="${id}"]`);
-        ok(tr && /^settool:/.test(tr.dataset.drop || "") && $('[data-part="tooldrop-hint"]', tr), `${id}: a drop zone with the hint`);
+        ok(tr && /^settool:/.test(tr.dataset.drop || "") && $('[data-part="tooldrop-hint"]', $(`tr[data-ways-row="${id}"]`)), `${id}: a drop zone with the hint`);
       }
       const loot = $('tr[data-tool="loot"]');
-      ok(loot && !loot.dataset.drop && !$('[data-part="tooldrop-hint"]', loot), "LOOT (its own installer): no drop hint");
+      ok(loot && !loot.dataset.drop && !$('tr[data-ways-row="loot"]'), "LOOT (its own installer): no drop hint");
       ok($('[data-part="tools-page"]') && $('[data-part="tools-page"]').dataset.drop === "settool:any", "the rest of the page: any tool");
       await drop("settool:any", "C:\\Modding\\Tools\\ReSaverPP\\ReSaverPP.exe");
       await H.waitFor(() => $('[data-part="tooldrop-msg"][data-for="resaver"] [data-state="set"]'), 3000);
@@ -1351,7 +1530,7 @@
         adds: "the plugin check", without: "Recommended, not required. Crashes, saves ... work", link: "https://www.nexusmods.com/skyrimspecialedition/mods/181738" };
       const html = C.B.ckRow(row, { apps: [] });
       ok(/Recommended/.test(html) && /b-gold/.test(html), "a Recommended badge");
-      ok(/181738/.test(html) && /data-b-skip/.test(html), "its download page, and it can be skipped");
+      ok(/181738/.test(html) && /data-b-tooloff-go/.test(html), "its download page, and Go on without it");
 
       current = "the one download: Window and AI app (both) ends with You're set";
       await C.app.startPlan({ title: "First check (one)", steps: [{ id: "dlls", label: "SKSE plugins", args: ["dlls"] }] });
@@ -1398,7 +1577,7 @@
 
       current = "updates020: tier codes in words";
       const T = C.cards.byId.updates.TIER;
-      for (const [code, words] of [["1", "Safe to update"], ["2", "Update, then redo a setting"], ["3", "Update, then redo a step"], ["H", "Held back"], ["Q", "Check by hand"], ["!", "Page gone"], ["-", "Nothing to do"]])
+      for (const [code, words] of [["1", "Safe to update"], ["2", "Read the notes, then update"], ["3", "Update, then redo a step"], ["H", "Held back"], ["Q", "Check by hand"], ["!", "Page gone"], ["-", "Nothing to do"]])
         eq(T[code][1], words, `tier ${code}`);
       await H.go("card/updates");
       const badges = $$("tr[data-mod] .badge").map((b) => b.textContent.replace(/^\W+/, "").trim());
@@ -1449,6 +1628,24 @@
       ok(mod.getBoundingClientRect().width > 60, "the Mod column keeps its words whole");
       ok(ar.cells[4].getBoundingClientRect().width > ar.cells[1].getBoundingClientRect().width, "the changelog wraps in Why");
       ok(document.documentElement.scrollWidth <= innerWidth + 1, "no sideways scroll");
+      for (const wide of [975]) {
+        const box = document.createElement("div");
+        box.className = "panel";
+        box.style.width = wide + "px";
+        const t = $("table.updates").cloneNode(true);
+        t.tBodies[0].rows[0].cells[4].textContent = "https://www.nexusmods.com/" + "a_very_long_file_name".repeat(8);
+        box.appendChild(t);
+        $("#content, .content").appendChild(box);
+        ok(box.scrollWidth <= box.clientWidth + 1, `the Updates table fits a panel ${wide} px wide`, box.scrollWidth + " in " + box.clientWidth);
+        box.remove();
+      }
+      // a plugin with many badges: they go to a second line, the row is not wider than its box (1280 px window)
+      const many = document.createElement("div");
+      many.style.width = "1033px";
+      many.innerHTML = `<details class="item"><summary><span class="t">A Very Long Plugin Name For A Patch.esp</span>${'<span class="badge b-amber">properties with no value 1,234</span>'.repeat(6)}</summary></details>`;
+      $("#content, .content").appendChild(many);
+      ok(many.scrollWidth <= many.clientWidth + 1, "six long badges stay inside the row", many.scrollWidth + " in " + many.clientWidth);
+      many.remove();
       // another table with a long unbroken name (a save, a path) still breaks it inside its own cell
       const probe = document.createElement("div");
       probe.className = "panel";
@@ -1546,7 +1743,7 @@
 
       const ROUTES = ["home", "jobs", "settings", "setup/mode", "setup/mo2", "setup/profile", "setup/ready", "setup/first", "tools", "card/crashes", "card/dlls", "card/saves", "card/plugins", "card/updates", "card/conflicts", "card/conflicts/scripts%2Fski_configbase.pex",
         "card/hotkeys", "card/changes", "history", "history/decisions", "history/edits", "full/tips", "install", "full/codex", "full/devbench", "full/perf", "card/patches", "card/pages", "card/pages/9200",
-        "card/search", "card/age", "card/installs", "card/author", "card/tracking", "full/fixit", "full/maintain", "full/navmesh", "card/recordclashes"];
+        "card/search", "card/age", "card/installs", "card/author", "card/tracking", "full/fixit", "full/switch", "full/allsettings", "full/maintain", "full/navmesh"];
       const dialogs = new Set();
       await clean();
       for (const route of ROUTES) {
@@ -1701,7 +1898,7 @@
       await H.go("card/conflicts");
       (await H.waitFor(() => $("form[data-which-lookup] button") && !$("#q2").value && $("form[data-which-lookup] button"), 3000)).click();
       await H.sleep(20);
-      ok(!C.ui.modalOpen() && plans.length === n1 && /Type a file path first/.test(($(".toast") || document.body).textContent), "an empty box says what to type");
+      ok(!C.ui.modalOpen() && plans.length === n1 && /Type a file path first/.test(($(".toast:not(#runtoast)") || document.body).textContent), "an empty box says what to type");
 
       current = "B4: an empty or wrong value never starts a Nexus lookup";
       await H.go("card/search");
@@ -1711,10 +1908,132 @@
       EventTarget.prototype.addEventListener = add; EventTarget.prototype.removeEventListener = rem;
     },
 
+    // the three ways, a zip dropped on any page, Install it for me, .NET (tooldrop_1224)
+    async tool3() {
+      const ways = (id) => $(`[data-ways="${id}"]`), text = (e) => e ? e.textContent.replace(/\s+/g, " ") : "";
+      const drop = async (target, path) => { await a().simulateDrop(target, path); await H.sleep(200); };
+      const modal = () => text($("#modal")), shut = async () => { C.full.shell.closeModal(); await H.sleep(100); };
+      const order = (w) => $$("[data-way]", w).map((x) => x.dataset.way).join(" ");
+
+      for (const page of ["setup/ready", "settings", "tools"]) {
+        C.B.forgetSetup();
+        await H.go(page);
+        await H.waitFor(() => ways("housecarl") && ways("resaver"), 4000);
+        current = page + ": every helper program has the same three ways, in the same order";
+        const all = $$("[data-ways]");
+        ok(all.length >= 2, all.length + " programs");
+        for (const w of all) {
+          const id = w.dataset.ways;
+          ok(order(w) === "get zip folder", `${id}: ${order(w)}`);
+          ok(text($(".b-wayfor", w)).length > 15, `${id}: one line says what it is for`);
+          ok(!!$(`[data-b-toolfolder="${id}"]`, w) && /Already installed\? Show Concord its folder/.test(text(w)), `${id}: already installed`);
+          if (id !== "7z") ok(!!$(`[data-b-zip="${id}"]`, w) && /Have the zip\?/.test(text(w)) && /Drop it anywhere on this window/.test(text(w)), `${id}: the zip way`);
+          ok(!!$(`[data-b-get="${id}"]`, w) === (id === "housecarl"), `${id}: Install it for me only for a program on the fixed list`);
+        }
+        const note = $('[data-part="hc-note"]', ways("housecarl"));
+        ok(/Do not run houseCARL-Setup\.exe\. It is only for AI apps\. Drop the zip here, Concord does the rest\./.test(text(note)) && /No AI needed/.test(text(note)), "houseCARL: do not run its setup program");
+        const px = (e) => parseFloat(getComputedStyle(e).fontSize);
+        ok(note && px(note) >= 14.5 && px($("b", note)) >= 14.5, "in full size, not small grey text");
+        ok(document.documentElement.scrollWidth <= window.innerWidth, "nothing hangs over the right side");
+
+        current = page + ": a zip dropped on the page opens the install dialog";
+        await drop("settool:any", "C:\\Users\\you\\Downloads\\houseCARL 2.2.3-181738-2-2-3-1765200000.zip");
+        await H.waitFor(() => /houseCARL/.test(modal()), 3000);
+        ok(/Install houseCARL|Update houseCARL|houseCARL/.test(modal()) && !/Not set/.test(text($("#root"))), "asked, not refused: " + modal().slice(0, 90));
+        await shut();
+        current = page + ": a mod or an unknown zip gets one plain sentence";
+        await drop("settool:any", "C:\\Users\\you\\Downloads\\Frost Armour Pack 2.2.0.zip");
+        await H.waitFor(() => $('[data-part="unknown-zip"]'), 3000);
+        ok(/This is a mod: install it in Mod Organizer\./.test(text($('[data-part="unknown-zip"]'))) && !$('#modal [data-close="install"]'), modal().slice(0, 120));
+        await shut();
+      }
+
+      current = "someone with an AI app: the setup program is their way";
+      ok(/houseCARL-Setup\.exe is your way/.test(C.B.ways("housecarl", null, { mode: "ai" })), "said in its place");
+
+      current = "a drop on a page without tool rows";
+      for (const page of ["home", "list"]) {
+        await H.go(page);
+        await drop("settool:any", "C:\\Users\\you\\Downloads\\houseCARL 2.2.3-181738-2-2-3-1765200000.zip");
+        await H.waitFor(() => /houseCARL/.test(modal()), 3000);
+        ok(/houseCARL/.test(modal()), page + ": the install dialog");
+        await shut();
+        await drop("settool:any", "C:\\Users\\you\\Downloads\\houseCARL-Setup.exe");
+        ok(/Drop the zip instead/.test(modal()) && /only for AI apps/.test(modal()), page + ": the setup program is never run: " + modal().slice(0, 140));
+        await shut();
+      }
+
+      current = "a folder from Downloads: copy it, or use it where it is";
+      await H.go("settings");
+      await H.waitFor(() => ways("housecarl"), 3000);
+      await drop("settool:any", "C:\\Users\\you\\Downloads\\houseCARL");
+      const ask = $('[data-state="ask"]');
+      ok(ask && /Copy it into Concord's tools folder \(recommended\)/.test(text(ask)) && /Use it where it is/.test(text(ask)), "asked once: " + text(ask));
+      if (ask) $("[data-b-usetool]", ask).click();
+      await H.waitFor(() => /Set by you/.test(text($('[data-row="housecarl"]'))), 3000);
+      ok(/Set by you/.test(text($('[data-row="housecarl"]'))), "used where it is");
+
+      current = "Choose the folder...";
+      a().nextToolFolder = "C:\\Modding\\Tools\\ReSaverPP";
+      $('[data-b-toolfolder="resaver"]').click();
+      await H.waitFor(() => /Set by you/.test(text($('[data-row="resaver"]'))), 3000);
+      ok(/Set by you/.test(text($('[data-row="resaver"]'))), "ReSaver++ set from its folder");
+      ok($('[data-ways="resaver"]').closest("details"), "its three ways fold away once it is there");
+
+      current = "Install it for me: what, from where and to where, before anything starts";
+      await H.go("tools");
+      await H.waitFor(() => $('[data-b-get="housecarl"]'), 3000);
+      $('[data-b-get="housecarl"]').click();
+      await H.waitFor(() => $(".b-gettable"), 3000);
+      ok(/2\.2\.3/.test(modal()) && /18 MB/.test(modal()) && /github\.com\/Avick3110\/houseCARL/.test(modal()) && /tools\\houseCARL/.test(modal()), "name, version, size, from, to: " + modal().slice(0, 260));
+      ok(/Do not run houseCARL-Setup\.exe/.test(modal()), "and the setup program again");
+      ok($$(".b-gettable td:first-child").every((t) => t.scrollWidth <= t.clientWidth && getComputedStyle(t).whiteSpace === "nowrap"), "What, From and To stay whole words");
+      const run3 = a().run; let sent;
+      a().run = (plan, o) => { sent = o; return run3.call(a(), plan, o); };
+      $('#modal [data-close="install"]').click();
+      let far = 0;
+      await H.waitFor(() => { const i = $("[data-getbar]"); if (i) far = Math.max(far, parseInt(i.style.width, 10) || 0); return /answered/.test(modal()); }, 6000);
+      a().run = run3;
+      ok(C.app.settings.internet === "ask" && sent && sent.online === true, "Install in this dialog is the yes to the internet: " + JSON.stringify([C.app.settings.internet, sent && sent.online]));
+      ok(far > 0, "the bar follows the download: " + far + "%");
+      for (const [net, online] of [["never", false], ["allow", true], ["ask", true]]) {
+        const was = C.app.settings.internet, run4 = a().run; let got = null;
+        C.app.settings.internet = net;
+        a().run = async (plan, o) => { got = o; return { job_id: "none" }; };
+        await C.app.startPlan({ title: "Install houseCARL", steps: [{ id: "get", label: "x", args: ["tools", "get", "housecarl", "--json"] }] }, { online: true });
+        a().run = run4; C.app.settings.internet = was;
+        ok(got && got.online === online, `Internet = ${net}: the download may ${online ? "" : "not "}use the internet: ` + JSON.stringify(got));
+      }
+      ok(/answered/.test(modal()), "installed and started once: " + modal().slice(0, 120));
+      await shut();
+
+      current = "Internet = Never: the button says so and the zip way stays";
+      {
+        const h = document.createElement("div");
+        h.innerHTML = C.B.ways("housecarl", { get: { version: "2.2.3", size: 18475968, from: "https://github.com/x", to: "x" } }, { mode: "solo", internet: "never" });
+        ok($("[data-b-get]", h).disabled && /Internet setting is Never/.test(text(h)) && !$("[data-b-zip]", h).disabled, text($('[data-way="get"]', h)));
+        h.innerHTML = C.B.ways("housecarl", { zip_here: "C:\\Concord\\tools\\a.zip" }, {});
+        ok(/The zip is here, press Install/.test(text($('[data-part="zip-here"]', h))) && !!$("[data-b-ziphere]", h), "a zip in the tools folder");
+      }
+
+      current = ".NET: found, missing or Concord's own";
+      for (const [net, re] of [["missing", /missing\. houseCARL cannot start without it/], ["found", /found \(10\.0\.2\)/], ["own", /runs on the \.NET that comes with Concord \(10\.0\.14\)/]]) {
+        a().net = net;
+        C.B.forgetSetup();
+        await H.go("home"); await H.go("settings");
+        await H.waitFor(() => $(`[data-part="runtime"][data-state="${net}"]`), 3000);
+        const l = $('[data-part="runtime"]');
+        ok(l && re.test(text(l)) && !l.closest("details"), net + ": " + text(l));
+        if (net === "missing") ok(/\.NET Runtime 10, Installers, x64/.test(text(l)) && $("a[data-ext]", l).getAttribute("href") === "https://dotnet.microsoft.com/download/dotnet/10.0", "Microsoft's page and what to pick there");
+      }
+      noStyle("tool3");
+    },
+
     async tools020() {
       const row = (id) => $(`#root tr[data-tool="${id}"]`);
       const here = (id) => { const r = row(id); return r ? $("[data-here]", r) : null; };
       const txt = (id) => (here(id) || { textContent: "" }).textContent.replace(/\s+/g, " ");
+      const three = (id) => $(`#root tr[data-ways-row="${id}"]`); // the three ways of a program Concord runs (tooldrop_1224)
       C.B.forgetSetup();
       await H.go("tools");
       await H.waitFor(() => row("wham") && /Not found|Found|Check/.test(txt("wham")), 4000);
@@ -1736,7 +2055,7 @@
         const h = here(t.id);
         if (!h || t.goes === "part" || !$(".badge", h) || /Found\b/.test($(".badge", h).textContent) && !/Not found/.test($(".badge", h).textContent)) continue;
         if (t.page) {
-          const get = $("a.btn[data-ext]", h);
+          const get = $("a.btn[data-ext]", three(t.id) || h);
           ok(!!get && get.getAttribute("href") === t.page && /^Get /.test(get.textContent.trim()), `${t.id}: a Get link to its page (${get && get.textContent.trim()})`);
         } else ok(t.no_page && h.textContent.includes(t.no_page.slice(0, 30)), `${t.id}: says why it has no download page`);
         ok(!!$("[data-b-recheck]", h), `${t.id}: a Check again button`);
@@ -1758,11 +2077,11 @@
       current = "exe tools: Set file... (the Settings rows' button) turns the row Found";
       for (const [id, tool] of [["seven_zip", "7z"], ["wham", "wham"]]) {
         ok(/Not found/.test(txt(id)), `${id}: Not found first`);
-        ok(!!$(`[data-b-settool="${tool}"]`, here(id)), `${id}: Set file... for ${tool}`);
+        ok(!!$(`[data-b-settool="${tool}"]`, three(id)), `${id}: Pick the .exe... for ${tool}`);
       }
-      $('[data-b-settool="7z"]', here("seven_zip")).click();
+      $('[data-b-settool="7z"]', three("seven_zip")).click();
       await H.waitFor(() => /7-Zip\\7z\.exe/.test(txt("seven_zip")), 4000);
-      ok(/Found/.test(txt("seven_zip")) && /7z\.exe/.test(txt("seven_zip")) && !$("[data-b-settool]", here("seven_zip")), "7-Zip: Found with the file picked, no Set file any more");
+      ok(/Found/.test(txt("seven_zip")) && /7z\.exe/.test(txt("seven_zip")) && !!$('details [data-part="ways"]', three("seven_zip")), "7-Zip: Found with the file picked, the three ways folded away");
       ok(/Not found/.test(txt("wham")), "WHAM is still not found");
 
       current = "a row's Check again reads setup again";
@@ -1779,7 +2098,7 @@
       current = "links open through the host";
       {
         const before = a().opened.length;
-        $('a.btn[data-ext]', here("wham")).click();
+        $('a.btn[data-ext]', three("wham")).click();
         await H.waitFor(() => a().opened.length > before, 2000);
         ok(a().opened.slice(before).some(([k, u]) => k === "url" && /wham-nexus-api-tool/.test(u)), "Get WHAM goes through openExternal");
       }
@@ -2062,10 +2381,35 @@
       C.full.ended = ended;
     }
 
+    current = "a page that is drawn again by itself keeps what is typed";
+    {
+      C.app.a = new C.FullFakeAdapter({});
+      const box = () => $("#root #trk-patch");
+      await H.go("card/tracking");
+      const type = (t, at) => { const i = box(); i.focus(); i.value = t; i.setSelectionRange(at, at); i.dataset.old = "1"; };
+      type("My Pat", 6);
+      await C.app.render({ keepScroll: true });
+      ok(box() && !box().dataset.old, "the page was drawn again");
+      ok(box().value === "My Pat" && document.activeElement === box() && box().selectionStart === 6, `a file changed: the text and the cursor stay (${box().value})`);
+      type("My Patch.esp", 3);
+      await C.app.ctx.rerender();
+      ok(!box().dataset.old && box().value === "My Patch.esp" && document.activeElement === box() && box().selectionStart === 3, `the page itself drew again while one types: the same (${box().value})`);
+      type("My Patch.esp", 3);
+      box().blur();
+      await C.app.ctx.rerender();
+      ok(box().value === "", "after a button of the page the box is empty, as before");
+      type("Left it.esp", 0);
+      box().blur();
+      await C.app.render({ keepScroll: true });
+      ok(box().value === "Left it.esp" && document.activeElement !== box(), "typed and left: a file that changed takes nothing away");
+      await H.go("home");
+    }
+
     current = "another list is picked in the open window: nothing kept of the one before is shown";
     {
       const F3 = C.app.a = new C.FullFakeAdapter({}), call0 = F3.call.bind(F3), json = (d) => ({ exit_code: 0, stdout: JSON.stringify(d), stderr: "" });
       const bridge = new C.BridgeAdapter({ on: () => {}, inWindow: true, call: async (type) => (type === "workspace.use" ? { workspace: { root: "C:\\ws" }, running: { runs: [] } } : type === "runs.history" ? { jobs: [], unwatched: [] } : {}) });
+      bridge.on("workspace", () => { C.B.forgetSetup(); C.full.forgetList(); });   // as main.js does
       let list = ["Old Lanterns", "Old Roads"], hold = null;
       F3.call = async (args, ...more) => { if (args[0] !== "clashes" || args[1] !== "mods") return call0(args, ...more); const said = json({ mods: list.map((m) => ({ mod: m, plugins: [m + ".esp"] })) }); if (hold) await hold; return said; };
       const shown = () => text($("#root #rc-list")), open = async (want) => { await H.go("card/recordclashes"); if (!$("#root #rc-list")) $('#root [data-rc="picker"]').click(); await H.waitFor(() => want.test(shown()), 3000); };
@@ -2091,7 +2435,33 @@
       await H.go("home");
       await H.go("home");
     }
+    current = "the small ones of the first-user test";
+    {
+      const p = C.errors.explain({ exit_code: 1, first_line: "error: houseCARL housecarl_nexus_graphql failed: error: couldn't reach Nexus Mods (No such host is known. (api.nexusmods.com:443)). The Nexus tools need an internet connection; houseCARL's local tools work offline." });
+      eq(p.id, "no-internet", "no connection has its own box");
+      ok(!/graphql|houseCARL/.test(p.title + p.body) && /graphql/.test(p.detail), "in plain words, the raw line one click away");
+      eq(C.errors.explain({ exit_code: 1, first_line: "error: houseCARL did not answer in 60 s" }).id, "housecarl-down", "houseCARL itself down: as before");
+      const F3 = C.app.a = new C.FullFakeAdapter({}), read0 = F3.read.bind(F3);
+      F3.files["workspace.json"] = { profile: "Main playthrough" };
+      let gone = true;
+      F3.read = (p) => gone ? Promise.resolve(null) : read0(p);
+      F3.call = ((call0) => (args, o) => gone && args[0] === "status" ? Promise.resolve({ exit_code: 1, stdout: "", stderr: "error: no workspace.json in D:/Notes/My list - run 'concord init' first" }) : call0(args, o))(F3.call.bind(F3));
+      await C.app.reloadInfo();
+      await H.go("home");
+      ok(!!$('#root [data-part="notes-gone"]') && !$('#root [data-part="counters"]') && /finds no notes for this list/.test(text($("#root"))) && /the set-up did not finish/.test(text($("#root"))), "the notes folder is gone: Home says so, with no counts");
+      ok(!!$('#root [data-part="notes-gone"] a[href="#setup/mo2"]'), "with a way out");
+      gone = false;
+      $('[data-action="look-again"]').click();
+      await H.waitFor(() => $('#root [data-part="counters"]'), 5000);
+      ok(!!$('#root [data-part="counters"]') && !$('#root [data-part="notes-gone"]'), "Look again: the folder is back, Home as before");
+      C.app.info.concord = { found: true, version: "0.2.2" };
+      await H.go("settings");
+      ok(/Version \d/.test(text($('[data-part="concord-version"]') || $("#root"))), "Settings names Concord's version");
+      await H.go("setup/welcome");
+      ok(/Your list stays on this PC/.test(text($("#root"))) && !$$("#root h3").some((h) => /Offline/.test(text(h))), "setup: no heading Offline above the internet lookups");
+    }
     C.app.a = A;
+    await C.app.reloadInfo();
     await H.go("home");
     noStyle("first021");
   };
@@ -2287,6 +2657,180 @@
     const n = seen.length;
     await H.sleep(1500);
     eq(seen.length, n, "the ticking stops when the check ends");
+
+    current = "quick checks run beside the plugin check, and a waiting step says what it waits for";
+    const hs = {}, runs = [], stops = [];
+    const beside = new C.BridgeAdapter({ on: (ev, h) => { hs[ev] = h; }, inWindow: true, call: async (type, body) => {
+      if (type === "runs.history") return { jobs: [], unwatched: [] };
+      if (type === "stop") { stops.push(body.runId); return { result: "gentle" }; }
+      if (type !== "run") return {};
+      runs.push(body.args[0]);
+      const wait = body.args[0] === "deps";
+      return { runId: "s-" + body.args[0], queued: wait, waiting: wait ? "waiting for the SKSE plugin check to finish" : null };
+    } });
+    const steps = ["extract", "records", "hccheck", "crashes", "deps"].map((s) => ({ id: s, label: "L-" + s, args: [s] }));
+    const end = (s, code) => { hs["run.exit"]({ runId: "s-" + s, code: code || 0, outcome: code ? "failed" : "ok", seconds: 1 }); return H.sleep(10); };
+    const theJob = async (n) => (await beside.jobs())[n || 0];
+    await beside.run({ title: "Full", steps }, {});
+    await H.sleep(10);
+    eq(runs.join(), "extract", "the list is read first, alone");
+    await end("extract"); eq(runs.join(), "extract,records", "then the records, alone");
+    await end("records"); eq(runs.join(), "extract,records,hccheck,crashes", "then the plugin check with the first quick check beside it");
+    hs["run.started"]({ runId: "s-hccheck" }); hs["run.started"]({ runId: "s-crashes" });
+    hs["run.output"]({ runId: "s-hccheck", stream: "stderr", line: "[ 1.0s] plugin line" });
+    hs["run.output"]({ runId: "s-crashes", stream: "stderr", line: "[ 1.0s] crash line" });
+    let rows = C.ui.progressRows(await theJob());
+    ok(/plugin line/.test(rows) && /crash line/.test(rows), "each running step shows its own last line");
+    await end("crashes");
+    rows = C.ui.progressRows(await theJob());
+    ok(/waiting for the SKSE plugin check to finish/.test(rows), "the waiting step says what it waits for");
+    eq((await theJob()).state, "running", "the job goes on while the plugin check runs");
+    await end("deps"); await end("hccheck");
+    eq((await theJob()).state, "done", "done when both are");
+    await beside.run({ title: "Again", steps: steps.slice(2) }, {});
+    await H.sleep(10);
+    const id = (await beside.jobs()).find((j) => j.title === "Again").id;
+    await beside.stop(id);
+    eq(stops.sort().join(), "s-crashes,s-hccheck", "Stop reaches every running step");
+    eq(C.ui.waitWords({ waiting: "waiting for another Concord command that writes this workspace to finish: concord extract (pid 1, since 03:10:00)" }),
+      "waiting for concord extract in another Concord to finish", "another Concord is named too");
+  };
+
+  // the window test on a real list (24 Dec 2026, 4,223 mods): what the short sample lists never showed
+  SUITES.real022 = async function () {
+    await clicksSample();
+    const fake = a(), call = fake.call, P = "state\\settings-page.json", keep = JSON.stringify(fake.files[P]);
+    const shut = () => { if (C.ui.modalOpen()) C.ui.closeModal(); };
+
+    current = "All settings: the last column keeps its place beside long values";
+    const page = fake.files[P], long = "a value that is a whole sentence and more, as some mods keep in their files, ".repeat(6);
+    for (const r of page.rows) { r[8] = long; r[9] = long; }
+    C.full.allsettings.forget();
+    await H.go("full/allsettings");
+    const head = $("#root .as-list thead"), w = head ? $$("th", head).map((x) => Math.round(x.getBoundingClientRect().width)) : [];
+    const all = w.reduce((x, y) => x + y, 0);
+    ok(w.length === 4 && w[3] >= all * 0.2, `"How to change it" has a fifth of the table: ${w.join(", ")} pixels`);
+    // a mark may go on in a second line between two words, but no word in it may break: it is at least as wide as its longest word
+    const marks = $$("#root .as-list td:last-child .badge").map((b) => {
+      const word = b.cloneNode(true);
+      word.style.cssText = "position:absolute;width:min-content;overflow-wrap:normal;word-break:normal";
+      b.after(word);
+      const need = Math.floor(word.getBoundingClientRect().width), has = Math.ceil(b.getBoundingClientRect().width);
+      b.parentNode.removeChild(word);
+      return { need, has, says: `${b.textContent.trim()} ${has} of ${need}` };
+    });
+    const cut = marks.filter((m) => m.has < m.need);
+    ok(marks.length > 3 && !cut.length, `no word in a mark breaks (${marks.length} marks, ${cut.length} broken): ${[...new Set((cut.length ? cut : marks).map((m) => m.says))].slice(0, 6).join(", ")}`);
+    fake.files[P] = JSON.parse(keep);
+    C.full.allsettings.forget();
+
+    // a preview that takes its time: the answer comes when open() is called
+    let open = null;
+    const slow = (is) => { open = null; fake.call = (args, o) => is(args) ? new Promise((res) => { open = () => res(call(args, o)); }) : call(args, o); };
+    const says = () => ($("#fulltoast") || { textContent: "" }).textContent;
+
+    current = "a question opens only on the page it was asked on";
+    slow((x) => x[0] === "mo2" && x[1] === "set");
+    await H.go("full/switch");
+    const off = await H.waitFor(() => $('#root [data-sw="off"]'), 3000);
+    ok(!!off, "there is a mod to turn off");
+    off.click();
+    ok(await H.waitFor(() => open, 2000), "Concord looks at what it changes");
+    await H.sleep(4500);
+    ok(/Looking at what this changes/.test(says()), "the line stays while it looks: " + says());
+    await H.go("card/hotkeys");
+    open();
+    await H.sleep(80);
+    ok(!C.ui.modalOpen(), "the page was left: no question on Hotkeys");
+    ok(/You left the page.*Nothing was changed/.test(says()), "and a line says why: " + says());
+    shut();
+
+    current = "on its own page the question opens";
+    slow((x) => x[0] === "mo2" && x[1] === "set");
+    await H.go("full/switch");
+    (await H.waitFor(() => $('#root [data-sw="off"]'), 3000)).click();
+    await H.waitFor(() => open, 2000);
+    open();
+    ok(await H.waitFor(() => C.ui.modalOpen() && /^Turn .* off\?$/.test($("#modal h2").textContent), 2000), "Turn it off?");
+    ok(!/Looking at what this changes/.test(says()), "the waiting line is gone");
+    shut();
+
+    current = "what came out of a change is told on any page";
+    const ctx = C.full.ctx;
+    await H.go("home");
+    C.full.result(ctx, "Turn Quiet Camp off", { state: "done", stdout: ["Done: Quiet Camp is off"] }, {});
+    ok(await H.waitFor(() => C.ui.modalOpen() && /Turn Quiet Camp off/.test($("#modal h2").textContent), 2000), "the result opens on Home");
+    shut();
+
+    current = "All settings: the same for its preview";
+    slow((x) => x[0] === "settings" && x[1] === "change");
+    await H.go("full/allsettings");
+    const id = JSON.parse(keep).rows.find((r) => /iStyle/.test(r[0]))[0];
+    C.full.allsettings.change(C.full.ctx, id, "1");
+    ok(await H.waitFor(() => open, 2000), "Concord looks at the file");
+    await H.go("home");
+    open();
+    await H.sleep(80);
+    ok(!C.ui.modalOpen() && /You left the page/.test(says()), "no question on Home: " + says());
+    shut();
+    fake.call = call;
+
+    current = "All settings reads the menus when houseCARL is there";
+    const was = C.app.setup, steps = async (status) => {
+      C.app.setup = status ? { checks: [{ id: "housecarl", group: "stages", status, detail: "" }] } : null;
+      await H.go("home");
+      await H.go("full/allsettings");
+      return JSON.parse($('#root [data-act="check"]').dataset.steps).map((x) => x[0]).join(" ");
+    };
+    eq(await steps("ok"), "extract menus sheet settings", "houseCARL ready");
+    ok(!$('[data-part="as-nohc"]'), "and no line about it");
+    eq(await steps("info"), "extract sheet settings", "without houseCARL the check still ends well");
+    ok(/Requires Concord Companion/.test(($('[data-part="as-nohc"]') || { textContent: "" }).textContent), "and the page says what is missing");
+    eq(await steps(null), "extract sheet settings", "not known yet: left out");
+    // never read (a workspace of an older Concord, or MO2 had another profile selected): the page says so
+    const menus = fake.files["state\\menus.json"];
+    ok(!$('[data-part="as-nomenus"]'), "menus read: no line about them");
+    delete fake.files["state\\menus.json"];
+    C.full.allsettings.forget();
+    await steps("ok");
+    ok(/Press Check again to read them/.test(($('[data-part="as-nomenus"]') || { textContent: "" }).textContent), "menus never read: a line says what to press");
+    await steps("info");
+    ok(!$('[data-part="as-nomenus"]') && !!$('[data-part="as-nohc"]'), "without houseCARL only that line");
+    eq(await steps("off"), "extract sheet settings", "houseCARL switched off: the menus are left out");
+    ok(!$('[data-part="as-nomenus"]') && /houseCARL switched off/.test(($('[data-part="as-nohc"]') || { textContent: "" }).textContent), "the page says that it is switched off, and does not ask to read them");
+    fake.files["state\\menus.json"] = menus;
+    C.full.allsettings.forget();
+    C.app.setup = was;
+
+    // the real list, 24 Dec: MO2 had another profile selected, `menus` refused, and the page's own two steps never ran
+    current = "a menus step that cannot run does not stop the steps after it";
+    const runPlan = async (bad) => {
+      const ran = []; let ba = null, k = 0;
+      ba = new C.BridgeAdapter({ on() {}, call: async (type, f) => {
+        if (type !== "run") return {};
+        const runId = "p" + ++k, id = f.args[0], end = bad[id] || { code: 0, outcome: "ok" };
+        ran.push(id);
+        setTimeout(() => ba.runEvent("run.exit", Object.assign({ runId, seconds: 1 }, end)), 0);
+        return { runId };
+      }, inWindow: true });
+      let last = null;
+      ba.on("job", (e) => { last = e.job; });
+      await ba.run({ title: "All settings", steps: ["extract", "menus", "sheet", "settings"].map((id) => ({ id, label: id, args: [id] })) });
+      await H.waitFor(() => last && last.state !== "running", 3000);
+      return { ran: ran.join(" "), job: last };
+    };
+    const no = { code: 1, outcome: "failed" };
+    let r = await runPlan({ menus: { ...no, errorKey: "profile-not-selected", errorLine: "error: houseCARL reads the profile MO2 has selected ('B'), but this workspace is for 'A'" } });
+    eq(r.ran + " / " + r.job.state, "extract menus sheet settings / done", "another profile selected: the page is still read");
+    const box = document.createElement("div");
+    box.innerHTML = C.ui.progressRows(r.job, {});
+    ok(/left out: MO2 has another profile selected/.test((box.querySelector('[data-step="menus"]') || box).textContent), "and the step's row says why");
+    r = await runPlan({ menus: { ...no, errorLine: "error: anything else" } });
+    eq(r.ran + " / " + r.job.steps[1].note, "extract menus sheet settings / left out: the menus could not be read", "any other end of it: the same");
+    r = await runPlan({ menus: { ...no, errorKey: "busy" } });
+    eq(r.ran + " / " + r.job.state, "extract menus / failed", "another Concord is at work: the check stops as before");
+    r = await runPlan({ sheet: no });
+    eq(r.ran + " / " + r.job.state, "extract menus sheet / failed", "a step the page needs still stops it");
   };
 
   // F14 (23 Dec 2026): a dialog taller than the window had no scroll, so its button could not be pressed on a laptop screen.
@@ -2420,6 +2964,519 @@
     C.ui.openModal(tall("Two"));
     ok($("#modal").scrollTop === 0, `the next dialog opens at its top, not where the last one was left (${$("#modal").scrollTop})`);
     C.ui.closeModal();
+  };
+
+  // ---------- Settings > Concord's data (0.2.2) ----------
+  const part = (p) => $(`#modal [data-part="${p}"]`);
+  const words = (p) => { const e = part(p); return e ? e.textContent.replace(/\s+/g, " ").trim() : ""; };
+  const ownOpen = async (scope, p) => { await H.go("settings"); $(`[data-own="${scope}"]`).click(); await H.waitFor(() => part(p), 5000); };
+  const ownCalls = (kind) => a().owned.filter((x) => x[0] === kind).map((x) => x[1]);
+
+  SUITES.own = async function () {
+    current = "Start fresh shows what goes and what stays before anything happens";
+    await ownOpen("fresh", "own-goes");
+    ok(words("own-goes").includes("Concord\\Main\\catalog") && words("own-goes").includes("212.4 MB"), "each folder with its size: " + words("own-goes").slice(0, 160));
+    ok(words("own-stays").includes("Your mods, profiles and saves") && words("own-stays").includes("Concord - Cleaned plugins"), "what stays, with a mod Concord made: " + words("own-stays").slice(0, 200));
+    ok($('[data-own-tick="keepUndo"]').checked && !$('[data-own-tick="decisions"]').checked, "the undo list is kept, the own answers too, unless ticked otherwise");
+    ok($("#modal").textContent.includes("3 changes you made with Concord can still be undone"), "changes that can still be undone are named");
+    ok(!ownCalls("do").length, "nothing was done yet");
+    ok(document.activeElement === $("#modal [data-safe]"), "the safe button has the focus");
+
+    current = "a tick is looked at again";
+    $('[data-own-tick="decisions"]').click();
+    await H.waitFor(() => part("own-goes") && words("own-goes").includes("decisions"), 5000);
+    ok(words("own-goes").includes("your own answers"), "the own answers go now");
+    ok($('[data-own-tick="decisions"]').checked, "the tick stays");
+
+    current = "Cancel changes nothing";
+    $('#modal [data-action="close-modal"]').click();
+    ok(!C.ui.modalOpen() && !ownCalls("do").length, "closed, nothing done");
+    ok(C.app.onModalClosed === null, "nothing waits for the next dialog");
+
+    current = "Start fresh: the list is set up again and home opens";
+    await ownOpen("fresh", "own-goes");
+    const token = "T" + a().owned.length;
+    $("[data-own-go]").click();
+    await H.waitFor(() => part("own-result"), 5000);
+    const did = ownCalls("do")[0] || {};
+    ok(did.scope === "fresh" && did.keepUndo === true && did.decisions === false && did.token === token, "asked for what was shown: " + JSON.stringify(did));
+    ok(words("own-result").includes("Recycle Bin"), "says where the old notes are");
+    $('#modal [data-action="close-modal"]').click();
+    await H.waitFor(() => location.hash === "#home", 15000);
+    ok(location.hash === "#home", "home, after the setup: " + location.hash);
+    ok(!ownCalls("close").length && a().owned.every((x) => x[0] !== "close"), "the window stays open");
+
+    current = "Remove Concord's data: says the last step and closes the window";
+    await ownOpen("remove", "own-goes");
+    ok(!$('[data-own-tick="decisions"]') && words("own-goes").includes("WebView2"), "everything of Concord's, no tick for the answers");
+    ok($("#modal").textContent.includes("delete Concord's own folder"), "the last step is named");
+    $("[data-own-go]").click();
+    await H.waitFor(() => part("own-result"), 5000);
+    ok($("#modal").textContent.includes("This window closes in"), "says that it closes");
+    ok(!a().owned.some((x) => x[0] === "close"), "not before it was read");
+    await H.waitFor(() => a().owned.some((x) => x[0] === "close"), 15000);
+    ok(a().owned.filter((x) => x[0] === "close").length === 1, "it closes itself, once");
+  };
+
+  SUITES["own-blocked"] = async function () {
+    current = "something is at work: what to close, and no button to go on";
+    await ownOpen("remove", "own-blockers");
+    ok(words("own-blockers").includes("Mod Organizer is open") && words("own-blockers").includes("close it"), words("own-blockers"));
+    ok(!$("[data-own-go]") && !!$("[data-own-again]"), "only Look again");
+    const n = ownCalls("show").length;
+    $("[data-own-again]").click();
+    await H.waitFor(() => ownCalls("show").length > n && part("own-blockers"), 5000);
+    ok(ownCalls("show").length === n + 1, "it looks again");
+  };
+
+  SUITES["own-refused"] = async function () {
+    current = "a folder that is not Concord's";
+    await ownOpen("fresh", "own-refused");
+    ok(words("own-refused").includes("no workspace.json") && !$("[data-own-go]"), words("own-refused"));
+  };
+
+  SUITES["own-busy"] = async function () {
+    current = "a check still runs";
+    await ownOpen("fresh", "own-failed");
+    ok(words("own-failed").startsWith("A check is still running") && !!$("[data-own-again]"), words("own-failed"));
+  };
+
+  SUITES["own-partly"] = async function () {
+    current = "something could not go";
+    await ownOpen("remove", "own-goes");
+    $("[data-own-go]").click();
+    await H.waitFor(() => part("own-left"), 5000);
+    ok(words("own-left").includes("perf") && words("own-left").includes("another program has it open"), words("own-left"));
+    await H.sleep(12000);
+    ok(!a().owned.some((x) => x[0] === "close"), "the window waits, there is something to read");
+    $("[data-own-close]").click();
+    ok(a().owned.some((x) => x[0] === "close"), "Close Concord closes it");
+  };
+
+  SUITES["own-known"] = async function () {
+    current = "the first start with an old list";
+    await H.waitFor(() => part("own-known"), 8000);
+    ok(words("own-known") === "Concord last looked at Main on 20 December 2026. Keep what it knows, or start fresh?", words("own-known"));
+    ok(document.activeElement && document.activeElement.textContent === "Keep it", "Keep it is the safe answer");
+    $("#modal .btn.primary").click();
+    await H.sleep(300);
+    ok(!C.ui.modalOpen() && !a().owned.length, "kept: nothing was looked for or done");
+    current = "start fresh from the question";
+    const asked = C.own.known({ instance: "D:\\Games\\MO2", profile: "Main", at: "2026-12-20T09:30:00" });
+    $("[data-own-fresh]").click();
+    await H.waitFor(() => part("own-goes"), 5000);
+    ok(!!part("own-goes"), "the same list of what goes comes first");
+    $('#modal [data-action="close-modal"]').click();
+    ok(await asked === false && !ownCalls("do").length, "Cancel keeps it");
+  };
+
+  // no houseCARL (0.2.2): a houseCARL step that fails never stops the steps that do not need it
+  SUITES.nohc022 = async function () {
+    const NODOTNET = "error: houseCARL needs the .NET 10 Runtime, and this PC does not have it. Install it from Microsoft (.NET Runtime 10, x64): https://dotnet.microsoft.com/download/dotnet/10.0 - then check again";
+    const FULL = [["extract", ["extract"]], ["records", ["records"]], ["hccheck", ["hccheck"]], ["crashes", ["crashes"]], ["dlls", ["dlls"]], ["saves", ["saves"]], ["loot", ["loot"]], ["conflicts", ["which", "--conflicts"]],
+      ["fixit", ["fixit"]], ["health-plan", ["health", "plan", "--json"]]];
+    // a host that ends each step at once; `ends` names the steps that do not end well: { outcome, code, errorLine, errorKey } or { refuse }
+    const runPlan = async (steps, ends) => {
+      let n = 0, bb = null;
+      const ran = [];
+      const host = { on() {}, inWindow: true, call: async (type, body) => {
+        if (type !== "run") return {};
+        const id = "r" + ++n, name = body.args[0], e = ends[name];
+        ran.push(name);
+        if (e && e.refuse) throw { code: "refused", message: e.refuse };
+        setTimeout(() => { bb.runEvent("run.started", { runId: id });
+          if (e && e.before) bb.runEvent("run.progress", { runId: id, done: e.before, total: 100 });
+          bb.runEvent("run.exit", Object.assign({ runId: id, code: 0, outcome: "ok", seconds: 1, tail: [] }, e)); }, 1);
+        return { runId: id };
+      } };
+      bb = new C.BridgeAdapter(host);
+      await bb.run({ title: "Full check", steps: steps.map(([id, args]) => ({ id, label: id, args })) }, {});
+      await H.waitFor(() => bb.jobList[0].state !== "running", 3000);
+      return { job: bb.view(bb.jobList[0]), ran };
+    };
+    const st = (job) => job.steps.map((s) => `${s.id} ${s.state}`).join(", ");
+    const by = (job, state) => job.steps.filter((s) => s.state === state).map((s) => s.id).join(" ");
+
+    current = "houseCARL fails at its start: the check goes on without it";
+    const start = await runPlan(FULL, { records: { code: 1, outcome: "failed", errorLine: NODOTNET } });
+    eq(by(start.job, "done"), "extract crashes dlls saves loot conflicts fixit health-plan", "the steps that do not need it ran: " + st(start.job));
+    eq(by(start.job, "left"), "records hccheck", "the two that need it are left out");
+    ok(!start.ran.includes("hccheck"), "the plugin check was not even started");
+    eq(start.job.state, "done", "the check is done, not failed");
+    ok(start.job.left && start.job.left.error.first_line === NODOTNET && !start.job.error, "and keeps why");
+
+    current = "houseCARL fails in the middle: the check goes on without it";
+    const mid = await runPlan(FULL, { hccheck: { before: 40, code: 1, outcome: "failed", errorLine: "error: houseCARL MCP: the server process exited (code -1073741819)" } });
+    eq(by(mid.job, "done"), "extract records crashes dlls saves loot conflicts fixit health-plan", "everything else ran: " + st(mid.job));
+    eq(by(mid.job, "left"), "hccheck", "only the plugin check is left out");
+    eq(mid.job.state, "done", "done");
+
+    current = "the window itself refuses the houseCARL step";
+    const ref = await runPlan(FULL, { records: { refuse: "no" } });
+    eq(by(ref.job, "left") + "|" + ref.job.state, "records hccheck|done", "left out as well: " + st(ref.job));
+
+    current = "what still stops or fails a check";
+    const busy = await runPlan(FULL, { records: { code: 3, outcome: "busy", errorKey: "busy", errorLine: "busy: another Concord command has been writing this workspace" } });
+    eq(busy.job.state, "failed", "another Concord at work is no houseCARL fault: " + st(busy.job));
+    const stop = await runPlan(FULL, { records: { code: 130, outcome: "stopped" } });
+    eq(stop.job.state + "|" + by(stop.job, "skipped"), "stopped|hccheck crashes dlls saves loot conflicts fixit health-plan", "Stop stops it all");
+    const first = await runPlan(FULL, { extract: { code: 1, outcome: "failed", errorLine: "error: x" } });
+    eq(first.job.state + "|" + by(first.job, "skipped"), "failed|records hccheck crashes dlls saves loot conflicts fixit health-plan", "a failed reading of the list stops the check as before");
+    const alone = await runPlan([["records", ["records"]], ["hccheck", ["hccheck"]]], { records: { code: 1, outcome: "failed", errorLine: NODOTNET } });
+    eq(alone.job.state, "failed", "a check of nothing but houseCARL's own steps failed, and says so");
+    const needs = await runPlan([["records", ["records"]], ["clashes", ["clashes", "read"]], ["crashes", ["crashes"]]], { records: { code: 1, outcome: "failed", errorLine: NODOTNET } });
+    eq(by(needs.job, "left") + "|" + by(needs.job, "done"), "records clashes|crashes", "a step built on the plugin records is left out too");
+
+    current = "the sentence concord.exe says before it starts a houseCARL without its .NET";
+    for (const v of ["10", "11"]) {
+      const said = { exit_code: 1, first_line: `error: .NET Runtime ${v} (x64) is missing. houseCARL cannot start without it. Get it from Microsoft: https://dotnet.microsoft.com/download/dotnet/${v}.0 and pick ".NET Runtime ${v}, Installers, x64". The .NET inside Concord only works for Concord.` };
+      eq(C.errors.explain(said).id, "housecarl-dotnet", `known (${v})`);
+      ok(C.errors.explain(said).body.includes(`dotnet/${v}.0`) && C.errors.explain(said).body.includes(`.NET ${v} Runtime`), `with its page (${v}): ` + C.errors.explain(said).body.slice(0, 200));
+      ok(C.noHc.reason(said).includes(`needs .NET ${v}`) && C.noHc.reason(said).includes(`dotnet/${v}.0`), `Home says it too (${v}): ` + C.noHc.reason(said).slice(0, 200));
+    }
+
+    current = "Fix it and its plan are still made when houseCARL fails";
+    const FIXSTEPS = [["fixit", ["fixit"]], ["health-plan", ["health", "plan", "--json"]]];
+    const fixed = await runPlan(FULL.concat(FIXSTEPS), { records: { code: 1, outcome: "failed", errorLine: NODOTNET } });
+    eq(by(fixed.job, "left"), "records hccheck", "only houseCARL's own steps are left out: " + st(fixed.job));
+    ok(/ fixit health-plan$/.test(by(fixed.job, "done")), "Fix it is filled from the other checks");
+
+    current = "the end page: Done without the plugin check, the reason, one button";
+    const d = C.app.now(), at = (m) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12, m).toISOString();
+    const shown = Object.assign({}, start.job, { id: "nohc1", started: at(1), ended: at(3) });
+    const listKeep = a().jobList;
+    a().jobList = [shown];
+    C.app.jobs = await a().jobs();
+    await H.go("setup/checking/nohc1");
+    const head = $("#b-head");
+    ok(/Done without the plugin check/.test(head.textContent), "the words: " + head.textContent);
+    ok(!/failed|Not all of it worked|All 8 steps/i.test(head.textContent), "no failure, and no 'All 8 steps finished'");
+    ok(/needs \.NET 10/.test(head.textContent) && !!$('a[href^="https://dotnet.microsoft.com/download"]', head), "the reason with where to get it");
+    eq($$("button", head).length, 1, "one button");
+    ok(!/80008083|error:/.test(head.textContent), "no raw line");
+    ok($$('#root .prog[data-state="left"]').length === 2 && /left out/.test($('#root .prog[data-state="left"]').textContent), "its two rows say left out");
+    await H.go("jobs");
+    const tr = $('tr[data-job="nohc1"]');
+    ok(!!tr && /Done without the plugin check/.test(tr.textContent) && !/Failed/.test(tr.textContent), "Running says the same: " + (tr && tr.textContent));
+    eq(tr ? $$("button", tr).length : 0, 1, "one button there");
+    await H.go("home");
+    const line = $('#content [data-part="hc-left"]');
+    ok(!!line && /\.NET 10/.test(line.textContent), "Home says it too: " + (line && line.textContent));
+
+    current = "the button runs only what was left out, and a good run takes the line away";
+    const runs = [], runWas = a().run;
+    a().run = async (plan) => { runs.push(plan); return { job_id: "x" }; };
+    if (line) $("button", line).click();
+    await H.waitFor(() => runs.length, 1500);
+    eq(runs.length ? runs[0].steps.map((s) => s.id).join(" ") : "", "records hccheck", "the two steps");
+    a().run = runWas;
+    a().jobList = a().jobList.concat(Object.assign({}, shown, { id: "nohc2", left: undefined, started: at(5), ended: at(6), steps: [{ id: "records", args: ["records"], label: "r", state: "done" }, { id: "hccheck", args: ["hccheck"], label: "h", state: "done" }] }));
+    C.app.jobs = await a().jobs();
+    await H.go("jobs");
+    await H.go("home");
+    ok(!$('#content [data-part="hc-left"]'), "gone after a run that worked");
+    a().jobList = listKeep;
+    C.app.jobs = await a().jobs();
+  };
+
+  // "Do not use houseCARL", "Go on without it", and Check again after a change of a tool (0.2.2, nohousecarl_1224). The sample
+  // answers `tools --json` and `setup --json` as concord.exe does; the wrapper writes what `setup` leaves in state\setup.json.
+  SUITES.nohcoff022 = async function () {
+    const call = a().call.bind(a()), calls = [], runs = [], runWas = a().run.bind(a());
+    const file = "state\\setup.json";
+    a().call = async (args, o) => {
+      calls.push(args.join(" "));
+      const r = await call(args, o);
+      if (args[0] === "setup" && !args.includes("--apps-only")) {
+        const row = JSON.parse(r.stdout).rows.find((x) => x.id === "housecarl"), old = a().files[file] || { checks: [] };
+        a().files[file] = Object.assign({}, old, { checks: (old.checks || []).filter((c) => c.id !== "housecarl").concat({ id: "housecarl", name: "houseCARL", status: row.status, detail: row.detail }) });
+      }
+      return r;
+    };
+    a().run = async (plan, o) => { runs.push(plan); return { job_id: "x" }; };
+    const names = () => runs.length ? runs[runs.length - 1].steps.map((s) => s.id).join(" ") : "";
+    const hcRow = () => $('#content [data-row="housecarl"], #root [data-row="housecarl"]');
+    const off = (row) => row && $('input[data-b-tooloff="housecarl"]', row);
+    await a().call(["setup", "--json", "--mode", "solo"]);
+
+    current = "Settings: the switch is always there and works at once";
+    await H.go("settings");
+    ok(!!off(hcRow()) && !off(hcRow()).checked, "the switch, not set");
+    ok(!!hcRow() && /Do not use houseCARL/.test(hcRow().textContent), "its words");
+    if (off(hcRow())) off(hcRow()).click();
+    await H.waitFor(() => hcRow() && /Switched off/.test(hcRow().textContent), 3000);
+    ok(!!off(hcRow()) && off(hcRow()).checked && /Switched off/.test(hcRow().textContent), "the row says Switched off: " + (hcRow() ? hcRow().textContent.slice(0, 160) : ""));
+    ok(!!hcRow() && !/Not installed|could not find/.test(hcRow().textContent), "never 'not installed' for a choice");
+    const known = () => C.app.setup && (C.app.setup.checks || []).find((c) => c.id === "housecarl");
+    await H.waitFor(() => (known() || {}).status === "off", 3000);
+    ok((known() || {}).status === "off" && C.util.houseCarlGone(known()), "Home and the checks know it at once");
+
+    current = "switched off: Home is calm, the check runs without houseCARL";
+    await H.go("home");
+    ok(!$('#content [data-part="nohc-line"]') && !/not installed|Get houseCARL/.test($("#content").textContent), "no line that asks for houseCARL");
+    C.app.status = Object.assign({}, C.app.status, { next: ["crashes", "hccheck"], next_step: null });
+    $('[data-action="check-all"]').click();
+    await H.waitFor(() => runs.length, 3000);
+    eq(names(), "crashes fixit health-plan", "Check again leaves the plugin check out (Fix it is filled from the crashes)");
+    await H.go("card/plugins/hc");
+    await H.waitFor(() => $('#content [data-part="gone"]'), 3000);
+    ok(/switched/i.test($("#content").textContent) && !/could not find/.test($("#content").textContent), "the card says switched off, not 'could not find'");
+
+    current = "the Internet question closed without an answer: said, not silence";
+    await H.go("home");
+    const T = [], toast = C.B.toast;
+    C.B.toast = (t) => { T.push(t); return toast(t); };
+    await a().setSetting("internet", "ask");
+    C.app.settings = await a().settings();
+    const pressed = C.app.startPlan({ title: "Update check", steps: [{ id: "nexus", label: "Nexus facts", args: ["nexus", "--full"] }] });
+    if (await H.waitFor(() => C.ui.modalOpen(), 3000)) { C.ui.closeModal(); await pressed; }
+    ok(T.some((t) => /Nothing was started/.test(t)), "a line says so: " + T.join(" | "));
+    C.B.toast = toast;
+
+    current = "switched on again outside this page: Check again sees it by itself";
+    if (a().toolOff) await a().toolOff("housecarl", false);
+    await H.go("home");
+    runs.length = 0;
+    C.app.status = Object.assign({}, C.app.status, { next: ["hccheck"], next_step: "records" });
+    $('[data-action="check-all"]').click();
+    await H.waitFor(() => runs.length, 3000);
+    eq(names(), "records hccheck", "the plugin records and the plugin check run, also when they never worked before");
+
+    current = "houseCARL deleted since the last look: Check again sees that too";
+    a()._b.tool.housecarl = "missing";
+    runs.length = 0; calls.length = 0;
+    C.app.status = Object.assign({}, C.app.status, { next: ["dlls", "hccheck"], next_step: null });
+    $('[data-action="check-all"]').click();
+    await H.waitFor(() => runs.length, 3000);
+    eq(names(), "dlls fixit health-plan", "no step of a program that is gone");
+    ok(calls.includes("tools --json"), "it looked");
+
+    current = "houseCARL is there but does not start: Check again does not plan its steps";
+    const callWas = a().call;
+    a().call = async (args, o) => {
+      const r = await callWas(args, o);
+      if (args.join(" ") !== "tools --json") return r;
+      const data = JSON.parse(r.stdout);
+      data.tools = (data.tools || []).map((x) => x.name === "housecarl" ? Object.assign({}, x, { found: true, off: false, path: "C:\Tools\housecarl-mcp.exe", started: false, start_line: "it did not answer" }) : x);
+      return Object.assign({}, r, { stdout: JSON.stringify(data) });
+    };
+    await H.go("home");
+    runs.length = 0; calls.length = 0;
+    C.app.status = Object.assign({}, C.app.status, { next: ["dlls", "hccheck"], next_step: null });
+    $('[data-action="check-all"]').click();
+    await H.waitFor(() => runs.length, 3000);
+    eq(names(), "dlls fixit health-plan", "no step of a program that does not start");
+    ok(C.util.houseCarlGone(known()), "Home does not take it for working: " + JSON.stringify(known()));
+    ok(!calls.some((c) => c.startsWith("setup")), "and setup is not read again at every press");
+    a().call = callWas;
+
+    await H.go("home");
+    const line = $('#content [data-part="nohc-line"]');
+    ok(!!line && !!$('[data-b-tooloff-go="housecarl"]', line) && /Go on without it/.test(line.textContent), "Home offers Go on without it");
+
+    current = "Get ready: Go on without it stands with the ways to get houseCARL, and is not asked again";
+    C.B.forgetSetup();
+    await H.go("setup/ready");
+    let row = $('#root tr[data-row="housecarl"]');
+    const get = $('#root .b-waysrow [data-b-get="housecarl"]'), go = row && $('[data-b-tooloff-go="housecarl"]', row);
+    ok(!!get && !!go, "both are there");
+    ok(!!go && go.classList.contains("btn") && !go.classList.contains("ghost") && go.getBoundingClientRect().height > 20, "Go on without it is a full button: " + (go && go.className));
+    ok(!!row && !$("[data-b-skip]", row), "no Skip that forgets it");
+    if (go) go.click();
+    await H.waitFor(() => { row = $('#root tr[data-row="housecarl"]'); return row && /Switched off/.test(row.textContent); }, 3000);
+    ok(!!row && /Switched off/.test(row.textContent) && !$('a[data-ext]', row), "remembered: no Get houseCARL any more");
+    ok(!!row && !!$('[data-b-tooloff-go="housecarl"][data-on]', row), "Use houseCARL again is there");
+    await H.go("setup/first");
+    ok(!/houseCARL is recommended|get houseCARL/i.test($("#root").textContent), "First check does not ask for it either");
+
+    current = "the last line on Home: what the check did, what it left out and why";
+    const d = C.app.now(), at = (m) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 13, m).toISOString();
+    const keep = a().jobList;
+    a().jobList = [{ id: "last1", title: "Full check", state: "done", started: at(1), ended: at(2), log: [], stdout: [],
+      steps: [{ id: "crashes", args: ["crashes"], label: "Crashes and known fixes", state: "done" }, { id: "dlls", args: ["dlls"], label: "SKSE plugins for your game version", state: "done" }] }];
+    C.app.jobs = await a().jobs();
+    await H.go("home");
+    const last = $('#content [data-part="last-check"]');
+    ok(!!last && /Crashes and known fixes/.test(last.textContent) && /Left out: the plugin check.*switched/.test(last.textContent), "the line: " + (last && last.textContent));
+    a().jobList = keep;
+    C.app.jobs = await a().jobs();
+
+    current = "Settings: a picked file that is gone can be cleared";
+    if (a().toolOff) await a().toolOff("housecarl", false);
+    a()._b.tool.housecarl = "missing";
+    const setWas = a().settings.bind(a());
+    a().settings = async () => Object.assign({}, await setWas(), { housecarl: "C:\\Users\\you\\Downloads\\hc\\housecarl-mcp.exe" });
+    C.B.forgetSetup();
+    await H.go("settings");
+    ok(!!hcRow() && !!$('[data-b-cleartool="housecarl"]', hcRow()), "Clear is there");
+    ok(!!off(hcRow()), "and the switch, also when houseCARL is not found");
+    a().settings = setWas; a().call = call; a().run = runWas;
+  };
+
+  // the first hour of a new user (firstuse_1224): what a check says when it ends, and what a first check leaves behind
+  SUITES.firstuse = async function () {
+    const end = () => { const t = $('#runtoast [data-part="check-ended"]'); return t ? t.textContent.replace(/\s+/g, " ").trim() : ""; };
+    const fake = a();
+    fake.jobList.filter((j) => j.state === "running").forEach((j) => fake.finish(j, "done"));
+    fake.speed = 0;
+    // the way a click starts it: held, given its answer, ended
+    const check = async (title, args, state, more, opts) => {
+      const id = await C.app.startPlan({ title, steps: [{ id: args[0], label: args[0], args }] }, opts || { tell: true });
+      const job = fake.jobList.find((j) => j.id === id);
+      Object.assign(job, (more && more.job) || {});
+      if (more && more.step) Object.assign(job.steps[0], more.step);
+      fake.finish(job, state);
+      await H.sleep(500);
+    };
+
+    current = "a check that ends says so, on the page it was started on";
+    await H.go("card/crashes");
+    await check("Crashes", ["crashes"], "done");
+    ok(/Crashes: finished/.test(end()), `a good end: "${end()}"`);
+    await H.go("home");
+    ok(/Crashes: finished/.test(end()), "it stays when the page changes");
+    const x = $('#runtoast [data-action="ended-close"]');
+    if (x) x.click();
+    ok(x && !$("#runtoast"), "Close takes it away");
+
+    current = "a check that went on without houseCARL says what was left out, and stays";
+    await check("Full check", ["crashes"], "done", { job: { left: { steps: ["hccheck"], error: { first_line: "error: houseCARL server not found", exit_code: 1 } } } });
+    ok(/Full check: finished\. The plugin check was left out/.test(end()) && !!$('#runtoast [data-part="check-ended"] a[href="#jobs"]'), `not a plain "finished": "${end()}"`);
+    await H.sleep(8500);
+    ok(/left out/.test(end()), "it is still there after the time a good end stays");
+    const y = $('#runtoast [data-action="ended-close"]');
+    if (y) y.click();
+
+    current = "a card's own Check button tells its end";
+    await H.go("card/dlls");
+    $('[data-action="check"][data-card="dlls"]').click();
+    await H.waitFor(() => fake.jobList.some((j) => j.state === "running"), 2000);
+    fake.finish(fake.jobList.find((j) => j.state === "running"), "done");
+    await H.sleep(500);
+    ok(/SKSE plugins: finished/.test(end()), `the end line: "${end()}"`);
+
+    current = "a check that did not finish says why, and stays";
+    await H.go("card/plugins");
+    await check("Plugin check", ["hccheck"], "failed", { job: { error: { exit_code: 1, first_line: "houseCARL did not answer", tail: [] } } });
+    ok(/Plugin check: did not finish/.test(end()) && /houseCARL did not answer/.test(end()), `the reason in words: "${end()}"`);
+    ok(!!$('#runtoast [data-part="check-ended"] a[href="#jobs"]'), "and the way to the whole message");
+    await H.go("jobs");
+    ok(!$("#runtoast"), "not on the Running page, it shows the same");
+    await H.go("home");
+    ok(!$("#runtoast"), "and seen there once, it is gone");
+    await check("Crashes", ["crashes"], "stopped");
+    ok(/Crashes: stopped/.test(end()), "a stopped check too");
+    await H.go("jobs");
+    await H.go("home");
+    await check("Quiet one", ["crashes"], "done", null, {});
+    ok(!end(), "a job that has its own answer gets no second one");
+
+    current = "Saves: a check that found no save says so";
+    const list = fake.list, read = fake.read;
+    fake.list = async (d) => /saves$/.test(d) ? [] : list.call(fake, d);
+    fake.read = async (f) => /saves.list\.json$/.test(f) ? null : read.call(fake, f);
+    await H.go("card/saves");
+    const empty = () => (($('[data-part="empty"]') || {}).textContent || "").replace(/\s+/g, " ");
+    ok(/Not checked yet/.test(empty()), "before: not checked yet");
+    await check("Saves", ["saves"], "done", { step: { state: "done", note: "No saves yet", where: "C:\\Users\\you\\Documents\\My Games\\Skyrim Special Edition\\Saves" } });
+    ok(/no save found/i.test(end()), `the end line: "${end()}"`);
+    await H.waitFor(() => /No save found/.test(empty()), 3000).catch(() => null);
+    ok(/No save found/.test(empty()) && /Skyrim Special Edition\\Saves/.test(empty()) && !/Not checked yet/.test(empty()), `the page: "${empty().slice(0, 200)}"`);
+    ok(!!$('[data-part="empty"] a[href="#settings"]'), "and where to set another folder");
+    await H.go("home");
+    ok(/No save found/.test($("#content").textContent), "Home says the same");
+    fake.list = list; fake.read = read;
+
+    current = "Updates: no mod with a Nexus page is not 'all on their newest version'";
+    const U = C.cards.byId.updates, plan = fake.files["state\\updates-plan.json"];
+    fake.files["state\\updates-plan.json"] = { taken: "2026-12-20T09:30:00", enabled: 57, linked: 0, verdicts: {}, rows: [], offline: true, not_asked: 0, nexus_taken: "" };
+    const m0 = await U.load(C.app.ctx), t0 = U.tile(m0);
+    ok(!/newest version/.test(t0.big) && t0.badgeText !== "Up to date" && /None of your mods/.test(t0.big), `the tile: ${t0.badgeText} / ${t0.big}`);
+    ok(m0.level !== "ok", `and it is not green (${m0.level})`);
+    await H.go("home");
+    await H.go("card/updates");
+    ok(/None of your mods/.test($("#content").textContent) && !$('[data-part="stats"]'), "the page says it too, not seven zeros");
+    fake.files["state\\updates-plan.json"] = plan;
+
+    current = "a missing master you have, but switched off: turn it on, do not install it again";
+    const health = fake.files["state\\health.json"];
+    fake.files["state\\health.json"] = { missing_masters: ['Dark Doors.esp needs Better Doors.esp (not active: the mod "Better Doors" has it, but that mod is switched off)', "Lost Doors.esp needs The Base Mod.esm (not active)"], unlinked_scripts: [], unreadable_files: [], orphan_events: [] };
+    await H.go("home");
+    ok(/2 missing masters \(Better Doors\.esp, The Base Mod\.esm\)/.test($("#content").textContent), "Home names the files that are missing, not the ones that need them");
+    await H.go("card/plugins/masters");
+    const rows = $$('[data-part="master"]');
+    ok(/Turn it on/.test(rows[0].textContent) && !/Install the master/.test(rows[0].textContent), `there already: ${rows[0].textContent.slice(0, 260)}`);
+    ok(!!rows[0].querySelector('a[href="#full/switch"]'), "with the way to the switch");
+    ok(/Install the master/.test(rows[1].textContent), "not there: install it");
+    fake.files["state\\health.json"] = health;
+
+    current = "Fix it: a missing master comes before a mod to install, on Home too";
+    const hp = fake.files["state\\health-plan.json"], fx = fake.files["state\\fixit.json"];
+    fake.files["state\\health-plan.json"] = { taken: "2026-12-24T18:00:00", actions: [
+      { id: "fixit-masters", severity: "Critical", title: "2 plugins need masters that your list does not load", steps: [
+        'Dark Doors.esp needs Better Doors.esp (not active: the mod "Better Doors" has it, but that mod is switched off): turn that mod on, or turn Dark Doors.esp off (concord mo2 set --plugin "Dark Doors.esp" --off --apply).',
+        'Lost Doors.esp needs The Base Mod.esm (not active): install the master, or turn Lost Doors.esp off (concord mo2 set --plugin "Lost Doors.esp" --off --apply).'] },
+      { id: "crash-fixes", severity: "Critical", title: "Install the published fix for 1 crash", steps: [] }] };
+    fake.files["state\\fixit.json"] = { taken: "2026-12-24T18:00:00", items: [{ kind: "known-fix", do: 'Install "Door Fix".' }] };
+    await H.go("home");
+    const fc = $('#content a.card[href="#full/fixit"]');
+    ok(fc && /2 plugins need masters/.test(fc.textContent) && /Then: Install "Door Fix"/.test(fc.textContent), "the card names the masters first: " + (fc ? fc.textContent.replace(/\s+/g, " ") : "no card"));
+    await H.go("full/fixit");
+    const fp = $("#content").textContent;
+    ok(!/concord mo2 set/.test(fp), "no command line on the page");
+    ok(/You already have it, in the mod "Better Doors"/.test(fp) && !!$('[data-part="health-plan"] a[href="#full/switch"]'), "a master that is there: turn it on, with the way to the switch");
+    ok(/Lost Doors\.esp needs The Base Mod\.esm \(not active\)/.test(fp), "the other one as before");
+    fake.files["state\\health-plan.json"] = hp;
+    fake.files["state\\fixit.json"] = fx;
+
+    current = "a check of the list also makes the answers of Fix it, last";
+    const status = C.app.status;
+    C.app.status = null;
+    eq(C.app.fullPlan().steps.map((s) => s.args.join(" ")).slice(-2).join(), "fixit,health plan --json", "at the end of Check my list");
+    C.app.status = Object.assign({}, status, { next: ["deps"] });
+    ok(!C.app.fullPlan().steps.some((s) => s.id === "fixit"), "not for one card that is out of date and that Fix it does not read first");
+    C.app.status = status;
+    await H.go("setup/first");
+    ok(/fixit, health plan --json/.test($("#root").textContent), "and of the first check in the setup");
+    const hs = {}, runs = [];
+    const b = new C.BridgeAdapter({ on: (ev, h) => { hs[ev] = h; }, inWindow: true, call: async (type, body) => {
+      if (type === "runs.history") return { jobs: [], unwatched: [] };
+      if (type !== "run") return {};
+      runs.push(body.args[0]);
+      return { runId: "f-" + body.args[0] };
+    } });
+    const over = (s, more) => { hs["run.exit"](Object.assign({ runId: "f-" + s, code: 0, outcome: "ok", seconds: 1 }, more || {})); return H.sleep(10); };
+    await b.run({ title: "Full", steps: ["hccheck", "saves", "fixit"].map((s) => ({ id: s, label: s, args: [s] })) }, {});
+    await H.sleep(10);
+    eq(runs.join(), "hccheck,saves", "the quick checks still run beside the plugin check");
+    await over("saves", { code: 1, outcome: "failed", errorKey: "no-saves", errorLine: "no save (.ess) in C:\\Users\\you\\Saves" });
+    eq(runs.join(), "hccheck,saves", "Fix it waits for both");
+    eq((await b.jobs())[0].steps[1].where, "C:\\Users\\you\\Saves", "the folder without a save is kept for the page");
+    await over("hccheck");
+    eq(runs.join(), "hccheck,saves,fixit", "and comes last");
+    await over("fixit");
+    eq((await b.jobs())[0].state, "done", "one job, done");
+    // the Saves button asks for the co-save too; a list played without SKSE has none
+    const two = async (k1, k2) => {
+      const r = await b.run({ title: "Saves", steps: ["saves", "cosave"].map((s) => ({ id: s, label: s, args: [s] })) }, {});
+      await H.sleep(10);
+      await over("saves", k1 ? { code: 1, outcome: "failed", errorKey: k1, errorLine: "no save (.ess) in C:\\Saves" } : {});
+      await over("cosave", { code: 1, outcome: "failed", errorKey: k2, errorLine: "no co-save (.skse) in C:\\Saves - save once with SKSE running" });
+      return (await b.jobs()).find((j) => j.id === r.job_id).state;
+    };
+    eq(await two("no-saves", "no-saves"), "done", "no save: the Saves button does not fail on the co-save");
+    eq(await two("", "no-cosave"), "done", "a save without a co-save neither");
+    eq(await two("", undefined), "failed", "another failure of it still is one");
+    const silent = async (line) => {
+      const r = await b.run({ title: "Updates", steps: [{ id: "up", label: "up", args: ["updates", "plan"] }] }, {});
+      await H.sleep(10);
+      hs["run.output"]({ runId: "f-updates", stream: "stdout", line });
+      await over("updates");
+      return (await b.jobs()).find((j) => j.id === r.job_id).steps[0].note;
+    };
+    eq(await silent("updates plan (x): 4 Nexus-linked mods, 0 pages; Nexus did not answer: 4 page(s) not looked up"), "Nexus did not answer", "an update check without an answer says so when it ends");
+    eq(await silent("updates plan (x): 4 Nexus-linked mods, 4 pages"), undefined, "with an answer it does not");
+    fake.speed = 20;
   };
 
   (async () => {

@@ -229,7 +229,7 @@ window.Concord = window.Concord || {};
 
   // which cards stand where. Answered before this visit: under their own line; answered just now: they stay in place
   function sort(mod, side, tile, cards) {
-    const all = cards.filter((c) => c.side === side && c.verdict === tile).sort((a, b) => a.tier - b.tier || b.records - a.records);
+    const all = cards.filter((c) => c.side === side && c.verdict === tile).sort((a, b) => a.tier - b.tier || !!b.fixable - !!a.fixable || b.records - a.records);
     const s = { all, open: [], later: [], done: [], mine: [], small: [], others: [], many: tile === "look" && all.length > MANY };
     for (const c of all) {
       const touched = ui.touched.has(`${mod}¦${c.id}`), rows = rowsIn(mod, c), v = touched ? "" : cardAnswer(mod, c).value;
@@ -310,7 +310,7 @@ window.Concord = window.Concord || {};
   const same = (pick) => pick.size === M.names.length && M.names.every((x) => pick.has(x));
   function pickList(all, pick) {
     const q = ui.search.trim().toLowerCase();
-    const hit = all.filter((m) => !q || m.mod.toLowerCase().includes(q) || (m.plugins || []).some((p) => p.toLowerCase().includes(q)));
+    const hit = F.bestFirst(all.filter((m) => !q || m.mod.toLowerCase().includes(q) || (m.plugins || []).some((p) => p.toLowerCase().includes(q))), q, (m) => m.mod);
     if (!hit.length) return `<p class="small muted">${all.length ? "No active mod of that name." : "The list of mods is being read."}</p>`;
     return `<ul class="rc-list">${hit.slice(0, 50).map((m) => `<li><label><input type="checkbox" data-rc-pick="${esc(m.mod)}" data-k="${key("p", m.mod)}"${pick.has(m.mod) ? " checked" : ""}> ${esc(m.mod)} <span class="small muted">${esc((m.plugins || []).slice(0, 3).join(", "))}${(m.plugins || []).length > 3 ? ` and ${n(m.plugins.length - 3)} more` : ""}</span></label></li>`).join("")}</ul>
       ${hit.length > 50 ? `<p class="small muted">${n(hit.length - 50)} more. Type a part of the name.</p>` : ""}`;
@@ -337,7 +337,7 @@ window.Concord = window.Concord || {};
     return all.length ? { place: `, but above ${and(1)}`, run: `Then run ${and(2)} again, from the list at the top right of Mod Organizer 2. ${all.length > 1 ? "They" : "It"} made a file out of your mods, and that file still has the old version. If you want to put more things back, do that first: running it once at the end is enough. Until then you may still see the old version.`, short: `You will need to run ${and(2)} again afterwards. The next window says how.` } : null;
   };
   // the steps after a write: turn it on, put it in its place, run what was built from the old version
-  const turnOn = (mod, plugin, notes) => `<ol class="small rc-steps"><li>Open Mod Organizer 2 and press F5.</li><li>In the list of mods on the left, tick <b>${esc(mod || NAME)}</b>. Keep it at the very bottom.</li>
+  const turnOn = (mod, plugin, notes) => `<ol class="small rc-steps"><li>${F.MO2_SHOW}.</li><li>In the list of mods on the left, tick <b>${esc(mod || NAME)}</b>. Keep it at the very bottom.</li>
     <li>In the list on the right, on the tab Plugins, check that <b>${esc(plugin || NAME + ".esp")}</b> has a tick too. Its place is at the bottom${(rerun(notes) || {}).place || ", but above DynDOLOD.esp and Occlusion.esp if you have them"}. If it stands somewhere else, drag it there with the mouse.</li>${rerun(notes) ? `<li>${rerun(notes).run}</li>` : ""}</ol>`;
 
   // the one patch all "Put it back" answers are in. It stays in sight while the page scrolls, so Undo is never far away
@@ -520,7 +520,7 @@ window.Concord = window.Concord || {};
           ${on ? `<p>Your patch is turned on already, so the game uses it at the next start.</p>` : `<p><b>Now turn it on.</b> Until then nothing changes in the game.</p>${turnOn(String(s.mod_dir || "").split("\\").pop(), s.plugin, d.notes)}`}
           <details class="rc-more"><summary>${DETAILS}</summary><div class="logtail" data-result>${[`${s.plugin}: ${plural(s.edits, "value", "values")} in ${plural(s.records, "record", "records")}.`].concat((s.read_back || []).slice(0, 8).map((l) => "read back: " + l)).map(esc).join("\n")}</div>
             <p class="small"><a href="#history/entry/${encodeURIComponent(s.ledger_id || "")}" data-close="history" data-ledger-link="${esc(s.ledger_id || "")}">Written down in History</a></p></details>
-          <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn" data-close="undo">${asked ? "Undo this" : "Undo"}</button><button class="btn primary" id="no" data-close>Close</button></div>`);
+          <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn" data-close="undo">${asked ? "Undo this" : "Undo"}</button><button class="btn primary" id="no" data-close>Close</button></div>`, null, true);
         if (said === "undo") return () => asked ? takeBack() : undo(s.id, s.plugin);
         return;
       }
@@ -528,7 +528,7 @@ window.Concord = window.Concord || {};
         lines: s ? [`${plural(s.records, "thing", "things")} left in your patch.`]
           : r.removed ? ["Nothing is left to put back, so the patch is out of your mods. Concord keeps a copy in its backups."] : r.applied ? ["The answer is taken back. No patch was in place."] : undefined,
         ledger: s ? s.ledger_id : r.applied && !r.removed ? false : undefined,
-        next: s || r.removed ? "In Mod Organizer 2 press F5." : "" });
+        next: s ? `${F.MO2_SHOW} and turn the patch's mod on. Keep it below all other mods, and its plugin last, but before DynDOLOD.esp and Occlusion.esp if you have them.` : r.removed ? `${F.MO2_SHOW}: the patch is gone from its lists.` : "" });
     });
 
     // all: every write of the patch, else only the last one, and the one before it comes back
@@ -542,7 +542,7 @@ window.Concord = window.Concord || {};
         ${buttonsOf(can ? "Cancel" : "Close", can ? "Undo it" : "")}`);
       if (ok !== "ok" || !can) return;
       const j = await F.write(ctx, `Undo ${plugin}`, args.concat("--apply"), { id: "clashes-fix" });
-      await F.result(ctx, `Undo ${plugin}`, j, { next: "In Mod Organizer 2 press F5.", undo: "press &#8220;Make the patch&#8221; on this page." });
+      await F.result(ctx, `Undo ${plugin}`, j, { next: `${F.MO2_SHOW}: it shows the mods as they are now.`, undo: "press &#8220;Make the patch&#8221; on this page." });
     });
 
     // behind the first drawing: is the answer still fresh, what runs, which mods can be picked
@@ -562,6 +562,7 @@ window.Concord = window.Concord || {};
   let queue = Promise.resolve();
 
   F.pages.push({ route: /^card\/recordclashes(\/|$)/, render: page, bind });
+  F.forgets.push(() => F.recordclashes.forget());
 
   F.homeCards.push({
     id: "recordclashes", order: 61,

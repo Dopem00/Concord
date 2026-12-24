@@ -131,6 +131,16 @@ public static class Release021Tests
     });
 
     [Test]
+    public static void A_damaged_file_of_the_decision_library_hides_no_other() => InTemp(root =>
+    {
+        Json.Write(Path.Combine(root, "mods", "Good.json"), new Concord.Core.Decide.DecisionEntry { Format = Concord.Core.Decide.DecisionLibrary.Format });
+        Put(Path.Combine(root, "mods", "Bad.json"), "{ \"format\": ");
+        Put(Concord.Core.Decide.DecisionLibrary.WorldFile(root), "");
+        var library = Concord.Core.Decide.DecisionLibrary.LoadLibrary([root], new Concord.Core.Util.RunLog { Quiet = true });
+        Assert.True(library.Mods.Single().File.EndsWith("Good.json", StringComparison.Ordinal), "the readable one is there");
+    });
+
+    [Test]
     public static void No_damaged_file_is_told_to_be_deleted() => InTemp(root =>
     {
         foreach (var rel in new[] { "mo2-change.json", "mo2-queue.json", @"xfix-changes\1.json", "plugins.json" })

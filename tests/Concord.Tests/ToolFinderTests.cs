@@ -33,6 +33,7 @@ public static class ToolFinderTests
         {
             foreach (var t in ToolFinder.Known) ToolFinder.Forget(t.Name);
             ToolFinder.ConcordDirOverride = null;
+            ToolInstall.ProbeOverride = null;
             foreach (var (k, v) in before) Environment.SetEnvironmentVariable(k, v);
             try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
@@ -127,8 +128,8 @@ public static class ToolFinderTests
     {
         With(root =>
         {
-            Touch(Path.Combine(ToolFinder.ToolsDir, "a", "b", "c", "d", "ffmpeg.exe"));
-            Assert.Null(ToolFinder.InFolder(ToolFinder.ToolsDir, "ffmpeg.exe"), "four folders down is too deep");
+            Touch(Path.Combine(ToolFinder.ToolsDir, "a", "b", "c", "d", "e", "f", "g", "ffmpeg.exe"));
+            Assert.Null(ToolFinder.InFolder(ToolFinder.ToolsDir, "ffmpeg.exe"), "seven folders down is too deep");
             var three = Touch(Path.Combine(ToolFinder.ToolsDir, "z", "y", "x", "ffmpeg.exe"));
             Assert.Equal(three, ToolFinder.InFolder(ToolFinder.ToolsDir, "ffmpeg.exe"), "three folders down");
             var shallow = Touch(Path.Combine(ToolFinder.ToolsDir, "zz", "ffmpeg.exe"));
@@ -233,15 +234,21 @@ public static class ToolFinderTests
         With(root =>
         {
             SetupCheck Row() => Preflight.Run(new Concord.Core.Mo2.Instance(sb.Root), "Test").Checks.Single(c => c.Id == "housecarl");
+            var starts = false;
+            ToolInstall.ProbeOverride = (_, _) => (starts, starts ? "it answered" : "it ended at once");
             var exe = Touch(Path.Combine(ToolFinder.ToolsDir, "houseCARL", "housecarl", "server", "housecarl-mcp.exe"));
             var r = Row();
+            Assert.Equal("info", r.Status, "there, but it does not start: not found (tooldrop_1224)");
+            Assert.Contains("it does not start: it ended at once", r.Detail, "said why");
+            starts = true;
+            r = Row();
             Assert.Contains("found in Concord's tools folder", r.Detail, "where");
             Assert.Contains("this workspace's, given by Concord", r.Detail, "a fresh houseCARL reads the workspace's instance");
             File.WriteAllText(Path.Combine(Path.GetDirectoryName(exe)!, "houseCARL.user.json"),
                 new JsonObject { ["Mo2InstanceDir"] = Path.Combine(root, "Another MO2") }.ToJsonString());
             r = Row();
-            Assert.Equal("warn", r.Status, "houseCARL set to another instance is not fine");
-            Assert.Contains("another MO2 instance", r.Fix ?? "", "said what to do");
+            Assert.Contains("this workspace's (houseCARL's own setting is", r.Detail, "houseCARL set to another instance: Concord starts it with this one (0.2.2)");
+            Assert.True(r.Fix?.Contains("another MO2 instance") != true, "nothing for the person to change");
             File.WriteAllText(Path.Combine(Path.GetDirectoryName(exe)!, "houseCARL.user.json"),
                 new JsonObject { ["Mo2InstanceDir"] = sb.Root + "\\" }.ToJsonString());
             Assert.Contains("houseCARL's own setting", Row().Detail, "its own setting, the same instance");
@@ -278,11 +285,26 @@ public static class ToolFinderTests
         Assert.Contains("ignore them", Concord.Core.Setup.Preflight.QuestionsAreForAi, "setup questions: fine to ignore without an AI app");
     }
 
+    /// <summary>24 Dec 2026, seen once on a busy PC: a line on its way when the wait ended still came after it.</summary>
+    [Test]
+    public static void A_progress_line_on_its_way_does_not_come_after_the_wait()
+    {
+        var log = new Concord.Core.Util.RunLog { Quiet = true };
+        using var asked = new ManualResetEventSlim();
+        using var over = new ManualResetEventSlim();
+        using (log.Heartbeat(() => { asked.Set(); over.Wait(5000); return "still working"; }, TimeSpan.FromMilliseconds(40)))
+            Assert.True(asked.Wait(5000), "a line is on its way");
+        log.Info("the next step");
+        over.Set();
+        Thread.Sleep(200);
+        Assert.Equal(1, log.Lines.Count, "only the next step's line: " + string.Join(" | ", log.Lines));
+    }
+
     [Test]
     public static void Version_comes_from_one_place()
     {
         var program = typeof(Concord.Cli.Program).Assembly.GetName().Version?.ToString(3);
-        Assert.Equal("0.2.1", program, "Concord.csproj <Version>");
+        Assert.Equal("0.2.2", program, "Concord.csproj <Version>");
         var repo = Concord.Core.Live.CompanionPackage.Repo();
         if (repo == null) return;
         var plugin = JsonNode.Parse(File.ReadAllText(Path.Combine(repo, "plugin", ".claude-plugin", "plugin.json")))?["version"]?.GetValue<string>();

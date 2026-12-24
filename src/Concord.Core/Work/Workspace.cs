@@ -4,8 +4,9 @@ using Concord.Core.Util;
 namespace Concord.Core.Work;
 
 /// <summary>Settings of one workspace (one per MO2 profile). ConcordVersion is the cache format key; Release is the
-/// Concord release that last made or reopened it (what a bug report should name).</summary>
-public sealed record WorkspaceConfig(string Instance, string Profile, string Created, string ConcordVersion, string? Release = null);
+/// Concord release that last made or reopened it (what a bug report should name). Moved: the MO2 folders this workspace
+/// lay in before it was copied or moved here; its undo records still name them (Json.Rebase).</summary>
+public sealed record WorkspaceConfig(string Instance, string Profile, string Created, string ConcordVersion, string? Release = null, List<string>? Moved = null);
 
 /// <summary>The per-profile workspace: cache, answers, decisions, staging, runs, backups.
 /// Default location: &lt;MO2 instance&gt;\Concord\&lt;profile&gt;. Nothing from different profiles ever mixes.</summary>
@@ -45,7 +46,7 @@ public sealed class Workspace
         {
             if (!(OwnInstance(root) is { } own && SameFolder(own, inst.Path)) && File.Exists(Path.Combine(cfg.Instance, "ModOrganizer.ini")))
                 throw new InvalidOperationException($"workspace {root} belongs to the MO2 in {cfg.Instance}, not to {inst.Path}: name another folder with --workspace");
-            cfg = cfg with { Instance = inst.Path };
+            cfg = MovedTo(cfg, inst.Path);
             Json.Write(cfgPath, cfg);
         }
         if (cfg == null)
@@ -62,6 +63,7 @@ public sealed class Workspace
         {
             throw new InvalidOperationException($"workspace {root} belongs to profile '{cfg.Profile}', not '{profile}'");
         }
+        Json.Rebase(root, cfg.Moved, cfg.Instance);
         var ws = new Workspace(root, cfg);
         Vfs.VirtualData.IndexCacheDir = ws.CacheDir;
         foreach (var d in new[] { ws.CacheDir, ws.CatalogDir, ws.StateDir, ws.AnswersDir, ws.DecisionsDir, ws.StagingDir, ws.RunsDir, ws.BackupsDir })
@@ -81,7 +83,7 @@ public sealed class Workspace
     }
 
     /// <summary>README.txt is missing, or its first line is the one Concord writes.</summary>
-    private static bool OwnReadme(string file)
+    internal static bool OwnReadme(string file)
     {
         if (!File.Exists(file)) return !Directory.Exists(file);
         try
@@ -97,7 +99,14 @@ public sealed class Workspace
         root = Path.GetFullPath(root);
         var cfg = Json.Read<WorkspaceConfig>(Path.Combine(root, "workspace.json"))
                   ?? throw new FileNotFoundException($"no workspace.json in {root} - run 'concord init' first");
-        if (OwnInstance(root) is { } own && !SameFolder(own, cfg.Instance)) cfg = cfg with { Instance = own };
+        if (OwnInstance(root) is { } own && !SameFolder(own, cfg.Instance))
+        {
+            cfg = MovedTo(cfg, own);
+            // kept, so that a copy of this copy still knows the first folder; one that cannot be written works from memory
+            try { Json.Write(Path.Combine(root, "workspace.json"), cfg); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { }
+        }
+        Json.Rebase(root, cfg.Moved, cfg.Instance);
         var ws = new Workspace(root, cfg);
         Vfs.VirtualData.IndexCacheDir = ws.CacheDir; // one command = one workspace: its archive index cache
         return ws;
@@ -108,6 +117,13 @@ public sealed class Workspace
     internal static string? OwnInstance(string root) =>
         Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(root)) is { } notes && Path.GetFileName(notes).Equals("Concord", StringComparison.OrdinalIgnoreCase) &&
         Path.GetDirectoryName(notes) is { } mo2 && File.Exists(Path.Combine(mo2, "ModOrganizer.ini")) ? mo2 : null;
+
+    /// <summary>The settings of a workspace that came along to another MO2 folder: it works on that one, and remembers the one before.</summary>
+    private static WorkspaceConfig MovedTo(WorkspaceConfig cfg, string instance) => cfg with
+    {
+        Instance = instance,
+        Moved = [.. (cfg.Moved ?? []).Append(cfg.Instance).Where(m => !SameFolder(m, instance)).Distinct(StringComparer.OrdinalIgnoreCase)],
+    };
 
     /// <summary>Why a change recorded in this workspace must not be taken back from it: the file or folder it wrote lies outside
     /// the MO2 folder the workspace lies in (a copy brought the record along). Null when it is in there, or for a workspace kept

@@ -20,7 +20,8 @@ window.Concord = window.Concord || {};
   const failure = (j, word) => F.toast(`&#x2716; ${F.lineHtml((j && j.error && j.error.first_line) || word)}`);
 
   // the picked files and the last comparison, kept with their adapter: another list starts empty
-  const states = new WeakMap();
+  let states = new WeakMap();
+  F.forgets.push(() => { states = new WeakMap(); });
   const state = (a) => { if (!states.has(a)) states.set(a, { recipe: null, ours: "", files: {}, res: null }); return states.get(a); };
 
   async function pick(ctx, kind) {
@@ -45,7 +46,7 @@ window.Concord = window.Concord || {};
     if (yes !== "ok" || !ok) return null;
     const j = await F.write(ctx, `Undo ${name}`, args, { id: step });
     redraw();
-    await F.result(ctx, `Undo ${name}`, j, { next: "Refresh MO2 (F5).", undo: again });
+    await F.result(ctx, `Undo ${name}`, j, { next: `${F.MO2_SHOW}: it shows the mods as they are now.`, undo: again });
     return j;
   }
 
@@ -113,7 +114,7 @@ window.Concord = window.Concord || {};
     await F.result(ctx, title, j, {
       lines: s ? (s.files || []).map((f) => `${f.action} ${f.rel}`).concat([`${plural((s.files || []).length, "file")} in the mod folder '${base(s.mod_dir)}', each read back and checked.`]) : undefined,
       ledger: s && s.ledger_id,
-      next: p.mod_enabled ? "The lines apply at the next game start." : `Refresh MO2 (F5) and turn the mod ${esc(folder)} on: it is not on yet. The lines apply at the next game start.`,
+      next: p.mod_enabled ? "The lines apply at the next game start." : `${F.MO2_SHOW} and turn the mod ${esc(folder)} on: it is not on yet. The lines apply at the next game start.`,
       undo: "Recipes written, on this card: Undo." });
     return j;
   }
@@ -159,7 +160,7 @@ window.Concord = window.Concord || {};
       ${x.outcome ? "" : `<button class="btn ghost" data-plugin-undo="${esc(x.id)}" data-plugin="${esc(x.plugin)}">Undo&hellip;</button>`}</li>`).join("");
     return `<div class="panel" data-part="plugin-update"><h3>Plugin update</h3>
       <p class="small">When a mod updates and you keep your own compacted or edited copy of its plugin, your copy stays as it was. Concord compares the two record by record and can write what changed into a new patch plugin. Your own edits stay.</p>
-      <div class="row"><label class="small" for="pu-ours">Your copy</label><input id="pu-ours" type="text" placeholder="for example: Snowy Paths.esp" data-fs="width-220px" value="${esc(st.ours)}"></div>
+      <div class="row"><label class="small" for="pu-ours">Your copy</label><input id="pu-ours" type="text" data-names="plugin" autocomplete="off" placeholder="for example: Snowy Paths.esp" data-fs="width-220px" value="${esc(st.ours)}"></div>
       ${files}
       <div class="row" data-fs="mt-10px"><button class="btn" data-plugin-act="compare">Compare</button>
         ${ready && st.files.old ? `<button class="btn primary" data-plugin-act="write">Write the patch&hellip;</button>` : ""}</div>
@@ -232,7 +233,7 @@ window.Concord = window.Concord || {};
     await F.result(ctx, title, j, {
       lines: done ? [`${base(s.written)} in the new mod folder '${base(s.mod_dir)}': ${plural(Number(s.updated) || 0, "record")} updated, ${plural(Number(s.added) || 0, "record")} added.`].concat((s.read_back || []).slice(0, 8).map((l) => "read back: " + l)) : undefined,
       ledger: done && s.ledger_id || undefined,
-      next: `Refresh MO2 (F5), turn the new mod on, and keep the patch right after ${esc(ours)}.`,
+      next: `${F.MO2_SHOW}, turn the new mod on, and keep the patch right after ${esc(ours)}.`,
       undo: "Plugin updates written, on this card: Undo moves its folder into Concord's backups." });
     return j;
   }

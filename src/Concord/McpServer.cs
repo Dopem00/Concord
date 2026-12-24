@@ -93,13 +93,13 @@ public static partial class McpServer
         new("concord_crashes", "verdict", null, "number"),
         new("concord_logging", "action", ["fix"], "fix"),
         new("concord_skyrimnet", "key", null, "verdict"), new("concord_skyrimnet", "verdict", null, "key"),
-        new("concord_live", "action", ["apply"], "file"),
+        new("concord_live", "action", ["apply", "diff"], "file"), new("concord_live", "action", ["diff"], "old"),
         new("concord_ignore", "action", ["add", "remove"], "mods"),
         new("concord_lookup", "action", ["find-file", "dependents"], "target"),
         new("concord_dossier", "quest", null, "dialogue"), new("concord_dossier", "", null, "mods|all"),
         new("concord_controls", "", null, "mods|all"),
         new("concord_which", "", null, "paths|under|conflicts"),
-        new("concord_settings", "action", ["set"], "value"),
+        new("concord_settings", "action", ["set", "change"], "value"), new("concord_settings", "action", ["find", "set", "change", "undo"], "name"),
     ];
 
     /// <summary>An argument the given ones need and nobody gave (Needs), in one line, or null. A string counts when not
@@ -131,7 +131,7 @@ public static partial class McpServer
     }
 
     private static readonly (string, string, string, bool) WorkspaceProp =
-        ("workspace", "string", "Workspace folder (default: the last init's).", false);
+        ("workspace", "string", "Workspace folder (a write needs it named once).", false);
 
     /// <summary>offline=true: the command asks Nexus nowhere (--offline, the CLI's CONCORD_OFFLINE rule, M17), for an AI
     /// that keeps to the user's Internet = Never (AI test 21 Dec, finding 2: no tool had the switch).</summary>
@@ -302,6 +302,12 @@ public static partial class McpServer
                 if (a["limit"] is JsonValue lv && lv.TryGetValue<int>(out var n)) l.AddRange(["--limit", n.ToString()]);
                 return l.ToArray();
             }),
+        new("concord_symptom",
+            "Something the player sees in the game ('NPCs don't attack'): the likely causes in this list's files, by the rules in " +
+            "rules\\symptoms.json. Found (the file proves the fault), possible (not proven; easiest step first), looked at and fine, " +
+            "cannot be seen from files. Never say 'this is the cause' for a possible one. Writes nothing.",
+            Schema(WorkspaceProp, ("filter", "string", "The symptom's id or the player's words; none = the list of symptoms.", false)),
+            a => a["filter"]?.GetValue<string>() is { Length: > 0 } f ? With(a, "symptom", f) : With(a, "symptom", "list")),
         new("concord_menus",
             "Decompile every SkyUI MCM script through houseCARL (cached per script version) and read each option's page, " +
             "section, help text, slider default / range and menu choices from the source. Writes state\\menus.json; " +
@@ -1022,12 +1028,11 @@ public static partial class McpServer
             "(rollback / undo move its folders out).",
             Schema(WorkspaceProp, ("action", "begin|check|end|rollback|status|set|undo|changes|queue", "begin | check | end | rollback | status | set | undo | changes | queue", true),
                 ("reason", "string", "begin: what the write is for", false),
-                ("holder", "string", "begin: who holds the lock (default: a private pack's mo2_holder, else the Windows user)", false),
+                ("holder", "string", "begin: who holds the lock (default: a private pack's mo2_holder, else \"user\")", false),
                 ("lock", "string", "the MO2 lock file: named MO2_WRITE.lock, or one that reads FREE / HELD by (default: CONCORD_MO2_LOCK, a private pack's mo2_lock, else <instance>\\MO2_WRITE.lock)", false),
                 ("floor", "integer", "begin: the fewest ticked plugins plugins.txt may hold after the write", false),
                 ("profile_dir", "string", "the profile folder, when not the workspace's", false),
-                ("accept", "boolean", "end: end even though check found errors (the write meant it)", false),
-                ("force", "boolean", "rollback: go on although the lists changed since begin", false),
+                ("accept", "boolean", "end: end even though check found errors (the write meant it); rollback: put the lists back over what was changed since", false),
                 ("source", "string", "end / rollback: whose word - user | reviewer | lead (default lead)", false),
                 ("mod", "string", "set: a mod folder name", false),
                 ("plugin", "string", "set: a plugin", false),
@@ -1354,12 +1359,14 @@ public static partial class McpServer
             "when the game is not running). Skyrim SE / AE (SkyrimSE.exe, any store); not Skyrim VR. action: status | dump (every option's live value, range, default and items, read " +
             "by driving each menu - sets nothing; mods= limits, dialogs=false skips dialogs) | apply file= (changes: mcm_id, " +
             "page, option {setting_id | state | label, type, index, nth}, value, through each option's own handler; a DRY RUN " +
-            "unless write=true - only with the user's yes). Results: state\\live\\<id>.json.",
-            Schema(WorkspaceProp, ("action", "status|dump|apply", "status | dump | apply", true),
+            "unless write=true - only with the user's yes; leaves <id>.undo.json) | stop (the running job) | diff old= file= (two " +
+            "dumps by file or id, no game; writes an apply file with the changes back to old). Results: state\\live\\<id>.json.",
+            Schema(WorkspaceProp, ("action", "status|dump|apply|stop|diff", "status | dump | apply | stop | diff", true),
                 ("mods", "string[]", "dump: the menus to read (default: all).", false),
-                ("dialogs", "boolean", "dump: open slider / menu / color / input dialogs for ranges and items (default true).", false),
-                ("file", "string", "apply: JSON array of changes (or an object with \"changes\").", false),
+                ("dialogs", "boolean", "dump: open dialogs for ranges and items (default true).", false),
+                ("file", "string", "apply: JSON array of changes (or an object with \"changes\"). diff: the newer dump.", false),
                 ("write", "boolean", "apply: really set the values (default false = dry run).", false),
+                ("old", "string", "diff: the older dump.", false),
                 ("wait", "integer>=1", "Seconds to wait for the result (default 3600).", false),
                 ("skse_logs", "string", SkseLogsText, false)),
             a =>
@@ -1370,6 +1377,8 @@ public static partial class McpServer
                 if (action == "dump" && a["dialogs"]?.GetValue<bool>() == false) l.Add("--no-dialogs");
                 if (action == "apply" && a["file"]?.GetValue<string>() is { Length: > 0 } file) l.Insert(2, file);
                 if (action == "apply" && a["write"]?.GetValue<bool>() == true) l.Add("--write");
+                if (action == "diff" && a["old"]?.GetValue<string>() is { } older && a["file"]?.GetValue<string>() is { } newer)
+                    l.AddRange([older, newer]);
                 if (a["wait"]?.GetValue<int>() is { } wait) l.AddRange(["--wait", wait.ToString()]);
                 if (a["skse_logs"]?.GetValue<string>() is { Length: > 0 } logs) l.AddRange(["--skse-logs", logs]);
                 return l.ToArray();
@@ -1458,17 +1467,20 @@ public static partial class McpServer
                 return l.ToArray();
             }),
         new("concord_settings",
-            "Find a setting by name everywhere it lives, or STAGE a change. action=find (default): name= across the game INIs " +
+            "Find a setting by name everywhere it lives, STAGE a change, or CHANGE one with an undo. action=find (default): name= across the game INIs " +
             "(Skyrim.ini / SkyrimPrefs.ini / SkyrimCustom.ini / plugin INIs / MO2 INI Tweaks, as the engine resolves them), every " +
             "mod's INI / TOML / JSON / YAML (the winning copy read from disk: MO2 overwrite counts), MCM Helper defaults + the user's " +
             "MCM\\Settings file, SkyUI menu options (their value lives in the save), StorageUtil JSON settings, GMST / GLOB records " +
             "of the active plugins (load order). Each: effective value, the file that wins, every copy. Short answer + " +
             "state\\settings\\find-<name>.md. action=set name= value=: one exact setting (narrow with source= / file= / mod=) " +
             "patched into a COPY in staging\\settings-set\\<folder> (a mod folder with meta.ini) + CHANGES.md with the " +
-            "before/after diff; nothing live is written. GMST / GLOB: a record spec for houseCARL.",
-            Schema(WorkspaceProp, ("action", "find|set", "find (default) or set (stage a change).", false),
-                ("name", "string", "The setting: a key (fJumpHeightMin), Section.Key, [Section] Key, key:Section, an EditorID, or part of one (find).", true),
-                ("value", "string", "action=set: the new value.", false),
+            "before/after diff; nothing live is written. GMST / GLOB: a record spec for houseCARL. action=change name=<setting id " +
+            "from state\\settings-page.json> value=: old -> new; apply=true writes it after the user's yes " +
+            "(SkyrimNet's own files in MO2's Overwrite too, never one with a password or a key). action=undo name=<change id>.",
+            Schema(WorkspaceProp, ("action", "find|set|change|changes|undo", "find (default), set (stage), change, undo, changes (list).", false),
+                ("name", "string", "The setting: a key (fJumpHeightMin), Section.Key, [Section] Key, key:Section, an EditorID, or part of one (find).", false),
+                ("value", "string", "action=set / change: the new value.", false),
+                ("apply", "boolean", "change / undo: write it.", false),
                 ("source", "string", "Only these sources (comma-separated): gameini, config, mcmhelper, skyui, storageutil, gmst, glob.", false),
                 ("exact", "boolean", "find: whole names only (key or Section.Key), no partial matches.", false),
                 ("file", "string", "set: the Data path of the file to change, when several hold the name.", false),
@@ -1478,8 +1490,19 @@ public static partial class McpServer
                 ("my_games", "string", MyGamesText + " Its game INIs are read there.", false)),
             a =>
             {
-                var l = With(a, "settings", a["action"]?.GetValue<string>() ?? "find", a["name"]!.GetValue<string>()).ToList();
-                if (a["value"]?.GetValue<string>() is { } v && (a["action"]?.GetValue<string>() ?? "find") == "set") l.Add(v);
+                var act = a["action"]?.GetValue<string>() ?? "find";
+                // before the question to the user and its log: both print the command
+                if (Concord.Core.SkyrimNet.SnFiles.LooksSecret(a["value"]?.GetValue<string>())) throw new ArgumentException(Concord.Core.SkyrimNet.SnFiles.SecretWish);
+                if (act == "changes") return With(a, "settings", act);
+                // name and value are checked before this runs (Needs); the contract test calls it with the action alone
+                var l = With(a, "settings", act, a["name"]?.GetValue<string>() ?? "").ToList();
+                if (act is "change" or "undo")
+                {
+                    if (act == "change") l.AddRange(["--value", a["value"]?.GetValue<string>() ?? ""]);
+                    if (a["apply"]?.GetValue<bool>() == true) l.Add("--apply");
+                    return l.ToArray();
+                }
+                if (a["value"]?.GetValue<string>() is { } v && act == "set") l.Add(v);
                 foreach (var (arg, opt) in new[] { ("source", "--source"), ("file", "--file"), ("mod", "--mod"), ("into", "--into"), ("my_games", "--my-games") })
                     if (a[arg]?.GetValue<string>() is { Length: > 0 } s) l.AddRange([opt, s]);
                 if (a["exact"]?.GetValue<bool>() == true) l.Add("--exact");
@@ -1662,10 +1685,11 @@ public static partial class McpServer
                         var args = parameters["arguments"] as JsonObject ?? new JsonObject();
                         var (call, problem) = Prepare(name, args);
                         if (call == null) { Send(protocol, Error(id, -32602, problem!)); break; }
-                        if (Text(args["workspace"]) is { Length: > 0 } named) LastWorkspace = named;
+                        if (Text(args["workspace"]) is { Length: > 0 } named) { LastWorkspace = named; NamePlace(named); }
                         var cmd = call.Cmd;
                         // a call without a workspace runs on this server's own default, pinned at its first use (or by
-                        // an init through this server): an init in another session no longer moves it
+                        // an init through this server): an init in another session no longer moves it. A write needs it named once (NoPlace)
+                        var noPlace = call.Own == null && cmd is { Length: > 0 } && Array.IndexOf(cmd, "--workspace") < 0 ? NoPlace(cmd) : null;
                         var pinnedNote = (string?)null;
                         if (cmd is { Length: > 0 } && cmd[0] != "init" && Array.IndexOf(cmd, "--workspace") < 0 && Pinned() is { } pin)
                         {
@@ -1695,7 +1719,8 @@ public static partial class McpServer
                                 // a report / lock / export path the AI named outside where it belongs (review C2): refused
                                 // before any question
                                 var pathRefusal = call.Own == null ? PathRefusal(cmd!, WorkspaceOf(cmd!)) : null;
-                                if (pathRefusal != null) { refused = pathRefusal; failed = true; }
+                                if (noPlace != null) { refused = noPlace; failed = true; }
+                                else if (pathRefusal != null) { refused = pathRefusal; failed = true; }
                                 else if (call.Own == null && call.Outside != null)
                                     (refused, approved) = await Approval(call.Outside, call.Confirm, cmd!, WorkspaceOf(cmd!), cancel.Token);
                                 // a write that waits on a job writing the same workspace, or a read of its half-done state
@@ -1743,7 +1768,7 @@ public static partial class McpServer
                                     int code;
                                     (code, text) = await RunChild(cmd!, TimeoutFor(call.Tool, cmd!), cancel.Token, line: progress);
                                     failed = code is not (0 or 2);
-                                    if (cmd![0] == "init" && !failed && InitWorkspace(text) is { } made) lock (PinLock) _pinned = made;
+                                    if (cmd![0] == "init" && !failed && InitWorkspace(text) is { } made) lock (PinLock) (_pinned, _placeNamed) = (made, true);
                                     // what differs from this tool's last answer to the same call (read tools; before the cut, so it stays)
                                     if (!failed && SinceLast(call.Tool, cmd, WorkspaceOf(cmd), text) is { } since) text = since + "\n\n" + text;
                                     // a writer beside this read: said first, and inside the cut, so the answer keeps its size limit
@@ -1908,6 +1933,27 @@ public static partial class McpServer
 
     private static readonly object PinLock = new();
     private static string? _pinned;
+    private static bool _placeNamed;
+
+    /// <summary>The first workspace a call names becomes this server's default, for writing too; later ones are for their
+    /// own call.</summary>
+    internal static void NamePlace(string workspace)
+    {
+        lock (PinLock)
+            if (!PlaceNamed && File.Exists(Path.Combine(workspace, "workspace.json"))) (_pinned, _placeNamed) = (workspace, true);
+    }
+
+    // CONCORD_WORKSPACE in the server's environment names it too
+    private static bool PlaceNamed => _placeNamed || Environment.GetEnvironmentVariable("CONCORD_WORKSPACE") is { Length: > 0 };
+
+    /// <summary>The refusal for a call that writes while no call, init or CONCORD_WORKSPACE has named a workspace to this
+    /// server: the PC's last one can be another list's. Null when the call may run.</summary>
+    internal static string? NoPlace(string[] cmd)
+    {
+        if (PlaceNamed || !Program.LeavesFiles(cmd) || Pinned() is not { } last) return null;
+        return Program.NoPlaceText($"concord {string.Join(" ", cmd.Take(2).Where(c => !c.StartsWith('-')))}", last,
+            $"  call this again with workspace=\"{last}\" (once: it is then this server's default). Not sure whose list it is? Ask the user.");
+    }
 
     /// <summary>This server's default workspace: the machine's last init when first asked, then kept for the server's
     /// life (another session's init moves the machine-wide default; an init through this server moves this one).</summary>

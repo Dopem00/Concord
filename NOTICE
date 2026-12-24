@@ -13,7 +13,7 @@ versions named in THIRD-PARTY-NOTICES.md).
 
 Third-party libraries and their licenses: THIRD-PARTY-NOTICES.md.
 
-Parts of Concord (src/Concord.Core/Steward, companion-mo2/concord_capture and their tests) are ported from
+Parts of Concord (src/Concord.Core/Steward, companion-mo2/concord/concord_capture and their tests) are ported from
 SkySteward by A Piranha (https://github.com/Piranha91/SkySteward), with permission; A Piranha is their co-author.
 Those files are licensed under the GNU General Public License version 3 only; each one says so at its top. A release
 that contains them is distributed under GPL-3.0. SkySteward's own sources include work from SkyWright and HappyCRappy

@@ -11,7 +11,8 @@ Concord (GPL-3.0-or-later) ships these libraries in its release. Their licenses 
 | YamlDotNet | 16.3.0 | MIT | https://github.com/aaubry/YamlDotNet |
 
 The download also holds Microsoft's .NET 10 runtime for win-x64, unchanged (Microsoft.NETCore.App and
-Microsoft.WindowsDesktop.App; `ConcordDesktop.deps.json` names the exact version), https://github.com/dotnet/runtime. Its
+Microsoft.WindowsDesktop.App; `ConcordDesktop.deps.json` names the exact version), https://github.com/dotnet/runtime. The runtime's own
+list of its files, `Microsoft.NETCore.App.deps.json`, comes from the same package, so that Concord can start houseCARL with this .NET. Its
 licence and its own third-party notices are in `licenses\dotnet\`.
 
 ## Concord Desktop (ConcordDesktop.exe)
@@ -40,8 +41,8 @@ Ported with the author's permission; A Piranha is co-author of these parts. Each
   src/Concord.Core/Steward/Wham/Wham.cs (its read_discovery also -> PatchSearch/WhamDiscoveryRecord.cs);
   tests/python/test_wham.py -> tests/Concord.Tests/StewardWhamTests.cs; docs/WHAM.md -> docs/steward/WHAM.md.
 - From SkySteward, installation history ("Concord Capture"):
-  mo2plugin/skysteward_capture/{__init__,bridge,controller,dialogwatch,window}.py -> companion-mo2/concord_capture/;
-  skysteward/{__init__,capture,installations,ricimport,records}.py -> companion-mo2/concord_capture/engine/skysteward/
+  mo2plugin/skysteward_capture/{__init__,bridge,controller,dialogwatch,window}.py -> companion-mo2/concord/concord_capture/;
+  skysteward/{__init__,capture,installations,ricimport,records}.py -> companion-mo2/concord/concord_capture/engine/skysteward/
   (vendored, pinned; capture.py without its Nexus page fetch); tests/python/{fixtures,test_capture,test_installations,
   test_ricimport,test_records}.py -> companion-mo2/tests/; scripts/check_mo2_plugin.py -> companion-mo2/scripts/;
   skysteward/capture.py + records.py (reader parts) -> src/Concord.Core/Steward/Installs/InstallLedger.cs;
@@ -58,7 +59,7 @@ Ported with the author's permission; A Piranha is co-author of these parts. Each
   docs/steward/PATCH-TRACKING.md.
 - From SkyWright (via SkySteward), https://github.com/Piranha91/SkyWright:
   skysteward/modnames.py and its tests -> src/Concord.Core/Steward/Catalog/ModNames.cs, tests/Concord.Tests/StewardModNamesTests.cs,
-  and its offline reads -> companion-mo2/concord_capture/engine/skysteward/modnames.py;
+  and its offline reads -> companion-mo2/concord/concord_capture/engine/skysteward/modnames.py;
   patch finding: src/patchfind/Program.cs -> src/Concord.Core/Steward/PatchFind/PatchFindRun.cs; src/patchfind/PatchIndex.cs ->
   PatchIndex.cs; src/patchfind/DiscoveryHits.cs -> DiscoveryHits.cs; src/poolprobe/Program.cs -> PoolProbe.cs;
   src/fomodprobe/Program.cs -> FomodProbe.cs; src/fomodprobe/FomodModel.cs -> FomodModel.cs; the 7-Zip helpers of poolprobe

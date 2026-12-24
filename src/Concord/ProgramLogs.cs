@@ -197,7 +197,7 @@ public static partial class Program
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine("log copies: not made (" + e.Message + ")"); }
         WriteLogging(ws, o);
-        var h = HealthCheck.Build(ws, DateTime.Now);
+        var h = HealthCheck.Build(ws, DateTime.Now, Concord.Core.Setup.AppEnv.Current());
         Json.Write(Path.Combine(ws.StateDir, "health-check.json"), h);
         AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "health-check.md"), HealthCheck.Render(h));
         if (o.ContainsKey("json")) { Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(h, Json.Options)); return 0; }

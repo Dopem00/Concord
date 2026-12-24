@@ -32,7 +32,7 @@ window.Concord = window.Concord || {};
   const secs = (s) => s == null ? "" : s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, "0")} s`;
   const about = (s) => s == null ? "" : s < 60 ? `about ${Math.max(1, Math.round(s))} s` : `about ${Math.round(s / 60)} min`;
   // the same test as web A's util.js houseCarlGone (the reason is there)
-  const houseCarlGone = (row) => !!row && (row.status === "missing" || row.status === "info");
+  const houseCarlGone = (row) => !!row && (row.status === "missing" || row.status === "info" || row.status === "off");
   // and its share.anonymize: no user folder in a copied text
   const anonymize = (t) => String(t ?? "").replace(/\b[A-Za-z]:[\\/]+Users[\\/]+(?:[^\\/"'<>|:*?\r\n]+(?=[\\/])|[^\\/\s"'<>|:*?]+)/gi, "%USERPROFILE%");
   // web A's onJob without its replay: the preview's shell listens on while a page is read

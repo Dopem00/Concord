@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import ctypes  # noqa: F401  before MO2's own libffi is on the DLL path (Python 3.12.10 against its 3.12.3 crashes otherwise)
 from pathlib import Path
 import shutil
 import sys
@@ -36,12 +37,110 @@ def prepare(mo2: Path):
     if not (libs / "PyQt6").is_dir():
         raise SystemExit(f"FAIL  {libs} has no PyQt6; name the folder that holds ModOrganizer.exe")
     sys.path.insert(0, str(libs))
-    sys.path.insert(0, str(ROOT))                                  # concord_capture
-    sys.path.insert(0, str(ROOT / "concord_capture" / "engine"))  # its vendored skysteward engine
+    sys.path.insert(0, str(ROOT))                                             # concord (with concord_capture inside)
+    sys.path.insert(0, str(ROOT / "concord" / "concord_capture" / "engine"))  # its vendored skysteward engine
     for d in (mo2, mo2 / "dlls", mo2 / "plugins" / "plugin_python" / "dlls"):
         if d.is_dir():
             os.add_dll_directory(str(d))
     os.environ.setdefault("QT_PLUGIN_PATH", str(mo2))
+
+
+def check_button(tool, mobase, work, instance, pump, check):
+    """The Concord button and the crash line, with a stand-in MO2; Concord's window is never started."""
+    from PyQt6.QtCore import QDir, Qt
+    from PyQt6.QtWidgets import QApplication, QMainWindow, QToolButton
+    from concord import button as module
+
+    docs, app = work / "docs", work / "Concord"
+    for d in (docs / "SKSE", app):
+        d.mkdir(parents=True)
+    for exe in ("ConcordDesktop.exe", "concord.exe"):
+        (app / exe).write_bytes(b"MZ")
+
+    class Game:
+        def documentsDirectory(self):
+            return QDir(str(docs))
+
+    class Organizer:
+        def __init__(self):
+            self.values, self.ui, self.about, self.finished = {}, [], [], []
+
+        def pluginSetting(self, plugin, key):
+            return self.values.get(key, {s.key: s.default_value for s in tool.settings()}[key])
+
+        def setPluginSetting(self, plugin, key, value):
+            self.values[key] = value
+
+        def onUserInterfaceInitialized(self, cb):
+            self.ui.append(cb)
+
+        def onAboutToRun(self, cb):
+            self.about.append(cb)
+
+        def onFinishedRun(self, cb):
+            self.finished.append(cb)
+
+        def basePath(self):
+            return str(instance)
+
+        def profileName(self):
+            return "Default"
+
+        def managedGame(self):
+            return Game()
+
+    o, started, asked, playing = Organizer(), [], [], [False]
+    module.launch.start = lambda exe, inst, profile, page=None, mo2_dir=None: started.append((exe, inst, profile, page))
+    pick = lambda *a: (asked.append(a) or str(app / "ConcordDesktop.exe"), "")
+    module.QFileDialog = type("Dialog", (), {"getOpenFileName": staticmethod(pick)})
+    tool.desk.watch.running = lambda: playing[0]
+    check(isinstance(tool, mobase.IPluginTool) and tool.displayName() == "Concord" and not tool.icon().isNull(),
+          "the button is an MO2 tool with an icon")
+    check(all(isinstance(s, mobase.PluginSetting) for s in tool.settings()) and o.pluginSetting("Concord", "crash_line") is True,
+          "its settings are mobase settings and the crash line is on by default")
+    check(tool.init(o) is True and len(o.about) == len(o.finished) == 1, "init registers the start and the end of a program")
+    main_window = QMainWindow()
+    for cb in o.ui:
+        cb(main_window)
+
+    tool.display()
+    tool.display()
+    exe = str(app / "ConcordDesktop.exe")
+    check(started == [(exe, str(instance), "Default", None)] * 2, f"the button opens the window for this instance and profile (got {started})")
+    check(len(asked) == 1 and o.values["window_path"] == exe, "it asks for ConcordDesktop.exe once and remembers it")
+
+    def run(log=None):
+        go = [cb("skse64_loader.exe") for cb in o.about]
+        if log:
+            (docs / "SKSE" / log).write_text("x", encoding="utf-8")
+        for cb in o.finished:
+            cb("skse64_loader.exe", 0)
+        pump(0.1)
+        return all(x is True for x in go)
+
+    def buttons():
+        return {b.toolTip(): b for b in tool.desk.line.findChildren(QToolButton)}
+
+    check(run() and tool.desk.line is None, "a run without a crash shows nothing")
+    playing[0] = True
+    run("crash-2026-01-01-10-00-00.log")
+    check(tool.desk.line is None and tool.desk.timer.isActive(), "nothing is shown while the game runs")
+    playing[0] = False
+    focus = QApplication.focusWidget()
+    tool.desk.look()
+    line = tool.desk.line
+    check(line is not None and line.window() is main_window and not line.isWindow() and not tool.desk.timer.isActive(),
+          "after the game closed one line is in MO2's status bar, not a window")
+    check(QApplication.focusWidget() is focus and all(b.focusPolicy() == Qt.FocusPolicy.NoFocus for b in buttons().values()),
+          "the line takes no focus")
+    buttons()["Close this line"].click()
+    check(tool.desk.line is None, "the line can be closed")
+    run("crash-2026-01-01-11-00-00.log")
+    buttons()["Open Concord's crash page"].click()
+    check(started[-1] == (exe, str(instance), "Default", "crashes") and tool.desk.line is None, "Open goes to Concord's crash page")
+    o.values["crash_line"] = False
+    run("crash-2026-01-01-12-00-00.log")
+    check(tool.desk.line is None, "with the setting off there is no line")
 
 
 def main(argv=None) -> int:
@@ -53,7 +152,7 @@ def main(argv=None) -> int:
     import mobase
     from PyQt6.QtCore import QCoreApplication, Qt
     from PyQt6.QtWidgets import QApplication, QCheckBox, QDialog, QMainWindow, QPushButton
-    import concord_capture
+    import concord
     from skysteward import records
 
     failures = []
@@ -164,8 +263,11 @@ def main(argv=None) -> int:
             return iter(())
 
     app = QApplication.instance() or QApplication(["check"])
-    plugins = concord_capture.createPlugins()
-    observer, tool = plugins
+    plugins = concord.createPlugins()
+    names = [p.name() for p in plugins]
+    check(names[0] == "Concord" and "Concord Capture" in names and "Concord Install" in names,
+          f"the one folder gives MO2 the button, Concord Capture and Concord Install (got {names})")
+    button, observer, tool = plugins[:3]
     check(isinstance(observer, mobase.IPluginInstallerSimple) and isinstance(tool, mobase.IPluginTool),
           "the plugins are a mobase IPluginInstallerSimple and IPluginTool")
     check(all(isinstance(s, mobase.PluginSetting) for s in observer.settings()) and isinstance(observer.version(), mobase.VersionInfo),
@@ -264,7 +366,7 @@ def main(argv=None) -> int:
           "Merge and Replace were observed through the dialog watch and the folder identity")
     check((ctl.snapshot or {}).get("counts", {}).get("not-applied") == 1, "the cancelled installation is kept out of the ledger")
 
-    from concord_capture.window import CaptureWindow
+    from concord.concord_capture.window import CaptureWindow
     window = CaptureWindow(ctl, main_window)
     window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
     ctl.window = window
@@ -277,6 +379,8 @@ def main(argv=None) -> int:
     check(ctl.status_button is not None and ctl.status_button.text().startswith("Concord Capture"), "the status-bar indicator shows capture state")
     organizer.setPluginSetting(observer.name(), "enabled", False)
     check(ctl.session is None and ctl.headline() == "Concord Capture: off", "disabling stops capture")
+
+    check_button(button, mobase, work, instance, pump, check)
 
     shutil.rmtree(work, ignore_errors=True)
     print("\n" + (f"{len(failures)} FAILED" if failures else "MO2 binding check passed"))

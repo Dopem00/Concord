@@ -16,6 +16,8 @@ namespace Concord.Core.SkyrimNet;
 public static class SnSettings
 {
     private const string Cfg = SnContent.Root + "config/";
+    /// <summary>The menu name of a plugin's rows: they come from the plugin's schema.</summary>
+    public const string PluginMenu = "SkyrimNet plugin: ";
     private static readonly HashSet<string> NotSettings = new(StringComparer.OrdinalIgnoreCase)
         { "auth.yaml", "phonetic.yaml", "abbreviations.yaml", "voicesamples.yaml" };
 
@@ -32,8 +34,10 @@ public static class SnSettings
         foreach (var (key, provs) in v.Files.Where(kv => kv.Key.StartsWith(Cfg) && kv.Key.EndsWith(".yaml") && !kv.Key[Cfg.Length..].Contains('/')))
         {
             var file = key[Cfg.Length..];
-            if (NotSettings.Contains(file)) continue;
+            if (NotSettings.Contains(file) || SnFiles.IsClosed(key)) continue;
             var w = provs[^1];
+            // a file that holds a key or a password: its settings are named, no value and no comment of it is shown
+            var hidden = SnFiles.FileProblem(key, w) != null;
             List<ConfigKey> keys;
             try { keys = ConfigExtractor.Keys(".yaml", ExtractContext.ReadText(w)); }
             catch (Exception) { continue; }
@@ -48,10 +52,10 @@ public static class SnSettings
                 // defaults manifest do not say yet; SkyrimNet's own manifest wins
                 var known = SnRecall.Find(file, k.Key);
                 var def = defs?.GetValueOrDefault(k.Key) ?? (known?.Default is { Length: > 0 } kd ? kd : null);
-                var mine = def != null && !Same(def, k.Value);
-                var help = k.Help ?? ConversationHelp(file, k.Key) ?? (known != null ? $"{known.Label}: {known.Help}" : null);
+                var mine = !hidden && def != null && !Same(def, k.Value);
+                var help = (hidden ? null : k.Help) ?? ConversationHelp(file, k.Key) ?? (known != null ? $"{known.Label}: {known.Help}" : null);
                 rows.Add(new SettingRow($"config:{key}#{k.Key}", owner, "config", key, $"SkyrimNet: {name}", k.Key.Split('.')[0], null,
-                    k.Key, null, 0, null, known?.Min != null ? "slider" : "value", help, def, known?.Min, known?.Max, null, null, key, k.Key, k.Value, $"{key} ({w.Layer})",
+                    k.Key, null, 0, null, known?.Min != null ? "slider" : "value", help, def, known?.Min, known?.Max, null, null, key, k.Key, hidden ? null : k.Value, $"{key} ({w.Layer})",
                     mine ? k.Value : null, mine ? w.Layer : null, def,
                     def == null ? "SkyrimNet configuration (no shipped default listed)"
                     : defs?.ContainsKey(k.Key) != true && known != null ? $"SkyrimNet configuration (default from the {known.Since} dashboard)" : "SkyrimNet configuration"));
@@ -74,7 +78,9 @@ public static class SnSettings
             var valuesPath = $"{Cfg}plugins/{name.ToLowerInvariant()}/settings.yaml";
             var values = new Dictionary<string, string>(StringComparer.Ordinal);
             string? valuesFrom = null;
-            if (v.Winner(valuesPath) is { } vw)
+            var held = v.Winner(valuesPath);
+            var hidden = SnFiles.FileProblem(valuesPath, held) != null;
+            if (held is { } vw && !hidden)
                 try
                 {
                     foreach (var k in ConfigExtractor.Keys(".yaml", ExtractContext.ReadText(vw))) values[k.Key] = k.Value;
@@ -100,10 +106,10 @@ public static class SnSettings
                 };
                 var live = values.GetValueOrDefault(path);
                 var mine = live != null && (def == null || !Same(def, live));
-                rows.Add(new SettingRow($"config:{valuesPath}#{path}", mod, "config", valuesPath, $"SkyrimNet plugin: {S(schema, "plugin.name") ?? name}",
+                rows.Add(new SettingRow($"config:{valuesPath}#{path}", mod, "config", valuesPath, $"{PluginMenu}{S(schema, "plugin.name") ?? name}",
                     S(f, "category"), null, S(f, "name") ?? path, path, 0, null, kind, S(f, "description"), def,
-                    Num(S(f, "min")), Num(S(f, "max")), null, choices, valuesPath, path, live ?? def,
-                    live != null ? $"{valuesPath} ({valuesFrom})" : "default (plugin schema)", mine ? live : null, mine ? valuesFrom : null, def,
+                    Num(S(f, "min")), Num(S(f, "max")), null, choices, valuesPath, path, hidden ? null : live ?? def,
+                    hidden ? $"{valuesPath} ({held!.Layer})" : live != null ? $"{valuesPath} ({valuesFrom})" : "default (plugin schema)", mine ? live : null, mine ? valuesFrom : null, def,
                     $"SkyrimNet plugin setting ({name})"));
             }
         }
@@ -130,7 +136,7 @@ public static class SnSettings
         if (!HasTurnTaking(st)) return found;
         foreach (var file in Removed.Keys.Select(k => k.Split('#')[0]).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            if (v.Winner(Cfg + file.ToLowerInvariant()) is not { } w) continue;
+            if (v.Winner(Cfg + file.ToLowerInvariant()) is not { } w || SnFiles.FileProblem(Cfg + file.ToLowerInvariant(), w) != null) continue;
             List<ConfigKey> keys;
             try { keys = ConfigExtractor.Keys(".yaml", ExtractContext.ReadText(w)); }
             catch (Exception) { continue; }

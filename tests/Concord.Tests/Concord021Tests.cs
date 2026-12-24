@@ -50,14 +50,40 @@ public static class Concord021Tests
         Assert.Contains("Versions: Skyrim SSE v1.7.104, SKSE 2.2.6, CrashLoggerSSE v1-29-3-0, Concord 0.2.1", t, "versions");
         Assert.Contains("Newest log: crash-2026-12-18-02-00-15.log", t, "the newest log");
         Assert.False(t.Contains("Jane"), "no user name: " + t);
+        Assert.Equal($"(Made with Concord: {HelpText.Page})", t.Split('\n')[^1], "the last line says where it came from");
+        Assert.Equal(2, t.Split(HelpText.Page).Length, "the link once");
+        Assert.Equal($"(Made with Concord: {HelpText.Page})", HelpText.ForFinding("x", null, null, [], new HelpText.Versions()).Split('\n')[^1], "a finding's too");
 
         // nothing names a cause: said so, as leads
         var bare = HelpText.ForCrash(new CrashGroup { Exception = "E", Location = "x.dll+1", Where = "a DLL", Files = ["a.log"] }, new HelpText.Versions());
         Assert.Contains("none named yet", bare, "no cause made up");
         Assert.Contains("none known for this crash", bare, "no fix made up");
         Assert.False(bare.Contains("Versions:"), "no versions line without versions");
+        // an old log, another game now: today's SKSE is not named beside the old game (stranger test, 23 Dec)
+        g.Game = "Skyrim SSE v1.6.1170";
+        var old = HelpText.ForCrash(g, new HelpText.Versions("Skyrim 1.7.104.0", "2.3.1", null, "0.2.2"));
+        Assert.Contains("- Versions: Skyrim SSE v1.6.1170, CrashLoggerSSE v1-29-3-0, Concord 0.2.2", old, "what crashed");
+        Assert.Contains("- Now installed: Skyrim 1.7.104.0, SKSE 2.3.1", old, "and what is installed now");
+        g.Game = "Skyrim SSE v1.7.104";
+        Assert.False(HelpText.ForCrash(g, new HelpText.Versions("Skyrim 1.7.104.0", "2.3.1")).Contains("Now installed"), "the same game: one line");
         // a verdict wins over the code's guess
         Assert.Contains("marked as caused by the mod Bad Mod", HelpText.ForCrash(new CrashGroup { Exception = "E", Location = "x", Where = "w", Verdict = "understood", Mod = "Bad Mod" }, new HelpText.Versions()), "the user's verdict");
+    }
+
+    /// <summary>A crash older than its installed fix needs a tick, not the user; one that came after the fix does.</summary>
+    [Test]
+    public static void Health_a_crash_older_than_its_fix_is_no_needs_you()
+    {
+        using var sb = new Sandbox();
+        var ws = Concord.Core.Work.Workspace.Open(sb.Ws);
+        string Level(bool since)
+        {
+            Json.Write(Path.Combine(ws.StateDir, "crashes.json"), new CrashReport { Logs = 1, Groups = [new CrashGroup { Number = 1, Exception = "E", Location = "x+1", Where = "the game",
+                Counts = true, Files = ["a.log"], KnownFixes = [new KnownFixRef("f", "Fix", "u", true, "KNOWN FIX: ...", "rules") { InstalledIn = "Fix", CrashedSince = since }] }] });
+            return HealthCheck.Build(ws, DateTime.Now).Lines.First(l => l.Area == "Crashes").Level;
+        }
+        Assert.Equal("look", Level(false), "the fix went in after the crash");
+        Assert.Equal("needs", Level(true), "it crashed again with the fix in");
     }
 
     [Test]

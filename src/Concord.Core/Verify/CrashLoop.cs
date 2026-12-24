@@ -220,8 +220,8 @@ public static class CrashLoop
                     [
                         $"{f.Name} is in the list already (mod \"{fr.InstalledIn}\"{(fr.InstalledFile != null ? $", {fr.InstalledFile}" : "")}).",
                         "Check that it loads: its line in SKSE's log (skse64.log), and that its version supports this game build.",
-                        fr.OrderKnown && fr.CrashedSince
-                            ? "This crash came AFTER it was installed: update it, or report the log to its author."
+                        !fr.OrderKnown ? "Play on and let 'concord crash loop verify' say whether it comes back."
+                            : fr.CrashedSince ? "This crash came AFTER it was installed: update it, or report the log to its author."
                             : "This crash is older than the fix: play on and let 'concord crash loop verify' say whether it comes back.",
                     ],
                     Preview = "Nothing changes unless you update the fix mod.", Undo = "An update in MO2 keeps the old archive in the downloads: reinstall it to go back.",
@@ -241,9 +241,9 @@ public static class CrashLoop
                 Undo = $"Disable or remove the mod {f.Name} in MO2.",
             };
         }
-        if (!module.Equals("SkyrimSE.exe", StringComparison.OrdinalIgnoreCase) && !module.Equals("SkyrimVR.exe", StringComparison.OrdinalIgnoreCase) &&
+        if (!CrashLogs.IsGame(module) && !CrashLogs.IsSkse(module) &&
             !CrashLogs.SystemModules.Contains(module) && !CrashLogs.Hosts.Contains(module) &&
-            !module.StartsWith("usvfs", StringComparison.OrdinalIgnoreCase) && !module.StartsWith("skse64", StringComparison.OrdinalIgnoreCase))
+            !module.StartsWith("usvfs", StringComparison.OrdinalIgnoreCase))
         {
             var owner = data?.Winner($"skse/plugins/{module}") is { } w && w.Layer != Vfs.VirtualData.GameLayer ? w.Layer : null;
             var who = owner != null ? $"the mod \"{owner}\"" : "the mod that ships it";

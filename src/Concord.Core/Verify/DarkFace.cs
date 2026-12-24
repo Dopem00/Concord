@@ -372,7 +372,7 @@ public static class DarkFace
     /// <summary>An NPC houseCARL listed nothing for: Concord's own look at its two files and, when the plugins can be read,
     /// at which plugin wins its record (the last active plugin that carries it). It cannot see a stale bake.</summary>
     public static DarkFaceCase? Look(string formId, string? editorId, VirtualData v, IReadOnlyList<string> loadOrder,
-        Func<string, NpcSet?>? read = null, string overrideMod = DefaultModName, IReadOnlyList<string>? layerOrder = null)
+        Func<string, FaceRecords?>? read = null, string overrideMod = DefaultModName, IReadOnlyList<string>? layerOrder = null)
     {
         if (Split(formId) is not { } split) return null;
         var (masterRaw, file) = split;
@@ -385,7 +385,7 @@ public static class DarkFace
         string? winner = null;
         var key = $"{file[2..]}:{master}";
         foreach (var p in loadOrder)
-            if (v.Winner(p) is { Loose: true } w && read(w.FullPath) is { } set && set.Npcs.Contains(key, StringComparer.OrdinalIgnoreCase)) winner = p;
+            if (v.Winner(p) is { Loose: true } w && read(w.FullPath) is { } set && set.Records.Any(r => r.Sig == "NPC_" && r.Id.Equals(key, StringComparison.OrdinalIgnoreCase))) winner = p;
         var kind = !plugins.ContainsKey(masterRaw) ? "foreign_index"
             : mesh.WinnerMod == null && tint.WinnerMod == null ? "bake_absent"
             : mesh.WinnerMod == null ? "mesh_absent"

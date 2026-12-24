@@ -48,6 +48,11 @@ public sealed class XfixWriteSession
     /// <summary>The id of the patch this one took the place of.</summary>
     public string? Replaces { get; set; }
     public string? LedgerId { get; set; }
+    /// <summary>What Concord was doing (XfixWrite.Writing, Undoing, Returning), on record before it began and gone when it was
+    /// done: still there later, it was stopped half way (review 22 Dec, C).</summary>
+    public string? Unfinished { get; set; }
+    /// <summary>The Concord process that was doing it.</summary>
+    public int? Pid { get; set; }
 }
 
 /// <summary>The xEdit ports' patches written the safe way (lane w021-winwrite: the window's Apply): `xfix write PORT` previews
@@ -133,11 +138,14 @@ public static class XfixWrite
         return l;
     }
 
+    public const string Writing = "writing", Undoing = "undoing", Returning = "putting the earlier patch back";
+
     /// <summary>Writes the previewed patch: refuses while MO2 or the game runs, when the preview refused, or when the bytes
-    /// made now are not the previewed ones (the list changed since). Makes the new mod folder modsDir\ModName (refused when
-    /// it exists), writes the plugin as a new file, reads it back with verify (path -> ok + lines); a patch the read-back
-    /// does not vouch for goes straight back out (Undo, in the ledger) and Apply refuses. The session goes to
-    /// state\xfix-changes\&lt;id&gt;.json, the ledger entry (kind patch) to ledgerFile.</summary>
+    /// made now are not the previewed ones (the list changed since). The session goes to state\xfix-changes\&lt;id&gt;.json before
+    /// anything is written, so a stop at any point leaves nothing the undo does not know. A patch it replaces moves to the
+    /// backups, and comes back when anything goes wrong. Makes the new mod folder modsDir\ModName (refused when it exists),
+    /// writes the plugin as a new file, reads it back with verify (path -> ok + lines); a patch the read-back does not
+    /// vouch for goes straight back out (Undo, in the ledger) and Apply refuses. The ledger entry (kind patch) goes to ledgerFile.</summary>
     public static XfixWriteSession Apply(XfixWritePreview p, string previewedSha, byte[] bytes, string modsDir, string stateDir, string ledgerFile, string keptRoot,
         ISet<string> running, Func<string, (bool Ok, List<string> Lines)> verify, string source, DateTime now, string? replaces = null)
     {
@@ -146,20 +154,39 @@ public static class XfixWrite
         if (!string.Equals(p.Sha, previewedSha, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("nothing written: the patch is not the one previewed (the list changed since); look at the new preview and apply again");
         var dir = Path.Combine(modsDir, p.ModName);
-        if (Directory.Exists(dir)) throw new InvalidOperationException($"nothing written: a mod folder '{p.ModName}' is there already; make the preview again");
-        Directory.CreateDirectory(dir);
+        var taken = $"nothing written: a mod folder '{p.ModName}' is there already; make the preview again";
+        if (replaces == null && Directory.Exists(dir)) throw new InvalidOperationException(taken);
         var plugin = Path.Combine(dir, p.Plugin);
-        try { UdrPatchWriter.Write(plugin, bytes); }
-        catch
-        {
-            try { Directory.Delete(dir, true); } catch (IOException) { }
-            throw;
-        }
         var s = new XfixWriteSession
         {
             Id = now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..4], When = now.ToString("s"), Port = p.Port, Title = p.Title,
-            ModDir = dir, Plugin = p.Plugin, Sha = Ledger.Sha256(plugin), Records = p.Records, Edits = p.Edits, Masters = p.Masters, Replaces = replaces,
+            ModDir = dir, Plugin = p.Plugin, Sha = Sha256(bytes), Records = p.Records, Edits = p.Edits, Masters = p.Masters, Replaces = replaces, Unfinished = Writing, Pid = Environment.ProcessId,
         };
+        var file = Path.Combine(SessionsDir(stateDir), s.Id + ".json");
+        // one stopped before anything was written: this folder is not that one's
+        foreach (var old in Changes(stateDir).Where(o => o.Unfinished == Writing && o.Outcome == null && o.Replaces == null && !Directory.Exists(o.ModDir)))
+        {
+            (old.Outcome, old.Unfinished, old.Pid) = (LinkFix.NeverWritten, null, null);
+            Util.Json.Write(FileOf(stateDir, old.Id), old);
+        }
+        Util.Json.Write(file, s);
+        var made = false;
+        try
+        {
+            if (replaces != null) Undo(stateDir, keptRoot, ledgerFile, replaces, running, source, now, bringBack: false);
+            if (Directory.Exists(dir)) throw new InvalidOperationException(taken);
+            made = true;
+            Directory.CreateDirectory(dir);
+            UdrPatchWriter.Write(plugin, bytes);
+        }
+        catch
+        {
+            try { if (made) Directory.Delete(dir, true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw; }   // still on record: undo takes it out
+            if (replaces != null) BringBack(stateDir, ledgerFile, replaces, source, now);
+            File.Delete(file);
+            throw;
+        }
         try { (s.Verified, s.ReadBack) = verify(plugin); }
         catch (Exception e) when (e is InvalidOperationException or IOException or InvalidDataException) { s.ReadBack = ["not read back: " + e.Message]; }
         var entry = Ledger.Make("patch", $"{(IsChoices(s) ? "record choices patch" : "xEdit check patch")} {s.Plugin} ({s.Title}) in the new mod folder '{p.ModName}': {s.Edits} edit(s) in {s.Records} record(s), " +
@@ -167,11 +194,11 @@ public static class XfixWrite
             IsChoices(s) ? "the user chose to put a mod's values back" : $"Concord's {s.Title} check found records to fix", source, null);
         Ledger.Append(ledgerFile, [entry]);
         s.LedgerId = entry.Id;
-        Directory.CreateDirectory(SessionsDir(stateDir));
-        Util.Json.Write(Path.Combine(SessionsDir(stateDir), s.Id + ".json"), s);
+        (s.Unfinished, s.Pid) = (null, null);
+        Util.Json.Write(file, s);
         if (!s.Verified)
         {
-            var u = Undo(stateDir, keptRoot, ledgerFile, s.Id, running, source, now, bringBack: false);
+            var u = Undo(stateDir, keptRoot, ledgerFile, s.Id, running, source, now);
             throw new InvalidOperationException($"not fixed: Concord wrote {s.Plugin}, but reading it back found problems ({string.Join("; ", s.ReadBack.Take(3))}). " +
                                                 $"The folder is out of MO2's mods again, kept in {u.Kept} (xfix {s.Id}).");
         }
@@ -199,11 +226,30 @@ public static class XfixWrite
         return list;
     }
 
-    /// <summary>Can it be undone now: not undone yet, its plugin still there as written.</summary>
+    /// <summary>What a stop left half done of this change, in plain words; null when nothing is.</summary>
+    public static string? HalfDone(XfixWriteSession s)
+    {
+        var mod = Path.GetFileName(s.ModDir);
+        return s.Unfinished switch
+        {
+            Writing when Whole(s) => null,   // only the last mark is missing
+            Writing when s.Replaces != null => $"Concord was stopped while it made the patch '{mod}' anew. Undo puts the earlier one back",
+            Writing when Directory.Exists(s.ModDir) => $"Concord was stopped while it wrote the patch '{mod}'. Its mod folder is there, the patch in it is not whole",
+            Undoing when !Whole(s) => $"Concord was stopped while it took back the patch '{mod}'",
+            Returning => $"Concord was stopped before the earlier patch '{mod}' was back in its place",
+            _ => null,
+        };
+    }
+
+    private static bool Whole(XfixWriteSession s) => File.Exists(Path.Combine(s.ModDir, s.Plugin)) && Ledger.Sha256(Path.Combine(s.ModDir, s.Plugin)) == s.Sha;
+
+    /// <summary>Can it be undone now: not undone yet, its plugin still there as written; or stopped half way, which undo puts right.</summary>
     public static (bool Ok, string Why) Undoable(XfixWriteSession s, string? stateDir = null)
     {
-        if (s.Outcome != null) return (false, $"it was {s.Outcome} already");
         if (stateDir != null && Work.Workspace.Elsewhere(stateDir, s.ModDir) is { } far) return (false, far);
+        if (HalfDone(s) is { } half) return (true, half);
+        if (s.Outcome != null) return (false, $"it was {s.Outcome} already");
+        if (s.Unfinished == Writing && !Directory.Exists(s.ModDir)) return (false, "Concord was stopped before it wrote anything");
         var plugin = Path.Combine(s.ModDir, s.Plugin);
         if (!File.Exists(plugin)) return (false, $"{plugin} is gone (moved or removed by hand)");
         if (Ledger.Sha256(plugin) != s.Sha) return (false, $"{s.Plugin} has changed since it was written (edited in another tool?): undo would throw that away; remove its mod folder by hand");
@@ -223,19 +269,42 @@ public static class XfixWrite
         RefuseWhileRunning(running, "undone");
         var (ok, why) = Undoable(s, stateDir);
         if (!ok) throw new InvalidOperationException($"xfix patch {id} cannot be undone: {why}");
-        var kept = Path.Combine(keptRoot, id, Path.GetFileName(s.ModDir));
-        Util.SafeMove.Folder(s.ModDir, kept);
+        if (s.Unfinished == Returning) return Return();
+        var kept = s.Unfinished == Undoing && s.Kept != null ? s.Kept : Path.Combine(keptRoot, id, Path.GetFileName(s.ModDir));
+        // stopped before the patch it replaces was out: the folder there is still that one's
+        var old = s.Unfinished == Writing && s.Replaces != null ? Session(stateDir, s.Replaces) : null;
+        if (Directory.Exists(s.ModDir) && !(old is { Outcome: null } && !Directory.Exists(old.Kept)))
+        {
+            (s.Unfinished, s.Pid, s.Kept) = (Undoing, Environment.ProcessId, kept);
+            Util.Json.Write(file, s);
+            Util.SafeMove.Folder(s.ModDir, kept);
+        }
+        else if (!Directory.Exists(kept))
+        {
+            s.Outcome = $"undone {now:s} (it was never written)";
+            return Return();
+        }
         var entry = Ledger.Make("revert", $"undo {(IsChoices(s) ? "record choices patch" : "xEdit check patch")} {id}: the mod folder '{Path.GetFileName(s.ModDir)}' ({s.Plugin}) moved out of MO2's mods into {kept}",
             now, [Path.Combine(kept, s.Plugin)], [s.Sha], IsChoices(s) ? "undo of a Concord record choices patch" : "undo of a Concord xEdit check patch", source, kept);
         Ledger.Append(ledgerFile, [entry]);
         s.Outcome = $"undone {now:s}";
         s.Kept = kept;
-        Util.Json.Write(file, s);
-        if (!bringBack || s.Replaces == null) return s;
-        // the patch is undone already: an earlier one that cannot come back stays in the backups, and the caller says so
-        try { BringBack(stateDir, ledgerFile, s.Replaces, source, now); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException) { }
-        return s;
+        return Return();
+
+        XfixWriteSession Return()
+        {
+            if (bringBack && s.Replaces != null)
+            {
+                (s.Unfinished, s.Pid) = (Returning, Environment.ProcessId);
+                Util.Json.Write(file, s);
+                // the patch is undone already: an earlier one that cannot come back stays in the backups, and the caller says so
+                try { BringBack(stateDir, ledgerFile, s.Replaces, source, now); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException) { s.Pid = null; Util.Json.Write(file, s); return s; }
+            }
+            (s.Unfinished, s.Pid) = (null, null);
+            Util.Json.Write(file, s);
+            return s;
+        }
     }
 
     /// <summary>The patches this one took the place of, the last one first.</summary>
@@ -246,6 +315,9 @@ public static class XfixWrite
         while (s.Replaces is { } id && all.FirstOrDefault(x => x.Id == id) is { } e && !l.Contains(e)) l.Add(s = e);
         return l;
     }
+    public static string FileOf(string stateDir, string id) => Path.Combine(SessionsDir(stateDir), id + ".json");
+
+    private static XfixWriteSession? Session(string stateDir, string id) => Util.Json.Read<XfixWriteSession>(FileOf(stateDir, id));
 
     /// <summary>Moves a patch that another one had replaced from the backups to its place again. False when it cannot: its
     /// folder is gone from the backups, or the place is taken.</summary>
@@ -253,12 +325,13 @@ public static class XfixWrite
     {
         var file = Path.Combine(SessionsDir(stateDir), id + ".json");
         if (!File.Exists(file) || Util.Json.Read<XfixWriteSession>(file) is not { Kept: { } kept } s) return false;
-        if (!Directory.Exists(kept) || Directory.Exists(s.ModDir) || Work.Workspace.Elsewhere(stateDir, s.ModDir) != null) return false;
-        Util.SafeMove.Folder(kept, s.ModDir);
+        if (Directory.Exists(kept) == Directory.Exists(s.ModDir) || Work.Workspace.Elsewhere(stateDir, s.ModDir) != null) return false;
+        // in its place already: Concord was stopped before it went out, or after it was back
+        if (Directory.Exists(kept)) Util.SafeMove.Folder(kept, s.ModDir);
         var entry = Ledger.Make("patch", $"the earlier patch {id} is back: the mod folder '{Path.GetFileName(s.ModDir)}' ({s.Plugin}) moved out of the backups",
             now, [Path.Combine(s.ModDir, s.Plugin)], [s.Sha], "the patch that replaced it was undone or not written", source, null);
         Ledger.Append(ledgerFile, [entry]);
-        (s.Outcome, s.Kept) = (null, null);
+        (s.Outcome, s.Kept, s.Unfinished, s.Pid) = (null, null, null, null);
         Util.Json.Write(file, s);
         return true;
     }

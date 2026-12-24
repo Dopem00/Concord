@@ -2,6 +2,7 @@ using System.Text;
 using Concord.Core.Deliver;
 using Concord.Core.Extract;
 using Concord.Core.Mo2;
+using Concord.Core.SkyrimNet;
 using Concord.Core.Util;
 using Concord.Core.Vfs;
 using Concord.Core.Work;
@@ -23,6 +24,9 @@ public static class SettingsStage
 
     public static StagedSetting Set(Workspace ws, Instance inst, SettingMatch m, string value, string? folderName = null)
     {
+        if (SnFiles.LooksSecret(value)) throw new InvalidOperationException(SnFiles.SecretWish);
+        if (SnFiles.Under(m.Target) && SnFiles.FileProblem(m.Target, VirtualData.Build(ws.OpenProfile(inst), new RunLog { Quiet = true }).Winner(Paths.Norm(m.Target))) is { } closed)
+            throw new InvalidOperationException(closed);
         var folder = FolderFor(ws.StagingDir, folderName);
         Directory.CreateDirectory(folder);
         var meta = Path.Combine(folder, "meta.ini");

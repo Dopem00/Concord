@@ -66,11 +66,24 @@ public static partial class Program
                 var log = o.GetValueOrDefault("crash-log");
                 if (log != null)
                 {
-                    if (!File.Exists(log)) return Fail($"no such file or folder: {log}");
-                    var c = CrashLoop.Read(log, KnownFixes.Load(), Data(ws));
-                    if (c.Sig == null) return Fail($"{log}: no exception with a module and offset in it; give --signature SIG --cause NAME");
-                    sig = c.Sig;
-                    cause ??= c.Plan.Cause;
+                    var (listed, group) = File.Exists(log) ? (null, null) : CrashLogOfTheList(ws, log);
+                    if (group != null && listed == null)
+                    {
+                        // the log was deleted since the crash check read it: that check kept its signature
+                        sig = CrashLoop.ParseSignature(group.Signature + (group.AddressId != null ? $"#{group.AddressId}" : ""));
+                        if (sig == null) return Fail($"{log} is gone, and the crash check kept no module and offset of it");
+                        cause ??= group.Where.StartsWith("mod '", StringComparison.Ordinal) ? group.Where : "";
+                        log = null;
+                    }
+                    else
+                    {
+                        log = listed ?? log;
+                        if (!File.Exists(log)) return Fail($"no such file or folder: {log}");
+                        var c = CrashLoop.Read(log, KnownFixes.Load(), Data(ws));
+                        if (c.Sig == null) return Fail($"{log}: no exception with a module and offset in it; give --signature SIG --cause NAME");
+                        sig = c.Sig;
+                        cause ??= c.Plan.Cause;
+                    }
                 }
                 if (o.GetValueOrDefault("signature") is { } typed)
                     sig = CrashLoop.ParseSignature(typed) ?? throw new InvalidOperationException(
@@ -121,6 +134,15 @@ public static partial class Program
     {
         var root = o.GetValueOrDefault("workspace") ?? DefaultWorkspace();
         return root != null && File.Exists(Path.Combine(root, "workspace.json")) ? Workspace.Open(root) : null;
+    }
+
+    /// <summary>A crash log named as crashes.json names it (relative to the folder that check read): its path while it exists, and its group.</summary>
+    private static (string? Log, CrashGroup? Group) CrashLogOfTheList(Workspace? ws, string name)
+    {
+        if (ws == null || Path.IsPathRooted(name)) return (null, null);
+        if (Json.Read<CrashReport>(Path.Combine(ws.StateDir, "crashes.json")) is not { Folder.Length: > 0 } report) return (null, null);
+        var full = Path.GetFullPath(Path.Combine(report.Folder, name));
+        return (File.Exists(full) ? full : null, report.Groups.FirstOrDefault(g => g.Files.Contains(name, StringComparer.OrdinalIgnoreCase)));
     }
 
     /// <summary>The workspace profile's virtual Data folder (is a known fix installed, which mod ships a DLL), or null.</summary>

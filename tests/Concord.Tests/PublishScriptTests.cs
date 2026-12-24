@@ -42,6 +42,22 @@ public static class PublishScriptTests
     }
 
     [Test]
+    public static void The_folder_people_unzipped_is_the_one_above_app()
+    {
+        var dir = Directory.CreateTempSubdirectory("concord-home-").FullName;
+        try
+        {
+            var app = Path.Combine(dir, "app");
+            Directory.CreateDirectory(app);
+            Assert.Equal(app, Concord.Core.Setup.ToolFinder.HomeOf(app), "a folder that is only called app");
+            File.WriteAllText(Path.Combine(dir, "concord.exe"), "");
+            Assert.Equal(dir, Concord.Core.Setup.ToolFinder.HomeOf(app + "\\"), "the download: concord.exe above app");
+            Assert.Equal(dir, Concord.Core.Setup.ToolFinder.HomeOf(dir), "the small package and a build of one's own");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Test]
     public static void Dry_run_puts_dotnet_inside_the_package_and_touches_nothing()
     {
         var repo = Repo();

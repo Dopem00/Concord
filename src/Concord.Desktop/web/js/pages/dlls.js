@@ -29,9 +29,10 @@
   function tile(m) {
     const base = { id: "dlls", icon: "&#x2699;", title: "SKSE plugins", href: "#card/dlls", level: m.level, cmd: "dlls" };
     if (m.state === "error") return Object.assign(base, { big: "Concord's SKSE plugin notes could not be read.", small: "Open the card for what happened and Try again." });
-    if (m.state === "empty") return Object.assign(base, { big: "Not checked yet.", small: "Check again judges every SKSE plugin against your game version." });
+    if (m.state === "empty") return Object.assign(base, { big: "Not checked yet.", small: "Check now judges every SKSE plugin against your game version." });
     if (m.state === "gone") return Object.assign(base, { badgeText: "Needs SKSE", big: "SKSE is not installed for this game, so no SKSE plugin loads.", small: "Install SKSE64 for your game version first. Then Check again says which plugins will work.", foot: "SKSE: skse.silverlock.org", go: "Open" });
     const first = m.bad.find((x) => fixOf(x));
+    if (!m.bad.length && !m.fine) return Object.assign(base, { badgeText: "None here", big: `No SKSE plugins in this list (game ${esc(m.d.runtime || "?")}).`, foot: `SKSE ${esc(m.d.skse || "?")}` });
     if (!m.bad.length) return Object.assign(base, { badgeText: "All fine", big: `All ${n(m.fine)} SKSE plugins load on your game (${esc(m.d.runtime || "?")}).`, foot: `SKSE ${esc(m.d.skse || "?")}` });
     // a plugin Concord cannot judge ("Not sure") is not one that will not work: said apart (found on the real window, guiint1221)
     const sure = m.bad.filter((x) => x.verdict === "refused" || logRefused(x)).length, unsure = m.bad.length - sure;
@@ -55,8 +56,8 @@
   function page(m) {
     const frame = (body, wwd) => ui.detailFrame(Object.assign({ title: "SKSE plugins", plan: "dlls", report: "state\\skse-dlls.md", cmd: "dlls", body }, wwd || {}));
     if (m.state === "error") return frame(ui.errorPanel(C.errors.explain(m.error), { card: "dlls" }));
-    if (m.state === "empty") return frame(ui.emptyState({ title: "Not checked yet", body: "Concord has not judged this list's SKSE plugins yet. Check again reads each plugin's version data and SKSE's log of your last start.", action: { label: "Check now", action: "check", card: "dlls" }, cmd: "dlls" }));
-    if (m.state === "gone") return frame(ui.emptyState({ title: "SKSE is not installed", body: `${esc(m.skse.detail || "Concord did not find SKSE in the game folder.")} Without SKSE no SKSE plugin loads, so there is nothing to judge yet. Install SKSE64 for your game version, then Check again.` }));
+    if (m.state === "empty") return frame(ui.emptyState({ title: "Not checked yet", body: "Concord has not judged this list's SKSE plugins yet. Check now reads each plugin's version data and SKSE's log of your last start.", action: { label: "Check now", action: "check", card: "dlls" }, cmd: "dlls" }));
+    if (m.state === "gone") return frame(ui.emptyState({ title: "SKSE is not installed", body: `Concord did not find SKSE (the Skyrim Script Extender) for your game. Without it no SKSE plugin loads, so there is nothing to judge yet. Install SKSE64 for your game version, then press Check again.${m.skse.detail ? `<br><span class="small muted">What Concord looked for: ${esc(m.skse.detail)}</span>` : ""}` }));
     const d = m.d;
     const WWD = {
       what: `<p>Every SKSE plugin (.dll) in your list, judged by SKSE's own rules against your game (${esc(d.runtime || "?")}) and SKSE (${esc(d.skse || "?")}).</p>`,
@@ -76,6 +77,7 @@
     const noLog = !d.log_file && d.log_looked ? `<div class="panel" data-part="no-skse-log"><p class="small">SKSE's log of your last start was not found, so the table judges each plugin from its file only.</p>${ui.logsHint(d.log_looked)}</div>` : "";
     const body = noLog + (fixes.length ? ui.knownFixes(fixes) : "")
       + (m.bad.length ? `<div class="panel"><table><thead><tr><th>Mod</th><th>File</th><th>Verdict</th><th>Why</th><th>What to do</th></tr></thead><tbody>${rows}</tbody></table></div>`
+        : !m.fine ? `<div class="panel" data-part="no-dlls"><h3>No SKSE plugins in this list</h3><p>None of your active mods has one. There is nothing to check.</p></div>`
         : `<div class="panel okbox" data-part="all-fine"><h3>&#x2714; All SKSE plugins load</h3><p>${n(m.fine)} plugins load on ${esc(d.runtime || "your game")} with SKSE ${esc(d.skse || "")}.</p></div>`)
       + `<details class="item"><summary><span class="t">${plural(m.fine, "plugin")} that load fine</span></summary><div class="body"><p class="small muted mt10">The full table is in the report: mod, file, the game version each one was built for, and how Concord knows (version data or the SKSE log).</p></div></details>`
       // Concord's own notes are for the command line and AI apps: behind Technical detail, not on the page (finding 18)

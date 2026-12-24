@@ -14,7 +14,7 @@ namespace Concord.Tests;
 public static class ContractTests
 {
     /// <summary>The repository root (the folder with Concord.sln), found upward from the test binary.</summary>
-    private static string Repo()
+    internal static string Repo()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "Concord.sln"))) dir = dir.Parent;

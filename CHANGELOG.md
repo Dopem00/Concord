@@ -1,5 +1,300 @@
 # Changelog
 
+## 0.2.2 - December 2026
+
+**In short.** Concord now opens from Mod Organizer, shows all your mod settings on one page and can change many of them. The
+second check of a list is shorter, and big lists need far less memory. The long version is below.
+
+What is new:
+
+- **A Concord button in Mod Organizer.** Tools > Concord opens the window for the list you have open there. You add it with one click in Concord, and Remove takes it out again.
+- **houseCARL without an AI, and nothing else to install.** houseCARL is the separate program that checks your plugins. Press "Install it for me", or drop its zip anywhere on the Concord window. It runs on the .NET that Concord brings.
+- **The check goes on without houseCARL.** A full check leaves out only what needs it. If you don't want houseCARL, say so once and Concord stops asking.
+- **All settings on one page.** Every setting Concord finds in your mods' menus, files and the game's INI files, with a search. It shows each value and says where it can be changed. Many can be changed right there, with a preview and Undo.
+- **SkyrimNet's settings.** Concord can change switches, numbers, choices and keys in SkyrimNet's own files. Files with a password or a key in them stay closed.
+- **Mods on or off.** Turn a mod off together with its plugins. Concord tells you first when another plugin needs it.
+- **"NPCs don't attack": where to look.** If enemies draw their weapons but never strike, open Fix it and press "NPCs don't attack". Concord looks in your files for the likely reasons and gives a step to try for each. It cannot find every reason.
+- **Start fresh, and Remove Concord's data.** Two new buttons in Settings. Concord forgets one list, or clears its data for all your lists on this PC. You see first what goes and what stays, and it goes to the Recycle Bin. Your mods, profiles and saves are not touched.
+- **The second check is shorter.** The plugin check asks again only about what your change can touch. On a list with 3,700 plugins, a check after turning one plugin off took under 3 minutes instead of over 4, and under 20 seconds when nothing had changed. The first check still takes minutes.
+- **Much less memory.** On a list with 3,700 plugins, every command we measured stayed under 4 GB. Before, the worst one took 12 GB. The first plugin check can use almost 6 GB for a short time, together with houseCARL.
+- **More crashes with a known fix.** 67 crash signatures from 20 fix mods. Before, it was 56 from 10.
+- **Crashes name the object.** The nearest object, its cell and the plugin it comes from, when the log has them. You also see what is the same in every log of that crash.
+- **A crash that comes back** after your note says so, and how often.
+- **The exact file to download.** For SKSE, a wrong plugin version or a known crash fix, Fix it finds the file for your game version on Nexus. You download it yourself.
+- **Every hotkey says how it can be changed:** here, in the game, or not at all. You can search for a key.
+- **A light window.** Settings > Display. Dark stays the default.
+- **An easier start.** Get ready shows what needs you first. Empty pages say what they are for and what to press. When a check ends, a line says how it ended.
+- **A line after a crash.** With the button added, Mod Organizer tells you about a new crash log. You can switch it off.
+- **A tidy folder.** The two programs and the texts are at the top, the program's own files are in one app folder.
+- **Compare settings.** Save your settings as one file, or compare them with someone else's. Comparing changes nothing.
+- **After an update:** which options of a mod are gone, new or probably renamed.
+- **Write down a hand edit in the window.** Concord then warns you when an update undoes it.
+- **Concord Companion: undo, stop and compare.** Changing menus in the running game now leaves an undo file. You can stop a running job and compare two readings. Not tried in the game yet.
+- **Concord Companion without MCM Bridge.** It can read and change mod menus through SkyUI alone, only when you ask for it (`--own`). Not tried in the game yet, so use a test profile.
+
+Not tried yet:
+
+- The button in Mod Organizer passed our tests with Mod Organizer's own files, but nobody has pressed it in a running Mod Organizer yet. Remove in Concord takes it out again.
+- Changed settings are read back from the file. We have not yet looked in the running game whether a mod follows every one of them.
+- Everything new in Concord Companion has only been tested outside the game. If you do not need it, leave it out.
+
+What was fixed:
+
+- A change that was cut off by a crash or a power cut can be undone. Concord finds it and says so.
+- Changing a key never undoes an earlier one any more. That could happen when Concord's record of the earlier change was damaged.
+- The page keeps what you type. Before, it could draw itself again and empty the box.
+- Track a patch: "I checked it" now shows on the page and on Home at once.
+- Track a patch no longer stops now and then because a file looked a few milliseconds too old.
+- Record clashes shows hours, places, names and conditions in words. Before, many values were bytes.
+- Record clashes: a second patch after an undo keeps its name, and it writes only what you saw in the preview.
+- The plugin check counts only what you can act on. "42,444 open problems" on one list is now "396 problems to look at".
+- Updates pick the right file more often, and "safe" is stricter. A mod that many others build on is not called safe any more.
+- Missing requirements: fewer false ones, each with the mods that need it.
+- Concord never writes into a mod list you did not name.
+- Undo of a change in Mod Organizer's lists asks first when the lists were changed after it.
+- An error message stays until you close it. Before, it was gone after 4 seconds.
+- Search finds the mod itself before the patches made for it.
+- A mod folder that is in use for a moment no longer stops a change. Concord tries again.
+- A full check no longer stops when houseCARL is missing or cannot start.
+- A plugin needs a master that is in a switched-off mod? Concord says to turn that mod on, not to install it again.
+- Updates no longer says "Up to date" when it could not compare anything.
+- A Nexus page that answered with an error is no longer called "not found".
+- Light plugins: the advice looks at your game version, and a broken plugin no longer stops the check.
+- LOOT's notes show their links as links.
+- Big lists: Maintenance, Tips and Settings open faster.
+- Copy for help says where the text comes from.
+- One damaged file in your decision library no longer hides the others.
+
+### The long version of 0.2.2
+
+- **A Concord button in Mod Organizer.** Tools > Concord opens Concord's window for the list and profile you have open. If
+  the window is open already, it comes to the front instead of starting twice. Add it in the setup or in Settings > Your
+  list: Concord shows the exact files first, and Remove takes them out again. Close Mod Organizer and start it again
+  afterwards, because it looks for new plugins only when it starts. On the command line: `concord connect mo2 --part button`.
+- **houseCARL without an AI, and without a .NET to install.** houseCARL is the separate program that checks your plugins.
+  When Concord starts it, it now runs on the .NET that Concord brings, so there is nothing else to install. Concord says
+  "Found" only after houseCARL has started once on your PC. `houseCARL-Setup.exe` is only for AI apps, and the window says so.
+- **The same ways to add a helper program everywhere.** Get ready, Settings and Your tools show the same choices for houseCARL
+  and ReSaver++. **Install it for me** gets houseCARL from its author's page on GitHub: you see first what comes, from where
+  and where it goes, and Concord checks the file before it unpacks it. Or drop the zip you downloaded, a folder or the
+  program itself anywhere on the window, on any page: Concord looks what it is and asks once. A folder made by Windows'
+  "Extract All" is found too, up to six folders deep. On the command line: `concord tools get housecarl`.
+- **The checks go on without houseCARL.** When houseCARL is missing or does not start, a full check leaves out only the
+  plugin check, says why and does the rest. Before, the check stopped there. "Go on without it" and the switch "Do not use
+  houseCARL" in Settings keep Concord from asking again. "Check again" sees when houseCARL was added or taken away.
+- **houseCARL set to another Mod Organizer** no longer stops the plugin check: Concord tells its own copy to read your list and
+  leaves houseCARL's settings as they are.
+- **A tidy download folder.** The two programs and the texts are at the top, the program's own files are in one `app` folder.
+  Before, about 240 files lay side by side. If you had 0.2.1 or older, unzip over the old folder. README-Desktop.txt says which old
+  files you can delete.
+- **An easier first visit.** The Get ready page shows what needs you first and folds the rest. Pages that have nothing yet
+  say what they are for and what to press. Home puts the cards with nothing to say in one folded line. The result of a
+  change is told in words, without paths and command lines.
+- **"NPCs don't attack": where to look.** If enemies draw their weapons but never strike, open Fix it and press "NPCs don't
+  attack". Concord looks in the files of your list for the likely reasons: animation files that lost their attacks, mods that
+  make enemies wait, plugins that take attacks away. It says what it found, what is only possible, what is fine, and what
+  no file can show, each with a step to try. It cannot find every reason. On the command line: `concord symptom npc-no-attack`.
+- **Start fresh, and Remove Concord's data.** Two new buttons in Settings. Concord keeps its notes in Mod Organizer's
+  folder and in AppData, so it still knew your list after you deleted it and installed it again. Start fresh makes it
+  forget one list. Remove clears Concord's data for all your lists on this PC. Both show first what goes and what stays,
+  and use the Recycle Bin. Your mods, profiles and saves are not touched. houseCARL is another program and stays. If
+  Concord finds old notes at its first start, it asks whether to keep them. On the command line: `concord workspace fresh`
+  and `concord workspace remove-data`. REMOVE.txt in the zip has the steps.
+- **A check tells you how it ended.** When a check ends, a line at the bottom of the window says so: finished, stopped, or
+  not finished and why. Before, a check that found nothing or failed could end without a word. The first check also fills
+  the Fix it page. When there is no save yet, Saves says so and shows the folder it looked in.
+  Check again on Home now also checks a list that has no save yet. Before, it could look for a save and stop there.
+- **A missing master you already have.** When a plugin needs a master that sits in a switched-off mod, Concord tells you to
+  turn it on, no longer to install it. Home names the missing master, and Fix it puts them before a mod to install.
+- **Updates no longer says "Up to date" when it could not compare anything**, because none of your mods is linked to its Nexus page.
+- **A shorter second check.** The plugin check keeps its answers. After a change it asks again only for what the change
+  can touch. On a list with 3,700 plugins, a check after turning one plugin off took under 3 minutes instead of over 4, and
+  under 20 seconds when nothing had changed. The first check of a list still takes minutes. The quick checks
+  (crash logs, SKSE plugins, saves, dependencies) now run beside the plugin check. On a PC with 16 GB of memory or 4 cores,
+  the checks run one after another. A check that has to wait says what it waits for.
+- **Much less memory.** On a list with 3,700 plugins every command we measured stayed under 4 GB. Before, the
+  worst one took 12 GB. The first plugin check can use almost 6 GB for a short time, together with
+  houseCARL, which does the reading.
+- **Large lists: pages show sooner.** On a made-up list with 4,000 mods and 3,700 plugins, Maintenance took 4.5 seconds to
+  show and now takes about one. The dark face part fills in when it is ready. Tips, Your tools and Settings show the last
+  check at once and draw again when the new one is done. Get ready checks
+  your mods faster, Mods on or off comes up faster, and Run a test in the game no longer waits for a closed game.
+- **A change that was cut off can be undone.** If Concord or the PC stops in the middle of a change, Concord knows it, says
+  so and Undo works. A Mod Organizer folder you copied to another place keeps its own undo records.
+- **Undoing a change in Mod Organizer's lists asks first** when the lists were changed after it.
+- **Missing requirements:** a note on a Nexus page leaves a requirement out only when all of the note is about another game.
+  What was left out is listed.
+- **Light plugins:** the advice looks at your game version and the plugin's header, and a broken plugin no longer stops the
+  check.
+- **Light colors.** Settings > Display has a switch for a light window. Dark stays the default.
+- **Write down a hand edit in the window.** You changed a file inside someone else's mod: write it down under History, and
+  Concord warns you when an update undoes it. Before, this needed the command line.
+- **One line after a crash.** With the button added, Mod Organizer shows "New crash log. Open it in Concord?" in its status
+  bar when the game has closed with a new crash log. You can close it, or switch it off in Mod Organizer's plugin settings.
+- **Record clashes in words.** The cards showed many values as the bytes in the plugin ("Hours 4278255615", "Conditions
+  20000000000040403100..."). They now read as hours, places, names, conditions and settings. What Concord cannot read, it
+  says so. The clashes that can break something and that Concord can put back come first.
+- **Search finds the mod itself first.** "AI Over" now lists AI Overhaul SSE before the patches made for it. The boxes
+  for a mod or plugin name offer the names of your list while you type.
+- **After a change in Mod Organizer's lists**, the page goes back to the change and its Undo, the result is a plain list,
+  and an error stays on the screen until you close it (it was gone after 4 seconds). Every page says the same about Mod
+  Organizer: start it, or press F5 if it is open.
+- **Plugin check counts what you can act on.** "42,444 open problems" on a large list is now "396 problems to look at in 96
+  plugins". Empty script properties and faces that only matter when one looks wrong in the game are still listed, in grey.
+- **Crashes: the newest first**, not the one that happened most often. A crash older than its installed fix is "worth a
+  look", no longer "Needs you". "Copy for help" keeps the versions in an old crash log apart from what is installed now.
+- **Concord never writes into a list you did not name.** `concord updates` typed without a workspace wrote its plan into
+  the last workspace used on the PC, which can be another list's. Now every command that writes stops, says which
+  workspace was used last and shows the line to run. Commands that only read still use the last one. For the MCP server,
+  `init` or the first call with `workspace=` names the workspace.
+- **Updates: the plan picks the right file more often.** `concord updates` and `concord nexus` now use the same rules. They
+  keep the variant you installed (1k or 2k, add-on or main file), compare version numbers when MO2 has no file id, and
+  do not offer the version you already have.
+- **Updates: "safe" is stricter.** A mod that ten or more active plugins of other mods build on, a mod with a row in your
+  redo list and a mod you put on hold are no longer in the safe group.
+  Nor is a mod with PBR files if your list uses PGPatcher: PGPatcher has to run again after such an update.
+- **Updates: a shorter "by hand" list.** Other files of the same page are left out, and a file counts as gone only when its
+  version is no longer offered. Words such as "beta" or "new game" in a changelog are read in their sentence, so "no new
+  game needed" no longer holds an update back.
+- **Missing requirements: fewer false ones.** `concord nexus` leaves out optional ones and those only a patch needs, counts
+  a mod that takes another's place (Open Shaders for Community Shaders), and names each missing mod once with the mods
+  that need it.
+- **Help reads the same words everywhere.** `concord help topic=updates` works like `concord help updates`.
+- **The new pages are in the menu.** Fix it, Mods on or off, Record clashes and All settings stand under
+  "Your mods" and are no longer folded away.
+- **A question stays on its page.** Concord looks first at what a change would do, which takes some seconds on a big list. When
+  you open another page meanwhile, the question no longer comes up there: a line says that nothing was changed.
+- **Which mod wins** no longer lists a mod that wins over its own archive, and calls the game's folder and MO2's Overwrite
+  by their names.
+- **Room on the screen.** The box of a running check sits in the menu and covers no card any more. The Updates table and the
+  rows of the plugin check fit a small window, and a wide screen shows up to four cards side by side.
+- **Fewer commands to type.** These had only a command line, now they have buttons: watching whether a crash you fixed
+  comes back (Fix it), the search for the plugin that crashes one place (Run a test), your verdict on a test, reading a
+  tracked patch again after an update, and searching the Nexus pages of two mods for a patch.
+- **Plainer words in five places.** No internet now says "No connection to Nexus" and what to do. Home says when Concord's
+  notes folder is gone and how to go on. What changed and History say what Concord cannot see by itself, and where to get
+  it (MO2's own backups). Settings shows Concord's version. The setup no longer says "Offline" above the internet lookups.
+- **houseCARL without .NET says so.** If the .NET runtime houseCARL needs is not on the PC, the plugin check now says what to
+  install and where to get it, on the page too. Before, it said only that houseCARL had stopped.
+- **Record clashes, a second patch after an undo.** Concord no longer steps aside to "Patch 2" because of a line that an undo
+  left in the plugin list, and it calls its patch "in the game" only when the file is there and its mod is on.
+- **Record clashes, writing.** `clashes fix --yes` writes only what you saw in the preview. Typing it a second time after a
+  refusal wrote the new version unseen.
+- **Record clashes, the player.** In a mod that does not have Skyrim.esm as its first master, the player and other records
+  built into the game are still taken for what they are, so the patch gets the right masters.
+- **A mod folder that is in use for a moment** no longer stops a change: Concord tries again for up to a second.
+- **LOOT's notes show their links** as links, and bold words without the asterisks.
+- **Track a patch, "I checked it".** The page and the Home card say that you checked the patch. Before, they said "not checked
+  yet" until the next comparison.
+- **A damaged file in your decision library** no longer stops the others from being read.
+- **A page that draws itself again keeps what you typed.** A file that changed in the background could empty the box you were
+  typing in, for example when you named a patch to track.
+- **A second change never undoes the first one.** Concord writes your changes of settings and keys into a copy of the mod's
+  file. When its record of an earlier change was damaged, or was made before the Mod Organizer folder moved, the next
+  change left that one out without a word. Now the file is kept as it is and only the new value goes in.
+- **A change you had to repeat is no longer called half done.** Concord was stopped before it wrote anything and you made
+  the change again: Concord took the new, good patch for the stopped one and offered to undo it.
+- **A settings file that cannot be read back** after it was written goes back to what it was. Before, it stayed changed
+  and only its record was taken away.
+- **A "still working" line no longer comes after the step it belongs to.** It could, for a moment, on a busy PC.
+- **`concord live page --out` and `live diff --out`** no longer write over a file that Concord did not make.
+- **Two known fixes on every game version.** Concord knew the crashes of Papyrus Long String Fix and Door Path Null Cell
+  Fix only at their addresses on game 1.7.104. It now reads the Address Library id in the crash log, so it can name them
+  on 1.6, 1.7, 1.5.97 and VR. For logs without ids it also has the addresses it knows for the common versions.
+- **Copy for help says where it came from.** The last line is "Made with Concord" with the Nexus page, once.
+- **Crashes name the object, not only its type.** A crash now shows the nearest object with its reference, base record,
+  mesh and cell ("MarkerX, reference FF00116B, base record XMarker 00003B in Skyrim.esm, in The Bannered Mare"), and
+  what is the same in every log of that crash and what is different each time. A log gives the reference and the base
+  record apart; where Concord had to put them together itself, the page says so.
+- **"Came back after your note".** A crash with a note that happens again says so, with the time since the note and how
+  often. Before, only a crash marked fixed did. A crash marked harmless keeps its "Ignored" badge.
+- **Known causes without a fix mod.** Next to the known fixes, Concord can now name a cause to check. The first one: a
+  crash at SkyrimSE.exe+9DCF89 on game 1.7.104 with MarkerX.nif near it, seen with Dynamic Candles NG 1.3 and Dynamic
+  Footprints 3.0 together. It reads "known cause, check if you have both mods", shows which of the two is in your
+  list, what to try and where the finding comes from. The list is `rules\knownfixes.json`, block `causes`.
+- **More crashes with a known fix.** `rules\knownfixes.json` now has 67 signatures from 20 fix mods (before: 56 from 10).
+  New are crashes while a save loads (RaceMenu) or is written (JContainers), a mesh without geometry data, changing
+  equipment in the inventory, Alt-Tabbing back into the game, a plugin's hook that is not finished on the first loading
+  screen, and crashes with very many OStim animations, Maximum Carnage or Combat Pathing Revolution. The Crash Fix
+  Compendium entries now know their addresses on every game version its page lists: 1.5.97, 1.6.640, 1.6.1170, 1.6.1179,
+  1.7.104 and VR. Each entry names its source; a crash that only looks similar gets no fix named.
+
+- **A Nexus page that answered with an error no longer reads as "page not found".** `concord nexus` put every page of
+  such an answer on the not-found list and kept that for a day. Those pages are now "not answered by Nexus", have their
+  own section in `state/nexus.md`, and the next check asks for them again. Only a page Nexus says it does not have
+  counts as not found. The same for a file list that did not come.
+
+- **Mods on or off** (the window, a new page): the mods and plugins of your MO2 profile with a search and a Turn on /
+  Turn off button on each. A mod goes on or off together with its plugins as one change; the preview names the plugins
+  that need it and would keep the game from starting. MO2's lists are copied first, the change has a History line, and
+  Undo puts them back. Recent changes and History now name the mod (they showed ".." for it). Command line: `concord mo2 list`, `concord mo2 set --mod NAME --on|--off --with-plugins`.
+
+- **The exact file for a Fix it step** (Fix it, Find the exact files; `concord fixit files [--refresh]`): for SKSE, a
+  plugin that does not fit your game version and a crash with a known fix, Concord reads the file list of the Nexus
+  page and names the file for your game version, in its author's own words. When the page does not say, it shows the
+  files and you choose. Two links on each file: open it on Nexus, or open it with Nexus' button for MO2. Concord
+  downloads nothing. The window asks before it goes online; the answers are kept for a day.
+
+- **Every key says how it can be changed** (Hotkeys page, `concord hotkeys`): each key has one of five answers, with the
+  reason, the steps and when the change counts. *Change here* (Concord writes the mod's file while the game and MO2 are
+  closed), *Requires Concord Companion* (the key sits in an MCM menu of the running game; the steps by hand are there too),
+  *Change in the game* (Skyrim's Controls page, or a mod with its own window), *Fixed by the mod* (no setting changes it,
+  and what is left to do) and *Not sure* (what Concord could not find out). Keys that are not set, keys written into a
+  script and Skyrim's own controls are listed as well.
+- **Find a key:** the page has a button for each answer, a search by mod or key ("F7", "num 8", "left shift", a key code)
+  and the free keys with their codes. The same on the command line: `concord hotkeys --verdict
+  here|companion|in-game|fixed|unsure`, `--find MOD or KEY`, `--free`, each with `--json`.
+- **More keys can be changed with the game closed:** keys in a YAML, INI or JSON file a mod's DLL keeps in its own folder;
+  a mod with a defaults file and a file for your own values (only yours is written); settings files a script loads and
+  another script uses; JsonUtil files a script reads again at each load; MCM Helper keys that have no key yet, also when
+  keybinds.json does not exist. A key that is not set can be set when the file shows which kind of key number it wants.
+- **A file in MO2's Overwrite** wins over every mod, so Concord does not write such a key. It says so, and names both ways
+  out: change it in the running game, or make a mod of the Overwrite files first (right-click Overwrite, Create Mod).
+- **Fixed:** `hotkeys set ... --apply` with a `--source` that History does not accept wrote the file and then failed
+  without a History line. It is refused before any file is touched.
+
+- **Mod menus without MCM Bridge** (Concord Companion, `concord live ... --own`; off unless you ask for it). The companion
+  can read and set mod menus through SkyUI's own menu script. It cannot read the choices of a menu option; to change one,
+  Concord uses the list from an earlier dump. **Not tried in the game yet**: use a test profile.
+- **Change a hotkey while the game runs**: `concord live keys` lists the keys of your mod menus and who shares them.
+  `concord live key SETTING --key NAME` shows the old key, the new key and who else uses it; with `--write` it changes the
+  key, reads it back and leaves an undo file. Not tried in the game yet.
+- **All mod settings on one page**: `concord live page` makes a page with a search box from your last dump. The game can be
+  closed.
+- **Live MCM menus: undo, stop and compare** (Concord Companion). `concord live apply FILE --write` now leaves an undo
+  file with the old value of every option it set, also when the game closed in the middle. `concord live stop` ends a
+  running dump or apply and keeps what it has so far. `concord live diff OLD NEW [--out FILE]` compares two dumps with
+  the game closed: what a mod update or another save changed in your MCM settings, and a file that sets the old values
+  again. MCP: `concord_decisions action="live stop" | "live diff"`.
+- **Concord Companion, safer around loading**: a job stops when another save is loaded while it runs; a write that waited
+  behind a loading screen is withdrawn and no longer lands later; colors, keys and menu choices outside their range are
+  refused instead of cut to fit; the log also opens when the Documents folder's name has letters outside the system's
+  code page. None of this has run in the game yet.
+
+- **All settings, one page** (`concord settings page`; the window: All settings): every setting of every mod, from its
+  menu, its files and the game's INI files. Search by mod, setting or value. Each setting shows its value, the default
+  where it is known, where it is kept, and how it can be changed: **Change here** (Concord writes the file), **Import in
+  the game** (Concord writes the file the mod's own menu imports, and names the button to press), **Requires Concord
+  Companion** (the value is in the save), or **In a file, not proven** (nothing shows that the game reads a change there).
+  "Why?" gives the reason. Passwords and keys are neither shown nor changed.
+- **Change a setting** (`concord settings change ID --value V [--apply]`, `changes`, `undo`, `reapply`): a preview
+  first, then a copy in the mod Concord - Settings, or the game INI itself with a backup. MO2 and the game must be
+  closed. Every change has a History line and an undo. When a mod's update brings a new file, Concord says so and makes
+  its copy again from the new one.
+- **SkyrimNet's settings, in its own files.** SkyrimNet keeps its settings in MO2's Overwrite folder. Concord can now
+  change its switches, numbers, choices and keys there, and those of its plugins: under All settings, under Hotkeys, with
+  `concord settings change` and `concord hotkeys set`, or through your AI. You see the old and the new value first. Concord
+  keeps a copy of the file, changes the one value and leaves the rest as it is. Undo puts the file back as it was,
+  or only the old value when the file has changed since. The game must be closed, Mod Organizer may stay open. Concord
+  changes only settings on a fixed list. It does not write into a file with a password or a key, shows no value or
+  comment of it and makes no copy of it.
+- **Compare settings** (`concord settings export`, `compare --file FILE`): save your settings as one file, or compare
+  yours with someone else's or with a mod's own settings file. Comparing changes nothing.
+- **After an update**: which options of a mod are gone, new or probably renamed, and saved values for options the mod no
+  longer has. This starts with the second time the page is read.
+- **Fixed:** on a big list a page could stay at "Loading" for ever, until Concord was closed and started again. It happened
+  when a check wrote more than 10,000 lines while the window was busy.
+
 ## 0.2.1 - 22 Dec 2026
 
 **In short.** In 0.2.0 Concord told you what to do. Now it can do many of those fixes for you. You see each change

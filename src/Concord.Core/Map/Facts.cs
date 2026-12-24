@@ -112,7 +112,7 @@ public static class Facts
         (f.LootErrors + f.LootWarnings > 0
             ? $"; LOOT: {f.LootErrors} error(s), {f.LootWarnings} warning(s){(f.DirtyRecords + f.DeletedNavmeshes > 0 ? $", {f.DirtyRecords} dirty records, {f.DeletedNavmeshes} deleted navmeshes" : "")}"
             : "") +
-        (f.NexusVerdict == "not-asked" ? "; Nexus: page not looked up yet (offline)" : f.NexusVerdict != null
+        (f.NexusVerdict == "not-asked" ? "; Nexus: page not looked up yet (offline)" : f.NexusVerdict == "not-answered" ? "; Nexus: page not looked up yet (Nexus answered with an error)" : f.NexusVerdict != null
             ? $"; Nexus: page updated {f.NexusUpdated ?? "?"}, installed file {f.NexusVerdict}{(f.NexusMissing > 0 ? $", {f.NexusMissing} requirement(s) not installed" : "")}"
             : "") +
         (f.DllsFailing > 0 ? $"; SKSE: {f.DllsFailing} plugin(s) will not load or did not ({string.Join("; ", f.Dlls ?? [])})" : "") +

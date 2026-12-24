@@ -11,6 +11,8 @@ public static class Links
         "skse.silverlock.org", "ffmpeg.org", "www.7-zip.org",
         // Your tools' Get links (toolscheck020): git, and the Creation Kit (with the Papyrus compiler) on Steam
         "git-scm.com", "store.steampowered.com",
+        // where a symptom's rules are known from (rules/symptoms.json): the console, the game's settings, combat styles
+        "en.uesp.net", "geck.uesp.net",
     };
 
     public static bool IsAllowed(string? url, out Uri? uri)

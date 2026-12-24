@@ -62,6 +62,9 @@ public sealed class LinkFixSession
     public string? Outcome { get; set; }
     public string? Kept { get; set; }
     public string? LedgerId { get; set; }
+    /// <summary>The Concord process that had houseCARL write the patch, on record before it did and gone when it was done:
+    /// still there later, the fix was stopped half way.</summary>
+    public int? Writing { get; set; }
 }
 
 /// <summary>Broken links (ROADMAP 2.5): an override patch, written by houseCARL into a NEW mod folder, that removes the
@@ -360,20 +363,38 @@ public static partial class LinkFix
         if (p.Fixed == 0) throw new InvalidOperationException("nothing to write: no record in the plan has an edit houseCARL accepts");
         var before = Directory.Exists(modsDir) ? Directory.GetDirectories(modsDir).Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase) : [];
         var name = PatchNameFor(modsDir);
-        var reply = apply(name, AllOps(p));
+        var s = new LinkFixSession
+        {
+            Id = now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..4], When = now.ToString("s"),
+            ModDir = Path.Combine(modsDir, "houseCARL - " + name), Plugin = name + ".esp", Writing = Environment.ProcessId,
+        };
+        var session = FileOf(stateDir, s.Id);
+        // one stopped before anything was written: this folder is not that one's
+        foreach (var old in Changes(stateDir).Where(o => o.Writing != null && o.Outcome == null && Folder(o) == null))
+        {
+            (old.Outcome, old.Writing) = (NeverWritten, null);
+            Util.Json.Write(FileOf(stateDir, old.Id), old);
+        }
+        Util.Json.Write(session, s);
+        string reply;
+        try { reply = apply(name, AllOps(p)); }
+        catch
+        {
+            if (HalfDone(s) == null) File.Delete(session);
+            throw;
+        }
         var made = (Directory.Exists(modsDir) ? Directory.GetDirectories(modsDir) : []).Where(d => !before.Contains(Path.GetFileName(d)))
             .Select(d => (Dir: d, Plugin: Directory.GetFiles(d, "*.esp").FirstOrDefault())).Where(x => x.Plugin != null).ToList();
         if (made.Count > 1 && made.Where(x => Path.GetFileName(x.Plugin)!.Equals(name + ".esp", StringComparison.OrdinalIgnoreCase)).ToList() is { Count: 1 } named)
             made = named;
         if (made.Count != 1)
-            throw new InvalidOperationException($"houseCARL answered but Concord cannot tell which mod folder it wrote ({made.Count} new folders with a plugin in {modsDir}): {First(reply)}");
-        var (dir, plugin) = made[0];
-        var s = new LinkFixSession
         {
-            Id = now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..4],
-            When = now.ToString("s"), ModDir = dir, Plugin = Path.GetFileName(plugin)!, Sha = Ledger.Sha256(plugin!),
-            Records = p.Fixed, Edits = p.Edits, FormIds = p.Records.Where(r => r.Skip == null).Select(r => r.FormId).ToList(),
-        };
+            if (HalfDone(s) == null) File.Delete(session);
+            throw new InvalidOperationException($"houseCARL answered but Concord cannot tell which mod folder it wrote ({made.Count} new folders with a plugin in {modsDir}): {First(reply)}");
+        }
+        var (dir, plugin) = made[0];
+        (s.ModDir, s.Plugin, s.Sha) = (dir, Path.GetFileName(plugin)!, Ledger.Sha256(plugin!));
+        (s.Records, s.Edits, s.FormIds) = (p.Fixed, p.Edits, p.Records.Where(r => r.Skip == null).Select(r => r.FormId).ToList());
         try { s.ReadBack = check(s.Plugin); }
         catch (Exception e) when (e is InvalidOperationException or TimeoutException) { s.ReadBack = "not read back: " + First(e.Message); }
         s.Verified = ReadBackClean(s.ReadBack);
@@ -383,8 +404,8 @@ public static partial class LinkFix
             now, [plugin!], [null], "the plugin check found links into records no plugin defines", source, null);
         Ledger.Append(ledgerFile, [entry]);
         s.LedgerId = entry.Id;
-        Directory.CreateDirectory(SessionsDir(stateDir));
-        Util.Json.Write(Path.Combine(SessionsDir(stateDir), s.Id + ".json"), s);
+        s.Writing = null;
+        Util.Json.Write(session, s);
         if (!s.Verified)
         {
             // a patch its read-back does not vouch for is not left where the user could turn it on
@@ -414,11 +435,28 @@ public static partial class LinkFix
         return list;
     }
 
+    /// <summary>The outcome of a change Concord was stopped in before its first file, once the change is made again.</summary>
+    public const string NeverWritten = "stopped before anything was written";
+
+    public static string FileOf(string stateDir, string id) => Path.Combine(SessionsDir(stateDir), id + ".json");
+
+    /// <summary>What a stop left half done of this fix, in plain words; null when nothing is.</summary>
+    public static string? HalfDone(LinkFixSession s) => s.Writing != null && s.Outcome == null && Folder(s) is { } dir
+        ? $"Concord was stopped while the link fix '{Path.GetFileName(dir)}' was written. Its mod folder is there, but nothing checked it"
+        : null;
+
+    /// <summary>The fix's mod folder. Before houseCARL answered only the plugin's name is known, which no other folder had then.</summary>
+    private static string? Folder(LinkFixSession s) =>
+        Directory.Exists(s.ModDir) ? s.ModDir :
+        s.Writing != null && Path.GetDirectoryName(s.ModDir) is { } mods && Directory.Exists(mods) ? Directory.GetDirectories(mods).FirstOrDefault(d => File.Exists(Path.Combine(d, s.Plugin))) : null;
+
     /// <summary>Can it be undone now: not undone yet, its folder still there with the plugin as written.</summary>
     public static (bool Ok, string Why) Undoable(LinkFixSession s, string? stateDir = null)
     {
         if (s.Outcome != null) return (false, $"it was {s.Outcome} already");
         if (stateDir != null && Work.Workspace.Elsewhere(stateDir, s.ModDir) is { } far) return (false, far);
+        if (HalfDone(s) is { } half) return (true, half);
+        if (s.Writing != null) return (false, "Concord was stopped before it wrote anything");
         var plugin = Path.Combine(s.ModDir, s.Plugin);
         if (!File.Exists(plugin)) return (false, $"{plugin} is gone (moved or removed by hand)");
         if (Ledger.Sha256(plugin) != s.Sha) return (false, $"{s.Plugin} has changed since it was written (edited in another tool?): undo would throw that away; remove its mod folder by hand");
@@ -435,6 +473,7 @@ public static partial class LinkFix
         RefuseWhileRunning(running, "undone");
         var (ok, why) = Undoable(s, stateDir);
         if (!ok) throw new InvalidOperationException($"link fix {id} cannot be undone: {why}");
+        s.ModDir = Folder(s)!;
         var kept = Path.Combine(keptRoot, id, Path.GetFileName(s.ModDir));
         Util.SafeMove.Folder(s.ModDir, kept);
         var entry = Ledger.Make("revert", $"undo link fix {id}: the mod folder '{Path.GetFileName(s.ModDir)}' ({s.Plugin}) moved out of MO2's mods into {kept}",
@@ -442,6 +481,7 @@ public static partial class LinkFix
         Ledger.Append(ledgerFile, [entry]);
         s.Outcome = $"undone {now:s}";
         s.Kept = kept;
+        s.Writing = null;
         Util.Json.Write(file, s);
         return s;
     }

@@ -62,7 +62,7 @@ public sealed record HcCheckReport(string Taken, string HouseCarl, bool Scripts,
 /// masters, records it cannot parse) and the scripts family (Auto properties never bound in the record's VMAD). Code then
 /// settles the unbound properties the script's own code assigns (PexScript.Assigned over the extends chain), so what is
 /// left is a property nothing fills. Feeds S1 health (dossier), S4 facts and the early report.</summary>
-public static class HcCheck
+public static partial class HcCheck
 {
     public static string FileFor(Work.Workspace ws) => Path.Combine(ws.StateDir, "hccheck.json");
 
@@ -78,8 +78,8 @@ public static class HcCheck
         // houseCARL's row class is singular (missing_master); missing_masters is its findings= token (21 Dec, a real sweep)
         ["missing_master"] = ["missing master", "missing masters"],
         ["unreadable"] = ["unreadable record", "unreadable records"],
-        ["unbound_object"] = ["unfilled script property", "unfilled script properties"],
-        ["unbound_scalar"] = ["unfilled script setting", "unfilled script settings"],
+        ["unbound_object"] = ["empty script link", "empty script links"],
+        ["unbound_scalar"] = ["empty script value", "empty script values"],
         ["facegen:split_bake"] = ["face whose head mesh and skin tint come from different mods", "faces whose head mesh and skin tint come from different mods"],
         ["facegen:bake_absent"] = ["NPC with no baked face", "NPCs with no baked face"],
         ["facegen:mesh_absent"] = ["face missing its head mesh", "faces missing their head mesh"],
@@ -104,10 +104,11 @@ public static class HcCheck
     /// families are swept whole every time the load order key changes.</param>
     /// <param name="force">Ask houseCARL again for everything (no reuse), then store the answers for the next run.</param>
     /// <param name="masters">MastersOf: which low ids are the exe's own forms (EngineForm).</param>
+    /// <param name="kept">The report of the last run, returned as it is while nothing it is made of changed.</param>
     public static HcCheckReport Run(IReadOnlyList<(string Plugin, string Mod)> plugins, ScriptStore scripts,
         Func<string, IEnumerable<string>> usersOf, Func<string, string, int>? carriers, string workDir, string? loadOrderKey,
         bool withScripts, RunLog log, bool withFaces = false, IReadOnlyList<string>? seeds = null, Func<string, long>? weight = null,
-        Func<string, int>? loadIndex = null, Func<string, string?>? pluginKey = null, HcInputs? inputs = null, bool force = false,
+        Func<string, int>? loadIndex = null, Func<string, string?>? pluginKey = null, HcInputs? inputs = null, bool force = false, KeptReport? kept = null,
         IReadOnlyDictionary<string, List<string>>? masters = null)
     {
         Directory.CreateDirectory(workDir);
@@ -135,6 +136,10 @@ public static class HcCheck
         // the base game's own unbound properties: a mod record that leaves the same script property unbound follows
         // Bethesda's pattern (weapon racks, traps, havok triggers), not a mistake. Asked beside the main sweep.
         var baseFile = Path.Combine(workDir, "hc_check_base.jsonl");
+        // what it answers for: the base game's plugins and their scripts, not the whole load order
+        var baseKeys = BaseMasters.Select(m => pluginKey?.Invoke(m)).ToList();
+        var baseKey = loadOrderKey == null ? null : baseKeys.Contains(null) ? Hashing.Lines([loadOrderKey, "pex " + inputs?.ScriptAssets])
+            : Hashing.Lines(["base", .. baseKeys.OfType<string>()]);
         // --force asks again and still keys the answer, so the next unchanged run reuses it
         if (force && File.Exists(baseFile + ".key")) File.Delete(baseFile + ".key");
         var baseTask = withScripts
@@ -143,12 +148,12 @@ public static class HcCheck
                 ["findings"] = new JsonArray("unbound"),
                 ["plugins"] = new JsonArray(BaseMasters.Select(m => (JsonNode)m).ToArray()),
                 ["limit"] = 1_000_000,
-            }, baseFile, loadOrderKey == null ? null : Hashing.Lines([loadOrderKey, "pex " + inputs?.ScriptAssets]), PartTimeout(0.1), "housecarl_check",
+            }, baseFile, baseKey, PartTimeout(0.1), "housecarl_check",
                 "the base game's unbound properties"); })
             : Task.FromResult(false);
         // the whole run's key: the plugins (LoadOrderKey) and every other file a family that runs reads
         var key = loadOrderKey == null ? null : Hashing.Lines([loadOrderKey, .. families, .. plugins.Select(p => p.Plugin), .. seeds,
-            "pex " + (withScripts ? inputs?.ScriptAssets ?? "?" : "-"), "faces " + (withFaces ? inputs?.FaceAssets ?? "?" : "-"),
+            "pex " + (withScripts ? inputs?.ScriptAssets ?? "?" : "-"), "faces " + (withFaces ? inputs?.Faces?.Key ?? "?" : "-"),
             "dialogue " + (seeds.Count > 0 ? inputs?.DialogueAssets ?? "?" : "-")]);
         var keyFile = file + ".key";
         var asked = force || !(key != null && File.Exists(file) && File.Exists(keyFile) && File.ReadAllText(keyFile).Trim() == key);
@@ -166,6 +171,11 @@ public static class HcCheck
             : swept < plugins.Count ? $"houseCARL check: {swept} of {plugins.Count} plugins swept, {plugins.Count - swept} unchanged since their last sweep - reused"
             : $"houseCARL check: {plugins.Count} plugins swept");
         baseTask.GetAwaiter().GetResult();
+        // the same answers read by the same code with the same scripts, mods and record counts: the same report
+        var reportKey = key == null || withScripts && (baseKey == null || inputs?.ScriptAssets == null) ? null
+            : Hashing.Lines([key, baseKey ?? "-", typeof(HcCheck).Module.ModuleVersionId.ToString(), kept?.CarriersKey ?? "", .. plugins.Select(p => $"{p.Plugin}|{p.Mod}")]);
+        if (kept != null && !asked && kept.Read(reportKey) is { } same) return same;
+        if (kept != null) kept.Key = reportKey;
         HashSet<string>? vanilla = null;
         if (withScripts)
             vanilla = Parse(File.ReadLines(baseFile)).Findings.Where(f => f.Class.StartsWith("unbound", StringComparison.Ordinal))
@@ -175,16 +185,48 @@ public static class HcCheck
         return r with { Taken = File.GetLastWriteTime(file).ToString("s"), Faces = withFaces, Seeds = seeds.Count };
     }
 
+    /// <summary>The report as the last run wrote it (Files: hccheck.json first, hccheck.md) and the key it was made under, kept in
+    /// KeyFile with a hash of each file, so a report somebody changed or deleted is made again. CarriersKey: the identity of
+    /// the file the carriers are counted from.</summary>
+    public sealed class KeptReport(string keyFile, string carriersKey, params string[] files)
+    {
+        public string CarriersKey => carriersKey;
+        public string? Key { get; set; }
+        /// <summary>The last report still stands: nothing to write.</summary>
+        public bool Same { get; private set; }
+
+        private string Stamp(string key) => Hashing.Lines([key, .. files.Select(f => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(f))))]);
+
+        public HcCheckReport? Read(string? key)
+        {
+            if (key == null || !File.Exists(keyFile) || !files.All(File.Exists) || File.ReadAllText(keyFile).Trim() != Stamp(key)) return null;
+            var r = Json.Read<HcCheckReport>(files[0]);
+            Same = r != null;
+            return r;
+        }
+
+        /// <summary>After the report's files are there: written with their key, or (Same) only dated now, as every run dates them.</summary>
+        public void Done()
+        {
+            if (Same) foreach (var f in files) File.SetLastWriteTimeUtc(f, DateTime.UtcNow);
+            else if (Key != null) Concord.Core.Util.AtomicFile.WriteAllText(keyFile, Stamp(Key));
+            else if (File.Exists(keyFile)) File.Delete(keyFile);
+        }
+    }
+
     /// <summary>houseCARL processes a run starts at once, all its sweeps together (Slot; ~2 GB of memory each on a 4,000-mod list), and the contiguous
     /// plugin chunks per process the list is split into. CONCORD_HC_PROCS=n overrides DefaultProcesses. Every sweep's
     /// rows are assembled the same way (Assemble, FaceOrder), so the file and the report are the same whatever n.</summary>
     public static int Processes => int.TryParse(Environment.GetEnvironmentVariable("CONCORD_HC_PROCS"), out var n) && n > 0 ? n : DefaultProcesses;
 
-    /// <summary>The best measured count (3: 290 s against 304 s on 2 and 370 s on 1 for 3,688 plugins, 20 Dec), fewer when
-    /// the machine has fewer than two cores per process or under 2 GB of memory per process beside 4 GB for the rest.</summary>
-    public static readonly int DefaultProcesses = DefaultFor(Environment.ProcessorCount, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes);
+    /// <summary>Two: a sweep of 3,692 plugins and all faces peaked at 4.9 GB on 2 processes and 7.1 GB on 3 (Concord's own
+    /// ~1 GB in both, 23 Dec), and what runs together stays under 6 GB. One when the machine has fewer than two cores per
+    /// process or under 2 GB of memory per process beside 4 GB for the rest (beside 2 GB of what is free now, when other
+    /// programs took more than that), and on a small PC (SmallPc).</summary>
+    public static readonly int DefaultProcesses = Work.SmallPc.This ? 1 : DefaultFor(Environment.ProcessorCount,
+        Math.Min(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes, (Util.FreeMemory.Now() ?? long.MaxValue / 2) + (2L << 30)));
     public static int DefaultFor(int cores, long memory) =>
-        Math.Clamp(Math.Min(Math.Min(3, cores / 2), (int)Math.Min(3, (memory - (4L << 30)) / (2L << 30))), 1, 3);
+        Math.Clamp(Math.Min(cores / 2, (int)Math.Min(2, (memory - (4L << 30)) / (2L << 30))), 1, 2);
     private const int ChunksPerProcess = 4;
 
     /// <summary>One houseCARL process slot of the run. Processes bounds the processes of one run together, not one sweep:
@@ -236,17 +278,17 @@ public static class HcCheck
     private static readonly string[] PerPluginFamilies = ["errors", "scripts"];
 
     /// <summary>The errors / scripts rows of every plugin at its last sweep, with the key it had then (PluginKeys). One
-    /// store per family set (hc_check_store_errors_scripts.json), shared by runs with and without facegen / dialogue.</summary>
-    public sealed record PluginStore(string Families, Dictionary<string, StoredPlugin> Plugins);
+    /// store per family set (hc_check_store_errors_scripts.json), shared by runs with and without facegen / dialogue. Order: the
+    /// plugins of that run in list order (WithNoteCarriers).</summary>
+    public sealed record PluginStore(string Families, Dictionary<string, StoredPlugin> Plugins, List<string>? Order = null);
     public sealed record StoredPlugin(string Key, List<string> Rows);
 
     /// <summary>Each plugin's own key: the houseCARL release, the plugin's content hash and, for every master it needs
     /// (masters' masters too), its name, content hash or "missing". What a plugin's errors and scripts rows depend on:
-    /// a reference resolves only into the plugin or its masters. The caller puts the scripts' identity (HcInputs.ScriptAssets)
-    /// into houseCarl when the scripts family runs, so a changed .pex sweeps every plugin again. null = no key (a plugin
-    /// that is no loose file): always swept.</summary>
+    /// a reference resolves only into the plugin or its masters. scriptsOf: the identity of the script files its records
+    /// carry (ScriptTokens), when the scripts family runs. null = no key (a plugin that is no loose file): always swept.</summary>
     public static Func<string, string?> PluginKeys(IEnumerable<(string Plugin, IReadOnlyList<string> Masters)> active,
-        Func<string, string?> contentHash, string houseCarl)
+        Func<string, string?> contentHash, string houseCarl, Func<string, string>? scriptsOf = null)
     {
         var masters = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var (p, m) in active) masters.TryAdd(p, m);
@@ -266,6 +308,7 @@ public static class HcCheck
                 foreach (var mm in masters.GetValueOrDefault(m) ?? []) todo.Enqueue(mm);
             }
             lines.AddRange(closure.Order(StringComparer.Ordinal));
+            if (scriptsOf != null) lines.Add("scripts " + scriptsOf(p));
             return memo[p] = Hashing.Lines(lines);
         };
     }
@@ -273,8 +316,8 @@ public static class HcCheck
     /// <summary>A sweep that asks houseCARL only for what changed, family by family, and joins the stored rest into the
     /// file one whole sweep writes (Assemble; facegen rows in FaceOrder):
     /// errors / scripts: the plugins whose key (pluginKey) changed (PluginStore);
-    /// facegen: the NPCs a changed plugin carries now or carried before, by formids= inside the same plugins= scope, when
-    /// nothing else facegen reads changed (FaceStore, PlanFaces); otherwise the whole list;
+    /// facegen: the NPCs a change can touch, by formids= (FaceStore, PlanFaces), or the whole list in parts of NPCs
+    /// (FaceParts);
     /// dialogue: the stored rows while its key (every plugin, the seeds, the voice / script / .seq files) is unchanged,
     /// else the whole call (a seed's conditions and links resolve into any plugin, so no quest is safe to keep alone).
     /// Everything changed (or reuse false = --force): one sweep in parts as before, whose rows then fill every store.
@@ -293,9 +336,10 @@ public static class HcCheck
         // without keys a plugin is always swept; its rows are still assembled the same way (an unsaved store)
         var keys = plugins.ToDictionary(p => p, p => pluginKey == null ? "-" : pluginKey(p), StringComparer.OrdinalIgnoreCase);
         var changed = plugins.Where(p => pluginKey == null || keys[p] is not { } k || store?.Plugins.GetValueOrDefault(p.ToLowerInvariant())?.Key != k).ToList();
+        if (store != null && perPlugin.Contains("scripts")) changed = WithNoteCarriers(store, plugins, changed, inputs?.ClassesOf);
         // facegen: reuse, the changed NPCs, or the whole list
         var faceFile = Path.Combine(workDir, "hc_check_store_facegen.json");
-        var face = withFaces ? PlanFaces(reuse ? ReadStore<FaceStore>(faceFile, log) : null, plugins, inputs, log) : null;
+        var face = withFaces ? PlanFaces(reuse ? ReadStore<FaceStore>(faceFile, log) : null, plugins, inputs?.Faces, log) : null;
         // dialogue: reuse or the whole call
         var dialogueFile = Path.Combine(workDir, "hc_check_store_dialogue.json");
         var seedsFile = request["seeds"]?.AsArray().FirstOrDefault()?.ToString()?.TrimStart('@');
@@ -305,9 +349,11 @@ public static class HcCheck
         if (dialogue?.Key != dialogueKey) dialogue = null;
         var dialogueAsked = withDialogue && dialogue == null;
 
+        // hand back what reading the plugins used: Concord only waits during the sweep, beside the houseCARL processes
+        if (changed.Count > 0 || face is { Reuse: null } || dialogueAsked) GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, true, true);
         var fresh = new List<string>(); // the files houseCARL answered this run
         var lines = new List<string>();
-        if (changed.Count == plugins.Count && (face == null || face.Formids == null && face.Reuse == null))
+        if (changed.Count == plugins.Count && (face == null || face.Ask == null && face.Reuse == null))
         {
             // everything per plugin and facegen over the whole list: one sweep in parts, as before
             var all = families.Where(f => perPlugin.Contains(f) || f == "facegen" || f == "dialogue" && dialogueAsked).ToList();
@@ -315,13 +361,14 @@ public static class HcCheck
             r["findings"] = new JsonArray(all.Select(f => (JsonNode)f).ToArray());
             if (!dialogueAsked) r.Remove("seeds");
             var whole = file + ".sweep.jsonl";
-            SweepInParts(r, plugins, all, whole, workDir, weight, loadIndex, log);
+            // one process: one call for everything, as before
+            SweepInParts(r, plugins, all, whole, workDir, weight, loadIndex, log, face == null || Processes == 1 ? null : FaceParts(face.Now, plugins, null, Processes), plugins);
             fresh.Add(whole);
         }
         else
         {
             var tasks = new List<Task>();
-            void Ask(string name, List<string> fams, List<string> scope, Action<JsonObject>? narrow = null, bool parts = true)
+            void Ask(string name, List<string> fams, List<string> scope, List<FacePart>? faceParts = null)
             {
                 var r = (JsonObject)request.DeepClone();
                 r["findings"] = new JsonArray(fams.Select(f => (JsonNode)f).ToArray());
@@ -332,27 +379,22 @@ public static class HcCheck
                     Concord.Core.Util.AtomicFile.WriteAllLines(listFile, scope);
                     r["plugins"] = new JsonArray("@" + listFile);
                 }
-                narrow?.Invoke(r);
                 var to = $"{file}.{name}.jsonl";
                 var dir = Path.Combine(workDir, name);
                 Directory.CreateDirectory(dir);
                 fresh.Add(to);
                 tasks.Add(Task.Run(() =>
                 {
-                    if (parts) SweepInParts(r, scope, fams, to, dir, weight, loadIndex, log);
-                    else using (log.Heartbeat(() => $"houseCARL check: still checking {name} over the whole list ({plugins.Count} plugins)"))
-                    using (Slot()) HouseCarlClient.RecordsToFile(r, to, null, PartTimeout(1), "housecarl_check", $"{name} over the whole list ({plugins.Count} plugins)");
+                    SweepInParts(r, scope, fams, to, dir, weight, loadIndex, log, faceParts, face?.Scope ?? plugins);
                 }));
             }
-            if (face is { Formids: { } ids })
-            {
-                var idFile = Path.GetFullPath(Path.Combine(workDir, "hc_check_facegen_formids.txt"));
-                Concord.Core.Util.AtomicFile.WriteAllLines(idFile, ids);
-                Ask("facegen", ["facegen"], plugins, r => r["formids"] = new JsonArray("@" + idFile), parts: false);
-            }
-            else if (face != null && face.Reuse == null) Ask("facegen", ["facegen"], plugins);
+            // the faces and the changed plugins share one list of parts (and its processes)
+            var faceParts = face == null || face.Reuse != null ? null : FaceParts(face.Now, plugins, face.Ask, Processes)
+                ?? (face.Ask != null ? [new FacePart(face.Ask, FaceCallSeconds)] : null);
+            if (faceParts == null && face is { Reuse: null }) Ask("facegen", ["facegen"], plugins);
             if (dialogueAsked) Ask("dialogue", ["dialogue"], plugins); // in seed parts (SweepInParts)
-            if (changed.Count > 0) Ask("changed", perPlugin, changed);
+            if (changed.Count > 0 || faceParts != null)
+                Ask("changed", [.. changed.Count > 0 ? perPlugin : [], .. faceParts != null ? new[] { "facegen" } : []], changed, faceParts);
             // the first failure itself (it names the part), not an AggregateException
             Task.WhenAll(tasks).GetAwaiter().GetResult();
         }
@@ -366,18 +408,21 @@ public static class HcCheck
         var rows = lines.Where(l => l.Length > 0 && !l.Contains("\"housecarl_artifact\"", StringComparison.Ordinal))
             .Select(l => (Family: JsonNode.Parse(l)?["family"]?.ToString() ?? "", Line: l)).ToList();
         store = Remember(store, rows.Where(x => perPlugin.Contains(x.Family)).Select(x => x.Line).Prepend(""), changed, keys, perPlugin);
-        if (pluginKey != null) Concord.Core.Util.Json.Write(storeFile, store);
+        // a plugin that left the list takes its 'unverifiable' notes along (WithNoteCarriers has found their next carrier)
+        var listed = plugins.Select(p => p.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
+        foreach (var gone in store.Plugins.Where(p => !listed.Contains(p.Key) && NotedScripts(p.Value).Any()).Select(p => p.Key).ToList()) store.Plugins.Remove(gone);
+        if (pluginKey != null) Concord.Core.Util.Json.Write(storeFile, store with { Order = plugins });
         var note = new List<string>();
         var wholeLines = new List<string> { "" };
         if (face != null)
         {
             var freshFaces = rows.Where(x => x.Family == "facegen").Select(x => x.Line).ToList();
-            var faces = face.Reuse ?? (face.Formids != null ? MergeFaces(face.Store!.Rows, face.Formids, freshFaces) : freshFaces);
+            var faces = face.Reuse ?? (face.Kept != null ? MergeFaces(face.Kept, freshFaces) : freshFaces);
             faces = FaceOrder(faces, loadIndex);
             wholeLines.AddRange(faces);
-            if (face.Sources != null) Concord.Core.Util.Json.Write(faceFile, new FaceStore(face.State!, FaceSources(face, inputs!), faces));
-            note.Add(face.Reuse != null ? "facegen reused (nothing it reads changed)"
-                : face.Formids != null ? $"facegen asked for {face.Formids.Count:N0} NPC(s) the changed plugins carry, the rest reused"
+            if (face.Now != null) Concord.Core.Util.Json.Write(faceFile, face.Now with { Rows = faces });
+            note.Add(face.Reuse != null ? "facegen reused (no NPC's face depends on what changed)"
+                : face.Ask != null ? $"facegen asked for the {face.Ask.Count:N0} NPC(s) the changes touch, the rest reused"
                 : "facegen over the whole list" + (face.Why != null ? $" ({face.Why})" : ""));
         }
         if (withDialogue)
@@ -411,89 +456,6 @@ public static class HcCheck
     public static string DialogueKey(string loadOrderKey, HcInputs inputs, IEnumerable<string> seeds) =>
         Hashing.Lines([loadOrderKey, "dialogue " + inputs.DialogueAssets, .. seeds]);
 
-    /// <summary>The facegen family's rows at its last sweep (FaceOrder), the state they answer for (StateOf) and, per
-    /// active plugin (lower case), its content hash and the NPCs it carried then (EspNpcs).</summary>
-    public sealed record FaceStore(string State, Dictionary<string, FaceSource> Plugins, List<string> Rows);
-    public sealed record FaceSource(string Hash, List<string> Npcs, bool Race);
-
-    /// <summary>What a facegen sweep does this run: Reuse (the stored rows), Formids (only these NPCs, the rest of Store's
-    /// rows kept) or neither (the whole list, Why says what changed). Sources = the plugin entries known so far (null =
-    /// no inputs: nothing is stored).</summary>
-    public sealed record FacePlan(string? State, FaceStore? Store, List<string>? Reuse, List<string>? Formids,
-        Dictionary<string, FaceSource>? Sources, string? Why);
-
-    /// <summary>What every facegen row answers for besides the plugins' own content: the houseCARL release and the active
-    /// plugins in their order (HcInputs.Order), the facegen and SkyPatcher files (HcInputs.FaceAssets) and the swept scope.</summary>
-    public static string StateOf(HcInputs inputs, IEnumerable<string> plugins) =>
-        Hashing.Lines([inputs.Order, "faces " + inputs.FaceAssets, .. plugins.Select(p => "scope " + p.ToLowerInvariant())]);
-
-    /// <summary>A facegen row depends on the records of its NPC in every plugin (which one wins, the face fields of the
-    /// winner and of the bake owner's plugin), the NPC's race record, and the facegen / SkyPatcher files. With the order,
-    /// the files and the scope unchanged (StateOf) and no RACE record in a changed plugin before or after, the only rows
-    /// that can change are those of the NPCs a changed plugin carries now or carried at the last sweep: houseCARL is
-    /// asked for them alone (formids= inside the same plugins= scope, which it intersects) and the rest is kept.</summary>
-    public static FacePlan PlanFaces(FaceStore? store, List<string> plugins, HcInputs? inputs, RunLog? log = null,
-        Func<string, Concord.Core.Formats.NpcSet?>? read = null)
-    {
-        if (inputs == null) return new FacePlan(null, null, null, null, null, "no inputs");
-        read ??= Concord.Core.Formats.EspNpcs.Read;
-        var state = StateOf(inputs, plugins);
-        var sources = new Dictionary<string, FaceSource>(StringComparer.OrdinalIgnoreCase);
-        FacePlan Whole(string why) => new(state, store, null, null, sources, why);
-        if (store == null) return Whole("no earlier sweep to reuse");
-        foreach (var (k, v) in store.Plugins) sources[k] = v;
-        if (store.State != state) return Whole("the load order, the facegen / SkyPatcher files or the plugin list changed");
-        var affected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var changedCount = 0;
-        foreach (var (plugin, hash, path) in inputs.Active)
-        {
-            var name = plugin.ToLowerInvariant();
-            var old = store.Plugins.GetValueOrDefault(name);
-            if (hash != null && old?.Hash == hash) continue;
-            changedCount++;
-            if (hash == null || path == null) return Whole($"{plugin} is no loose file");
-            if (old == null) return Whole($"{plugin} was not read at the last sweep");
-            if (read(path) is not { } now) return Whole($"{plugin} could not be read");
-            if (old.Race || now.Race) return Whole($"{plugin} carries a RACE record");
-            sources[name] = new FaceSource(hash, now.Npcs, false);
-            affected.UnionWith(old.Npcs);
-            affected.UnionWith(now.Npcs);
-        }
-        if (changedCount == 0 || affected.Count == 0) return new FacePlan(state, store, store.Rows, null, sources, null);
-        log?.Info($"houseCARL check: facegen - {changedCount} changed plugin(s) carry {affected.Count:N0} NPC(s); the rest is reused");
-        return new FacePlan(state, store, null, affected.Order(StringComparer.OrdinalIgnoreCase).ToList(), sources, null);
-    }
-
-    /// <summary>The plugin entries a FaceStore keeps: each active plugin with a hash, read again only when its hash is new.
-    /// One that cannot be read is left out, so a later change of it sweeps the whole list.</summary>
-    private static Dictionary<string, FaceSource> FaceSources(FacePlan plan, HcInputs inputs)
-    {
-        var known = plan.Sources ?? [];
-        var result = new Dictionary<string, FaceSource>(StringComparer.OrdinalIgnoreCase);
-        var todo = inputs.Active.Where(a => a.Hash != null && a.Path != null).ToList();
-        var read = new FaceSource?[todo.Count];
-        using var meter = RunLog.Counting(null, "the NPCs each plugin changes (for the face check)", todo.Count, "plugins");
-        Parallel.For(0, todo.Count, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
-        {
-            using var counted = meter.One();
-            var (plugin, hash, path) = todo[i];
-            read[i] = known.GetValueOrDefault(plugin.ToLowerInvariant()) is { } k && k.Hash == hash ? k
-                : Concord.Core.Formats.EspNpcs.Read(path!) is { } n ? new FaceSource(hash!, n.Npcs, n.Race) : null;
-        });
-        for (var i = 0; i < todo.Count; i++)
-            if (read[i] is { } s) result[todo[i].Plugin.ToLowerInvariant()] = s;
-        return result;
-    }
-
-    /// <summary>The stored facegen rows with the asked NPCs' rows replaced: a stored row of an asked NPC goes (its NPC may
-    /// have left the scope), and so does one of an NPC the fresh call names again (SkyPatcher's face source).</summary>
-    public static List<string> MergeFaces(List<string> stored, List<string> asked, List<string> freshRows)
-    {
-        var gone = new HashSet<string>(asked, StringComparer.OrdinalIgnoreCase);
-        foreach (var l in freshRows) gone.Add(JsonNode.Parse(l)?["formid"]?.ToString() ?? "");
-        return [.. stored.Where(l => !gone.Contains(JsonNode.Parse(l)?["formid"]?.ToString() ?? "")), .. freshRows];
-    }
-
     /// <summary>The facegen rows in one order, whatever sweep wrote them: by the load-order place of the record winner,
     /// then of the defining master, then the local id; one row per NPC.</summary>
     public static List<string> FaceOrder(IEnumerable<string> rows, Func<string, int>? loadIndex)
@@ -514,15 +476,11 @@ public static class HcCheck
             .Select(x => x.Line).ToList();
     }
 
-    /// <summary>What the facegen, dialogue and scripts families read beside the plugins, each as one hash (AssetKey), the
-    /// active plugins in order with the houseCARL release (Order), and every active plugin with its content hash and file
-    /// (Active; null hash = no loose file).</summary>
-    public sealed record HcInputs(string FaceAssets, string DialogueAssets, string ScriptAssets, string Order,
-        IReadOnlyList<(string Plugin, string? Hash, string? Path)> Active);
+    /// <summary>What the facegen (Faces; null = not known, the whole list is asked), dialogue and scripts families read
+    /// beside the plugins, the last two as one hash each (AssetKey), and the script classes a plugin's records carry
+    /// (EspVmad.Classes; null = not known).</summary>
+    public sealed record HcInputs(FaceInputs? Faces, string DialogueAssets, string ScriptAssets, Func<string, IReadOnlyList<string>?>? ClassesOf = null);
 
-    /// <summary>The facegen files (meshes / textures under actors\character\facegendata) and SkyPatcher's files (its NPC
-    /// face lines).</summary>
-    public static readonly string[] FacePaths = ["meshes/actors/character/facegendata/", "textures/actors/character/facegendata/", "skse/plugins/skypatcher/"];
     /// <summary>What a dialogue seed reads beside records: voice files, result scripts, .seq files.</summary>
     public static readonly string[] DialoguePaths = ["sound/voice/", "scripts/", "seq/"];
     public static readonly string[] ScriptPaths = ["scripts/"];
@@ -611,18 +569,20 @@ public static class HcCheck
     /// wins its record: the chunks' rows are joined with an NPC two chunks name once, in that order. houseCARL writes
     /// one row per script for repeated 'unverifiable' notes; a later chunk's repeat is dropped the same way. dialogue
     /// (seeds) runs as one whole-list call beside them. All parts must answer from one state of the load order (one
-    /// epoch); parts of an older epoch are asked again once.</summary>
+    /// epoch); parts of an older epoch are asked again once.
+    /// faceParts: the facegen family by NPC (formids= over the plugins faceScope) in place of by plugin.</summary>
     private static void SweepInParts(JsonObject request, List<string> plugins, List<string> families, string file, string workDir,
-        Func<string, long>? weight, Func<string, int>? loadIndex, RunLog log)
+        Func<string, long>? weight, Func<string, int>? loadIndex, RunLog log, List<FacePart>? faceParts = null, List<string>? faceScope = null)
     {
-        var perPlugin = families.Where(f => f is "errors" or "scripts" or "facegen").ToList();
-        var whole = families.Except(perPlugin).ToList();
+        faceParts ??= [];
+        var perPlugin = families.Where(f => f is "errors" or "scripts" || f == "facegen" && faceParts.Count == 0).ToList();
+        var whole = families.Except(perPlugin).Where(f => f != "facegen").ToList();
         var chunks = Chunks(plugins, weight, perPlugin.Count == 0 ? 0 : Math.Max(1, Math.Min(Processes * ChunksPerProcess, plugins.Count / MinChunk)));
         // dialogue answers seed by seed, in seed order, ~4 s a seed on 3,688 plugins (8,224 seeds: ~9 h in one call, 20 Dec):
         // contiguous seed parts on every process, their rows joined in order (JoinSeeds)
         var seeds = whole.Contains("dialogue") ? Seeds(request) : null;
         var seedChunks = seeds == null ? [] : Chunks(seeds, null, Math.Min(Processes * ChunksPerProcess, seeds.Count / MinSeeds));
-        if (chunks.Count <= 1 && whole.Count == 0 || chunks.Count == 0 && whole.Count > 0 && seedChunks.Count <= 1 || Processes == 1)
+        if (faceParts.Count == 0 && (chunks.Count <= 1 && whole.Count == 0 || chunks.Count == 0 && whole.Count > 0 && seedChunks.Count <= 1 || Processes == 1))
         {
             // one call, as before
             using var oneBeat = log.Heartbeat(() => $"houseCARL check: still checking {string.Join(" / ", families)} over {plugins.Count} plugins in one call");
@@ -645,7 +605,28 @@ public static class HcCheck
             r.Remove("seeds");
             var share = (double)chunks[i].Sum(p => Math.Max(1, weight?.Invoke(p) ?? 1)) / total;
             jobs.Add(new Part(Path.Combine(partsDir, $"part_{i:D3}.jsonl"), r, PartTimeout(share),
-                $"part {i + 1} of {chunks.Count} ({Names(chunks[i])}; the list: {listFile})", chunks[i].Count, share));
+                $"part {i + 1} of {chunks.Count} ({Names(chunks[i])}; the list: {listFile})", chunks[i].Count,
+                // beside face parts, whose weight is in seconds, a chunk's is too
+                faceParts.Count == 0 ? share : share * PluginSeconds + 2));
+        }
+        if (faceParts.Count > 0)
+        {
+            var scopeFile = Path.Combine(partsDir, "face_plugins.txt");
+            Concord.Core.Util.AtomicFile.WriteAllLines(scopeFile, faceScope ?? plugins);
+            var npcs = faceParts.Sum(p => p.Npcs.Count);
+            for (var i = 0; i < faceParts.Count; i++)
+            {
+                var idFile = Path.Combine(partsDir, $"npcs_{i:D3}.txt");
+                Concord.Core.Util.AtomicFile.WriteAllLines(idFile, faceParts[i].Npcs);
+                var r = (JsonObject)request.DeepClone();
+                r["findings"] = new JsonArray("facegen");
+                r["plugins"] = new JsonArray("@" + scopeFile);
+                r["formids"] = new JsonArray("@" + idFile);
+                r.Remove("seeds");
+                // the longest calls start first
+                jobs.Insert(i, new Part(Path.Combine(partsDir, $"faces_{i:D3}.jsonl"), r, PartTimeout(faceParts[i].Seconds / 600),
+                    $"faces part {i + 1} of {faceParts.Count} ({faceParts[i].Npcs.Count} of {npcs} NPCs; the list: {idFile})", 0, faceParts[i].Seconds, faceParts[i].Npcs.Count));
+            }
         }
         string? wholeFile = null;
         var seedParts = new List<string>();
@@ -670,7 +651,12 @@ public static class HcCheck
         }
         if (seeds != null) log.Info($"houseCARL check: dialogue over {seeds.Count} seeds in {Math.Max(1, seedChunks.Count)} part(s) - about {SecondsPerSeed * seeds.Count / 60 / Math.Min(Processes, Math.Max(1, seedChunks.Count)):0} min");
         // a new user sees this line minutes before the next one (a first sweep of ~3,700 plugins: ~7 min, 20 Dec)
-        if (chunks.Count > 0) log.Info($"houseCARL check: sweeping {plugins.Count} plugins in {jobs.Count} part(s) on {Math.Min(Processes, jobs.Count)} houseCARL process(es) - minutes on a large list");
+        if (chunks.Count > 0 || faceParts.Count > 0) log.Info($"houseCARL check: sweeping {string.Join(" and ", Swept())} in {jobs.Count} part(s) on {Math.Min(Processes, jobs.Count)} houseCARL process(es) - minutes on a large list");
+        IEnumerable<string> Swept()
+        {
+            if (chunks.Count > 0) yield return $"{plugins.Count} plugins";
+            if (faceParts.Count > 0) yield return $"the faces of {faceParts.Sum(p => p.Npcs.Count):N0} NPCs";
+        }
         // the count of the whole check (shared with the sweeps that run beside this one), a line about once a second
         using var count = SweepCount.Join(log, jobs);
         Ask(jobs, count.Did, count.Began);
@@ -687,10 +673,10 @@ public static class HcCheck
             count.Add(stale);
             Ask(stale, count.Did, count.Began);
         }
-        if (seedParts.Count > 0) JoinSeeds(seedParts, chunks.Count == 0 ? file : wholeFile!);
-        if (chunks.Count > 0)
+        if (seedParts.Count > 0) JoinSeeds(seedParts, chunks.Count == 0 && faceParts.Count == 0 ? file : wholeFile!);
+        if (chunks.Count > 0 || faceParts.Count > 0)
             Join(jobs.Where(j => j.File != wholeFile && !seedParts.Contains(j.File)).Select(j => j.File).ToList(), wholeFile, file, loadIndex);
-        log.Info($"houseCARL check: {chunks.Count} chunk(s) of the plugin list{(wholeFile != null ? $" + {string.Join(" / ", whole)} over the whole list" : "")}" +
+        log.Info($"houseCARL check: {chunks.Count} chunk(s) of the plugin list{(faceParts.Count > 0 ? $" + the faces in {faceParts.Count} part(s)" : "")}{(wholeFile != null ? $" + {string.Join(" / ", whole)} over the whole list" : "")}" +
                  $"{(seedParts.Count > 0 ? $" in {seedParts.Count} seed part(s)" : "")} on {Math.Min(Processes, jobs.Count)} houseCARL process(es)");
         Directory.Delete(partsDir, true);
     }
@@ -785,13 +771,15 @@ public static class HcCheck
         private string Words()
         {
             long parts, partsDone, longest;
-            int open;
+            int open, faces;
             lock (Gate)
             {
-                (parts, partsDone, open) = (_parts, _partsDone, _open.Count);
+                (parts, partsDone, open, faces) = (_parts, _partsDone, _open.Count, _open.Sum(p => p.Faces));
                 longest = _open.Max(p => _began.TryGetValue(p, out var t0) ? Environment.TickCount64 - t0 : (long?)null) ?? 0;
             }
-            return HcCheck.Words(parts, partsDone, open, Left(), longest);
+            var words = HcCheck.Words(parts, partsDone, open, Left(), longest);
+            // the plugins alone would stand still while the faces are checked
+            return faces > 0 ? $"{words}, {faces:N0} NPC faces to go" : words;
         }
 
         public void Dispose()
@@ -833,8 +821,8 @@ public static class HcCheck
     /// <summary>One call of a sweep in parts: its answer file, request, time allowed (PartTimeout) and the words that name
     /// it when it fails (its plugins and the list file, which a failed sweep leaves in hc_check_parts); Plugins: how many
     /// plugins it sweeps (0 for a whole-list or seed part), for the progress line; Weight: its share of the list by plugin
-    /// size (how the chunks are cut), for the time estimate.</summary>
-    private sealed record Part(string File, JsonObject Request, TimeSpan Timeout, string What, int Plugins = 0, double Weight = 0);
+    /// size (how the chunks are cut), or seconds, for the time estimate; Faces: how many NPCs' faces it checks.</summary>
+    private sealed record Part(string File, JsonObject Request, TimeSpan Timeout, string What, int Plugins = 0, double Weight = 0, int Faces = 0);
 
     /// <summary>The parts on up to Processes houseCARL processes, each holding a Slot shared with the run's other sweeps. A process that dies or stops working is replaced and its part
     /// asked once more (HouseCarlClient.CallFresh); a part that fails twice stops the other workers at once (their
@@ -889,6 +877,8 @@ public static class HcCheck
         return TimeSpan.FromMinutes(whole / 6 + whole * 5 / 6 * Math.Clamp(share, 0, 1));
     }
 
+    /// <summary>errors and scripts over the whole list on one process (23 Dec, 3,692 plugins: 25 s and 52 s).</summary>
+    private const double PluginSeconds = 75;
     /// <summary>Measured 20 Dec on 3,688 plugins: 20 seeds 138 s, 200 seeds 849 s (one process).</summary>
     private const double SecondsPerSeed = 4;
     /// <summary>Fewer seeds than this per part: not split (a call's ~60 s start costs more than its share).</summary>

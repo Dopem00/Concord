@@ -22,8 +22,6 @@ window.Concord = window.Concord || {};
   // a page as a button (Get <tool>, as Settings' Get houseCARL) or, for a tool that is there, a quieter link
   const getBtn = (t) => ext(t.page, "Get " + toolName(t)).replace("<a ", '<a class="btn" ');
   const pageLink = (t) => `<span class="small">${ext(t.page, "Page")}</span>`;
-  // Settings' Set file... name for ReSaver++ (the adapter turns it into the host's "resaver")
-  const setName = (t) => t.finder === "resaver" ? "resaverpp" : t.finder;
   const recheck = `<button class="btn ghost" data-b-recheck>&#x21BB; Check again</button>`;
 
   // "On this PC": the badge, what was found and where, and the row's buttons. why = the reason no row answered, or null
@@ -34,15 +32,18 @@ window.Concord = window.Concord || {};
     if (!got.length) return `<span class="small muted">Not checked: this Concord's check gave no answer for it (an older concord.exe? Update Concord's main files).</span>
       <div class="row mt6">${t.page ? getBtn(t) : ""}${recheck}</div>`;
     const s = state(t, got), there = s === "found";
-    const what = got.map((r) => `<div class="small muted b-mt4">${got.length > 1 ? `${esc(r.name)}: ` : ""}${B.pathBreaks(r.detail || "")}</div>`).join("");
+    const said = got.map((r) => `<div class="small muted b-mt4">${got.length > 1 ? `${esc(r.name)}: ` : ""}${B.pathBreaks(r.detail || "")}</div>`).join("");
+    // where it was found or looked for: one line stands as it is, a longer one opens on a click (the badge has the answer)
+    const long = got.reduce((n, r) => n + (r.detail || "").length, 0) > 70;
+    const what = long ? `<details class="b-mt4"><summary class="small muted">${s === "missing" ? "Where Concord looked" : "What Concord read"}</summary>${said}</details>` : said;
     // a Check or Switched off row says what to do (its fix); a missing one has its buttons and the line below
     const fix = got.filter((r) => (r.status === "warn" || r.status === "off") && r.fix).map((r) => `<div class="small b-mt4">${B.ticks(r.fix[0].toUpperCase() + r.fix.slice(1))}${/[.!?]$/.test(r.fix) ? "" : "."}</div>`).join("");
-    const how = there ? "" : t.goes === "mo2" ? `<div class="small b-mt4">A mod: install it through Mod Organizer, like your other mods, then press Check again.</div>`
+    const how = there || s === "check" || s === "off" ? "" : t.goes === "mo2" ? `<div class="small b-mt4">A mod: install it through Mod Organizer, like your other mods, then press Check again.</div>`
       : t.goes === "mo2plugin" ? `<div class="small b-mt4">A Mod Organizer plugin: put its folder into Mod Organizer's plugins folder (beside ModOrganizer.exe), restart Mod Organizer, then press Check again.</div>`
-      : t.finder && t.page ? `<div class="small b-mt4">Unzip it into its own folder in Concord's tools folder, or press Set file&hellip; and pick it wherever it is.</div>` : "";
+      : "";
     const none = !there && !t.page && t.no_page ? `<div class="small muted b-mt4">${esc(t.no_page)}</div>` : "";
     const buttons = there ? (t.page ? pageLink(t) : "")
-      : `${t.page ? getBtn(t) : ""}${t.finder ? `<button class="btn ghost" data-b-settool="${esc(setName(t))}">Set file&hellip;</button>` : ""}${recheck}`;
+      : `${t.page && !DROP[t.id] ? getBtn(t) : ""}${recheck}`;
     return `${badge(...BADGE[s])}${what}${fix}${how}${none}${buttons ? `<div class="row mt6">${buttons}</div>` : ""}`;
   }
   function goes(t) {
@@ -54,13 +55,19 @@ window.Concord = window.Concord || {};
   // the standalone tools Concord runs (Your tools' ids -> the CLI's names): their rows take a dropped folder or .exe
   // (tooldrop020)
   const DROP = { housecarl: "housecarl", resaverpp: "resaver", ffmpeg: "ffmpeg", papyrus_pitfalls: "pitfalls", seven_zip: "7z", wham: "wham" };
-  const dropCell = (t) => DROP[t.id] ? `${B.toolHint()}${B.toolDropMsg(DROP[t.id])}` : "";
+  // their three ways (toolways.js) stand in a row of their own under the tool, over the whole width
+  function waysRow(t, rows, opts) {
+    if (!DROP[t.id]) return "";
+    const got = t.setup.map((id) => rows.find((r) => r.id === id)).filter(Boolean);
+    return `<tr class="b-waysrow" data-ways-row="${esc(t.id)}" data-drop="settool:${DROP[t.id]}"><td colspan="5">${B.ways(DROP[t.id], got.find((r) => r.get || r.zip_here) || got[0], { ...opts, page: t.page, there: got.some((r) => r.status !== "missing") })}</td></tr>`;
+  }
 
   async function render(ctx) {
     B.ctxOf(ctx);
     const a = ctx.adapter, s = await B.settings(a, true), m = s.mode === "ai" ? "ai" : "solo";
     const D = C.TOOLS_DATA, info = await a.info().catch(() => ({}));
-    const hit = info.workspace ? B.setupCached(a, m, () => { if (location.hash === "#tools") ctx.rerender(); }) : null;
+    const again = () => { if (location.hash === "#tools") ctx.rerender(); };
+    const hit = info.workspace ? B.setupCached(a, m, again) || await B.setupSaved(a, m, again) : null;
     const r = info.workspace ? hit ? hit.r : await B.setup(a, m) : { ok: false };
     // checklist rows first, then the preflight's own checks for tools without a row (status "info" = not there)
     const rows = r.ok ? (r.data.checks || []).concat((r.data.preflight || []).map((x) => ({ ...x, status: x.status === "info" ? "missing" : x.status }))) : [];
@@ -70,7 +77,7 @@ window.Concord = window.Concord || {};
       const list = D.tools.filter((t) => t.where === k);
       return `<div class="panel" data-group="${k}"><h2>${badge(D.badges[k].kind, D.badges[k].label)}</h2><p class="small muted">${esc(D.badges[k].intro)}</p>
         <table><thead><tr><th>Tool</th><th>What it does</th><th>Why it is here</th><th>Goes in</th><th>On this PC</th></tr></thead><tbody>
-        ${list.map((t) => `<tr data-tool="${esc(t.id)}"${t.setup.length ? ` data-row="${esc(t.setup[0])}"` : ""}${DROP[t.id] ? ` data-drop="settool:${DROP[t.id]}"` : ""}><td><b>${esc(t.name)}</b></td><td class="small">${esc(t.what)}</td><td class="small">${esc(t.why)}${C.toolRowLater(t)}</td><td class="small b-goes">${goes(t)}${dropCell(t)}</td><td class="b-here" data-here>${here(t, rows, why)}</td></tr>`).join("")}</tbody></table></div>`;
+        ${list.map((t) => `<tr data-tool="${esc(t.id)}"${t.setup.length ? ` data-row="${esc(t.setup[0])}"` : ""}${DROP[t.id] ? ` data-drop="settool:${DROP[t.id]}"` : ""}><td><b>${esc(t.name)}</b></td><td class="small">${esc(t.what)}</td><td class="small">${esc(t.why)}${C.toolRowLater(t)}</td><td class="small b-goes">${goes(t)}</td><td class="b-here" data-here>${here(t, rows, why)}</td></tr>${waysRow(t, rows, { mode: m, internet: s.internet })}`).join("")}</tbody></table></div>`;
     };
     return `<div data-drop="settool:any" data-part="tools-page"><div class="crumbs"><a href="#settings">Settings</a> &rsaquo; Your tools</div><h1>Your tools</h1>
       <p class="muted">Every tool Concord can use, and where it works today. Concord itself never talks to an AI: every check is ordinary code, and the AI app is only another way to ask for it.</p>

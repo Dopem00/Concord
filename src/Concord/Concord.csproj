@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <AssemblyName>concord</AssemblyName>
-    <Version>0.2.1</Version>
+    <Version>0.2.2</Version>
     <RootNamespace>Concord.Cli</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
     <ServerGarbageCollection>true</ServerGarbageCollection>
@@ -18,6 +18,11 @@
     <!-- a user with only a newer .NET runtime (11+) still starts it; without this a net10 app asks for .NET 10 -->
     <RollForward>LatestMajor</RollForward>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- close the gaps in the old generation: 0.1 to 0.4 GB less at the peak of sheet and facts, no slower -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Concord.Core\Concord.Core.csproj" />
@@ -46,6 +51,19 @@
     <!-- the bridge library: specs for mods any list may have (S9) -->
     <None Include="..\..\bridges\**\*" Link="bridges\%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- the Concord button for Mod Organizer (concord connect mo2 copies it); not concord_capture / concord_install -->
+    <None Include="..\..\companion-mo2\concord\*.py;..\..\companion-mo2\concord\concord.png" Link="mo2-plugin\concord\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- the runtime's own list of its files (Microsoft.NETCore.App.deps.json), which a self-contained publish leaves out:
+       with it Concord can lend the .NET it brings to houseCARL (Concord.Core\Setup\DotNet.cs) -->
+  <Target Name="LendableRuntime" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(SelfContained)' == 'true'">
+    <ItemGroup>
+      <_LentPack Include="@(ResolvedRuntimePack)" Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'" />
+      <_LentList Include="%(_LentPack.PackageDirectory)\runtimes\$(RuntimeIdentifier)\lib\$(TargetFramework)\Microsoft.NETCore.App.deps.json" />
+      <ResolvedFileToPublish Include="@(_LentList)" RelativePath="Microsoft.NETCore.App.deps.json" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 
 </Project>

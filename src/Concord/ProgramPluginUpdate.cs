@@ -31,7 +31,6 @@ public static partial class Program
             var ws = OpenWorkspace(o);
             if (sub == "changes")
             {
-                SayDamaged<PuSession>(PluginUpdateApply.SessionsDir(ws.StateDir));
                 var all = PluginUpdateApply.Changes(ws.StateDir);
                 if (o.ContainsKey("json")) { Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(all, Json.Options)); return 0; }
                 Console.WriteLine($"plugin updates written: {all.Count}");
@@ -49,7 +48,7 @@ public static partial class Program
                 }
                 var s = PluginUpdateApply.Undo(ws.StateDir, ws.BackupsDir, Ledger.FileFor(ws.Root), a[1], PluginUpdateRunning(), "user", DateTime.Now);
                 Console.WriteLine($"undone {s.Id}: " + (s.Mode == "patch" ? $"the mod folder is kept in {s.Kept}" : $"{s.Plugin} is back as it was (from {s.Backup})"));
-                if (s.Mode == "patch") Console.WriteLine("  MO2 drops the folder's line on its next refresh (F5)");
+                if (s.Mode == "patch") Console.WriteLine("  MO2 drops the folder's line when it starts (or press F5, if it is open)");
                 Console.WriteLine($"  ledger entry {s.UndoLedgerId}");
                 return 0;
             }
@@ -134,7 +133,7 @@ public static partial class Program
             if (o.ContainsKey("json")) { Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(s, Json.Options)); return 0; }
             Console.WriteLine($"written {s.Id}: {s.Written}");
             foreach (var l in s.ReadBack) Console.WriteLine("  read back: " + l);
-            Console.WriteLine(inPlace ? $"  backup: {s.Backup}" : $"  enable '{Path.GetFileName(s.ModDir)}' in MO2 (refresh F5) and keep {patchName} right after {x.Ours.Name}");
+            Console.WriteLine(inPlace ? $"  backup: {s.Backup}" : $"  enable '{Path.GetFileName(s.ModDir)}' in MO2 (if MO2 is open, press F5 in it first) and keep {patchName} right after {x.Ours.Name}");
             Console.WriteLine($"  ledger {s.LedgerId}; undo: concord plugin undo {s.Id}");
             return 0;
         }

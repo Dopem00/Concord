@@ -13,13 +13,13 @@
     const look = models.filter((x) => x.m.level === "look").length;
     const dl = ctx.models.dlls;
     const st = ctx.status;
-    const noHc = K.houseCarlMissing(ctx);
+    const noHc = K.houseCarlMissing(ctx), hcOff = C.noHc.isOff(ctx.setup);
     const nexus = await K.readOr(ctx, "state\\nexus.json");
     const nx = nexus.data;
     const internet = (ctx.settings && ctx.settings.internet) || "ask";
     const hidden = C.app.nexusLineHidden;
     let nexusLine = "";
-    if (nx && !noHc && !hidden && (nx.offline || nx.not_asked)) {
+    if (nx && (!noHc || hcOff) && !hidden && (nx.offline || nx.not_asked)) {
       // an offline first check has no date at all (taken ""): "never asked yet", not "are from :" (test_noai finding 2)
       const at = when(nx.taken, C.app.now());
       const age = at ? `Nexus facts on your mods' pages are from <b>${esc(at)}</b>` : "Concord has not asked Nexus about your mods yet";
@@ -31,6 +31,12 @@
     }
     // status --json failed (st null) while the cards have results: not "Nothing is checked yet" above them (polish020)
     const empty = (!st || !st.steps || !st.steps.length) && models.every((x) => x.m.state === "empty" || x.m.state === "gone");
+    // no result at all: a new list, or no notes: the set-up never ended, or their folder was deleted or renamed (then not even workspace.json is there)
+    if (empty && C.app.info.workspace && await ctx.adapter.read("workspace.json").then((x) => !x, () => false)) return `<div class="hello"><div><h1>Your list at a glance</h1></div></div>
+      <div class="err" role="alert" data-part="notes-gone"><h3>&#x2716; Concord finds no notes for this list</h3>
+        <p>The folder <span class="mono small">${esc((C.app.info.workspace && C.app.info.workspace.root) || "")}</span> has no notes of this list: the set-up did not finish, or the folder was deleted, renamed or is on a drive that is not connected. Your game and your mods are not touched by this.</p>
+        <p>Did you move it? Put it back and press Look again. Did the set-up stop, or did you delete it? Pick your list again: Concord makes a new folder and checks once more. Your own notes and the history in the old folder do not come back.</p>
+        <div class="row mt8"><a class="btn primary" href="#setup/mo2">Pick my list again</a><button class="btn" data-action="look-again">Look again</button></div></div>`;
     const more = C.homeExtra ? await C.homeExtra(ctx) : "";
     return `
       <div class="hello"><div><h1>Your list at a glance</h1><div class="muted">${empty ? "Nothing is checked yet. Check again reads your list; it changes nothing." : "Most urgent first. Open a card to see what it is, why it matters and what to do."}</div></div><span class="sp"></span>${empty ? "" : `<button class="btn" data-action="health-check">&#x2665; Health check</button>`}</div>
@@ -40,11 +46,13 @@
         <div class="stat"><div class="n teal">${dl && dl.state === "ok" ? n(dl.fine) : "&ndash;"}</div><div class="l">SKSE plugins fine</div></div>
         <div class="stat"><div class="n">${st && st.mods ? n(st.mods) : "&ndash;"}</div><div class="l">${st && st.paths ? `mods read, ${plural(st.paths, "file")}` : "mods read"}</div></div>
       </div>
-      ${noHc ? `<div class="panel small row nowrap-row" role="status" data-part="nohc-line">${badge("amber", "houseCARL not installed")} <span class="grow1">The plugin check is greyed out. Crashes, saves, SKSE plugins and updates work without it. Your MCM menus' hotkeys are off too. Concord asks Nexus itself for the facts on your mods (mods with a very long file list wait for houseCARL).</span><a class="btn" href="${HOUSECARL}" data-ext="1">Get houseCARL &#x2197;</a><a class="btn ghost" href="#settings">Add it&hellip;</a></div>` : ""}
+      ${noHc && !hcOff ? `<div class="panel small row nowrap-row" role="status" data-part="nohc-line">${badge("amber", "houseCARL not installed")} <span class="grow1">The plugin check is greyed out. Crashes, saves, SKSE plugins and updates work without it. Your MCM menus' hotkeys are off too. Concord asks Nexus itself for the facts on your mods (mods with a very long file list wait for houseCARL).</span><a class="btn" href="${HOUSECARL}" data-ext="1">Get houseCARL &#x2197;</a>${C.noHc.goWithout()}<a class="btn ghost" href="#settings">Add it&hellip;</a></div>` : ""}
+      ${noHc ? "" : C.noHc.homeLine(C.app.jobs)}
+      ${C.noHc.endLine(C.app.jobs, ctx.setup, C.app.now())}
+      ${((st && st.half_done) || []).map((h) => `<div class="panel small row nowrap-row" role="status" data-part="half-done">${badge("amber", "Half done")} <span class="grow1">${esc(h.text)}${h.next ? ` To put it right, run: <span class="mono">${esc(h.next)}</span>` : ""}</span></div>`).join("")}
       ${nexusLine}
       ${empty ? `<div class="row mb16"><button class="btn primary" data-action="check-all">&#x21BB; Check my list now</button><span class="muted small">Reads your list, crashes, SKSE plugins, saves and plugins. Nothing in your game or your mods is changed.</span></div>` : ""}
-      <div class="cards" data-part="cards">${models.map((x) => ui.cardTile(x.card.tile(x.m, ctx))).join("")}${more}</div>
-      ${C.homeExtra ? "" : `<p class="muted small mt18">More cards (which mod wins, hotkeys, what changed) come in a later version of the window. The command line and your AI app have them today.</p>`}`;
+      <div class="cards" data-part="cards">${models.map((x) => ui.cardTile(x.card.tile(x.m, ctx))).join("")}${more}</div>`;
   }
 
   // Health check (0.2.1): one plain summary a user reads in a minute, from the cards' own models (what Home shows), the
@@ -59,6 +67,7 @@
       const t = c.tile(models[c.id], ctx);
       return { area: c.title, level: models[c.id].level, say: strip(t.big), next: t.fix ? strip(t.fixLabel ? `${t.fixLabel}: ${t.fix}` : t.fix) : "" };
     });
+    ((ctx.status && ctx.status.half_done) || []).forEach((h) => lines.push({ area: "Half done", level: "needs", say: h.text, next: h.next || "" }));
     const lg = models.crashes && models.crashes.logging;
     const worst = lg && (lg.findings || []).filter((f) => f.level !== "ok").sort((p, q) => (p.level === "needs" ? 0 : 1) - (q.level === "needs" ? 0 : 1))[0];
     lines.push(!lg ? { area: "Logging", level: "empty", say: "Not checked yet.", next: "" }

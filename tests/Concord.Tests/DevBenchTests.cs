@@ -242,7 +242,7 @@ public static class DevBenchTests
         using var none = new DevBenchClient(FakeDevBench.FreePort());
         var r = none.Health();
         Assert.Equal(0, r.Status, "nothing listening: status 0");
-        Assert.True(r.Error != null, "with a reason");
+        Assert.Contains("nothing listens on port", r.Error ?? "", "said at once, without the 2 s Windows keeps trying a closed port");
     }
 
     [Test]

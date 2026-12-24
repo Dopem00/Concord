@@ -6,7 +6,7 @@ window.Concord = window.Concord || {};
 (function (C) {
   const LOG_KEEP = 400;
   // the pages' setting names (snake_case, as web B reads them) <-> the host's (WindowSettings, camelCase)
-  const TO_HOST = { show_commands: "showCommands", larger_text: "largerText", reduce_motion: "reduceMotion", check_on_start: "checkOnStart",
+  const TO_HOST = { show_commands: "showCommands", light_theme: "lightTheme", larger_text: "largerText", reduce_motion: "reduceMotion", check_on_start: "checkOnStart",
     internet: "internet", mode: "mode", housecarl: "houseCarl", resaver: "reSaver", workspace: "workspace", picked_folders: "pickedFolders",
     ai_apps: "aiApps" };
   const FROM_HOST = Object.fromEntries(Object.entries(TO_HOST).map(([k, v]) => [v, k]));
@@ -54,6 +54,7 @@ window.Concord = window.Concord || {};
       this.b.on("drag.over", () => this.emit("drag", { over: true }));
       this.b.on("drag.leave", () => this.emit("drag", { over: false }));
       this.b.on("drop", (d) => this.drop(d));
+      this.b.on("open", (d) => this.emit("open", d));
     }
 
     emit(event, data) { (this.handlers[event] || []).forEach((h) => { try { h(data); } catch (e) { console.error(e); } }); }
@@ -68,7 +69,7 @@ window.Concord = window.Concord || {};
       this.hello = h;
       if (h.running && h.running.adopted) this.adopt(h.running.adopted);
       if (h.settings && h.settings.workspace) await this.loadHistory();
-      return { app: h.app, concord: h.concord, capabilities: h.capabilities || [], workspace: (h.settings && h.settings.workspace) || null, settings: fromHost(h.settings) };
+      return { app: h.app, concord: h.concord, capabilities: h.capabilities || [], workspace: (h.settings && h.settings.workspace) || null, settings: fromHost(h.settings), open: h.open || null, known: h.known || null };
     }
     async read(path) {
       try {
@@ -102,6 +103,7 @@ window.Concord = window.Concord || {};
       if (ev === "run.output") {
         job.log.push(d.line);
         if (job.log.length > LOG_KEEP) job.log.splice(0, job.log.length - LOG_KEEP);
+        if (String(d.line || "").trim()) step.last = String(d.line).slice(0, 200);
         if (d.stream === "stdout") job.stdout.push(d.line);
       } else if (ev === "run.progress") {
         // the count of the step's current part; a new part starts its count and its estimate again (C.util.noteProgress)
@@ -122,12 +124,26 @@ window.Concord = window.Concord || {};
         // a list with no save yet is not a failed check: the Saves card says "No saves yet" (found on the real window's
         // first check, guiint1221); the later steps still run. The CLI names it by key (its jsonl end event, capability
         // error-keys), not by the text of its message (Grok p338 note 2)
-        if (step.state === "failed" && d.errorKey === "no-saves") { step.state = "done"; step.note = "No saves yet"; }
+        if (step.state === "failed" && d.errorKey === "no-saves") { step.state = "done"; step.note = "No saves yet"; step.where = (/\bin (.+?)\s*$/.exec(d.errorLine || "") || [])[1] || ""; }
+        // nor is a list played without SKSE: the Saves button asks for the co-save as its second step
+        if (step.state === "failed" && d.errorKey === "no-cosave") { step.state = "done"; step.note = "No co-save"; }
+        // `menus` only adds to All settings which menus load their settings from a file. When it cannot run (mostly because MO2
+        // has another profile selected), its row says so and the steps after it still run (window test on a real list, 24 Dec)
+        if (step.state === "failed" && (step.args || [])[0] === "menus" && d.errorKey !== "busy") {
+          step.state = "done";
+          step.note = d.errorKey === "profile-not-selected" ? "left out: MO2 has another profile selected" : "left out: the menus could not be read";
+        }
+        // nor is an update check that Nexus did not answer: the page shows the older answers, the end line says it
+        if (step.state === "done" && (step.args || [])[0] === "updates" && job.stdout.some((l) => /; Nexus did not answer: /.test(l))) step.note = "Nexus did not answer";
         // a Nexus lookup whose answer is saved but not complete ends with exit 1: done, the page shows "Incomplete" (B3)
         if (step.state === "done" && d.errorKey === "incomplete") step.incomplete = true;
         const notMade = connectEnd(step, d, job.stdout);
         if (notMade) step.state = "failed";
-        if (step.state === "failed") job.error = { exit_code: d.code, first_line: notMade || d.errorLine || "", error_key: d.errorKey, outcome: d.outcome, tail: d.tail && d.tail.length ? d.tail : job.log.slice(-10) };
+        // two steps can run at once: the first that failed is the one the page names
+        // houseCARL's own step failed: it is left out and the check goes on (0.2.2; core/nohc.js)
+        const hcErr = { exit_code: d.code, first_line: d.errorLine || "", error_key: d.errorKey, outcome: d.outcome, tail: d.tail || [] };
+        if (step.state === "failed" && C.noHc.leaves(job, step, hcErr)) C.noHc.leave(job, step, hcErr);
+        if (step.state === "failed" && !job.error) job.error = { exit_code: d.code, first_line: notMade || d.errorLine || "", error_key: d.errorKey, outcome: d.outcome, tail: d.tail && d.tail.length ? d.tail : job.log.slice(-10) };
         this.byRun.delete(d.runId);
         if (step.resolve) step.resolve(step.state);
       }
@@ -164,30 +180,52 @@ window.Concord = window.Concord || {};
       return { job_id: job.id };
     }
 
+    // the steps in their order; once only the plugin check and quick checks are left, the quick ones run beside it instead
+    // of waiting minutes for it (the host puts them one after another on a small PC, and the row says what it waits for)
     async drive(job, plan, o) {
-      for (const step of job.steps) {
-        if (job.stopping) { step.state = "skipped"; continue; }
-        try {
-          const r = await this.b.call("run", { args: forHost(step.args), track: true, steps: job.steps.map((s) => s.id), allowNexusOnce: !!o.online,
-            token: (o.tokens && o.tokens[step.id]) || null });
-          step.runId = r.runId;
-          if (r.queued === true) step.waiting = "waiting for the check before this one to finish";
-          const done = new Promise((resolve) => { step.resolve = resolve; });
-          this.own(r.runId, { job, step });
-          const state = await done;
-          if (state !== "done") { job.stopping = true; }
-        } catch (e) {
-          step.state = "failed";
-          job.error = { exit_code: null, first_line: (e && e.message) || String(e), error_key: e && e.code, tail: [] };
-          job.stopping = true;
-        }
-      }
+      const plugins = (s) => (s.args || [])[0] === "hccheck";
+      const quick = (s) => { const a = s.args || []; return (["crashes", "dlls", "saves", "deps", "loot"].includes(a[0]) && a.length === 1) || (a[0] === "which" && a[1] === "--conflicts"); };
+      // Fix it's answers and its plan read what the other checks wrote: at the end of a check they come last, on their own
+      const reads = (s) => { const a = s.args || []; return (a[0] === "fixit" && a.length === 1) || (a[0] === "health" && a[1] === "plan"); };
+      let last = job.steps.length;
+      while (last && reads(job.steps[last - 1])) last--;
+      const checks = job.steps.slice(0, last);
+      const from = checks.reduce((n, s, i) => plugins(s) || quick(s) ? n : i + 1, 0);
+      await this.driveSteps(job, checks.slice(0, from), o);
+      const rest = checks.slice(from);
+      await Promise.all([this.driveSteps(job, rest.filter(plugins), o), this.driveSteps(job, rest.filter(quick), o)]);
+      await this.driveSteps(job, job.steps.slice(last), o);
       const states = job.steps.map((s) => s.state);
       job.state = states.includes("failed") ? "failed" : states.includes("stopped") || job.stoppedByUser ? "stopped" : "done";
       if (job.ticker) { clearInterval(job.ticker); job.ticker = null; }
       job.ended = new Date().toISOString();
       this.emit("job", { job: this.view(job) });
       this.remember(job);
+    }
+
+    async driveSteps(job, steps, o) {
+      for (const step of steps) {
+        if (job.stopping) { step.state = "skipped"; continue; }
+        if (C.noHc.follows(job, step)) { C.noHc.leave(job, step); continue; }
+        try {
+          const r = await this.b.call("run", { args: forHost(step.args), track: true, steps: job.steps.map((s) => s.id), allowNexusOnce: !!o.online,
+            token: (o.tokens && o.tokens[step.id]) || null });
+          step.runId = r.runId;
+          if (r.queued === true) step.waiting = r.waiting || "waiting for the check before this one to finish";
+          const done = new Promise((resolve) => { step.resolve = resolve; });
+          this.own(r.runId, { job, step });
+          // Stop came while the host was still answering
+          if (job.stoppedByUser) this.b.call("stop", { runId: r.runId }).catch(() => null);
+          const state = await done;
+          if (state !== "done" && state !== "left") { job.stopping = true; }
+        } catch (e) {
+          const hcErr = { exit_code: null, first_line: (e && e.message) || String(e), error_key: e && e.code, tail: [] };
+          if (C.noHc.leaves(job, step, hcErr)) { C.noHc.leave(job, step, hcErr); continue; }
+          step.state = "failed";
+          job.error = job.error || { exit_code: null, first_line: (e && e.message) || String(e), error_key: e && e.code, tail: [] };
+          job.stopping = true;
+        }
+      }
     }
 
     // ---- the finished checks over a restart (runs.history / runs.remember; test_noai finding 14) ----
@@ -197,7 +235,7 @@ window.Concord = window.Concord || {};
       const h = await this.b.call("runs.history").catch(() => null);
       if (!h) { this.past = []; this.stepTimes = {}; return; }
       const kept = (h.jobs || []).filter((j) => j && j.id && j.state && j.state !== "running").map((j) => Object.assign({}, j, { id: "h-" + j.id + "-" + (j.ended || ""), orig: j.id, past: true }));
-      const unwatched = (h.unwatched || []).map((u) => ({ id: "u-" + u.runId, runId: u.runId, title: "Ended while the window was closed: concord " + (u.argv || []).join(" "), state: "unwatched", unwatched: true,
+      const unwatched = (h.unwatched || []).map((u) => ({ id: "u-" + u.runId, runId: u.runId, title: "Ended while the window was closed: concord " + (u.argv || []).join(" ").replace(/\s*--.*$/, ""), state: "unwatched", unwatched: true,
         started: u.started, ended: u.ended, steps: (u.steps && u.steps.length ? u.steps : [(u.argv || [])[0] || "check"]).map((s) => ({ id: s, label: s, args: [s], state: "done", done: 0, total: 0, elapsed_s: 0 })), log: [], stdout: [] }));
       // each step's last times, however old (the total of a running check weighs by them: C.ui.jobPct)
       this.stepTimes = h.times || {};
@@ -211,8 +249,9 @@ window.Concord = window.Concord || {};
       const cur = await this.b.call("runs.current").catch(() => null);
       const b = cur && cur.busy;
       if (!b || !b.line) return null;
-      const pid = /pid (\d+)/.exec(b.holder || b.line);
-      if (pid && (cur.runs || []).some((r) => String(r.pid) === pid[1])) return null;
+      // two checks can hold it together ("concord hccheck (pid 1, ...) and concord dlls (pid 2, ...)")
+      const pids = [...(b.holder || b.line).matchAll(/pid (\d+)/g)].map((m) => m[1]);
+      if (pids.length && pids.every((p) => (cur.runs || []).some((r) => String(r.pid) === p))) return null;
       return b.line;
     }
 
@@ -244,9 +283,9 @@ window.Concord = window.Concord || {};
     ticking(job) {
       if (job.ticker) return;
       job.ticker = setInterval(() => {
-        const step = job.steps.find((s) => s.state === "running");
-        if (job.state !== "running" || !step) { if (job.state !== "running") { clearInterval(job.ticker); job.ticker = null; } return; }
-        if (step.t0) step.elapsed_s = Math.max(step.elapsed_s || 0, (Date.now() - step.t0) / 1000);
+        const steps = job.steps.filter((s) => s.state === "running");
+        if (job.state !== "running" || !steps.length) { if (job.state !== "running") { clearInterval(job.ticker); job.ticker = null; } return; }
+        for (const step of steps) if (step.t0) step.elapsed_s = Math.max(step.elapsed_s || 0, (Date.now() - step.t0) / 1000);
         this.emit("job", { job: this.view(job) });
       }, 1000);
     }
@@ -265,9 +304,10 @@ window.Concord = window.Concord || {};
       if (!job || job.state !== "running") return { result: "ended" };
       job.stopping = true;
       job.stoppedByUser = true;
-      const step = job.steps.find((s) => s.state === "running" || (s.runId && s.state === "wait"));
-      const runId = (step && step.runId) || job.runId;
-      return runId ? this.b.call("stop", { runId }) : { result: "ended" };
+      const ids = [...new Set(job.steps.filter((s) => s.runId && (s.state === "running" || s.state === "wait")).map((s) => s.runId))];
+      if (!ids.length && job.runId) ids.push(job.runId);
+      const results = await Promise.all(ids.map((runId) => this.b.call("stop", { runId })));
+      return results[0] || { result: "ended" };
     }
 
     // a write: the host issues a one-time token for exactly these arguments; the confirm dialog asks for it
@@ -292,18 +332,20 @@ window.Concord = window.Concord || {};
     }
 
     // ---- drops (route B: the window takes the drop and posts where it landed) ----
-    // the zone under the pointer decides: a [data-drop] element's value, else setup on #setup/*, settings on #settings,
-    // else none (the host then forgets the path). The host runs the folder check (M21); the page gets the verdict. A tool
+    // the zone under the pointer decides: a [data-drop] element's value, else setup on the first steps of setup (Find MO2),
+    // settings on #settings, else settool:any: a helper program's zip, folder or .exe works on every page (tooldrop_1224). The host runs the folder check (M21); the page gets the verdict. A tool
     // row's zone (data-drop="tool:<name>", the full version's zip install) gets the path back unchecked; a tool row or
     // panel on Settings / Your tools (settool:<name> | settool:any) gets the host's answer as d.tool (tooldrop020).
     async drop(d) {
       const el = document.elementFromPoint(d.x, d.y);
       const zone = el && el.closest("[data-drop]");
       const route = location.hash.replace(/^#/, "");
-      const target = zone ? zone.dataset.drop : /^setup(\/|$)/.test(route) ? "setup" : /^settings(\/|$)/.test(route) ? "settings" : "none";
+      const target = zone ? zone.dataset.drop : /^setup(\/(mode|mo2|welcome)?)?$/.test(route) ? "setup" : /^settings(\/|$)/.test(route) ? "settings" : "settool:any";
       try {
         const r = await this.routeDrop(d.dropId, ["setup", "settings", "logs"].includes(target) || /^(set)?tool:/.test(target) ? target : "none");
         if (target === "none" || r.ignored) return;
+        // a helper program dropped where the Mod Organizer folder goes: the host saw it and answers as a tool row does
+        if (r.target === "settool" && !/^settool:/.test(target)) { this.emit("drop", { target: "settool:any", path: r.path, how: r.how, more: d.more || 0, zone: null, tool: r }); return; }
         this.emit("drop", { target, path: r.path, verdict: r.final || r.verdict, first: r.verdict, remembered: r.remembered, how: r.how, more: d.more || 0, zone: zone ? zone.dataset.drop : null, logs: r.logs, tool: /^settool:/.test(target) ? r : undefined });
       } catch (e) { this.emit("drop", { target, error: e }); }
     }
@@ -327,11 +369,12 @@ window.Concord = window.Concord || {};
       return { path: r.path || (tool === "housecarl" ? s.housecarl : s.resaver), settings: s };
     }
     async clearTool(tool) { await this.b.call("settings.clearTool", { tool: tool === "resaverpp" ? "resaver" : tool }); return { ok: true }; }
+    // "Do not use houseCARL" (0.2.2): off wins over every place where a copy lies; nothing is deleted
+    async toolOff(tool, off) { await this.b.call("settings.toolOff", { tool, off: !!off }); return { ok: true }; }
     // the kept checks of the list just picked (hello reads them only when a list was set at start; Grok p357 (2))
     async useWorkspace(w) {
       const r = await this.b.call("workspace.use", { instance: w.instance, profile: w.profile });
-      // another list: what the pages kept of the one before goes
-      if (C.B && C.B.forgetSetup) C.B.forgetSetup(); if (C.full && C.full.forgetCall) C.full.forgetCall(); if (C.full && C.full.recordclashes) C.full.recordclashes.forget();
+      this.emit("workspace", { instance: w.instance, profile: w.profile });
       await this.loadHistory();
       return Object.assign({ root: r.workspace && r.workspace.root }, r);
     }
@@ -342,6 +385,11 @@ window.Concord = window.Concord || {};
     logsWhere() { return this.b.call("logs.where"); }
     async pickLogs() { const r = await this.b.call("logs.pick"); return r && r.cancelled ? null : r; }
     resetLogs() { return this.b.call("logs.reset"); }
+    // Settings > Concord's data: what goes and what stays, then do it (concord workspace fresh / remove-data); the window
+    // closes after a removal
+    ownShow(o) { return this.b.call("own.show", o); }
+    ownDo(o) { return this.b.call("own.do", o); }
+    ownClose() { return this.b.call("own.close"); }
     selectedProfile(instance) { return this.b.call("mo2.selectedProfile", instance ? { instance } : {}); }
   }
 

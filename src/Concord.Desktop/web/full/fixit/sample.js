@@ -63,10 +63,9 @@ window.Concord = window.Concord || {};
   S.mo2changes = [{ id: "20261221-205000", started: "2026-12-21T20:50:00", reason: "Turn the mod \"Snowy Paths\" off (its tick box in MO2's left pane).", holder: "you",
     outcome: "ended", backup_dir: "C:\\Users\\you\\Games\\Frostfall Odyssey\\Concord\\Main playthrough\\backups\\mo2\\20261221-205000", can_undo: true, why: "the lists still hold what it wrote" }];
   S.calls.push({ match: (a) => a[0] === "mo2" && a[1] === "changes", answer: () => ({ exit_code: 0, stderr: "", stdout: JSON.stringify({ changes: S.mo2changes }) }) });
-  // `mo2 list --json`: MO2's own lists with their ticks, for the list to pick from
-  S.mo2list = { mods: [["Snowy Paths", false], ["houseCARL - Skyrim Tools", true], ["Old Lanterns", true], ["Lantern Patch", true], ["Harbor Lights <Main>", true]].map(([name, on]) => ({ name, on })),
-    plugins: [["Skyrim.esm", true], ["Snowy Paths.esp", false], ["Lantern Patch.esp", true]].map(([name, on]) => ({ name, on })) };
-  S.calls.push({ match: (a) => a[0] === "mo2" && a[1] === "list", answer: () => ({ exit_code: 0, stderr: "", stdout: JSON.stringify(S.mo2list) }) });
+  // the mods this page names, in the list switch/sample.js made (its file is what `mo2 list --json` writes)
+  const l = S.files["state\\mo2-list.json"];
+  for (const [name, on] of [["Snowy Paths", false], ["houseCARL - Skyrim Tools", true], ["Old Lanterns", true], ["Lantern Patch", true]]) l.mods.push({ name, on, under: null, plugins: [] });
   S.calls.push({ match: (a) => a[0] === "mo2" && a[1] === "set" && !a.includes("--apply"), answer: (a) => {
     const kind = a[2].slice(2), name = a[3];
     return { exit_code: 0, stderr: "", stdout: JSON.stringify({ applied: false, plan: { kind, name, action: a[4].slice(2), lines: [`Turn the ${kind} "${name}" off.`], warnings: [], changes: [kind === "mod" ? "modlist.txt" : "plugins.txt"] } }) };
@@ -103,6 +102,8 @@ window.Concord = window.Concord || {};
   S.calls.push({ match: (a) => a[0] === "crash" && a[1] === "loop" && a[2] === "status", answer: (a, ad) => ad.scenario === "empty"
     ? { exit_code: 0, stderr: "", stdout: JSON.stringify({ store: S.crashLoop.store, fixes: [], check_ins: [] }) }
     : { exit_code: 0, stderr: "", stdout: JSON.stringify(S.crashLoop, null, 2) } });
+  S.writes.push({ write: true, match: (a) => a[0] === "crash" && a[1] === "loop" && a[2] === "track",
+    apply: (a) => ({ exit_code: 0, stdout: ["tracked cf-20261222-01: fix: " + a[a.indexOf("--fix") + 1]] }) });
   S.writes.push({ write: true, match: (a) => a[0] === "crash" && a[1] === "loop" && a[2] === "checkin",
     apply: () => ({ exit_code: 0, stdout: ["clean run recorded at 2026-12-22 09:10:00: it counts for every fix tracked before it"] }) });
   S.writes.push({ match: (a) => a[0] === "crash" && a[1] === "loop" && a[2] === "verify", apply: () => ({ exit_code: 0, stdout: [JSON.stringify({ fixes: S.crashLoop.fixes })] }) });

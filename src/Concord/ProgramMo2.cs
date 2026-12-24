@@ -113,12 +113,14 @@ public static partial class Program
     private static int RunMo2Set(Workspace ws, Dictionary<string, string> o, ISet<string> running, DateTime now)
     {
         var kind = o.ContainsKey("mod") ? "mod" : o.ContainsKey("plugin") ? "plugin" : null;
-        const string usage = "usage: concord mo2 set --mod NAME | --plugin NAME  --on | --off | --before OTHER | --after OTHER  [--apply] [--json]";
+        const string usage = "usage: concord mo2 set --mod NAME | --plugin NAME  --on | --off | --before OTHER | --after OTHER  [--with-plugins (a mod --on / --off: its plugins too)] [--apply] [--json]";
         if (kind == null || o.ContainsKey("mod") && o.ContainsKey("plugin")) return Fail(usage);
         var name = o[kind];
         if (name == "true") return Fail(usage + " (the name after --" + kind + ")");
         bool? on = o.ContainsKey("on") ? true : o.ContainsKey("off") ? false : null;
         if (o.ContainsKey("on") && o.ContainsKey("off")) return Fail("--on or --off, not both");
+        var withPlugins = o.ContainsKey("with-plugins");
+        if (withPlugins && (kind != "mod" || on == null || o.ContainsKey("before") || o.ContainsKey("after"))) return Fail("--with-plugins goes with --mod NAME --on or --mod NAME --off");
         var profileDir = Mo2ProfileDir(ws, o);
         // the masters of a plugin and the plugins of a mod folder, for the warnings (a plugin others need, a master unticked)
         var inst = new Instance(ws.Config.Instance);
@@ -146,7 +148,14 @@ public static partial class Program
                     .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".esp" or ".esm" or ".esl").ToList()
                 : [];
         Mo2EditPlan plan;
-        try { plan = Mo2Edit.Plan(profileDir, kind, name, on, o.GetValueOrDefault("before"), o.GetValueOrDefault("after"), MastersOf, PluginsOf); }
+        try
+        {
+            plan = withPlugins
+                ? Mo2Edit.PlanWithPlugins(profileDir, name, on!.Value, PluginsOf, x => PluginElsewhere(inst, profileDir, name, x),
+                    // a mod that is off is not among the enabled ones: its plugins' masters come from its own folder
+                    x => MastersOf(x) ?? (Path.Combine(inst.ModsDir, name, x) is var own && File.Exists(own) ? Concord.Core.Steward.PatchFind.PatchIndex.TryReadMasters(own) : null))
+                : Mo2Edit.Plan(profileDir, kind, name, on, o.GetValueOrDefault("before"), o.GetValueOrDefault("after"), MastersOf, PluginsOf);
+        }
         catch (InvalidOperationException e) { return Fail(e.Message); }
         if (kind == "plugin" && on == true && EslSlots.SlotWarning(EslSlots.FullWith(new Profile(inst, Path.GetFileName(profileDir)), plan.Name)) is { } slots) plan.Warnings.Add(slots);
         var md = Path.Combine(ws.StateDir, "mo2-set.md");
@@ -161,7 +170,7 @@ public static partial class Program
             Console.WriteLine($"-> {md}");
             return 0;
         }
-        var holder = o.GetValueOrDefault("holder") ?? PrivatePack.Setting("mo2_holder") ?? Environment.UserName;
+        var holder = o.GetValueOrDefault("holder") ?? PrivatePack.Setting("mo2_holder") ?? Mo2Change.DefaultHolder;
         var reason = o.GetValueOrDefault("reason") is { } why ? Ledger.Clean(why, 300) : Ledger.Own(string.Join(" ", plan.Lines.Take(1)), 300);
         var s = Mo2Edit.Apply(plan, ws.StateDir, Path.Combine(ws.BackupsDir, "mo2"), Ledger.FileFor(ws.Root), profileDir, Mo2LockFile(ws, o), holder,
             reason, running, o.GetValueOrDefault("source") ?? "user", now);
@@ -255,7 +264,7 @@ public static partial class Program
         {
             StateDir = ws.StateDir, BackupsRoot = Path.Combine(ws.BackupsDir, "mo2"), LedgerFile = Ledger.FileFor(ws.Root), ProfileDir = Mo2ProfileDir(ws, o),
             Instance = ws.Config.Instance, ModsDir = inst.ModsDir, LockFile = Mo2LockFile(ws, o),
-            Holder = o.GetValueOrDefault("holder") ?? PrivatePack.Setting("mo2_holder") ?? Environment.UserName,
+            Holder = o.GetValueOrDefault("holder") ?? PrivatePack.Setting("mo2_holder") ?? Mo2Change.DefaultHolder,
             Floor = int.TryParse(o.GetValueOrDefault("floor") ?? Environment.GetEnvironmentVariable("CONCORD_MO2_FLOOR"), out var f) ? f : PrivatePack.IntSetting("mo2_floor") ?? 0,
             Running = running, Look = () => RunningNow(), Source = o.GetValueOrDefault("source") ?? "user", Confirmed = confirm != null, Now = now,
         };
@@ -306,7 +315,7 @@ public static partial class Program
         {
             try
             {
-                var holder = o.GetValueOrDefault("holder") ?? PrivatePack.Setting("mo2_holder") ?? Environment.UserName;
+                var holder = o.GetValueOrDefault("holder") ?? PrivatePack.Setting("mo2_holder") ?? Mo2Change.DefaultHolder;
                 var m = Mo2Edit.Apply(plan, ws.StateDir, Path.Combine(ws.BackupsDir, "mo2"), Ledger.FileFor(ws.Root), profileDir, lockFile, holder,
                     Ledger.Own(reason, 300), running, source, now);
                 Console.WriteLine($"  the mod '{mod}' is turned off in MO2's list too (MO2 change {m.Id}; undo: concord mo2 undo {m.Id} --apply)");
@@ -319,7 +328,7 @@ public static partial class Program
             try
             {
                 var off = Mo2Edit.Apply(Mo2Edit.Plan(profileDir, "plugin", plugin, false, null, null, _ => null, _ => []), ws.StateDir, Path.Combine(ws.BackupsDir, "mo2"),
-                    Ledger.FileFor(ws.Root), profileDir, lockFile, o.GetValueOrDefault("holder") ?? PrivatePack.Setting("mo2_holder") ?? Environment.UserName,
+                    Ledger.FileFor(ws.Root), profileDir, lockFile, o.GetValueOrDefault("holder") ?? PrivatePack.Setting("mo2_holder") ?? Mo2Change.DefaultHolder,
                     Ledger.Own($"{reason}, its plugin unticked", 300), running, source, now);
                 Console.WriteLine($"  its plugin '{plugin}' is unticked too (MO2 change {off.Id}; undo: concord mo2 undo {off.Id} --apply)");
             }
@@ -397,6 +406,7 @@ public static partial class Program
                 var d = Mo2Change.Check(open, running);
                 var md = Path.Combine(ws.StateDir, "mo2-change.md");
                 AtomicFile.WriteAllText(md, Mo2Change.Render(open, d));
+                Mo2Change.Saw(ws.StateDir, open);
                 Console.WriteLine($"MO2 change {open.Id} ({open.Reason}): {Mo2Change.Summary(d)}");
                 foreach (var e in d.Errors) Console.WriteLine("  ERROR: " + e);
                 foreach (var w in d.Warnings) Console.WriteLine("  WARNING: " + w);
@@ -424,10 +434,17 @@ public static partial class Program
                     return MoveQueueOut(ws, half.Run, half.Change.BackupDir, "rolled back", $"concord mo2 rollback {half.Run.Id}", "concord mo2 rollback", running, source, now);
                 }
                 if (open == null) return Fail("no MO2 change is open in this workspace (a finished one: restore its backup folder backups\\mo2\\<id> by hand, MO2 closed)");
-                if (Mo2Far(ws, open) is { } far) return Fail($"MO2 change {open.Id} is not rolled back: {far}");
-                if (!o.ContainsKey("force") && Mo2Change.ChangedSince(open) is { Count: > 0 } since)
-                    return Fail($"not rolled back: {string.Join(", ", since)} changed since {open.Started}, and a rollback puts the old list over everything changed since then; " +
-                                "add --force to go on (the list as it is now is kept in the backup folder)");
+                if ((Mo2Far(ws, open) ?? Mo2Change.MadeElsewhere(open, Mo2ProfileDir(ws, o))) is { } far) return Fail($"MO2 change {open.Id} is not rolled back: {far}");
+                if (!o.ContainsKey("accept") && !o.ContainsKey("force") && Mo2Change.ChangedSince(open) is { Count: > 0 } newer && !running.Contains("ModOrganizer") &&
+                    Mo2Change.Check(open, running) is { LinesBefore: var lines } since && (lines > 0 || since.Errors.Count == 0))
+                {
+                    Console.WriteLine($"Nothing changed yet. {string.Join(" and ", newer)} changed since this MO2 change began ({open.Started.Replace('T', ' ')}: {open.Reason}).");
+                    Console.WriteLine($"  a rollback puts the lists back as they were then and takes all of this back: {Mo2Change.Summary(since)}");
+                    Console.WriteLine($"  the lists as they are now would be kept in {Path.Combine(open.BackupDir, "before-rollback")}");
+                    Console.WriteLine("  do it all the same: concord mo2 rollback --accept");
+                    Console.WriteLine("  or keep the lists as they are now: concord mo2 end");
+                    return 2;
+                }
                 var (restored, e) = Mo2Change.Rollback(ws.StateDir, Ledger.FileFor(ws.Root), open, running, source, now);
                 Console.WriteLine($"MO2 change {open.Id} rolled back: {(restored.Count == 0 ? "the lists already matched the backup" : string.Join(", ", restored) + " restored from " + open.BackupDir)}");
                 // an install queue's window: the folders MO2 made move out of mods into the backup
@@ -449,22 +466,14 @@ public static partial class Program
                 Console.WriteLine($"MO2 change {open.Id} open since {open.Started} by {open.Holder}: {open.Reason}; backup {open.BackupDir}; lock {open.LockFile}");
                 return 0;
             }
+            case "list":
+                return RunMo2List(ws, o, now);
             case "set":
                 return RunMo2Set(ws, o, running, now);
             case "queue":
                 return RunMo2Queue(ws, a, o, running, now);
-            case "list":
-            {
-                // the names the Fix it page's picker offers: MO2's own lists, on or off, nothing resolved
-                var (mods, plugins) = Mo2Edit.Lists(Mo2ProfileDir(ws, o));
-                if (o.ContainsKey("json")) { Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { mods, plugins }, Json.Options)); return 0; }
-                foreach (var m in mods) Console.WriteLine($"  mod     {(m.On ? "on " : "off")}  {m.Name}");
-                foreach (var p in plugins) Console.WriteLine($"  plugin  {(p.On ? "on " : "off")}  {p.Name}");
-                return 0;
-            }
             case "changes":
             {
-                SayDamaged<Mo2ChangeSession>(Path.Combine(ws.StateDir, "mo2-changes"));
                 var rows = Mo2Edit.Changes(ws.StateDir);
                 if (o.ContainsKey("json")) { Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { changes = rows }, Json.Options)); return 0; }
                 if (rows.Count == 0) { Console.WriteLine("no finished MO2 changes in this workspace"); return 0; }
@@ -488,7 +497,7 @@ public static partial class Program
                     Console.WriteLine($"  run it: concord mo2 undo {id} --apply  (MO2 and the game closed)");
                     return 0;
                 }
-                var (ok, why) = Mo2Edit.Undoable(s, ws.StateDir);
+                var (ok, why) = Mo2Change.MadeElsewhere(s, Mo2ProfileDir(ws, o)) is { } far ? (false, far) : Mo2Edit.Undoable(s, ws.StateDir);
                 if (!ok && o.ContainsKey("apply")) return Fail($"MO2 change {id} cannot be undone: {why}");
                 if (!o.ContainsKey("apply"))
                 {
@@ -497,7 +506,7 @@ public static partial class Program
                     if (ok) Console.WriteLine($"  run it: concord mo2 undo {id} --apply  (MO2 and the game closed)");
                     return ok ? 0 : 2;
                 }
-                var holder = o.GetValueOrDefault("holder") ?? PrivatePack.Setting("mo2_holder") ?? Environment.UserName;
+                var holder = o.GetValueOrDefault("holder") ?? PrivatePack.Setting("mo2_holder") ?? Mo2Change.DefaultHolder;
                 var (u, restored) = Mo2Edit.Undo(ws.StateDir, Path.Combine(ws.BackupsDir, "mo2"), Ledger.FileFor(ws.Root), id, Mo2LockFile(ws, o), holder, running,
                     o.GetValueOrDefault("source") ?? "user", now);
                 Console.WriteLine($"Undone {id}: {(restored.Count == 0 ? "the lists already matched" : string.Join(", ", restored) + " put back")}. " +
@@ -508,8 +517,8 @@ public static partial class Program
                 return 0;
             }
             default:
-                return Fail("usage: concord mo2 begin --reason TEXT [--holder WHO] [--lock FILE] [--floor N] | check | end [--accept] [--source user|reviewer|lead] | rollback | status" +
-                            " | set --mod NAME|--plugin NAME --on|--off|--before X|--after X [--apply] | list [--json] | changes | undo ID [--apply] | queue FILE [--apply]");
+                return Fail("usage: concord mo2 begin --reason TEXT [--holder WHO] [--lock FILE] [--floor N] | check | end [--accept] [--source user|reviewer|lead] | rollback [--accept] | status" +
+                            " | set --mod NAME|--plugin NAME --on|--off|--before X|--after X [--apply] | changes | undo ID [--apply] | queue FILE [--apply]");
         }
     }
 }

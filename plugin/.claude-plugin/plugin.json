@@ -1,6 +1,6 @@
 {
   "name": "concord",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Check an MO2 Skyrim SE/AE modlist with Concord's code-only analyses: missing masters, broken script links, SKSE plugins that will not load, houseCARL's plugin check, LOOT's warnings, Nexus facts, MCM menus, Papyrus log, co-save and crash triage, and what changed since the last accepted run. Requires the Concord MCP server; houseCARL with its MCP server for records, hccheck and menus (nexus works without it).",
   "license": "GPL-3.0-or-later",
   "keywords": ["skyrim", "modding", "mo2", "skse", "diagnostics"]

@@ -292,6 +292,48 @@ public static class LinkFixTests
     }
 
     [Test]
+    public static void A_stop_at_any_point_leaves_nothing_undo_does_not_know()
+    {
+        using var sb = new Sandbox();
+        var (mods, state) = (Path.Combine(sb.Root, "mods"), Path.Combine(sb.Ws, "state"));
+        var (ledger, kept) = (Ledger.FileFor(sb.Ws), Path.Combine(sb.Ws, "backups", "linkfix"));
+        var plan = LinkFix.Plan(Findings(), null, ["A.esp"], new Dictionary<string, string>(), 100, ids => Records(ids, World()), null, _ => null, DateTime.Now);
+        string Write(string name, JsonArray ops)
+        {
+            Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(mods, "houseCARL - " + name, name + ".esp"), "TES4 stand-in");
+            return "{\"written\": true}";
+        }
+        LinkFixSession Apply() => LinkFix.Apply(plan, mods, state, ledger, kept, None, Write, x => $"houseCARL's check of the patch: 0 broken link(s) in it ({x})", "user", DateTime.Now);
+        List<string> Patches() => [.. Directory.GetDirectories(mods, "houseCARL - *").Select(d => Path.GetFileName(d)!)];
+        var said = 0;
+        var points = Stops.Each(sb.Root, () => Apply(), i =>
+        {
+            var s = LinkFix.Changes(state).SingleOrDefault();
+            if (Patches().Count == 0)
+            {
+                Assert.True(s == null || !LinkFix.Undoable(s).Ok, $"stop {i}: nothing written, nothing to undo");
+                var good = Apply();
+                Assert.True(LinkFix.Changes(state).All(x => LinkFix.HalfDone(x) == null), $"stop {i}: made again, the good patch is not taken for a half one");
+                Assert.Equal(good.Id, LinkFix.Changes(state).Single(x => LinkFix.Undoable(x).Ok).Id, $"stop {i}: only the good one can be undone");
+                return;
+            }
+            Assert.True(s != null, $"stop {i}: the patch folder is on record");
+            if (LinkFix.HalfDone(s!) != null) said++;
+            LinkFix.Undo(state, kept, ledger, s!.Id, None, "user", DateTime.Now);
+            Assert.Equal(0, Patches().Count, $"stop {i}: undo took it out");
+            Assert.True(LinkFix.HalfDone(LinkFix.Changes(state).Single()) == null, $"stop {i}: nothing half done after it");
+            Apply();
+            Assert.Equal("houseCARL - Concord Link Fix", Patches().Single(), $"stop {i}: and the next one goes in");
+        });
+        Assert.True(points >= 3 && said >= 1, $"{points} points, {said} of them said as half done");
+        // houseCARL that wrote nothing leaves no record
+        foreach (var d in Directory.GetDirectories(mods, "houseCARL - *")) Directory.Delete(d, true);
+        var n = LinkFix.Changes(state).Count;
+        Throws(() => LinkFix.Apply(plan, mods, state, ledger, kept, None, (_, _) => "{}", _ => "", "user", DateTime.Now), "no folder");
+        Assert.Equal(n, LinkFix.Changes(state).Count, "no record of a patch that never was");
+    }
+
+    [Test]
     public static void A_second_patch_beside_an_earlier_one_gets_its_own_folder_and_name()
     {
         var root = Directory.CreateTempSubdirectory("concord-linkfix-second-").FullName;

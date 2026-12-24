@@ -9,7 +9,8 @@ using Concord.Core.Work;
 namespace Concord.Core.Deps;
 
 /// <summary>One requirement from a Nexus page. Kind: required | optional (the notes make it conditional, recommended or one
-/// of alternatives) | offsite (not a Nexus mod) | hub (a patch hub lists every mod it has a patch for).
+/// of alternatives) | offsite (not a Nexus mod) | hub (a patch hub lists every mod it has a patch for) | leftout (its note
+/// says it is for Skyrim VR, LE or an older game version, or named for credit only: listed, not counted as missing).
 /// InstalledAs: what satisfies it here (a mod, "(by name)" for a fuzzy name match, the game folder, a system runtime, an MO2 tool).</summary>
 public sealed record NexusRequirement(string ModId, string Name, string Notes, bool External, string? InstalledAs, string Kind = "required");
 
@@ -32,7 +33,8 @@ public sealed class NexusMod
     /// <summary>current | outdated (an installed file was retired) | pinned (retired, but another installed mod needs this
     /// version: PinnedBy) | removed (the author withdrew it) | gone (no longer listed) | unknown (no file id recorded) |
     /// page-missing (Nexus was asked and has no such page: hidden, deleted or not an SSE page) | not-asked (offline, and no
-    /// saved answer about this page: nothing is known yet).</summary>
+    /// saved answer about this page: nothing is known yet) | not-answered (Nexus was asked about this page and answered with
+    /// an error: nothing is known yet, the next run asks again).</summary>
     public string Verdict { get; set; } = "unknown";
     /// <summary>The newest live file with the installed file's name (version suffix ignored), when the verdict is outdated.</summary>
     public string? Newest { get; set; }
@@ -102,6 +104,7 @@ public static class NexusFacts
         else if (raw.Info.Count == 0) raw.Taken = DateTime.Now.ToString("s");
         if (!offline && askInfo.Count + askFiles.Count == 0) log.Info($"Nexus: answers from {raw.Taken} reused (younger than {CacheFor.TotalHours:0} h; --refresh asks again)");
         var problems = new List<string>();
+        var failed = new HashSet<string>(); // the questions (m<id>, f<id>) Nexus answered with an error
         var stopped = false;
         var hc = new Asker();
         try
@@ -117,10 +120,10 @@ public static class NexusFacts
                     q.Append($" m{id}: mod(modId:\"{id}\", gameId:\"1704\"){{ modId name version updatedAt status endorsements downloads " +
                              "modRequirements{ nexusRequirements{ nodes{ modId modName notes externalRequirement } } } }");
                 q.Append(" }");
-                var got = new HashSet<string>();
-                foreach (var (alias, node) in Query(hc, q.ToString(), problems))
-                    if (node is JsonObject o) { raw.Info[alias[1..]] = o; got.Add(alias[1..]); }
-                foreach (var id in batch.Where(id => !got.Contains(id))) raw.NotFound.Add(id);
+                // only a page Nexus says it does not have is "not found"; one it answered with an error is asked again next time
+                foreach (var (alias, node) in Query(hc, q.ToString(), problems, failed))
+                    if (node is JsonObject o) raw.Info[alias[1..]] = o;
+                    else raw.NotFound.Add(alias[1..]);
                 meter?.Tick(batch.Length);
             }
             if (askInfo.Count > 0) log.Info($"Nexus: page facts for {askInfo.Count(raw.Info.ContainsKey)}/{askInfo.Count} pages asked");
@@ -133,13 +136,13 @@ public static class NexusFacts
                 var q = new StringBuilder("query{");
                 foreach (var id in batch) q.Append($" f{id}: modFiles(modId: {id}, gameId: 1704){{ fileId name version category }}");
                 q.Append(" }");
-                foreach (var (alias, node) in Query(hc, q.ToString(), problems))
+                foreach (var (alias, node) in Query(hc, q.ToString(), problems, failed))
                     if (node is JsonArray a) raw.Files[alias[1..]] = a;
                 meter?.Tick(batch.Length);
             }
             if (askFiles.Count > 0) log.Info($"Nexus: file lists for {askFiles.Count(raw.Files.ContainsKey)}/{askFiles.Count} pages asked");
             }
-            foreach (var id in askFiles.Where(id => !raw.Files.ContainsKey(id) && raw.Info.ContainsKey(id))) raw.LongFileLists.Add(id);
+            foreach (var id in askFiles.Where(id => !raw.Files.ContainsKey(id) && raw.Info.ContainsKey(id) && !failed.Contains("f" + id))) raw.LongFileLists.Add(id);
             // a file list too long for one answer (houseCARL caps it): houseCARL's file-level update check instead,
             // per exact set of installed files
             var capped = linked.Where(x => !raw.Files.ContainsKey(x.Meta.ModId!) && raw.Info.ContainsKey(x.Meta.ModId!) && (x.Meta.FileIds?.Count ?? 0) > 0)
@@ -201,6 +204,15 @@ public static class NexusFacts
                 .OrderBy(x => Math.Abs(x.K.Length - k.Length)).FirstOrDefault().Mod;
             return hit == null ? null : hit + " (by name)";
         }
+        // a page that asks for a mod the list has a stand-in for (Community Shaders where Open Shaders is installed)
+        string? StandIn(string rid)
+        {
+            foreach (var (id, name) in StandIns.GetValueOrDefault(rid) ?? [])
+                if (installedById.GetValueOrDefault(id) is { } by) return by + " (stands in)";
+                else if (byName.FirstOrDefault(x => x.K.StartsWith(Key(name))).Mod is { } named) return named + " (stands in)";
+            return null;
+        }
+        var folders = linked.ToLookup(x => x.Meta.ModId!);
         foreach (var (mod, meta) in linked)
         {
             var m = new NexusMod { Mod = mod, ModId = meta.ModId!, InstalledVersion = meta.Version };
@@ -220,30 +232,30 @@ public static class NexusFacts
                         var rid = Str(r, "modId") ?? "";
                         var name = System.Net.WebUtility.HtmlDecode(Str(r, "modName") ?? "?").Trim();
                         var notes = System.Net.WebUtility.HtmlDecode(Str(r, "notes") ?? "").Trim();
-                        if (NotForSe(name, notes) || host.OlderRuntimeOnly(rid, notes)) continue;
+                        var leftOut = NotForSe(name, notes) || host.OlderRuntimeOnly(rid, notes);
                         var external = r["externalRequirement"]?.GetValue<bool>() == true || rid is "" or "0";
-                        var installed = installedById.GetValueOrDefault(rid) ?? host.Satisfies(name) ?? ByName(name, mod);
-                        var kind = hub ? "hub" : Optional(notes) ? "optional" : external && host.Satisfies(name) == null ? "offsite" : "required";
+                        var installed = installedById.GetValueOrDefault(rid) ?? host.Satisfies(name) ?? ByName(name, mod) ?? StandIn(rid);
+                        var kind = leftOut ? "leftout" : hub ? "hub" : Optional(notes) ? "optional" : external && host.Satisfies(name) == null ? "offsite" : "required";
                         m.Requirements.Add(new NexusRequirement(rid, name, notes, external, installed, kind));
                     }
+                    Sort(m);
                 }
             }
             // offline and never asked about: that is no "not found" (review 22 Dec, S2)
-            else m.Verdict = offline && !raw.NotFound.Contains(m.ModId) ? "not-asked" : "page-missing";
+            else m.Verdict = raw.NotFound.Contains(m.ModId) ? "page-missing" : offline ? "not-asked" : "not-answered";
             var known = files.TryGetValue(m.ModId, out var list) && (meta.FileIds?.Count ?? 0) > 0;
+            var live = LiveFiles(list);
             if (known)
             {
                 var all = list!.OfType<JsonObject>().Select(f => new NexusFile(Str(f, "fileId") ?? "", Str(f, "name"), Str(f, "version"), Str(f, "category"))).ToList();
                 foreach (var fid in meta.FileIds!)
                     m.Files.Add(all.FirstOrDefault(f => f.FileId == fid) ?? new NexusFile(fid, null, null, null));
                 m.Verdict = Verdict(m.Files);
-                if (m.Verdict == "outdated")
-                {
-                    var retired = m.Files.First(f => f.Category is "OLD_VERSION" or "ARCHIVED");
-                    var stem = Stem(retired.Name);
-                    var newest = all.Where(f => f.Category is "MAIN" or "UPDATE" or "OPTIONAL" or "MISCELLANEOUS" && Stem(f.Name) == stem).LastOrDefault();
-                    m.Newest = newest != null ? $"{newest.Name} v{newest.Version} (file #{newest.FileId})" : null;
-                }
+                // 'concord updates' matches with the same rules (FileMatch): the installed variant, no sibling file
+                var next = Next(live, m.Files, mod, folders[m.ModId].Where(x => x.Mod != mod).SelectMany(x => x.Meta.FileIds ?? []).Except(meta.FileIds).ToHashSet());
+                if (next != null && meta.Version?.Any(char.IsDigit) == true && Update.UpdatePlan.SameVersion(next.Version, meta.Version)) m.Verdict = m.Verdict == "outdated" ? "current" : m.Verdict;
+                else if (next != null && m.Verdict is "outdated" or "current")
+                    (m.Verdict, m.Newest) = ("outdated", Named(next));
             }
             else if (raw.Checked.TryGetValue($"{m.ModId}#{string.Join("#", meta.FileIds ?? [])}", out var cv))
             {
@@ -254,6 +266,7 @@ public static class NexusFacts
                 m.Newest = cv.Newest;
                 known = true;
             }
+            else if (failed.Contains("f" + m.ModId) && (meta.FileIds?.Count ?? 0) > 0) m.Verdict = "not-answered";
             if (known)
             {
                 // MO2's record names another version than the one installed: the verdict is about the wrong file
@@ -273,6 +286,13 @@ public static class NexusFacts
                         m.UpdatedByHand = true;
                     }
                 }
+            }
+            // no usable file id: the file of the page with the installed version, where that is clear, and what follows it
+            if (m.Verdict is "unknown" or "gone" && Update.FileMatch.Guess(live, meta.Version, mod, meta.InstallationFile, m.PageName) is { } guess &&
+                Update.FileMatch.Successor(live, guess, mod) is { } after && Update.UpdatePlan.Compare(after.Version, meta.Version) > 0)
+            {
+                m.FileIdMismatch ??= $"MO2 has no usable file id; found by its version {meta.Version} ('{guess.Name}')";
+                (m.Verdict, m.Newest) = ("outdated", Named(after));
             }
             // no file id, or one the page does not list (a hand-made id, a GitHub install): the installed version against
             // the page's live files before "unknown" / "gone"
@@ -329,6 +349,60 @@ public static class NexusFacts
         }
         ApplyPins(report, raw.Descriptions);
         return report;
+    }
+
+    private static string Named(Update.LiveFile f) => $"{f.Name} v{f.Version} (file #{f.FileId})";
+
+    private static List<Update.LiveFile> LiveFiles(JsonArray? list) => (list ?? []).OfType<JsonObject>()
+        .Select(f => new Update.LiveFile(long.TryParse(Str(f, "fileId"), out var id) ? id : 0, Str(f, "name") ?? "", Str(f, "version") ?? "", Str(f, "category") ?? "", 0)).ToList();
+
+    /// <summary>The live file that follows one of the installed files; a retired file kept next to its own later version was
+    /// replaced already.</summary>
+    private static Update.LiveFile? Next(List<Update.LiveFile> page, List<NexusFile> installed, string folder, HashSet<string> elsewhere)
+    {
+        var held = page.Where(f => installed.Any(i => i.FileId == f.FileId.ToString())).ToList();
+        var last = held.MaxBy(f => f.FileId);
+        return held.Where(i => !(Update.UpdatePlan.Dead.Contains(i.Category) &&
+                held.Any(k => k.FileId != i.FileId && Update.UpdatePlan.Live.Contains(k.Category) && Update.FileMatch.SameFile(k.Name, i.Name))))
+            .Select(i => Update.FileMatch.Successor(page, i, folder, last, elsewhere)).OfType<Update.LiveFile>()
+            .OrderByDescending(f => f.Category == "MAIN").ThenByDescending(f => f.FileId).FirstOrDefault();
+    }
+
+    /// <summary>Requirements another mod meets: the page's mod id -> the mods that stand in for it (id, folder name).</summary>
+    private static readonly Dictionary<string, (string Id, string Name)[]> StandIns = new()
+    {
+        ["86492"] = [("180419", "Open Shaders")],                     // Community Shaders
+        ["33746"] = [("92109", "Open Animation Replacer")],           // Dynamic Animation Replacer: OAR reads its folders
+        ["60033"] = [("133232", "Pandora Behaviour Engine")],         // Nemesis
+        ["3038"] = [("133232", "Pandora Behaviour Engine"), ("60033", "Nemesis")],   // FNIS
+        ["29023"] = [("30174", "CBBE 3BA")],                          // CBBE SMP (3BBB), the older 3BA
+        ["30872"] = [("57339", "Faster HDT-SMP")],                    // HDT-SMP
+        ["18045"] = [("64442", "Heels Fix")],                         // RaceMenu High Heels
+        ["64442"] = [("18045", "Heels Fix NG")],
+        ["51084"] = [("77016", "OBody Next Generation")],             // OBody
+    };
+
+    // body replacers: a page that lists two of them wants one
+    private static readonly HashSet<string> Bodies = ["30174", "198", "31126", "62052", "1699", "29023"];
+
+    private static bool Hard(string notes) => System.Text.RegularExpressions.Regex.IsMatch(notes, @"(?i)(?<!\b(?:not|no|n't|isnt)\b.{0,12})\b(?:hard[ -]?req\w*|mandatory)\b|^\W*required\W*$");
+
+    /// <summary>What the requirements say together: one of two body replacers, and a page that lists every mod it has a patch
+    /// or a texture for (eight or more, most of them not here) as requirements.</summary>
+    private static void Sort(NexusMod m)
+    {
+        var open = m.Requirements.Where(q => q.Kind == "required" && q.InstalledAs == null).ToList();
+        var body = m.Requirements.Any(q => Bodies.Contains(q.ModId) && q.InstalledAs != null);
+        var asked = m.Requirements.Count(q => q.Kind is "required" or "optional");
+        var hub = open.Count >= 8 && open.Count * 2 >= asked ||
+            asked >= 4 && open.Count * 2 >= asked && System.Text.RegularExpressions.Regex.IsMatch($"{m.Mod} {m.PageName}", @"(?i)\bpatches\b");
+        for (var i = 0; i < m.Requirements.Count; i++)
+        {
+            var q = m.Requirements[i];
+            if (q.Kind != "required" || q.InstalledAs != null) continue;
+            if (body && Bodies.Contains(q.ModId)) m.Requirements[i] = q with { Kind = "optional" };
+            else if (hub && !Hard(q.Notes)) m.Requirements[i] = q with { Kind = "hub" };
+        }
     }
 
     /// <summary>Category verdict on the installed files: removed before outdated before gone, else current.</summary>
@@ -409,12 +483,15 @@ public static class NexusFacts
         private DateTime _last;
         public HouseCarlClient? HouseCarl { get; private set; }
 
-        /// <summary>houseCARL, started once; null when it is not installed (then Concord asks Nexus itself).</summary>
+        /// <summary>houseCARL, started once; null when it is not installed or does not start (then Concord asks Nexus itself).</summary>
         public HouseCarlClient? Start()
         {
             if (_started) return HouseCarl;
             _started = true;
-            _direct = HouseCarlClient.Locate().Path == null && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CONCORD_HOUSECARL"));
+            // switched off by the user, or not there, or it does not start on this PC: Concord asks Nexus itself
+            var found = HouseCarlClient.Locate();
+            _direct = found.Where == HouseCarlClient.SwitchedOff || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CONCORD_HOUSECARL")) &&
+                      (found.Path is not { } exe || !Setup.ToolStarted.Check(Setup.ToolFinder.Get("housecarl"), exe).Ok);
             if (!_direct) HouseCarl = HouseCarlClient.Start(profileIndependent: true);
             return HouseCarl;
         }
@@ -445,13 +522,18 @@ public static class NexusFacts
         JsonObject? root = null;
         try { root = JsonNode.Parse(text) as JsonObject; }
         catch (System.Text.Json.JsonException) { }
-        if (root?["data"] is JsonObject data) return data.ToJsonString();
         var errors = (root?["errors"] as JsonArray)?.Select(e => e?["message"]?.GetValue<string>()).Where(m => m != null).ToList();
+        // a part Nexus left empty beside an error that is not "not found" is no answer: the whole text goes back as the
+        // error, and Query asks in halves
+        if (root?["data"] is JsonObject data && !(errors is { Count: > 0 } && data.Any(p => p.Value == null) && !errors.Any(m => m!.Contains("not found", StringComparison.OrdinalIgnoreCase))))
+            return data.ToJsonString();
         return errors is { Count: > 0 } ? string.Join("; ", errors) : text;
     }
 
-    /// <summary>One GraphQL call; a result houseCARL cut at its size cap is retried as smaller queries.</summary>
-    private static IEnumerable<(string Alias, JsonNode? Node)> Query(Asker hc, string query, List<string> problems)
+    /// <summary>One GraphQL call; a result houseCARL cut at its size cap is retried as smaller queries. A question Nexus
+    /// answers with "Mod not found" comes back with no node; one it answers with another error goes into
+    /// <paramref name="failed"/> (its alias) and <paramref name="problems"/>.</summary>
+    private static IEnumerable<(string Alias, JsonNode? Node)> Query(Asker hc, string query, List<string> problems, HashSet<string>? failed = null)
     {
         var text = Answer(() => hc.GraphQl(query));
         JsonObject? root = null;
@@ -465,12 +547,19 @@ public static class NexusFacts
             {
                 var half = fields.Count / 2;
                 foreach (var part in new[] { fields.Take(half), fields.Skip(half) })
-                    foreach (var r in Query(hc, "query{" + string.Concat(part) + " }", problems)) yield return r;
+                    foreach (var r in Query(hc, "query{" + string.Concat(part) + " }", problems, failed)) yield return r;
                 yield break;
             }
             // one field left: a page Nexus does not know is "page not found" (reported per mod), a single answer cut at
             // houseCARL's cap is a long file list (checked file by file afterwards); anything else is a problem
-            if (text.Contains("Mod not found") || text.TrimStart().StartsWith('{')) yield break;
+            var asked = fields.Count == 1 ? fields[0].Split(':')[0].Trim() : null;
+            if (text.Contains("Mod not found"))
+            {
+                if (asked != null) yield return (asked, null);
+                yield break;
+            }
+            if (text.TrimStart().StartsWith('{')) yield break;
+            if (asked != null) failed?.Add(asked);
             problems.Add("Nexus query not answered: " + (text.Length > 200 ? text[..200] : text));
             yield break;
         }
@@ -557,10 +646,11 @@ public static class NexusFacts
 
     /// <summary>Notes that make a requirement optional, recommended, conditional or one of alternatives ("Choose this or
     /// FLICK", "Only required for Physics Addon", "Needed if you also use ...", "Install only one body replacer").</summary>
-    public static bool Optional(string notes) =>
+    public static bool Optional(string notes) => !Hard(notes) &&
         System.Text.RegularExpressions.Regex.IsMatch(notes,
             @"(?i)\b(optional|option\b|recommend\w*|choose|either|alternative|or\b(?! (?:newer|later|higher|above|greater|up)\b)|only (?:if|for|when|one)|only required|if (?:you|using)|when using|" +
             @"needed if|required if|not (?:a )?(?:hard )?requirement|not required|soft requirement|combo|for the .* version|for more|see .* (?:page|below|details)|" +
+            @"\bpatch(?:es)?\b|soft req\w*|\b(?:not|no|n't|isnt)\b.{0,12}\b(?:hard[ -]?req\w*|mandatory)|(?:optimi[sz]ed|fixed) .{0,24}mesh|screen ?shots?|author'?s pick|\bsupport(?:s|ed)?\b|\blods?\b|original mod|not necessary|nice to have|for .{1,40} (?:users?|versions?)\b|" +
             @"for (?:info|credit)|not needed|no longer needed|for (?:the )?credits?)");
 
     /// <summary>A mod that is a patch hub or patch collection: its page lists every mod it has a patch for as a requirement.</summary>
@@ -615,11 +705,10 @@ public static class NexusFacts
             return h;
         }
 
-        /// <summary>A requirement for the runtimes before 1.6.1130 (Backported Extended ESL Support, notes naming 1.5.97 or
-        /// "below 1.6.1130") on a game that is 1.6.1130 or newer.</summary>
+        /// <summary>A requirement for the runtimes before 1.6.1130 (Backported Extended ESL Support, notes that say 1.5.97 and no
+        /// newer version, or "below 1.6.1130") on a game that is 1.6.1130 or newer.</summary>
         public bool OlderRuntimeOnly(string modId, string notes) =>
-            Runtime != null && Runtime >= new Version(1, 6, 1130) &&
-            (modId == "106441" || System.Text.RegularExpressions.Regex.IsMatch(notes, @"(?i)\b1\.5\.97\b|below 1\.6\.1130|older (?:skyrim |game )?versions?"));
+            Runtime != null && Runtime >= new Version(1, 6, 1130) && (modId == "106441" || OnlyOlder(notes));
 
         public string? Satisfies(string name)
         {
@@ -631,7 +720,7 @@ public static class NexusFacts
                 return DotnetDesktop ? ".NET Desktop Runtime (installed)" : null;
             if (System.Text.RegularExpressions.Regex.IsMatch(name, @"(?i)^\s*ENB(Series)?\b"))
                 return Enb ? "ENB (game folder)" : null;
-            var k = Key(System.Text.RegularExpressions.Regex.Replace(name, @"\(.*?\)|\[.*?\]", ""));
+            var k = Key(System.Text.RegularExpressions.Regex.Replace(name, @"\(.*?\)|\[.*?\]|(?<=^DynDOLOD) 3( Alpha)?$", ""));
             if (k.Length < 6) return null;
             var tool = Tools.FirstOrDefault(t => t.Key.Length >= 6 && (t.Key.Contains(k) || k.Contains(t.Key)));
             return tool.Title != null ? $"{tool.Title} (MO2 tool)" : null;
@@ -686,11 +775,31 @@ public static class NexusFacts
         a != null && b != null && System.Text.RegularExpressions.Regex.IsMatch(a.Trim(), @"^[fdvFDV]?\d") &&
         System.Text.RegularExpressions.Regex.IsMatch(b.Trim(), @"^[fdvFDV]?\d") && SameVersion(a, b);
 
-    /// <summary>A requirement that is no requirement on Skyrim SE: a VR / LE-only one, or one kept "for credit".</summary>
-    private static bool NotForSe(string name, string notes) =>
-        System.Text.RegularExpressions.Regex.IsMatch(name + " " + notes,
-            @"(?i)(\bVR\b|SKSEVR|Skyrim VR|\bOldrim\b|\bLE only\b|Legendary Edition only|no files needed|for (?:info|credit)|credit only)") &&
-        !System.Text.RegularExpressions.Regex.IsMatch(name + " " + notes, @"(?i)\b(SE|AE|special edition)\b.*\b(VR)\b.*\bAddress Library\b");
+    private static bool Says(string text, string pattern) => System.Text.RegularExpressions.Regex.IsMatch(text, "(?i)" + pattern);
+
+    // a note that names VR beside SE or AE, or says what is NOT for VR, is a requirement here
+    private const string ThisGame = @"\b(?:SSE|SE|AE|SKSE64|special edition|anniversary|supports|formerly)\b", Not = @"\bnot\b|n't\b",
+        OtherGame = @"(?:the )?(?:skyrim )?(?:VR|LE|oldrim|legendary edition)", ForA = @"(?:for|on|in|with|if (?:you |you'?re |are |use |using |play |playing |on )+)";
+
+    /// <summary>A requirement that is no requirement on Skyrim SE: a VR / LE-only one, or one kept "for credit". The whole
+    /// note has to say so: "Required for AE and VR" is one.</summary>
+    internal static bool NotForSe(string name, string notes) =>
+        Says(notes, @"no files needed|\bcredits? only\b|\b(?:just|only) for (?:info|credits?)\b|^\W*(?:here )?for (?:info|credits?)\b") ||
+        Says(name, @"\bVR\b|SKSEVR|\boldrim\b") && !Says(name, ThisGame) ||
+        !Says(notes, Not) && !Says(notes, ThisGame) &&
+        (Says(notes, @"\b(?:VR|LE|oldrim|legendary edition)[ -]only\b") ||
+         Says(notes, $@"\bonly (?:needed |required |necessary )?{ForA} ?{OtherGame}\b") ||
+         Says(notes, $@"^\W*(?:(?:only|needed|required|requirement|optional|hard)\W+)*(?:{ForA} ?)?{OtherGame}(?: (?:users?|players?|version))*(?: v?[\d.]+ ?\+?)?\W*$"));
+
+    /// <summary>The note is about a game older than 1.6.1130 and no newer one: "For 1.5.97", not "SE 1.5.97 or AE 1.6.1170".</summary>
+    internal static bool OnlyOlder(string notes)
+    {
+        if (Says(notes, Not + @"|tested|except|^\W*required[.!]")) return false;
+        if (Says(notes, @"(?:below|before|under|prior to|older than|<) ?(?:skyrim |version |game version |v)*1\.6\.1130|older (?:skyrim|game|runtime) versions?|older versions? of (?:skyrim|the game)")) return true;
+        if (!notes.Contains("1.5.97") || Says(notes, @"\bAE\b|anniversary|1\.5\.97 ?\+|and (?:up|above|newer|later|higher)|or (?:above|newer|later|higher)")) return false;
+        return System.Text.RegularExpressions.Regex.Matches(notes, @"\b1\.([5-9])(?:\.(\d{1,5}|x))?(?![\d.]*\d)")
+            .All(m => m.Groups[1].Value == "5" || m.Groups[1].Value == "6" && int.TryParse(m.Groups[2].Value, out var build) && build < 1130);
+    }
 
     /// <summary>The date of the Nexus answers for a line ("2026-12-21"), or "Nexus never asked yet" when an offline run
     /// had no earlier answers (Taken is empty then; cutting it crashed setup after an offline first check).</summary>
@@ -700,8 +809,8 @@ public static class NexusFacts
     {
         int V(string v) => r.Mods.Count(m => m.Verdict == v);
         return $"Nexus ({(r.Taken.Length > 0 ? r.Taken : "never asked yet")}): {r.Linked} linked mods - {V("current")} current, {V("outdated")} with a newer file, {V("pinned")} kept for another mod, {V("removed")} withdrawn, " +
-               $"{V("gone")} no longer listed, {V("page-missing")} page not found, {V("unknown")} without a file id; " +
-               $"{r.Mods.Count(m => m.FileIdMismatch != null && !m.UpdatedByHand)} MO2 file records naming another version ({r.Mods.Count(m => m.UpdatedByHand)} more updated by hand); {Missing(r, "required").Count()} requirements and " +
+               $"{V("gone")} no longer listed, {V("page-missing")} page not found, {(V("not-answered") is > 0 and var na ? $"{na} not answered by Nexus (asked again next time), " : "")}{V("unknown")} without a file id; " +
+               $"{r.Mods.Count(m => m.FileIdMismatch != null && !m.UpdatedByHand)} MO2 file records naming another version ({r.Mods.Count(m => m.UpdatedByHand)} more updated by hand); {Missing(r, "required").Select(x => x.Req.ModId).Distinct().Count()} requirements and " +
                $"{Missing(r, "offsite").Select(x => x.Req.Name).Distinct().Count()} off-site ones not found" +
                (r.Problems.Count > 0 ? $"; {r.Problems.Count} problems" : "") +
                (r.Stopped ? $"; Internet was set to Never during this run: {r.NotAsked} page(s) not fully looked up"
@@ -745,18 +854,23 @@ public static class NexusFacts
             sb.AppendLine($"Updated by hand ({byHand.Count}): the installed version is live on Nexus, only MO2's file record names the older file - " +
                           $"{string.Join(", ", byHand.Select(m => m.Mod))}.").AppendLine();
         Section("Page not found (hidden, deleted or another game)", r.Mods.Where(m => m.Verdict == "page-missing").Select(m => $"{m.Mod} [{m.ModId}]"));
+        Section("Nexus answered with an error (nothing is known about these pages; the next run asks again)",
+            r.Mods.Where(m => m.Verdict == "not-answered").Select(m => $"{m.Mod} [{m.ModId}]"));
         Section("Page status not 'published'", r.Mods.Where(m => m.Status != null && m.Status != "published").Select(m => $"{m.Mod} [{m.ModId}]: {m.Status}"));
         string Notes(NexusRequirement q) => q.Notes.Length == 0 ? "" : $" - \"{(q.Notes.Length > 160 ? q.Notes[..160] + "..." : q.Notes)}\"";
-        Section("Nexus requirements not installed", Missing(r, "required").Select(x => $"{x.Mod} needs {x.Req.Name} [{x.Req.ModId}]{Notes(x.Req)}"));
+        Section("Nexus requirements not installed", Missing(r, "required").GroupBy(x => x.Req.ModId).OrderByDescending(g => g.Count()).Select(g =>
+            $"{g.First().Req.Name} [{g.Key}], needed by {string.Join(", ", g.Take(5).Select(x => x.Mod))}{(g.Count() > 5 ? $" and {g.Count() - 5} more" : "")}{Notes(g.First().Req)}"));
         Section("Off-site requirements not found (not Nexus mods - check them yourself)",
             Missing(r, "offsite").Select(x => $"{x.Mod}: {x.Req.Name}{Notes(x.Req)}").Distinct());
         Section("Optional, conditional or alternative requirements not installed (the notes say so - check the alternatives)",
             Missing(r, "optional").Select(x => $"{x.Mod}: {x.Req.Name}{(x.Req.External ? "" : $" [{x.Req.ModId}]")}{Notes(x.Req)}"));
+        Section("Left out, because the note says it is for Skyrim VR, LE or an older game version, or is there for credit (have a look if you are not sure)",
+            Missing(r, "leftout").Select(x => $"{x.Mod}: {x.Req.Name}{(x.Req.External ? "" : $" [{x.Req.ModId}]")}{Notes(x.Req)}"));
         Section("Matched by name only (no Nexus id in meta.ini - confirm it is the same mod)", r.Mods.SelectMany(m => m.Requirements
-            .Where(q => q.InstalledAs?.EndsWith("(by name)") == true && q.Kind != "hub").Select(q => $"{m.Mod}: {q.Name} -> {q.InstalledAs}")).Distinct());
+            .Where(q => q.InstalledAs?.EndsWith("(by name)") == true && q.Kind is not ("hub" or "leftout")).Select(q => $"{m.Mod}: {q.Name} -> {q.InstalledAs}")).Distinct());
         var hubs = r.Mods.Where(m => m.Requirements.Any(q => q.Kind == "hub")).ToList();
         if (hubs.Count > 0)
-            sb.AppendLine($"Patch hubs ({string.Join(", ", hubs.Select(m => m.Mod))}): their pages list every mod they patch as a requirement; " +
+            sb.AppendLine($"Patch hubs ({string.Join(", ", hubs.Select(m => m.Mod))}): their pages list every mod they have a patch or a texture for as a requirement; " +
                           $"{hubs.Sum(m => m.Requirements.Count(q => q.Kind == "hub" && q.InstalledAs == null))} of those are not installed and not reported.").AppendLine();
         Section("Problems reading Nexus", r.Problems);
         sb.AppendLine($"Current: {r.Mods.Count(m => m.Verdict == "current")}, no file id recorded: {r.Mods.Count(m => m.Verdict == "unknown")}.");

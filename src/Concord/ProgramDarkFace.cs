@@ -28,14 +28,16 @@ public static partial class Program
         var modName = o.GetValueOrDefault("mod") ?? DarkFace.DefaultModName;
         if (modName.Trim().Length == 0 || modName.IndexOfAny([.. Path.GetInvalidFileNameChars(), '/', '\\']) >= 0 || modName.Trim('.').Length == 0)
             return Fail($"--mod '{modName}' is no mod folder name");
+        // the face check first: without one the answer needs no look at the mods (5 s on 4,000 of them)
+        var rows = verb == "explain" ? null : DarkFace.LoadRows(ws);
+        if (rows == null && verb != "explain")
+            return Fail("no face check yet: run 'concord hccheck' first (it runs houseCARL's face check unless --no-faces or --errors-only)");
         var inst = new Instance(ws.Config.Instance);
         var profile = OpenProfile(ws, inst, new RunLog { Quiet = true });
         var vdata = VirtualData.Build(profile, new RunLog { Quiet = true });
         var loadOrder = VirtualData.ActivePluginsInOrder(profile, vdata);
         if (verb == "explain") return DarkFaceExplain(ws, a[1], vdata, loadOrder, modName, o.ContainsKey("json"));
-        if (DarkFace.LoadRows(ws) is not { } rows)
-            return Fail("no face check yet: run 'concord hccheck' first (it runs houseCARL's face check unless --no-faces or --errors-only)");
-        var report = DarkFace.Analyze(rows.Rows, vdata, loadOrder, rows.Source, rows.Taken, rows.Complete, modName);
+        var report = DarkFace.Analyze(rows!.Value.Rows, vdata, loadOrder, rows.Value.Source, rows.Value.Taken, rows.Value.Complete, modName);
         if (verb == "status")
         {
             if (o.ContainsKey("json")) Console.WriteLine(DarkFace.ToJson(new { report.Taken, report.Source, report.Complete, open = report.Open.Count, report.Notes,

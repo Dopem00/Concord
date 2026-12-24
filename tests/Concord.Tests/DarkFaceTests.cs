@@ -77,7 +77,7 @@ public static class DarkFaceTests
     }
 
     /// <summary>A minimal SE archive (v105, names stored, nothing compressed) holding the files' bytes.</summary>
-    private static void WriteBsa(string file, (string Rel, string Text)[] files)
+    internal static void WriteBsa(string file, (string Rel, string Text)[] files)
     {
         var items = files.Select(f => (Path: f.Rel.Replace('/', '\\').ToLowerInvariant(), Data: Encoding.UTF8.GetBytes(f.Text))).ToList();
         var folders = items.GroupBy(p => p.Path[..p.Path.LastIndexOf('\\')]).ToList();
@@ -528,8 +528,11 @@ public static class DarkFaceTests
         sb.Write("profiles/Test/modlist.txt", "+Face Pack\n+NPC Overhaul\n+Config Mod\n+Dll Mod\n");
         var (none, noneText) = sb.Run("darkface", "status");
         Assert.Equal(1, none, "no face check yet: " + noneText);
+        // said before any mod is looked at (4,000 mods took 5 s for this one line): even with a mod list nobody can read
+        using (File.Open(Path.Combine(sb.Root, "profiles", "Test", "modlist.txt"), FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.True(sb.Run("darkface", "status").Item2.Contains("no face check yet"), "the face check is asked for first");
         Assert.Contains("run 'concord hccheck' first", noneText, "says what to run");
-        Json.Write(Ws(sb, @"cache\housecarl\hc_check_store_facegen.json"), new HcCheck.FaceStore("s", new(StringComparer.OrdinalIgnoreCase),
+        Json.Write(Ws(sb, @"cache\housecarl\hc_check_store_facegen.json"), new HcCheck.FaceStore("s", [], [],
         [
             Row("split_bake", "013BBC:Skyrim.esm", "Ysolda", "overhaul.esp", "Face Pack (loose)", "NPC Overhaul (loose)", "Re-place BOTH halves from one source."),
             Row("bake_absent", "000A00:Skyrim.esm", "NoBake", "Overhaul.esp"),
@@ -628,7 +631,7 @@ public static class DarkFaceTests
         sb.Write("profiles/Test/plugins.txt", "*Overhaul.esp\n");
         sb.Write("profiles/Test/loadorder.txt", "Skyrim.esm\nOverhaul.esp\n");
         sb.Write("profiles/Test/modlist.txt", $"+Face Pack\n+{DarkFace.DefaultModName}\n+NPC Overhaul\n+Config Mod\n+Dll Mod\n");
-        Json.Write(Ws(sb, @"cache\housecarl\hc_check_store_facegen.json"), new HcCheck.FaceStore("s", new(StringComparer.OrdinalIgnoreCase),
+        Json.Write(Ws(sb, @"cache\housecarl\hc_check_store_facegen.json"), new HcCheck.FaceStore("s", [], [],
             [Row("split_bake", "013BBC:Skyrim.esm", "Ysolda", "overhaul.esp")]));
         var keepRun = Concord.Cli.Program.RunningNow;
         Concord.Cli.Program.RunningNow = () => [];

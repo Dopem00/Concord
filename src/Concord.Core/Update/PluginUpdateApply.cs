@@ -37,6 +37,8 @@ public sealed class PuSession
     public string? UndoLedgerId { get; set; }
     public string? Outcome { get; set; }
     public string? Kept { get; set; }
+    /// <summary>The Concord process at work on it, on record before anything is written and gone when it was done.</summary>
+    public int? Writing { get; set; }
 }
 
 /// <summary>The write half of the plugin update on the user's files: refused while MO2 or the game runs; our copy's file
@@ -120,7 +122,13 @@ public static class PluginUpdateApply
         var session = Path.Combine(SessionsDir(stateDir), s.Id + ".json");
         try
         {
-            Directory.CreateDirectory(SessionsDir(stateDir));
+            // one stopped before anything was written: what this one writes is not that one's
+            foreach (var old in Changes(stateDir).Where(o => o.Writing != null && o.Outcome == null && HalfDone(o) == null))
+            {
+                (old.Outcome, old.Writing) = (LinkFix.NeverWritten, null);
+                Json.Write(FileOf(stateDir, old.Id), old);
+            }
+            s.Writing = Environment.ProcessId;
             Json.Write(session, s);
             var what = Write(x, plan, s, keep, newMap, now);
             var files = new List<string> { s.Written };
@@ -130,6 +138,7 @@ public static class PluginUpdateApply
                 source, s.Backup != null ? keep : null);
             Ledger.Append(ledgerFile, [entry]);
             s.LedgerId = entry.Id;
+            s.Writing = null;
             Json.Write(session, s);
             return s;
         }
@@ -227,6 +236,18 @@ public static class PluginUpdateApply
         return list;
     }
 
+    public static string FileOf(string stateDir, string id) => Path.Combine(SessionsDir(stateDir), id + ".json");
+
+    /// <summary>What a stop left half done of this update, in plain words; null when nothing is.</summary>
+    public static string? HalfDone(PuSession s)
+    {
+        if (s.Writing == null || s.Outcome != null) return null;
+        if (s.Mode == "patch")
+            return Directory.Exists(s.ModDir) ? $"Concord was stopped while it wrote the plugin update patch '{Path.GetFileName(s.ModDir)}'. Its mod folder is there and may not be whole" : null;
+        return File.Exists(s.Written) && Ledger.Sha256(s.Written) == s.Sha
+            ? $"Concord was stopped while it brought {s.Plugin} up to date. The plugin is the new one{(s.Map != null ? ", the FormID map may still be the old one" : "")}" : null;
+    }
+
     /// <summary>The write to take back, checked: known, not undone yet, its file still as Concord wrote it, its backup there.
     /// running: the programs an undo refuses beside (null: a preview, which changes nothing).</summary>
     private static PuSession Undoable(string stateDir, string id, ISet<string>? running)
@@ -237,6 +258,7 @@ public static class PluginUpdateApply
         if ((Work.Workspace.Elsewhere(stateDir, s.Written) ?? Work.Workspace.Elsewhere(stateDir, s.Map, otherMo2Only: true)) is { } far) throw new InvalidOperationException($"plugin update {id} cannot be undone: {far}");
         if (running != null) RefuseWhileRunning(running, "undone");
         if (s.Outcome != null) throw new InvalidOperationException($"plugin update {id} was {s.Outcome} already");
+        if (s.Mode == "patch" && HalfDone(s) != null && !File.Exists(s.Written)) return s;   // the folder alone
         if (!File.Exists(s.Written)) throw new InvalidOperationException($"{s.Written} is gone (moved or removed by hand)");
         // in place and as before already: the write or an earlier undo stopped half way, the rest can still be finished
         if (Ledger.Sha256(s.Written) is var sha && sha != s.Sha && !(s.Mode != "patch" && sha == s.OldSha))
@@ -311,6 +333,7 @@ public static class PluginUpdateApply
         Ledger.Append(ledgerFile, [entry]);
         s.UndoLedgerId = entry.Id;
         s.Outcome = $"undone {now:s}";
+        s.Writing = null;
         Json.Write(Path.Combine(SessionsDir(stateDir), id + ".json"), s);
         return s;
     }

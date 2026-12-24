@@ -294,6 +294,55 @@ int main()
 		Expect(VersionText((1u << 16) | 1u, 3u) == "1.1.0.3", "a fourth part is kept");
 		Expect(std::string(TypeText(MCM_HOST_SLIDER)) == "slider" && std::string(TypeText(99)) == "unknown", "type names");
 	}
+	{
+		// A color as text: six hex digits at most, with 0x / # or without; the result fits the host's 32-bit argument.
+		Expect(ParseColor("0xDF2020") == 0xDF2020 && ParseColor("#df2020") == 0xDF2020 && ParseColor("DF2020") == 0xDF2020,
+			"the three ways to write a color");
+		Expect(ParseColor("0") == 0 && ParseColor("0xFFFFFF") == kMaxColor, "the lowest and the highest color");
+		Expect(!ParseColor("") && !ParseColor("0x") && !ParseColor("#"), "no digits: no color");
+		Expect(!ParseColor("0xFFFFFFF") && !ParseColor("red") && !ParseColor("12 34") && !ParseColor("-1"), "not a color: nothing");
+	}
+	{
+		// Numbers from a request: outside the range is nothing, never a wrapped value.
+		Expect(InRange(0, kMaxKey) == 0 && InRange(kMaxKey, kMaxKey) == kMaxKey, "both ends are in range");
+		Expect(!InRange(-1, kMaxKey) && !InRange(kMaxKey + 1, kMaxKey), "one past either end is not");
+		Expect(!InRange(4294967297LL, kMaxKey) && !InRange(4294967297LL, kMaxColor), "4294967297 does not become 1");
+	}
+	{
+		// A key: the numbers above, and -1 only where the mod lets the player remove the key.
+		Expect(KeyOf(34, false) == 34 && KeyOf(-1, true) == -1, "a key, no key");
+		Expect(!KeyOf(-1, false) && !KeyOf(-2, true) && !KeyOf(282, true), "no key where the mod wants one; outside the range");
+		auto page = General();
+		page.controls[0].type = MCM_HOST_KEYMAP;
+		ScriptPage script;
+		script.page = "$General";
+		script.flags = { 0, 0, 7 + 0x400, 3 + 0x400 };
+		MergeScriptPage(page, script);
+		Expect(page.controls[0].canUnmap && !page.controls[1].canUnmap, "the script's flags say which key may be removed");
+	}
+	{
+		const auto Key = [](int a_device, int a_number) { return std::pair{ a_device, static_cast<std::uint16_t>(a_number) }; };
+		Expect(DeviceKey(34) == Key(0, 34) && DeviceKey(255) == Key(0, 255), "a keyboard key keeps its number");
+		Expect(DeviceKey(256) == Key(1, 0) && DeviceKey(265) == Key(1, 9), "mouse buttons and the wheel");
+		Expect(DeviceKey(266) == Key(2, 1) && DeviceKey(276) == Key(2, 0x1000) && DeviceKey(281) == Key(2, 10), "controller buttons, triggers");
+		Expect(DeviceKey(0).first == -1 && DeviceKey(-1).first == -1 && DeviceKey(282).first == -1, "no key");
+	}
+	{
+		const std::vector<std::string> items{ "low", "Low", "High" };
+		Expect(ItemNamed(items, "Low") == 1 && ItemNamed(items, "LOW") == 0 && ItemNamed(items, "high") == 2, "exact first, then ignoring case");
+		Expect(ItemNamed(items, "Medium") == -1 && ItemNamed({}, "Low") == -1, "not an item");
+		// A list from an earlier dump against what the menu shows now.
+		Expect(StaleChoices(items, 2, "High").empty() && StaleChoices(items, -1, "High").empty(), "it fits; nothing to compare");
+		Expect(StaleChoices(items, 2, "").empty() && StaleChoices(items, 2, "$High").empty(), "a text the list does not have proves nothing");
+		Expect(!StaleChoices(items, 3, "High").empty() && !StaleChoices({}, 0, "").empty(), "the menu is past the list's end");
+		Expect(!StaleChoices(items, 0, "High").empty(), "the shown text sits at another place");
+	}
+	{
+		// A confirmation answered with No: the menu's read-back decides, not the answer.
+		Expect(DeclinedStatus("set_unverified", true) == "declined", "the option reads as before: declined");
+		Expect(DeclinedStatus("set", false) == "set", "the mod had set it before it showed its message");
+		Expect(DeclinedStatus("set_unverified", false) == "set_unverified", "a third value, or not read: never \"declined\", so the way back keeps it");
+	}
 	if (failures == 0)
 		std::printf("OptionReader: all tests passed\n");
 	return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

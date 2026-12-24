@@ -73,16 +73,21 @@ public static class GameInis
         return list;
     }
 
+    /// <summary>The profile has INIs of its own (MO2's "Use profile-specific Game INI Files").</summary>
+    private static bool Local(Mo2.Profile profile) => File.Exists(Path.Combine(profile.Path, "settings.ini")) &&
+        IniFile.Load(Path.Combine(profile.Path, "settings.ini")).Get("General", "LocalSettings") is "true";
+
+    /// <summary>The folder of the INIs the game reads: the profile's, or the one in My Games.</summary>
+    public static string FolderOf(Mo2.Profile profile, string? myGames = null) => Local(profile) ? profile.Path : myGames ?? Util.UserFolders.MyGames();
+
     /// <param name="myGames">Documents\My Games\Skyrim Special Edition elsewhere (--my-games); a profile with local
     /// settings keeps its own INIs.</param>
     public static GameIniState Read(MapContext ctx, string? myGames = null)
     {
         var state = new GameIniState();
         var profile = ctx.Profile;
-        var local = File.Exists(Path.Combine(profile.Path, "settings.ini")) &&
-                    IniFile.Load(Path.Combine(profile.Path, "settings.ini")).Get("General", "LocalSettings") is "true";
-        state.Folder = local ? profile.Path
-            : myGames ?? Util.UserFolders.MyGames();
+        var local = Local(profile);
+        state.Folder = FolderOf(profile, myGames);
         string? In(string folder, string name) => Directory.Exists(folder)
             ? Directory.EnumerateFiles(folder, "*.ini").FirstOrDefault(f => Path.GetFileName(f).Equals(name, StringComparison.OrdinalIgnoreCase))
             : null;

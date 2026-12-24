@@ -1,7 +1,10 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "Host.h"
@@ -18,6 +21,7 @@ namespace Companion
 		std::vector<std::string> labels;
 		std::vector<std::string> states;
 		std::vector<std::string> values;  // _strValueBuf: the text a menu / text option shows next to its label
+		std::vector<std::int32_t> flags;  // _optionFlagsBuf: type + 0x100 * flags
 	};
 
 	// Fills the empty label / state of the current page's controls from a_script. What the host gives wins; a script
@@ -38,6 +42,8 @@ namespace Companion
 			}
 			if (control.state.empty() && slot < a_script.states.size())
 				control.state = a_script.states[slot];
+			if (control.type == MCM_HOST_KEYMAP && slot < a_script.flags.size())
+				control.canUnmap = (a_script.flags[slot] & 0x400) != 0;  // OPTION_FLAG_WITH_UNMAP
 			// A menu's shown text, when the host gives none (SkyUI's $Category Icon Theme had value null, 20 Dec).
 			if (control.type == MCM_HOST_MENU && control.valueType == 0 && slot < a_script.values.size() &&
 				!a_script.values[slot].empty()) {
@@ -203,6 +209,101 @@ namespace Companion
 			a_fallback = (!a_ref.settingID.empty() ? "its setting_id \"" + a_ref.settingID + "\"" : "its state \"" + a_ref.state + "\"") +
 			             " matched no single control on the page; found by " + a_how + " instead";
 		return found;
+	}
+
+	// An SKSE key code as the game's control map holds it: the device (0 keyboard, 1 mouse, 2 controller) and the number
+	// there. A controller's number is its button bit; the triggers are 9 and 10. Device -1: no key.
+	inline std::pair<int, std::uint16_t> DeviceKey(std::int32_t a_code)
+	{
+		static constexpr std::uint16_t pad[] = { 0x0001, 0x0002, 0x0004, 0x0008, 0x0010, 0x0020, 0x0040, 0x0080,
+			0x0100, 0x0200, 0x1000, 0x2000, 0x4000, 0x8000, 0x0009, 0x000A };
+		if (a_code <= 0 || a_code > 281)
+			return { -1, std::uint16_t{} };
+		if (a_code >= 266)
+			return { 2, pad[a_code - 266] };
+		if (a_code >= 256)
+			return { 1, static_cast<std::uint16_t>(a_code - 256) };
+		return { 0, static_cast<std::uint16_t>(a_code) };
+	}
+
+	// A color as apply takes it: "0xRRGGBB", "#RRGGBB" or "RRGGBB", every character a hex digit. "0xZZ" or "#12 red" is
+	// no color; the dump's own numbers go through InRange.
+	inline std::optional<std::int32_t> ParseColor(std::string_view a_text)
+	{
+		if (a_text.starts_with("0x") || a_text.starts_with("0X"))
+			a_text.remove_prefix(2);
+		else if (a_text.starts_with("#"))
+			a_text.remove_prefix(1);
+		if (a_text.empty() || a_text.size() > 6)
+			return std::nullopt;
+		std::int32_t value{};
+		for (const char c : a_text) {
+			const int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+			if (digit < 0)
+				return std::nullopt;
+			value = value * 16 + digit;
+		}
+		return value;
+	}
+
+	inline constexpr std::int32_t kMaxColor = 0xFFFFFF;
+	inline constexpr std::int32_t kMaxKey = 281;  // SKSE's key codes: keyboard 0-255, mouse 256-265, gamepad 266-281
+
+	// A whole number from a request as the 32-bit argument the host takes, or nothing outside 0..a_max: a cast would
+	// turn 4294967297 into 1 and set it.
+	inline std::optional<std::int32_t> InRange(std::int64_t a_value, std::int32_t a_max)
+	{
+		if (a_value < 0 || a_value > a_max)
+			return std::nullopt;
+		return static_cast<std::int32_t>(a_value);
+	}
+
+	// The key code a change may set: 0..281, or -1 (no key) for an option whose mod lets the player remove the key.
+	inline std::optional<std::int32_t> KeyOf(std::int64_t a_value, bool a_canUnmap)
+	{
+		if (a_value == -1 && a_canUnmap)
+			return -1;
+		return InRange(a_value, kMaxKey);
+	}
+
+	// The item a menu change means, by its text: exactly, else ignoring case. -1 when there is none.
+	inline std::int32_t ItemNamed(const std::vector<std::string>& a_items, const std::string& a_name)
+	{
+		const auto lower = [](std::string a_text) {
+			for (auto& c : a_text)
+				if (c >= 'A' && c <= 'Z')
+					c = static_cast<char>(c + 32);
+			return a_text;
+		};
+		for (std::size_t i = 0; i < a_items.size(); ++i)
+			if (a_items[i] == a_name)
+				return static_cast<std::int32_t>(i);
+		for (std::size_t i = 0; i < a_items.size(); ++i)
+			if (lower(a_items[i]) == lower(a_name))
+				return static_cast<std::int32_t>(i);
+		return -1;
+	}
+
+	// The own host cannot read a menu option's items, so a change brings the list from an earlier dump. Is it still this
+	// menu's list? Empty when nothing speaks against it, else why not: the index now is outside it, or the text the
+	// option shows is an item at another place.
+	inline std::string StaleChoices(const std::vector<std::string>& a_choices, std::int32_t a_index, const std::string& a_shown)
+	{
+		if (a_index >= static_cast<std::int32_t>(a_choices.size()))
+			return "the menu is at choice " + std::to_string(a_index) + ", the list has only " + std::to_string(a_choices.size());
+		if (a_index < 0 || a_shown.empty() || a_choices[static_cast<std::size_t>(a_index)] == a_shown)
+			return {};
+		for (std::size_t i = 0; i < a_choices.size(); ++i)
+			if (a_choices[i] == a_shown)
+				return "the menu shows \"" + a_shown + "\" at choice " + std::to_string(a_index) + ", the list has it at " + std::to_string(i);
+		return {};
+	}
+
+	// The status of a change whose confirmation was answered with No. Some mods set the value first and ask or tell
+	// afterwards, so what counts is what the menu reads back: only an option that reads as before was really declined.
+	inline std::string DeclinedStatus(const std::string& a_readBack, bool a_asBefore)
+	{
+		return a_readBack != "set" && a_asBefore ? "declined" : a_readBack;
 	}
 
 	// A setter that timed out on our side may still run in the host (C20): the option may be set or not.

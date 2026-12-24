@@ -8,7 +8,8 @@
 // Without plans the page makes them (`test export`); the overlays mods keep open beside the HUD are listed, not blocking.
 // The cell bisect (lane concord_desktop_wave3_ui): `bisect cell status --json` (state\bisect\cell.json) shows which
 // place crashes, how far the plugin search is, what to switch on and off this round, and which plugins are cleared or
-// to blame. A read only; each round's switching and verdict stay on the command line (bisect cell next / record).
+// to blame. Its buttons start one (bisect cell init), note how a round went (record) and stop it (abort): Concord's own
+// notes only. The user switches the plugins.
 window.Concord = window.Concord || {};
 (function (C) {
   const F = (C.full = C.full || { pages: [], homeCards: [], dialogs: {} });
@@ -37,7 +38,12 @@ window.Concord = window.Concord || {};
 
   function bisectPanel(b) {
     const head = `<h3>Cell bisect: which plugin crashes this place?</h3><p class="small">When one place crashes the game and several plugins touch it, Concord halves the suspects round by round: you switch the plugins it names on or off, go to the place, and say whether it crashed.</p>`;
-    const start = `<p class="small muted">This page shows such a search while it runs. It cannot start one.</p>${cmd('bisect cell init --cell Tamriel:5,-1 --candidates "A.esp,B.esp,..." · each round: bisect cell next, play, then bisect cell record --verdict clean|crash')}`;
+    const start = `<div class="panel" data-part="bisect-start"><h4>Start one</h4>
+      <div class="row"><label class="small" for="bis-cell">The place</label><input id="bis-cell" type="text" size="30" autocomplete="off" placeholder="Tamriel:5,-1">
+        <span class="small muted">Outdoors: the world and the cell's two numbers. Indoors: the cell's name, for example WhiterunDragonsreach.</span></div>
+      <div class="row b-mt4"><label class="small" for="bis-add">Plugins that touch it</label><input id="bis-add" type="text" size="30" data-names="plugin" autocomplete="off" placeholder="type a part of the name"><button class="btn ghost" data-bisect="add">Add</button></div>
+      <textarea id="bis-plugins" class="mono small b-mt4" rows="5" data-fs="width-100" spellcheck="false" aria-label="The plugins, one per line" placeholder="one plugin per line, at least two"></textarea>
+      <div class="row b-mt4"><button class="btn primary" data-bisect="init">Start</button><span class="small muted">Concord keeps the rounds in its own notes. You switch the plugins yourself, best on a copy of your profile.</span></div></div>`;
     const again = `<div class="row"><button class="btn ghost" data-act="check" data-title="Cell bisect" data-args='["bisect","cell","status","--json"]'>&#x21BB; Read it again</button></div>${cmd("bisect cell status --json")}`;
     if (b.none) return `<div class="panel" data-part="cell-bisect">${head}<p>${badge("grey", "No cell bisect")} None is running for this list.</p>${start}${cmd("bisect cell status --json")}</div>`;
     if (b.error) return `<div class="panel" data-part="cell-bisect">${head}<p>${badge("grey", "Not read")} ${F.lineHtml(b.error)}</p>${start}${again}</div>`;
@@ -61,8 +67,56 @@ window.Concord = window.Concord || {};
       ${cleared.length ? `<p class="small"><b>Cleared (${n(cleared.length)}):</b> ${names(cleared, 10)}</p>` : ""}
       ${hist ? `<table class="small"><thead><tr><th>#</th><th>Round</th><th>Plugins</th><th>Result</th></tr></thead><tbody>${hist}</tbody></table>` : ""}
       ${(s.notes || []).slice(0, 3).map((x) => `<p class="small muted">${esc(x)}</p>`).join("")}
-      ${finished ? "" : `<p class="small muted">This page only shows the search. It does not switch plugins or write down how a round went.</p>${cmd("bisect cell record --verdict clean|crash|timeout|aborted")}`}
+      ${finished ? start : `<p class="small">Switch the plugins as listed (on <a href="#full/switch">Mods on or off</a>, or in Mod Organizer with the game closed), play, then say how it went:</p>
+        <div class="row"><button class="btn" data-bisect="clean">No crash</button><button class="btn" data-bisect="crash">It crashed</button><button class="btn ghost" data-bisect="timeout">It never got there</button>
+          <button class="btn ghost" data-bisect="abort">Stop the search</button></div>`}
       ${again}</div>`;
+  }
+
+  async function testVerdict(ctx, id, verdict) {
+    const ok = await ctx.openModal(`<h2 id="modal-title">${esc(id)}: ${verdict === "passed" ? "it passed" : "it failed"}?</h2>
+      <p>Concord writes your verdict into its own notes for this list. Nothing in the game or in MO2 changes.</p>
+      <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-close="ok">Note it</button></div>
+      ${cmd(`test record ${id} ${verdict}`)}`);
+    if (ok !== "ok") return;
+    const j = await F.write(ctx, `Test ${id}: ${verdict}`, ["test", "record", id, verdict], { id: "test" });
+    if (!j) return;
+    F.toast(j.state === "done" ? "&#x2714; Noted." : `&#x2716; ${F.lineHtml((j.error && j.error.first_line) || "Not noted.")}`);
+    if (F.ctx && F.ctx.rerender) F.ctx.rerender();
+  }
+
+  // the cell bisect's buttons: each one a write into state\bisect\cell.json behind a confirm
+  async function bisectStep(ctx, root, what) {
+    let args, title, body;
+    if (what === "init") {
+      const cell = root.querySelector("#bis-cell").value.trim(), list = [...new Set(root.querySelector("#bis-plugins").value.split("\n").map((x) => x.trim()).filter(Boolean))];
+      if (!cell) { F.toast("&#x2716; Name the place that crashes."); return; }
+      const bad = list.find((x) => !/^[^\\/:;*?"<>|]+\.(esp|esm|esl)$/i.test(x));
+      if (bad) { F.toast(`&#x2716; ${esc(bad)} is not a plugin's file name (it ends in .esp, .esm or .esl).`); return; }
+      if (list.length < 2) { F.toast("&#x2716; Name at least two plugins, one per line."); return; }
+      args = ["bisect", "cell", "init", "--cell", cell, "--candidates", list.join(";")];
+      title = "Start the cell bisect";
+      body = `<p>${esc(cell)}, ${plural(list.length, "plugin")}. The first round asks for all of them on, to see that it crashes.</p>`;
+    } else if (what === "abort") {
+      args = ["bisect", "cell", "abort"];
+      title = "Stop the search";
+      body = `<p>The rounds so far are kept, but the search does not go on. Turn the plugins you switched off back on.</p>`;
+    } else {
+      const say = { clean: "No crash", crash: "It crashed", timeout: "It never got there" }[what];
+      args = ["bisect", "cell", "record", "--verdict", what];
+      title = "This round: " + say;
+      body = `<p>Say so only when exactly the plugins listed for this round were on. A wrong answer clears the wrong plugin.</p>`;
+    }
+    const ok = await ctx.openModal(`<h2 id="modal-title">${esc(title)}?</h2>${body}
+      <p class="small muted">Concord writes only its own notes (state\\bisect\\cell.json). Nothing in the game or in MO2 changes.</p>
+      <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-close="ok">${what === "init" ? "Start" : what === "abort" ? "Stop it" : "Note it"}</button></div>
+      ${cmd(args.map((x) => /[ ;]/.test(x) ? `"${x}"` : x).join(" "))}`);
+    if (ok !== "ok") return;
+    const j = await F.write(ctx, title, args, { id: "bisect" });
+    if (!j) return;
+    if (j.state !== "done") { F.toast(`&#x2716; ${F.lineHtml((j.error && j.error.first_line) || "Not noted.")}`); return; }
+    F.toast(what === "abort" ? "&#x2714; Stopped." : "&#x2714; Noted. The card shows the next round.");
+    if (F.ctx && F.ctx.rerender) F.ctx.rerender();
   }
 
   async function status(a) {
@@ -103,6 +157,7 @@ window.Concord = window.Concord || {};
   // itself (`test export`: one per bridge or Chronicle entry chosen for this list, into state\tests; it writes only
   // Concord's own analysis, so it is a check), and when there is nothing to make it says why, with the commands to copy
   let made = null;   // the last "Make test plans" answer on this page: { none } | { needs: step } | { error }
+  F.forgets.push(() => { made = null; });
   const exporting = () => ((C.app && C.app.jobs) || []).some((j) => j.state === "running" && (j.steps || []).some((s) => (s.args || [])[0] === "test" && (s.args || [])[1] === "export"));
   // test export reads the plugin records, so it needs the full check (houseCARL) first; the CLI says so as
   // "'concord records' has not run in this workspace yet - run ..." (MapContext.MissingMessage), which the page turns
@@ -128,8 +183,8 @@ window.Concord = window.Concord || {};
   // the export (the steps are checks: they read the list and write only Concord's own files)
   function needsPanel(step, noHouseCarl) {
     const extract = step !== "records";
-    if (noHouseCarl) return `<div class="panel small" role="status" data-part="needs-records"><p>${badge("amber", "houseCARL not installed")} <b>Test plans need the full check of your list.</b>
-        It reads your plugins through houseCARL, which is not installed. ${F.needsHouseCarl()}</p>
+    if (noHouseCarl) return `<div class="panel small" role="status" data-part="needs-records"><p>${F.noHcBadge()} <b>Test plans need the full check of your list.</b>
+        It reads your plugins through houseCARL, which Concord does not have here. ${F.needsHouseCarl()}</p>
         <p>When houseCARL is set up (Settings &gt; Tools, or the <a href="#setup/ready">Get ready</a> page), come back and press Make test plans.</p></div>`;
     return `<div class="panel small" role="status" data-part="needs-records"><p><b>Test plans need the full check of your list first.</b> It reads your plugins through houseCARL
         (Mod Organizer must have this list's profile selected) and writes only Concord's own files. It takes a few minutes on a large list.</p>
@@ -166,7 +221,8 @@ window.Concord = window.Concord || {};
           <div class="row" data-fs="mt-8px"><button class="btn${st.ready ? " primary" : ""}" data-run="${esc(p.id)}"${busy || !st.ready ? " disabled" : ""}>&#x25B6; Run test&hellip;</button>
             ${r ? `<button class="btn ghost" data-act="report" data-path="${esc(`${DIR}\\${p.id}.run.json`)}">Full result</button>` : ""}
             ${busy ? `<span class="small muted">A test is running; one at a time.</span>` : !st.ready ? `<span class="small muted">DevBench is not ready: see the line above.</span>` : ""}</div>
-          <p class="small muted">Concord does not write down whether it passed: that is your call.</p>${cmd(`test record ${p.id} passed|failed`)}</div></details>`;
+          <p class="small muted">Concord does not write down whether it passed: that is your call.</p>
+          <div class="row"><button class="btn" data-verdict="passed" data-id="${esc(p.id)}">It passed</button><button class="btn ghost" data-verdict="failed" data-id="${esc(p.id)}">It failed</button></div></div></details>`;
     }).join("");
     return F.detail({ title: "Run a test in the game", args: ["devbench", "status"],
       what: `<p>Test plans Concord wrote for your list, run step by step in the game you have open, through DevBench. No AI app is needed.</p><p class="small muted">Opening this page asks DevBench whether the game is running (a read only; nothing in the game changes until you press Run test).</p>`,
@@ -202,6 +258,12 @@ window.Concord = window.Concord || {};
     route: /^full\/devbench(\/|$)/, render: view,
     bind(root, ctx) {
       $$("[data-run]", root).forEach((b) => b.addEventListener("click", () => run(ctx, b.dataset.run)));
+      $$("[data-verdict]", root).forEach((b) => b.addEventListener("click", () => testVerdict(ctx, b.dataset.id, b.dataset.verdict)));
+      $$("[data-bisect]", root).forEach((b) => b.addEventListener("click", () => {
+        if (b.dataset.bisect !== "add") return bisectStep(ctx, root, b.dataset.bisect);
+        const from = root.querySelector("#bis-add"), to = root.querySelector("#bis-plugins"), name = from.value.trim();
+        if (name) { to.value = to.value.replace(/\s*$/, "") + (to.value.trim() ? "\n" : "") + name; from.value = ""; from.focus(); }
+      }));
       $$("[data-plans]", root).forEach((b) => b.addEventListener("click", () => {
         const full = b.dataset.plans !== "make";
         $$("[data-plans]", root).forEach((x) => { x.disabled = true; });

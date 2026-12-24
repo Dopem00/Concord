@@ -127,6 +127,20 @@ window.Concord = window.Concord || {};
     return r.exit_code === 0 && F.lastJson(r.stdout) ? { report: F.lastJson(r.stdout) } : { error: F.firstLine(r) || "Concord could not read the face check." };
   }
 
+  // the face report looks through every mod's files (5 s on 4,000 mods), so the page does not wait for it: an answer within
+  // 300 ms is drawn at once, else the panel says "Checking" and the page draws again when the answer is there
+  let facesLate = null;
+  async function facesSoon(a) {
+    const late = facesLate;
+    facesLate = null;
+    if (late && late.a === a) return late.f;
+    const p = faces(a);
+    const f = await Promise.race([p, new Promise((r) => setTimeout(r, 300, null))]);
+    if (f) return f;
+    p.then((x) => { if (/^#full\/maintain(\/|$)/.test(location.hash) && F.ctx && F.ctx.adapter === a && F.ctx.rerender) { facesLate = { a, f: x }; F.ctx.rerender(); } });
+    return { checking: true };
+  }
+
   // the newest apply that is still in place (its journal says not undone): the undo button shows only then
   async function lastApply(a) {
     const files = ((await a.list(JOURNAL).catch(() => [])) || []).filter((f) => /\.json$/i.test(f.name)).map((f) => f.name).sort();
@@ -142,6 +156,7 @@ window.Concord = window.Concord || {};
     const buttons = `<div class="row" data-fs="mt-10px"><button class="btn" data-face="plan">Preview the fix&hellip;</button>${applied ? `<button class="btn ghost" data-face="undo">Undo the last fix&hellip;</button>` : ""}
       <button class="btn ghost" data-act="check" data-title="Check faces" data-args='["hccheck"]'>&#x21BB; Check faces again</button></div>
       ${cmd("darkface status --json · darkface plan --json · then darkface apply / darkface undo")}`;
+    if (f.checking) return `<div class="panel" data-part="faces">${head}<p role="status">${badge("grey", "Checking")} Concord is comparing the face files of your mods. This part fills in by itself.</p></div>`;
     if (!f.report) return `<div class="panel" data-part="faces">${head}<p>${badge("grey", "Not checked yet")} ${F.lineHtml(f.error)}</p>
       <div class="row" data-fs="mt-10px"><button class="btn ghost" data-act="check" data-title="Check faces" data-args='["hccheck"]'>&#x21BB; Check faces</button></div>${cmd("hccheck · then darkface status --json")}</div>`;
     const r = f.report, open = (r.cases || []).filter((c) => !c.advisory && c.kind !== "one_source");
@@ -226,7 +241,7 @@ window.Concord = window.Concord || {};
         : copies.length ? `${stale.length ? `<div class="err" role="alert"><h3>&#x26A0; ${plural(stale.length, "cleaned copy is", "cleaned copies are")} stale</h3><p>The original plugin was updated after the copy was made, so the copy still holds the old version and hides the update. Undo it, or clean the new version.</p></div>` : ""}
           <ul>${list}</ul><p class="small muted">Checked ${esc(day(r.taken))}.</p>`
         : `<p>${badge("green", "No cleaned copies")} <span class="small muted">Checked ${esc(day(r.taken))}.</span></p>`}
-      <div class="row"><label class="small" for="itm-plugin">Plugin</label><input id="itm-plugin" type="text" placeholder="for example: Snowy Paths.esp" data-fs="width-220px">
+      <div class="row"><label class="small" for="itm-plugin">Plugin</label><input id="itm-plugin" type="text" data-names="plugin" autocomplete="off" placeholder="for example: Snowy Paths.esp" data-fs="width-220px">
         <button class="btn" data-itm="plan">Preview a clean&hellip;</button>
         <button class="btn ghost" data-act="check" data-title="Check cleaned copies" data-args='["itm","status","--json"]'>&#x21BB; Check the copies</button></div>
       <p class="small muted">The preview runs xEdit on a scratch copy and lists what a clean would remove; nothing in your list changes. After it, Clean a copy asks you first: xEdit cleans a copy into its own new mod, and Undo moves it out again.</p>
@@ -253,7 +268,7 @@ window.Concord = window.Concord || {};
     if (answer !== "ok" || !can) return null;
     const j = await F.write(ctx, `Clean a copy of ${name}`, ["itm", "apply", name], { id: "itm", label: "Cleaning a copy (xEdit)" });
     if (F.ctx && F.ctx.rerender) F.ctx.rerender();
-    await F.result(ctx, `Clean a copy of ${name}`, j, { next: "Refresh MO2 (F5), make sure the cleaned copy's mod is on and loads after the original, then press Check the copies.",
+    await F.result(ctx, `Clean a copy of ${name}`, j, { next: `${F.MO2_SHOW}. The cleaned copy's mod must be on and load after the original. Then press Check the copies.`,
       undo: `Undo beside ${esc(name)} on this card: the copy's folder moves into Concord's backups.` });
     return j;
   }
@@ -266,7 +281,7 @@ window.Concord = window.Concord || {};
     if (ok !== "ok") return;
     const j = await F.write(ctx, `Undo the cleaned copy of ${plugin}`, ["itm", "undo", plugin], { id: "itm" });
     if (F.ctx && F.ctx.rerender) F.ctx.rerender();
-    await F.result(ctx, `Undo the cleaned copy of ${plugin}`, j, { next: "Refresh MO2 (F5).", undo: "Preview a clean again and clean a new copy." });
+    await F.result(ctx, `Undo the cleaned copy of ${plugin}`, j, { next: `${F.MO2_SHOW}: the copy's mod is gone from its list.`, undo: "Preview a clean again and clean a new copy." });
   }
 
   // ---------- xEdit checks (xfix) ----------
@@ -292,6 +307,7 @@ window.Concord = window.Concord || {};
   const canXW = () => !F.shell || !F.shell.allowed || F.shell.allowed(["xfix-write"]);
   // this window's answers per check (and the picked check, the relevel switch), kept with their adapter
   const xf = { a: null, pick: "assets", res: {}, relevel: false };
+  F.forgets.push(() => { Object.assign(fresh, { a: null, slots: null, check: null }); facesLate = null; xf.a = null; });
   const xstate = (a) => { if (xf.a !== a) Object.assign(xf, { a, pick: "assets", res: {}, relevel: false }); return xf; };
   // the report as a path in the list's folder (xfix\<port>\<stamp>\report.md), for the window's Open
   const xreport = (p) => { const s = String(p || ""), i = s.toLowerCase().lastIndexOf("\\xfix\\"); return i >= 0 ? s.slice(i + 1) : null; };
@@ -396,7 +412,7 @@ window.Concord = window.Concord || {};
       lines: s ? [`${s.plugin} in the new mod folder '${String(s.mod_dir || "").split("\\").pop()}': ${plural(s.edits, "edit")} in ${plural(s.records, "record")}.`]
         .concat((s.read_back || []).slice(0, 8).map((l) => "read back: " + l)) : undefined,
       ledger: s && s.ledger_id,
-      next: "Refresh MO2 (F5) and turn the new mod on; it loads last, after the plugins it fixes. Then run the check again: it should find nothing left.",
+      next: `${F.MO2_SHOW} and turn the new mod on. It loads last, after the plugins it fixes. Then run the check again: it should find nothing left.`,
       undo: "Patches written, on this card: Undo moves its folder into Concord's backups." });
     return j;
   }
@@ -414,7 +430,7 @@ window.Concord = window.Concord || {};
     if (ok !== "ok" || !can) return null;
     const j = await F.write(ctx, `Undo ${plugin}`, ["xfix", "undo", id, "--apply"], { id: "xfix-write" });
     if (F.ctx && F.ctx.rerender) F.ctx.rerender();
-    await F.result(ctx, `Undo ${plugin}`, j, { next: "Refresh MO2 (F5).", undo: "To use the patch again, write it again here, or move its folder back from Concord's backups with MO2 closed." });
+    await F.result(ctx, `Undo ${plugin}`, j, { next: `${F.MO2_SHOW}: the patch's mod is gone from its list.`, undo: "To use the patch again, write it again here, or move its folder back from Concord's backups with MO2 closed." });
     return j;
   }
 
@@ -468,12 +484,12 @@ window.Concord = window.Concord || {};
   // ---------- the page ----------
   async function view(ctx) {
     const a = ctx.adapter;
-    const [s0, c0, f, applied, itm, nav, xw, more] = await Promise.all([a.read(SLOTS).catch(() => null), a.read(CHECK).catch(() => null), faces(a), lastApply(a), a.read(ITM).catch(() => null),
+    const [s0, c0, f, applied, itm, nav, xw, more] = await Promise.all([a.read(SLOTS).catch(() => null), a.read(CHECK).catch(() => null), facesSoon(a), lastApply(a), a.read(ITM).catch(() => null),
       canNav() ? a.read(NAVPATCH).catch(() => null) : null, canX() ? xfixChanges(a) : null, F.writers ? F.writers.load(a) : null]);
     const mine = fresh.a === a ? fresh : {};
     const s = newer(mine.slots, s0), c = newer(mine.check, c0);
     return F.detail({ title: "Maintenance",
-      what: `<p>Upkeep jobs: how full your plugin slots are and what ESLifier can do about it, NPCs with dark faces, the cleaned (ITM) copies of plugins, six xEdit checks of your plugins, recipe files from your AI app, and a mod update against your own copy of its plugin.</p>`,
+      what: `<p>Upkeep jobs: how full your plugin slots are and what ESLifier can do about it, NPCs whose face turns dark in the game, the cleaned (ITM) copies of plugins, six xEdit checks of your plugins, recipe files from your AI app, and a mod update against your own copy of its plugin.</p>`,
       why: `<p>Past 254 full plugins the game does not load them all. A dark face is a face file pair from two mods. A cleaned copy made before an update hides that update.</p>`,
       todo: `<p>Each part shows what it would do first. Writes ask you before they run, and each one can be undone.</p>`,
       body: slotsPanel(s, c) + facesPanel(f, applied) + itmPanel(itm) + xfixPanel(a, xw) + navPatchPanel(nav) + (F.writers ? F.writers.panels(a, more || []) : "") });

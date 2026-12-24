@@ -17,8 +17,9 @@ public sealed class ClashScan
     public List<Line> Plugins { get; set; } = [];
     /// <summary>The loose text files of those plugins and the ModGroup files, "path|size|time".</summary>
     public List<string> Others { get; set; } = [];
-    /// <summary>The patch of the player's own choices is turned on in this profile. Not part of the saved look.</summary>
-    [JsonIgnore] public bool OursActive { get; private set; }
+    /// <summary>The patches of the player's own choices that are in the game: ticked, and a turned-on mod has the file (an
+    /// undone patch leaves its line in the list until MO2 is opened). Not part of the saved look.</summary>
+    [JsonIgnore] public HashSet<string> Ours { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>state\record-clashes.list.json: the look the last read started with.</summary>
     public static string FileFor(Workspace ws) => Path.Combine(ws.StateDir, "record-clashes.list.json");
@@ -52,7 +53,7 @@ public sealed class ClashScan
         foreach (var name in VirtualData.ActivePluginsInOrder(profile, top))
         {
             // the patch of the player's own choices: no mod to pick, and writing it does not make the last read old
-            if (ClashPatch.IsOurs(name)) { scan.OursActive = true; continue; }
+            if (ClashPatch.IsOurs(name)) { if (top.Winner(name) != null) scan.Ours.Add(name); continue; }
             stems.Add(Path.GetFileNameWithoutExtension(name));
             scan.Plugins.Add(top.Winner(name) is { } w ? new Line(name, w.Layer, info[w.FullPath].Length, info[w.FullPath].LastWriteTimeUtc.Ticks) : new Line(name, "", 0, 0));
         }

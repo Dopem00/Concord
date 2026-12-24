@@ -18,6 +18,8 @@ public static class WriteSideHostTests
         Assert.False(CommandPolicy.NeedsToken(["mo2", "list", "--json"]), "list reads: the Fix it page's picker");
         Assert.True(CommandPolicy.NeedsToken(["mo2", "set", "--mod", "A", "--off", "--apply"]), "applying a change is a write");
         Assert.True(CommandPolicy.NeedsToken(["mo2", "undo", "20261221-210000", "--apply"]), "applying an undo is a write");
+        Assert.False(CommandPolicy.NeedsToken(["mo2", "set", "--mod", "A", "--off", "--with-plugins", "--json"]), "its preview reads");
+        Assert.True(CommandPolicy.NeedsToken(["mo2", "set", "--mod", "A", "--off", "--with-plugins", "--apply"]), "a mod with its plugins is a write");
         Assert.True(CommandPolicy.NeedsToken(["mo2", "rollback"]), "rollback stays a write");
         Assert.True(CommandPolicy.NeedsToken(["mo2", "begin", "--reason", "x"]), "begin stays a write");
         Assert.True(CommandPolicy.NeedsToken(["mo2"]), "mo2 alone is not known to be a read");

@@ -89,7 +89,8 @@ public static partial class Program
         AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "setup.md"), Preflight.Render(pre));
         var apps = (o.GetValueOrDefault("apps") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         Checklist c;
-        try { c = Checklist.Build(pre, inst, o.GetValueOrDefault("mode"), AiApps.Detect(), apps, ConcordExe()); }
+        try { c = Checklist.Build(pre, inst, o.GetValueOrDefault("mode"), AiApps.Detect(), apps, ConcordExe(),
+                Mo2Button.Row(Mo2Button.Find(inst, AppEnv.Current()), AppEnv.Current(), Mo2Button.Source, WindowExe())); }
         catch (ArgumentException e) { return Fail(e.Message); }
         c.Counts = Checklist.CountsOf(() => ws.OpenProfile(inst));
         Json.Write(Path.Combine(ws.StateDir, "checklist.json"), c);
@@ -118,12 +119,27 @@ public static partial class Program
     private static string ConcordExe() =>
         Path.Combine(AppContext.BaseDirectory, "concord.exe") is var e && File.Exists(e) ? e : Environment.ProcessPath ?? "concord.exe";
 
+    /// <summary>Concord's window beside this program (not there in a command-line-only copy).</summary>
+    private static string WindowExe() => Path.Combine(AppContext.BaseDirectory, "ConcordDesktop.exe");
+
     /// <summary>concord connect APP [--part server|plugin|guide|housecarl] [--dry-run] [--undo] [--yes] [--replace]
-    /// [--agents-note] [--plugin DIR] [--json] | connect APP --print</summary>
+    /// [--agents-note] [--plugin DIR] [--json] | connect APP --print | connect mo2 --part button [--instance DIR] [--dry-run]
+    /// [--undo] [--yes] [--json] (Mo2Button; without --instance: the default list's Mod Organizer)</summary>
     private static int RunConnect(List<string> a, Dictionary<string, string> o)
     {
         if (a.Count != 1)
-            return Fail($"usage: concord connect <{string.Join("|", AiApps.Apps.Select(x => x.Id))}> --part server|plugin|guide|housecarl [--dry-run] [--undo] [--yes] | --print");
+            return Fail($"usage: concord connect <{string.Join("|", AiApps.Apps.Select(x => x.Id))}> --part server|plugin|guide|housecarl [--dry-run] [--undo] [--yes] | --print" +
+                " | concord connect mo2 --part button [--instance DIR] [--dry-run] [--undo] [--yes]");
+        if (a[0].Equals("mo2", StringComparison.OrdinalIgnoreCase))
+        {
+            if (o.GetValueOrDefault("part") is { } p && p != Mo2Button.Part) return Fail($"connect mo2 has one part: {Mo2Button.Part}");
+            if (o.ContainsKey("print")) return Fail("connect mo2 has no --print: --dry-run shows the files");
+            if ((o.GetValueOrDefault("instance") ?? (UsableDefault() is { } w ? Workspace.Open(w).Config.Instance : null)) is not { } dir)
+                return Fail("connect mo2 needs --instance <the folder with ModOrganizer.ini>: this PC has no default list yet");
+            if (!File.Exists(Path.Combine(dir, "ModOrganizer.ini"))) return Fail($"no ModOrganizer.ini in {dir}");
+            return ShowConnect(Mo2Button.Run(o.ContainsKey("undo"), o.ContainsKey("dry-run"), o.ContainsKey("yes"), AppEnv.Current(),
+                Mo2Button.Find(new Instance(Path.GetFullPath(dir)), AppEnv.Current()), Mo2Button.Source, WindowExe()), o.ContainsKey("json"));
+        }
         var hc = Concord.Core.HouseCarl.HouseCarlClient.Locate();
         var exe = ConcordExe();
         var pluginDir = Path.GetFullPath(o.GetValueOrDefault("plugin") ?? Path.Combine(ToolFinder.ConcordDir, "plugin"));
@@ -134,7 +150,12 @@ public static partial class Program
                 o.ContainsKey("agents-note"), AppEnv.Current(), exe, pluginDir, hc.Path, hc.Where == "CONCORD_HOUSECARL", o.ContainsKey("replace"));
         }
         catch (ArgumentException ex) { return Fail(ex.Message); }
-        if (o.ContainsKey("json")) Console.WriteLine(Json.Serialize(r));
+        return ShowConnect(r, o.ContainsKey("json"));
+    }
+
+    private static int ShowConnect(ConnectResult r, bool json)
+    {
+        if (json) Console.WriteLine(Json.Serialize(r));
         else
         {
             foreach (var c in r.Changes)

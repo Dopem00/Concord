@@ -389,6 +389,10 @@ public static partial class McpServer
         ("chronicle", "install") => "install the Chronicle into the profile the delivery made",
         ("chronicle", "compact") when Text(own["step"]) == "put" => "put a Chronicle compaction into the profile (applied at that save's next load)",
         ("live", "apply") when own["write"]?.GetValueKind() == JsonValueKind.True => "SET MCM values in the running game",
+        ("settings", "change") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
+            $"CHANGE the setting {Text(own["name"])} to '{Text(own["value"])}' in its settings file (a copy is kept first; undo in one step; the game must be closed, and MO2 too unless the file is SkyrimNet's in the Overwrite folder)",
+        ("settings", "undo") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
+            $"UNDO the setting change {Text(own["name"])}: put the value from before back into its file (the game must be closed, and MO2 too unless the file is SkyrimNet's in the Overwrite folder)",
         ("update", "renames") when own["apply"]?.GetValueKind() == JsonValueKind.True => "move maps, decisions and hand-offs to renamed mod folders",
         ("perf", "on") => PerfOnWhat + " until Performance mode is turned off",
         ("perf", "next game") => PerfOnWhat + " for the next game only (it ends when the game exits)",
@@ -600,6 +604,7 @@ public static partial class McpServer
     internal static async Task<(string Text, bool Error)> AskUser(JsonObject args, CancellationToken cancel)
     {
         var ws = Text(args["workspace"]) is { Length: > 0 } w ? w : Pinned();
+        if (NoPlace(["ask", "answer"]) is { } noPlace && Text(args["workspace"]) is not { Length: > 0 }) return (noPlace, true);
         string[] Ws(params string[] c) => ws != null ? [.. c, "--workspace", ws] : c;
         var (code, status) = await RunChild(Ws("ask", "status"), TimeSpan.FromMinutes(5), cancel);
         if (code is not (0 or 2)) return (status, true);
@@ -645,6 +650,7 @@ public static partial class McpServer
         var arg = Uri.UnescapeDataString(m.Groups[2].Value);
         var ws = LastWorkspace ?? Pinned() ?? WorkspaceOf([]);
         if (ws == null) return (null, "no workspace: run concord_workspace action=init first");
+        if (LastWorkspace == null && kind is "ledger" or "session" && NoPlace([ResourceCommand(kind)]) is { } noPlace) return (null, noPlace);
         // a URI names no workspace: every answer says which one was read (the last call's, which can differ from the pinned)
         var whose = LastWorkspace != null ? "the workspace of this server's last call that named one" : "this server's default";
         // the tool calls' guard: mod / plugin pages are built from what extract writes; crash / ledger / session are logs reads

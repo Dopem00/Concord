@@ -139,11 +139,10 @@ public static class Port021Tests
     {
         Begin(patch, ws);
         var (code, text) = Cli("mo2", "rollback", "--workspace", ws);
-        Assert.Equal(1, code, "refused: " + text);
+        Assert.Equal(2, code, "refused: " + text);
         Assert.Contains("-Patch", File.ReadAllText(ModList(patch)), "nothing written");
         Assert.Contains("modlist.txt changed since", text, "what changed");
-        Assert.Contains("--force", text, "and how to go on");
-        Assert.Equal(1, text.Trim().Split('\n').Length, "in one line");
+        Assert.Contains("--accept", text, "and how to go on");
         (code, text) = Cli("mo2", "rollback", "--force", "--workspace", ws);
         Assert.Equal(0, code, "with --force: " + text);
         Assert.Contains("+Patch", File.ReadAllText(ModList(patch)), "the old list is back");

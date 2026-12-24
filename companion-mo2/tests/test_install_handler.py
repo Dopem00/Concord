@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "concord_install"))
+sys.path.insert(0, str(HERE.parent / "concord" / "concord_install"))
 import handler as H     # noqa: E402
 
 

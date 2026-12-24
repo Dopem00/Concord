@@ -22,16 +22,16 @@ DESIGN 4.7); `message` is the technical detail.
 
 | type | fields | data | notes |
 |---|---|---|---|
-| `hello` | - | `protocol, app, concord{exe, found, version}, capabilities[], settings, settingsNote?, running` (settingsNote: why the window started with the default settings) | first call of the page |
+| `hello` | - | `protocol, app, concord{exe, found, version}, capabilities[], settings, settingsNote?, running, open?` (settingsNote: why the window started with the default settings; open: what the window was started to show, as the event `open`, told once) | first call of the page |
 | `settings.get` | - | settings | |
 | `settings.set` | `patch{mode?, internet?, showCommands?, largerText?, reduceMotion?, checkOnStart?}` | settings | other keys: `bad-field` (tool paths and the list have their own requests) |
 | `settings.pickTool` | `tool: housecarl\|resaver` | settings, or `{cancelled}` | native picker; houseCARL must be `housecarl-mcp.exe` |
 | `settings.clearTool` | `tool` | settings | |
 | `workspace.use` | `instance, profile` | `{workspace{instance,profile,root}, running}` | root = `<instance>\Concord\<profile>` (Concord's default place, passed as `--workspace` on every command) |
-| `run` | `args[]`, `token?`, `track?`, `steps?[]`, `allowNexusOnce?` | `{runId, argv, online, queued}` | then events `run.*`; see Runs |
+| `run` | `args[]`, `token?`, `track?`, `steps?[]`, `allowNexusOnce?` | `{runId, argv, online, queued, waiting}` | `waiting`: the line that says what it waits for, null when it starts at once; then events `run.*`; see Runs |
 | `run.preview` | `args[]`, `allowNexusOnce?` | `{exe, argv, env, online, needsToken}` | the exact command line (Show commands, dialogs); runs nothing |
 | `stop` | `runId` | `{runId, result: gentle\|killed\|ended}` | cancel file, 10 s, then the whole tree |
-| `runs.current` | - | `{runs[], adopted}` | `adopted`: a check an earlier window started that still runs (gui\running.json) |
+| `runs.current` | - | `{runs[], adopted}` | `adopted`: a check an earlier window started that still runs (gui\running.json, gui\running-plugins.json), the plugin check first when two do |
 | `runs.history` | - | `{jobs[], unwatched[], times{}}` | the last two days: `jobs` = what the page kept with `runs.remember` (gui\history.json), `unwatched` = runs that ended while no window watched (gui\finished\, outcome `ended-unwatched`); `times` = each step's last seconds and parts, whatever its age (the total of a running check) |
 | `runs.remember` | `job{id, state, ...}` | `{kept}` | the page keeps a finished job (not `running`, at most 64 KB; the same id replaces the older copy; the last 100) so Running shows it after a restart |
 | `confirm.request` | `args[]` | `{token, argv, expiresInSec}` | only for writes (`not-a-write` otherwise); the dialog shows `argv`, the click sends `run` with `token` |
@@ -46,6 +46,12 @@ DESIGN 4.7); `message` is the technical detail.
 | `logs.where` | - | `concord logs where --json` (+ `--workspace` when a list is set): `{my_games, source: setting\|detected\|default, why, setting, notes[], readers[], editions[], missing[], saves?}` | where every log reader looks (capability `logs-folder`; older CLI: `cli-too-old`) |
 | `logs.pick` | - | `{target: logs, how, path, logs}`, or `{cancelled}` | native folder picker, then `concord tools set logs DIR`; `logs` = the new `logs.where` answer |
 | `logs.reset` | - | the `logs.where` answer | `concord tools forget logs`: back to the folder Concord finds itself |
+| `own.show` | `scope: fresh\|remove, keepUndo?, decisions?` | `concord workspace fresh\|remove-data --json`: `{scope, goes[], stays[], blockers[], undoable, keep_undo, refused?, bytes, token}` | what Settings > Concord's data would remove, and what stays; nothing changes (capability `workspace-fresh`; older CLI: `cli-too-old`). `keepUndo` is true when left out |
+| `own.do` | the same and `token` (of the `own.show` answer) | `{state: done\|partly\|refused\|failed, message, gone[], left[]}` | to the Recycle Bin, only what that answer showed. `busy` while a check runs or waits. After `remove` ended done or partly every message but `own.close` is refused (`removed`): the window writes nothing back |
+| `own.close` | - | `{closing}` | only after `remove`: the window closes, and concord then removes the window's own files |
+
+`hello` and `workspace.use` also answer `known: {instance, profile, at}`, once: the first list of a window without settings
+is one Concord has already looked at (`at` = when). The page asks "Keep it, or start fresh?".
 
 `drop.route` also takes `target: logs` (Settings' Game logs folder zone): the dropped folder, or a log file's folder, is set
 with `concord tools set logs` and the answer is `{target: logs, how: dropped, path, logs}`.
@@ -75,6 +81,12 @@ Folder result: `{target, how: picked|dropped, path, verdict{path, verdict, use, 
 | `drag.over` | `count` (no names or paths: the page shows the veil) |
 | `drag.leave` | - |
 | `drop` | `dropId, count, more, shortcut, x, y` (page pixels; answer with `drop.route`) |
+| `open` | `instance, profile, ready, same, route`: a second start of the window (Mod Organizer's Concord button) asked for this list and page. `ready`: Concord has notes for it; `same`: the window shows it already; null: not named |
+
+`ConcordDesktop.exe [--instance FOLDER --profile NAME] [--page home\|crashes]` (`Bridge/OpenRequest.cs`). There is one window
+per Concord folder and Windows user: a second start sends its request to the first over a named pipe only that user can
+open, brings it to the front and ends (`Host/OneWindow.cs`). A list needs a folder with ModOrganizer.ini; an argument the
+window cannot use is ignored.
 
 `errorKey` (from the `error:` line): `busy`, `no-instance`, `profile-not-selected`, `housecarl-other-instance`,
 `housecarl-missing`, `no-workspace`, `profile-gone`, `unknown-command` (`Bridge/Progress.cs`, `Outcome.Known`);
@@ -103,7 +115,10 @@ without `--progress jsonl` sends no end event).
   `ledger record|import`, `ignore add|remove`, `connect` without `--dry-run|--print`, `tools set|install|remove`,
   `updates` other than `plan`, and anything unknown. It runs only with a token from `confirm.request` for exactly
   those arguments, once, within 10 minutes.
-- `track: true` (and every write) runs one at a time (`run.waiting` reason `queued`) and is written to
+- `track: true` (and every write) runs one at a time (`run.waiting` reason `queued`, the line names the run it waits for:
+  "waiting for the plugin check to finish"), but `crashes`, `saves`, `dlls`, `deps`, `loot` and `which --conflicts` run beside
+  `hccheck` (CommandPolicy.RunsBesidePluginCheck). On a PC with 4 cores or 16 GB, or less, nothing runs beside it. The
+  plugin check is written to `<workspace>\gui\running-plugins.json`, every other tracked run to
   `<workspace>\gui\running.json` (pid, start ticks, argv, steps, step now). At the end it moves to
   `gui\finished\<stamp>-<pid>.json` with the outcome; a window that starts later adopts a live one (same pid and start
   time) or moves a dead one there. A command that takes no workspace (`perf ...`) takes no list lock: it is tracked

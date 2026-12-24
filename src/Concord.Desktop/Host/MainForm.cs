@@ -16,6 +16,7 @@ public sealed class MainForm : Form, IHostUi
 {
     private readonly WebView2 _web = new() { Dock = DockStyle.Fill, AllowExternalDrop = false, DefaultBackgroundColor = Color.FromArgb(9, 16, 33) };
     private readonly BridgeHost _bridge;
+    private readonly PageQueue _toPage;
     /// <summary>CONCORD_DESKTOP_SELFTEST=FILE: an unseen window that loads the page and closes after the page's first
     /// hello, writing "ok" and the reply to FILE (or "timeout"). Proves WebView2 start, the embedded page under its CSP
     /// and one bridge round trip without anyone at the screen (READY.txt, test run).</summary>
@@ -25,8 +26,9 @@ public sealed class MainForm : Form, IHostUi
 
     protected override bool ShowWithoutActivation => _selfTest != null;
 
-    public MainForm(string concordExe)
+    public MainForm(string concordExe, OpenRequest? open = null)
     {
+        _toPage = new PageQueue(WakePage, json => _web.CoreWebView2?.PostWebMessageAsJson(json));
         Text = "Concord";
         Icon = AppIcon();
         MinimumSize = WindowPlace.Smallest;
@@ -46,7 +48,7 @@ public sealed class MainForm : Form, IHostUi
             Controls.Add(_splash);
             _splash.BringToFront();
         }
-        _bridge = new BridgeHost(new BridgeOptions { ConcordExe = concordExe, AppVersion = Application.ProductVersion.Split('+')[0] }, this);
+        _bridge = new BridgeHost(new BridgeOptions { ConcordExe = concordExe, AppVersion = Application.ProductVersion.Split('+')[0], Open = open }, this);
         if (_selfTest != null)
         {
             Opacity = 0;
@@ -115,7 +117,7 @@ public sealed class MainForm : Form, IHostUi
     /// minimise too) and the screen scale they were measured at.</summary>
     private void KeepPlace()
     {
-        if (_selfTest != null) return;
+        if (_selfTest != null || _bridge.Removed) return;
         var r = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
         if (r.Width <= 0 || r.Height <= 0) return;
         var maximized = WindowState == FormWindowState.Maximized || WindowState == FormWindowState.Minimized && _maximized;
@@ -141,13 +143,30 @@ public sealed class MainForm : Form, IHostUi
     [DllImport("shcore.dll")]
     private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
 
-    // ---- the dark title bar ----
+    // ---- the title bar: dark, or light with the light look ----
 
     /// <summary>DWMWA_USE_IMMERSIVE_DARK_MODE: 20 from Windows 10 20H1 on, 19 on the builds before it.</summary>
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        var on = 1;
+        TitleBar();
+        _handle = Handle;
+        _toPage.Renew();
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        _handle = 0;
+        base.OnHandleDestroyed(e);
+    }
+
+    private int _titleDark = -1;
+
+    private void TitleBar()
+    {
+        var on = _bridge?.Settings.LightTheme == true ? 0 : 1;
+        if (on == _titleDark || !IsHandleCreated) return;
+        _titleDark = on;
         if (DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int)) != 0)
             _ = DwmSetWindowAttribute(Handle, 19, ref on, sizeof(int));
     }
@@ -245,11 +264,12 @@ public sealed class MainForm : Form, IHostUi
         string json;
         try { json = e.WebMessageAsJson; } catch (ArgumentException) { return; }
         var reply = await _bridge.HandleAsync(json);
+        TitleBar();
         Post(reply);
         if (_selfTest != null && json.Contains("\"hello\"", StringComparison.Ordinal))
         {
             File.WriteAllText(_selfTest, "ok\n" + reply + "\n");
-            Close();
+            CloseWindow();   // behind the reply
         }
     }
 
@@ -274,14 +294,44 @@ public sealed class MainForm : Form, IHostUi
         _bridge.Drop(paths, Math.Round(pt.X / scale), Math.Round(pt.Y / scale));
     }
 
+    /// <summary>A second start asked for this window (OneWindow; any thread): out of the taskbar if it was minimised, to the
+    /// front, and the page shows what was asked for.</summary>
+    public void Open(OpenRequest request)
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired) { try { BeginInvoke(() => Open(request)); } catch (InvalidOperationException) { } return; }
+        if (WindowState == FormWindowState.Minimized) WindowState = _maximized ? FormWindowState.Maximized : FormWindowState.Normal;
+        Activate();
+        _bridge.Open(request);
+    }
+
     // ---- IHostUi ----
 
     public void Post(string json)
     {
         if (IsDisposed) return;
-        if (InvokeRequired) { try { BeginInvoke(() => Post(json)); } catch (InvalidOperationException) { } return; }
-        _web.CoreWebView2?.PostWebMessageAsJson(json);
+        _toPage.Add(json);
     }
+
+    /// <summary>The wake-up of <see cref="PageQueue"/>. A message of our own and not BeginInvoke: WinForms works off everything
+    /// that was BeginInvoked in one go, so slices that ask for the next one that way never let WebView2's messages through, and
+    /// it does not say when Windows refuses the message.</summary>
+    private const int WmToPage = 0x8000 + 22;
+
+    private volatile nint _handle;
+
+    // no window (yet): nothing to wake, OnHandleCreated asks
+    private bool WakePage() => _handle is var h && (h == 0 || PostMessageW(h, WmToPage, 0, 0));
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WmToPage) { _toPage.Drain(); return; }
+        base.WndProc(ref m);
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PostMessageW(nint window, int message, nint w, nint l);
 
     private Task<T> OnUi<T>(Func<T> f)
     {
@@ -304,6 +354,8 @@ public sealed class MainForm : Form, IHostUi
     });
 
     public void OpenExternal(Uri url) => Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+
+    public void CloseWindow() => BeginInvoke(Close);
 
     public void OpenPath(string fullPath, bool folder)
     {

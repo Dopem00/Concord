@@ -31,7 +31,7 @@ window.Concord = window.Concord || {};
       return `<a class="card ${lost ? "warn" : "good"}" href="#card/changes">
         <div class="head"><span aria-hidden="true">&#x1F4D6;</span><h3>What changed</h3>${lost ? badge("amber", plural(lost, "edit lost", "edits lost")) : badge("green", "Recorded")}</div>
         <div class="big">${st && st.baseline ? `${plural(since.length, "change")} since you accepted the list on ${esc(day(st.baseline.when).split(" ").slice(0, 2).join(" "))}.` : `${plural(since.length, "change")} written down. You have not accepted the list yet.`}</div>
-        <div class="small muted">${last ? `Latest: ${esc(last.what)}, ${esc(when(last.when))}.` : ""}${lost ? ` An update undid ${plural(lost, "hand edit")} of yours.` : " Every change has a backup."}</div>
+        <div class="small muted">${last ? `Latest: ${esc(F.ledger.said(last))} ${esc(when(last.when))}.` : ""}${lost ? ` An update undid ${plural(lost, "hand edit")} of yours.` : " Every change has a backup."}</div>
         <div class="foot"><span>Ledger</span><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("update status · ledger show")}</a>`;
     }
   });
@@ -45,14 +45,14 @@ window.Concord = window.Concord || {};
     const why = `<p>When the game starts to crash, the cause is almost always in this list. Knowing what changed is half of the fix.</p>`;
     const todo = `<p>Something broke? Open History and compare a good and a bad play session. Everything fine? Accept the list as it is, so the next changes start from here.</p>`;
     if (!d) return F.detail({ title: "What changed", args: ["update", "status"], what, why, todo,
-      body: `<div class="panel"><h3>Nothing written down yet</h3><p class="muted">Concord writes a line for every change it makes and every MO2 backup it imports. Accept the list once it plays well, and this page shows everything that changed since.</p>${acceptBox(null)}</div>` });
+      body: `<div class="panel"><h3>Concord has no change of this list in its notes yet</h3><p>That does not mean that nothing changed. Concord writes down what it changes itself. What you change in Mod Organizer it learns from MO2's own backups: <a href="#history">open History</a> and press Import from MO2 backups.</p><p class="muted">Accept the list once it plays well, and this page shows what changed since.</p>${acceptBox(null)}</div>` });
     const { st, since } = d, c = (st && st.changes) || {};
     const copy = `What changed (Concord) since ${st && st.baseline ? st.baseline.when : "the start"}:\n` + since.map((e) => `- ${e.when} ${e.kind}: ${e.what}${e.why ? " (why: " + e.why + ")" : ""}`).join("\n");
     return F.detail({ title: "What changed", args: ["update", "status"], report: "state\\update-status.md", copy, what, why, todo,
       body: `<div class="summary">${[["changes written down", since.length], ["mods new", (c.new || []).length], ["mods updated", (c.changed || []).length], ["mods removed", (c.removed || []).length]].map(([l, v]) => `<div class="stat"><div class="n">${n(v)}</div><div class="l">${l}</div></div>`).join("")}</div>
       ${st && st.redo && st.redo.lost ? `<div class="err" role="alert"><h3>&#x26A0; An update undid ${plural(st.redo.lost, "hand edit")} of yours</h3><p>${st.redo.items.map((r) => `<b>${esc(r.mod)}</b>: ${esc(r.file)} (${esc(r.change)})`).join("<br>")}</p><p class="small"><a href="#history/edits">See your hand edits</a> for how to do each one again.</p></div>` : ""}
       <div class="panel timeline"><h3>Since ${st && st.baseline ? "you accepted the list, " + esc(day(st.baseline.when)) : "the first entry"}</h3>
-        ${since.length ? since.map((e) => `<div class="ev"><span class="small muted">${esc(day(e.when))}${e.approx ? " (about)" : ""}</span><span>${badge(...(F.ledger.KIND[e.kind] || ["grey", e.kind]))}</span><span>${esc(e.what)}${e.corrected ? ` ${badge("grey", "corrected")}` : ""}<br><span class="small muted">${e.why ? "Why: " + esc(e.why) : "No reason written down"}${e.backup ? " &middot; backup " + esc(e.backup) : ""}</span></span></div>`).join("")
+        ${since.length ? since.map((e) => `<div class="ev"><span class="small muted">${esc(day(e.when))}${e.approx ? " (about)" : ""}</span><span>${badge(...(F.ledger.KIND[e.kind] || ["grey", e.kind]))}</span><span>${esc(F.ledger.said(e))}${e.corrected ? ` ${badge("grey", "corrected")}` : ""}<br><span class="small muted">${e.why ? "Why: " + esc(F.ledger.why(e)) : "No reason written down"}${e.backup ? ` &middot; <span title="${esc(e.backup)}">a copy from before is kept</span>` : ""}</span></span></div>`).join("")
           : `<p class="muted">Nothing changed since then.</p>`}</div>
       ${list("New mods", c.new, "Turned on since the last check.")}${list("Updated mods", c.changed, "Their own files changed.")}
       ${list("Only patched", c.patched_only, "Their own files are the same; only a mod that overrides them changed.")}${list("Removed mods", c.removed, "Turned off or deleted since the last check.")}

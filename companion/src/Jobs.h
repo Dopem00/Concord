@@ -13,11 +13,16 @@ namespace Companion
 
 namespace Companion::Jobs
 {
-	// Where a long job is (status.json's state).
-	using Progress = std::function<void(const std::string&)>;
+	// What a running job reports and asks. Every one may be empty.
+	struct Hooks
+	{
+		std::function<void(const std::string&)> progress;  // where a long job is (status.json's state)
+		std::function<void(const json&)>        partial;   // the result so far: what is left of it when the game closes
+		std::function<bool()>                   stop;      // the player asked to stop this job
+	};
 
 	// Runs one request (status, dump or apply) on the worker thread and returns the result document. Never throws.
-	json Run(const json& a_request, const std::string& a_id, const Progress& a_progress = {});
+	json Run(const json& a_request, const std::string& a_id, const Hooks& a_hooks = {});
 
 	// UTC, ISO 8601, seconds.
 	std::string Now();

@@ -8,6 +8,9 @@
 # (about 50 MB zipped; with a copy for each it was 86), the licences of .NET in licenses\dotnet\, the Claude Code plugin
 # and skills, the window's readme, README, LICENSE, CHANGELOG and THIRD-PARTY-NOTICES, and companion\ with
 # release\ConcordCompanion-<version>.zip. No .pdb files. Everything sits in one Concord\ folder at the top of the zip.
+# In that folder a person sees the two programs, the texts and plugin\, companion\, tools\ and licenses\. The other files
+# (about 240) are in app\, with both programs once more: they start each other from there. The two at the top are the same
+# starters, told to load app\concord.dll and app\ConcordDesktop.dll.
 # The .NET inside is the runtime pack of the SDK that builds it: a .NET security fix reaches users with a new build.
 # -Package -NoRuntime writes the small package instead (5 MB; it needs the .NET 10 Desktop Runtime on the PC) to
 # release\small\Concord-<version>.zip. It is not a second download for people to choose from.
@@ -17,6 +20,7 @@
 # tools\package-companion.ps1 (as 0.1.x did), and a failed build stops the package. Without a build root it says so and the
 # package goes without it; -RequireCompanion makes that an error (the release pages name the companion zip: Grok p369).
 # Concord Capture (companion-mo2) is not in it: it has not run in a real Mod Organizer yet (guifix2_1221).
+# The button for Mod Organizer is (mo2-plugin\concord, from companion-mo2\concord): `concord connect mo2` copies it.
 # -Desktop is kept for old command lines: the window is in the one download now, so it only says so.
 # -SelfContained is kept for old command lines: -Package has .NET inside now.
 # -DryRun prints the dotnet publish command lines and the zip path and stops: nothing is built, copied or removed.
@@ -114,7 +118,7 @@ if ($Package) {
         New-Item -ItemType Directory -Force (Split-Path (Join-Path $pack $rel)) | Out-Null
         Copy-Item $f.FullName (Join-Path $pack $rel)
     }
-    Copy-Item (Join-Path $root "src\Concord.Desktop\README-Desktop.txt") $pack
+    Copy-Item (Join-Path $root "src\Concord.Desktop\README-Desktop.txt"), (Join-Path $root "src\Concord.Desktop\REMOVE.txt") $pack
     if (-not $NoRuntime) {
         # .NET's own licence and notices, from the runtime packs just published (the deps file names their version)
         $packs = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:USERPROFILE ".nuget\packages" }
@@ -148,6 +152,26 @@ if ($Package) {
         New-Item -ItemType Directory -Force (Join-Path $pack "companion") | Out-Null
         Copy-Item $companion (Join-Path $pack "companion")
     } else { Write-Output "no $companion - the package goes without the companion" }
+    if (-not $NoRuntime) {
+        $app = Join-Path $pack "app"
+        New-Item -ItemType Directory -Force $app | Out-Null
+        $onTop = @("app", "plugin", "companion", "tools", "licenses", "README.md", "README-Desktop.txt", "REMOVE.txt", "LICENSE", "NOTICE", "CHANGELOG.md", "THIRD-PARTY-NOTICES.md")
+        Get-ChildItem $pack | Where-Object { $_.Name -notin $onTop } | Move-Item -Destination $app
+        # a starter holds the name of the file it loads, with room for a longer one (the SDK writes it the same way)
+        $latin = [System.Text.Encoding]::GetEncoding(28591)
+        foreach ($name in "concord", "ConcordDesktop") {
+            $bytes = [System.IO.File]::ReadAllBytes((Join-Path $app "$name.exe"))
+            $old = "$name.dll" + ([string][char]0) * 64
+            $text = $latin.GetString($bytes)
+            $at = $text.IndexOf($old, [System.StringComparison]::Ordinal)
+            if ($at -lt 0 -or $text.IndexOf($old, $at + 1, [System.StringComparison]::Ordinal) -ge 0) { throw "$name.exe does not name $name.dll once" }
+            $new = $latin.GetBytes("app\$name.dll")
+            [System.Array]::Copy($new, 0, $bytes, $at, $new.Length)
+            [System.IO.File]::WriteAllBytes((Join-Path $pack "$name.exe"), $bytes)
+        }
+        & (Join-Path $pack "concord.exe") help | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "the concord.exe at the top of the package does not start app\concord.dll" }
+    }
     if (Test-Path $zip) { Remove-Item -Force $zip }
     # entry by entry with "/" separators: Windows PowerShell 5 (Compress-Archive, ZipFile) writes "\" into entry names,
     # which the zip format does not allow

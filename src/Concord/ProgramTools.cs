@@ -36,6 +36,7 @@ public static partial class Program
         foreach (var t in ToolFinder.Known)
         {
             var f = ToolFound(t);
+            (bool Ok, string Line)? started = f.Path != null && ToolStarted.Tested.Contains(t.Name) ? ToolStarted.Check(t, f.Path) : null;
             var own = ToolInstall.FolderFor(t);
             var inOwn = f.Path != null && Path.GetFullPath(f.Path).StartsWith(Path.GetFullPath(own).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
             var loose = Path.Combine(dir, t.Program);
@@ -43,8 +44,17 @@ public static partial class Program
             {
                 ["name"] = t.Name, ["label"] = t.Label, ["program"] = t.Program, ["page"] = t.Page.Length > 0 ? t.Page : null,
                 ["found"] = f.Path != null, ["path"] = f.Path, ["where"] = f.Where.Length > 0 ? f.Where : null,
+                // found, and it started once (null: no start test for it); why it did not
+                ["started"] = started?.Ok, ["start_line"] = started is { Line.Length: > 0 } s ? s.Line : null,
+                ["runtime"] = t.Name == "housecarl" && DotNet.For(t.Label, f.Path, DotNet.HouseCarlNeeds) is { } rt
+                    ? new JsonObject { ["name"] = rt.Name, ["tool"] = rt.Tool, ["state"] = rt.State, ["version"] = rt.Version, ["system"] = rt.System, ["page"] = rt.Page, ["pick"] = rt.Pick, ["text"] = rt.Text } : null,
+                ["zip_here"] = f.Path == null ? ToolFinder.ZipHere(t.Name) : null,
+                ["get"] = f.Path == null && f.Where != Concord.Core.HouseCarl.HouseCarlClient.SwitchedOff && ToolGet.OfferFor(t.Name, "missing") is { } offer
+                    ? JsonSerializer.SerializeToNode(offer, Json.Options) : null,
                 ["notes"] = new JsonArray(f.Notes.Select(n => (JsonNode)n!).ToArray()),
                 ["set"] = set.GetValueOrDefault(t.Name),
+                // "Do not use houseCARL": switched off by the user (tools off)
+                ["off"] = f.Where == Concord.Core.HouseCarl.HouseCarlClient.SwitchedOff,
                 ["folder"] = own, ["folder_exists"] = Directory.Exists(own),
                 // in Concord's tools folder: own folder, loose in tools\ (the 11.4 tip), or elsewhere
                 ["in_tools"] = f.Path == null ? null : inOwn ? "own-folder"
@@ -82,7 +92,7 @@ public static partial class Program
         return 0;
     }
 
-    /// <summary>tools open | install | remove; null = not one of these (RunTools goes on).</summary>
+    /// <summary>tools open | install | get | remove; null = not one of these (RunTools goes on).</summary>
     private static int? RunToolsMore(List<string> a, Dictionary<string, string> o)
     {
         var json = o.ContainsKey("json");
@@ -105,7 +115,7 @@ public static partial class Program
                 var made = !Directory.Exists(dir);
                 Directory.CreateDirectory(dir);
                 if (json) PrintJson(new JsonObject { ["name"] = tool.Name, ["label"] = tool.Label, ["path"] = dir, ["made"] = made });
-                else Console.WriteLine($"{tool.Label}: {dir}{(made ? " (made now)" : "")} - unzip {tool.Label} into this folder, or drop its archive on the window");
+                else Console.WriteLine($"{tool.Label}: {dir}{(made ? " (made now)" : "")} - unzip {tool.Label} into this folder, or drop its archive or folder on the window");
                 return 0;
             }
             // "install NAME ARCHIVE" (DESIGN M28's form) = "install ARCHIVE --name NAME"
@@ -129,23 +139,14 @@ public static partial class Program
                     r = new ToolInstall.Result { State = "failed", DryRun = o.ContainsKey("dry-run"), Message = $"tools install stopped: {e.Message.Split('\n')[0]}" };
                     r.Archive.Path = archive;
                 }
-                if (ws != null && !r.DryRun && r.State is "done" or "rollback")
-                    Ledger(ws, r.State == "done" ? $"tools install: {r.Label} into tools\\{r.Label}{(r.OldRecycled ? " (update; the old copy is in the Recycle Bin)" : r.OldKept != null ? $" (update; the old copy is {r.OldKept})" : "")}"
-                                                 : $"tools install: {r.Label} did not start, rolled back", r.ProgramAfter, r.Archive.Path);
-                if (json) PrintJson(JsonSerializer.SerializeToNode(r, Json.Options)!);
-                else
-                {
-                    Console.WriteLine($"[{r.State}] {r.Message}");
-                    if (r.Archive.Type.Length > 0)
-                        Console.WriteLine($"  archive: {r.Archive.Path} ({r.Archive.Type}, {r.Archive.Files:N0} files, {r.Archive.UnpackedBytes:N0} bytes unpacked" +
-                                          $"{(r.Archive.ZoneMark ? "; marked as downloaded from the internet: the mark is kept on each file" : "")})");
-                    foreach (var p in r.Unsafe.Take(10)) Console.WriteLine($"  unsafe: {p.Entry}: {p.Why}");
-                    if (r.Destination != null) Console.WriteLine($"  into: {r.Destination}{(r.Strip != null ? $" (without the archive's top folder {r.Strip})" : "")}");
-                    if (r.Fingerprint.State != "skipped") Console.WriteLine($"  Nexus fingerprint: {r.Fingerprint.State}{(r.Fingerprint.Line != null ? $" - {r.Fingerprint.Line}" : "")}");
-                    if (r.Loose != null) Console.WriteLine($"  note: {r.Loose} lies loose in the tools folder; move it, with the files that came with it, into tools\\{r.Label}");
-                    foreach (var n in r.Notes) Console.WriteLine($"  note: {n}");
-                }
-                return r.ExitCode;
+                return Answer(r, ws, "install");
+            }
+            // "Install it for me" (0.2.2): the tool's own release from Concord's fixed list, then the install above
+            case ["get", var name]:
+            {
+                Workspace? ws = o.ContainsKey("workspace") ? OpenWorkspace(o) : null;
+                return Answer(ToolGet.Get(name, o.ContainsKey("dry-run"), o.ContainsKey("update"), o.ContainsKey("offline") || Concord.Core.Util.Offline.On,
+                                          ws?.Config.Instance, new RunLog { Quiet = json }), ws, "get");
             }
             case ["remove", var name]:
             {
@@ -153,14 +154,55 @@ public static partial class Program
                 var (state, message, recycled, forgot, kept) = ToolInstall.Remove(name);
                 if (ws != null && state == "removed")
                     Ledger(ws, $"tools remove: {ToolFinder.Get(name).Label} {(kept != null ? "moved aside (no Recycle Bin)" : "to the Recycle Bin")}", kept ?? recycled, null);
-                if (json) PrintJson(new JsonObject { ["state"] = state, ["message"] = message, ["recycled"] = recycled, ["forgot"] = forgot, ["kept"] = kept });
+                // another copy that Concord did not install is still found: named, never touched (0.2.2)
+                var left = state == "busy" ? null : ToolFound(ToolFinder.Get(name));
+                if (left?.Path != null)
+                    message += $". Another copy is still used: {left.Path} (found in {left.Where}). " + (ToolFinder.Get(name).Name == "housecarl"
+                        ? Concord.Core.HouseCarl.HouseCarlClient.NotOurs(left) + ". To go on without houseCARL and delete nothing, switch it off: concord tools off housecarl"
+                        : "Concord did not put it there, so it stays");
+                if (json) PrintJson(new JsonObject { ["state"] = state, ["message"] = message, ["recycled"] = recycled, ["forgot"] = forgot, ["kept"] = kept,
+                    ["still"] = left?.Path, ["still_where"] = left?.Path != null ? left.Where : null });
                 else Console.WriteLine($"[{state}] {message}");
                 return state == "busy" ? 3 : 0;
             }
-            case ["install", ..] or ["open", ..] or ["remove", ..]:
-                return Fail("usage: concord tools install ARCHIVE [--name NAME] [--dry-run] [--update] [--fingerprint] [--offline] [--json] | open NAME | remove NAME");
+            case ["off" or "on", var name]:
+            {
+                // "Do not use houseCARL" (0.2.2): remembered in tools.json; nothing is deleted
+                if (ToolFinder.Get(name).Name != "housecarl") return Fail($"tools {a[0]} is for housecarl only; concord tools forget {name} forgets a path you set");
+                ToolFinder.Switch(name, a[0] == "off");
+                var now = ToolFound(ToolFinder.Get(name));
+                var said = a[0] == "off" ? "houseCARL is switched off: Concord does not use it, wherever a copy lies. Nothing was deleted. The checks run without the plugin check"
+                    : now.Path != null ? $"houseCARL is switched on: {now.Path} (found in {now.Where})" : "houseCARL is switched on, but Concord did not find it on this PC";
+                if (json) PrintJson(new JsonObject { ["state"] = a[0], ["message"] = said, ["path"] = now.Path });
+                else Console.WriteLine(said);
+                return 0;
+            }
+            case ["install", ..] or ["get", ..] or ["open", ..] or ["remove", ..]:
+                return Fail("usage: concord tools install ARCHIVE|FOLDER [--name NAME] [--dry-run] [--update] [--fingerprint] [--offline] [--json] | get NAME [--dry-run] [--update] [--offline] [--json] | open NAME | remove NAME");
         }
         return null;
+
+        // one answer for install and get: the ledger line, then JSON or words
+        int Answer(ToolInstall.Result r, Workspace? ws, string verb)
+        {
+            if (ws != null && !r.DryRun && r.State is "done" or "rollback")
+                Ledger(ws, r.State == "done" ? $"tools {verb}: {r.Label} into tools\\{r.Label}{(r.OldRecycled ? " (update; the old copy is in the Recycle Bin)" : r.OldKept != null ? $" (update; the old copy is {r.OldKept})" : "")}"
+                                             : $"tools {verb}: {r.Label} did not start, rolled back", r.ProgramAfter, r.Archive.Path);
+            if (json) PrintJson(JsonSerializer.SerializeToNode(r, Json.Options)!);
+            else
+            {
+                Console.WriteLine($"[{r.State}] {r.Message}");
+                if (r.Archive.Type.Length > 0)
+                    Console.WriteLine($"  archive: {r.Archive.Path} ({r.Archive.Type}, {r.Archive.Files:N0} files, {r.Archive.UnpackedBytes:N0} bytes unpacked" +
+                                      $"{(r.Archive.ZoneMark ? "; marked as downloaded from the internet: the mark is kept on each file" : "")})");
+                foreach (var p in r.Unsafe.Take(10)) Console.WriteLine($"  unsafe: {p.Entry}: {p.Why}");
+                if (r.Destination != null) Console.WriteLine($"  into: {r.Destination}{(r.Strip != null ? $" (without the archive's top folder {r.Strip})" : "")}");
+                if (r.Fingerprint.State != "skipped") Console.WriteLine($"  Nexus fingerprint: {r.Fingerprint.State}{(r.Fingerprint.Line != null ? $" - {r.Fingerprint.Line}" : "")}");
+                if (r.Loose != null) Console.WriteLine($"  note: {r.Loose} lies loose in the tools folder; move it, with the files that came with it, into tools\\{r.Label}");
+                foreach (var n in r.Notes) Console.WriteLine($"  note: {n}");
+            }
+            return r.ExitCode;
+        }
 
         static void Ledger(Workspace ws, string what, string? file, string? from)
         {

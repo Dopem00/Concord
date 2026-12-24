@@ -1,0 +1,31 @@
+Remove Concord completely
+
+1. Close Mod Organizer and your AI app (Claude, Codex or another one).
+   Open Concord and press Settings > Concord's data > Remove Concord's data.
+   It shows what goes and what stays. Press the button. Concord closes by itself.
+2. Delete the Concord folder you unzipped.
+3. If you installed Concord Companion, remove it in Mod Organizer like any other mod.
+
+Do step 1 first, while Concord still works. Only Concord can take its own lines out of your AI app again.
+
+Good to know
+- Everything goes to the Recycle Bin. Concord's notes are really gone when you empty it.
+- Can a change you made with Concord still be undone? Then Concord asks whether to keep the undo list. If you keep it,
+  that part of the Concord folder in Mod Organizer's folder stays. Untick it to remove everything.
+- Your mods, profiles and saves are not touched. Patches, mods and profile copies that Concord made for you stay too.
+  Concord lists them. Remove them in Mod Organizer if you do not want them.
+- houseCARL is another program. Concord forgets where it is, but does not remove it. If you do not want it, remove it
+  yourself.
+
+Only want to start again with a list?
+Press Settings > Concord's data > Start fresh. You do not have to install anything again.
+
+Did you already delete the Concord folder?
+Unzip Concord again and do the three steps. Or do it by hand:
+- Close Mod Organizer. Delete the folder "Concord" in Mod Organizer's folder. It is the one that holds a folder for each
+  profile, with a file workspace.json in it. Portable Mod Organizer: it is beside ModOrganizer.exe. Normal install: it is
+  in %LOCALAPPDATA%\ModOrganizer, in the folder of your game or instance. Do not delete the Mod Organizer folder itself.
+- Delete the folder %LOCALAPPDATA%\Concord.
+- Claude Code: run "claude mcp remove concord".
+
+Without the window: "concord workspace remove-data" shows what goes, "concord workspace remove-data --yes" does it.

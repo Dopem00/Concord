@@ -1,0 +1,192 @@
+// The three ways to give Concord a helper program (tooldrop_1224; the owner, 24 Dec: "really clearly tell people to just
+// drag and drop its helper programs ... or point concord to their installation folders"). Get ready, Settings and Your
+// tools draw the same box in the same order:
+//   1  Install it for me (only a program on Concord's fixed list, row.get) or, for the others, the program's own page
+//   2  Have the zip? Drop it anywhere on this window, or Choose the zip...
+//   3  Already installed? Show Concord its folder
+// and handle what the window's host says about a drop or a pick (BridgeHost.ToolAnswerAsync):
+//   { refused }            why nothing was set, in one sentence
+//   { archive, path }      a zip, 7z or rar: the install dialog opens (full/install/page.js)
+//   { choose, dropId }     more than one program in that folder: which one?
+//   { ask, folder, ... }   a folder outside Concord's tools folder: copy it in, or use it where it is?
+//   { exe, tool, label }   set
+window.Concord = window.Concord || {};
+(function (C) {
+  const { $, $$, esc, badge, ext } = C.util;
+  const B = C.B;
+
+  // the CLI's names -> what the person reads. zip: Concord can install it from its zip
+  const TOOLS = {
+    housecarl: { label: "houseCARL", exe: "housecarl-mcp.exe", zip: true, page: B.HOUSECARL_PAGE, what: "Reads the plugins in your list. The plugin check and your MCM menus' hotkeys need it." },
+    resaver: { label: "ReSaver++", exe: "resaverpp-cli.exe", zip: true, page: B.RESAVER_PAGE, what: "Looks deeper into your saves and makes cleaned copies of them." },
+    ffmpeg: { label: "ffmpeg", exe: "ffmpeg.exe", zip: true, page: "https://ffmpeg.org/download.html", what: "Turns a video into pictures, so your AI app can look at it." },
+    pitfalls: { label: "Papyrus Pitfalls", exe: "papyrus-pitfalls.exe", zip: true, page: "", what: "Adds more rules to the script check. For people who write scripts. It has no public download yet." },
+    wham: { label: "WHAM", exe: "nexus-api-tool.exe", zip: true, page: "", what: "Looks up mods on Nexus for your AI app." },
+    "7z": { label: "7-Zip", exe: "7z.exe", zip: false, page: "https://www.7-zip.org/", what: "Opens .7z and .rar files." },
+  };
+  // the page's own ids (tools.json, Settings) -> the CLI's names
+  const ALIAS = { resaverpp: "resaver", papyrus_pitfalls: "pitfalls", seven_zip: "7z" };
+  const toolId = (id) => ALIAS[id] || id;
+  const setName = (id) => id === "resaver" ? "resaverpp" : id;
+  const size = (n) => n >= 1048576 ? `${Math.round(n / 1048576)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+  const host = (u) => { try { return new URL(u).hostname; } catch { return u; } };
+
+  // houseCARL's own setup program is for AI apps. Said in full-size text, before the three ways (LEAD_NOTE_1)
+  const setupNote = (mode) => mode === "ai"
+    ? `<div class="b-hcnote" data-part="hc-note"><b>You use an AI app: houseCARL-Setup.exe is your way.</b> It adds houseCARL to your AI app. Then show Concord its folder below. If you want houseCARL for Concord alone, drop the zip here.</div>`
+    : `<div class="b-hcnote" data-part="hc-note"><b>Do not run houseCARL-Setup.exe. It is only for AI apps.</b> Drop the zip here, Concord does the rest.<div>No AI needed: Concord starts it itself. You do not need its setup program.</div></div>`;
+
+  // the .NET a program needs (row.runtime, setup --json), a line of its own (LEAD_NOTE_2). own: Concord lends it the .NET
+  // it brings; found: Windows has it; missing: where to get it and what to pick there
+  function runtimeLine(rt, mode) {
+    if (!rt) return "";
+    const page = ext(rt.page, "Get .NET from Microsoft").replace("<a ", '<a class="btn" '), pick = `<div class="small">On that page pick <b>${esc(rt.pick)}</b>. Then press Check again.</div>`;
+    const body = rt.state === "missing" ? `<b>&#x2716; ${esc(rt.name)}: missing. ${esc(rt.tool)} cannot start without it.</b> ${page}${pick}<div class="small muted">The .NET inside Concord only works for Concord.</div>`
+      : rt.state === "own" ? `&#x2714; ${esc(rt.tool)} runs on the .NET that comes with Concord (${esc(rt.version)}). Nothing to install.${mode === "ai" && !rt.system
+        ? `<div class="mt6"><b>Your AI app starts ${esc(rt.tool)} without Concord, and then Windows needs .NET.</b> It is missing. ${page}${pick}</div>` : ""}`
+      : `&#x2714; ${esc(rt.name)}: found (${esc(rt.version)}).`;
+    return `<div class="b-runtime" data-part="runtime" data-state="${esc(rt.state)}">${body}</div>`;
+  }
+
+  // the box itself. row: the tool's row of setup --json (get, zip_here), when there is one; opts: { mode, internet, page }
+  function box(id, row, opts) {
+    const t = TOOLS[id], o = opts || {}, g = row && row.get, page = o.page || t.page, never = o.internet === "never";
+    const one = g ? `<b>Let Concord get it</b>
+        <button class="btn primary" data-b-get="${id}"${never ? ' disabled aria-disabled="true"' : ""}>Install it for me</button>
+        <div class="small muted">${never ? "Off: your Internet setting is Never. Use the zip instead." : `${esc(t.label)} ${esc(g.version)}, ${size(g.size)}, from ${esc(host(g.from))}. You see everything before it starts.`}</div>`
+      : `<b>Get it</b>${page ? `<div>${ext(page, "Get " + t.label).replace("<a ", '<a class="btn" ')}</div><div class="small muted">Opens its page in your browser.</div>` : `<div class="small muted">Concord has no download page for it.</div>`}`;
+    const two = t.zip ? `<b>Have the zip?</b><div class="dropzone slim b-tooldrop" data-part="tooldrop-hint">&#x2B07; Drop it anywhere on this window</div>
+        <button class="btn" data-b-zip="${id}">Choose the zip&hellip;</button>${g && page ? `<div class="small muted">No zip yet? ${ext(page, "Get " + t.label)}</div>` : ""}`
+      : `<b>Run its installer</b><div class="small muted" data-part="tooldrop-hint">${esc(t.label)} comes with its own installer. Then press Check again.</div>
+        <button class="btn ghost" data-b-recheck>&#x21BB; Check again</button>`;
+    return `<div class="b-ways" data-part="ways" data-ways="${id}">
+      <div class="b-wayfor">${esc(t.what)}</div>${id === "housecarl" ? setupNote(o.mode) : ""}
+      ${row && row.zip_here ? `<div class="b-ziphere" data-part="zip-here"><b>The zip is here, press Install.</b> <span class="mono small">${B.pathBreaks(row.zip_here)}</span> <button class="btn primary" data-b-ziphere="${esc(row.zip_here)}" data-tool-id="${id}">Install</button></div>` : ""}
+      <div class="b-waygrid"><div class="b-way" data-way="get">${one}</div><div class="b-way" data-way="zip">${two}</div>
+        <div class="b-way" data-way="folder"><b>Already installed? Show Concord its folder</b><div class="small muted">Or drop the folder, or its .exe, on this window.</div>
+          <div class="row"><button class="btn" data-b-toolfolder="${id}">Choose the folder&hellip;</button><button class="btn ghost" data-b-settool="${esc(setName(id))}" title="${esc(t.exe)}">Pick the .exe&hellip;</button></div></div></div></div>`;
+  }
+  // open while the program is missing, folded behind one line once it is there
+  function ways(name, row, opts) {
+    const id = toolId(name);
+    if (!TOOLS[id]) return "";
+    const html = box(id, row, opts);
+    return runtimeLine(row && row.runtime, opts && opts.mode) + (opts && opts.there ? `<details class="b-fold small" data-part="ways-more"><summary class="muted pointer">Use another copy</summary>${html}</details>` : html) + toolDropMsg(id);
+  }
+
+  // ---------- what the host said ----------
+  // The row's note stays through the page being drawn again (dropNote, for half a minute).
+  let dropNote = null, wired = null;
+  function toolDropMsg(where) {
+    const html = dropNote && dropNote.where === where && Date.now() < dropNote.until ? dropNote.html : "";
+    return `<div data-part="tooldrop-msg" data-for="${esc(where)}" aria-live="polite">${html}</div>`;
+  }
+  const own = (where) => $(`[data-part="tooldrop-msg"][data-for="${where}"]`);
+  const msgBox = (where) => wired && (own(where) || own("any"));
+  // said in the row (or on the panel); a page with neither says it in a dialog
+  function say(where, html) {
+    let b = msgBox(where);
+    if (!b) {
+      B.modal(`<h2 id="modal-title">What you dropped</h2><div data-part="tooldrop-dialog"></div><div class="row end"><button class="btn primary" data-close>OK</button></div>`);
+      b = $('[data-part="tooldrop-dialog"]');
+    }
+    if (!b) { B.toast(html); return null; }
+    b.innerHTML = html;
+    if (b.scrollIntoView) b.scrollIntoView({ block: "nearest" });
+    return b;
+  }
+  const clear = (b) => { if (b.closest("#modal")) B.closeModal(); else b.innerHTML = ""; };
+  const redraw = () => { B.forgetSetup(); if (wired && wired.onSet) wired.onSet(); };
+
+  // the install dialogs (full/install/page.js) over whatever page is open
+  const installer = () => C.full && C.full.install;
+  function installCtx(a) {
+    const s = (C.full && C.full.shell) || {};
+    return { adapter: a, a, openModal: s.openModal, closeModal: s.closeModal, rerender: redraw };
+  }
+  function installZip(a, id, path) {
+    if (!installer()) return B.toast("This window cannot install a zip yet.");
+    return installer().open(installCtx(a), id ? TOOLS[id].label : null, path);
+  }
+  function refused(where, why) {
+    if (dropNote && dropNote.where === where) dropNote = null; // an earlier "Set by you" note no longer stands there
+    return say(where, `<div class="err small" role="alert" data-state="refused">&#x2716; Not set: ${esc(String(why).replace(/\.$/, ""))}. Nothing was changed.</div>`);
+  }
+  const words = (e) => (e && e.message) || String(e);
+  function handle(a, r, where) {
+    if (!r || r.ignored) return;
+    if (r.refused) return refused(where, r.refused);
+    if (r.archive) return installZip(a, r.tool && TOOLS[toolId(r.tool)] ? toolId(r.tool) : null, r.path);
+    // the same drop again, with the person's answer: the host kept its path under dropId
+    const answer = (b, sel, target) => {
+      if (b) $$(sel, b).forEach((btn) => btn.addEventListener("click", async () => {
+        const to = target(btn);
+        clear(b);
+        try { handle(a, await a.routeDrop(r.dropId, to), where); } catch (e) { refused(where, words(e)); }
+      }));
+    };
+    if (r.choose && r.choose.length)
+      return answer(say(where, `<div class="small" data-state="choose">This folder holds more than one tool Concord runs. Which one did you mean?
+          <div class="row mt6">${r.choose.map((c) => `<button class="btn ghost" data-b-droptool="${esc(c.tool)}" title="${esc(c.exe)}">${esc(c.label)}</button>`).join("")}</div></div>`), "[data-b-droptool]", (btn) => "settool:" + btn.dataset.bDroptool);
+    if (r.ask) {
+      const copy = r.can_copy === false ? "" : `<button class="btn${r.recommend ? " primary" : ""}" data-b-copytool>Copy it into Concord's tools folder${r.recommend ? " (recommended)" : ""}</button>`;
+      const b = say(where, `<div class="b-ask" data-state="ask"><b>&#x2714; This is ${esc(r.label)}.</b> <span class="small mono">${B.pathBreaks(r.folder)}</span>
+          <div class="row mt6">${copy}<button class="btn" data-b-usetool>Use it where it is</button></div>
+          ${r.recommend ? `<div class="small muted">It is in a folder that people empty. Concord's own copy stays.</div>` : ""}</div>`);
+      answer(b, "[data-b-usetool]", () => "use:" + r.tool);
+      if (b) $$("[data-b-copytool]", b).forEach((btn) => btn.addEventListener("click", () => { clear(b); installZip(a, toolId(r.tool), r.folder); }));
+      return;
+    }
+    if (r.exe) {
+      const html = `<div class="small" data-state="set">&#x2714; Set by you: Concord uses <span class="mono">${esc(r.exe)}</span> for ${esc(r.label || r.tool)}.</div>`;
+      dropNote = { where: wired && own(r.tool) ? r.tool : where, html, until: Date.now() + 30000 };
+      if (msgBox(dropNote.where)) say(dropNote.where, html);
+      B.toast(`&#x2714; Concord remembers ${esc(r.exe)}.`);
+      redraw();
+    }
+  }
+  function onDrop(a, d) {
+    if (!d || !/^settool:/.test(d.target || "")) return;
+    const where = d.target.slice(8);
+    if (d.error) return refused(where, words(d.error));
+    handle(a, d.tool, where);
+  }
+
+  // a page with tool rows: its buttons, its drops, and what to draw again (onSet). Returns the cleanup function
+  function wireToolDrop(root, a, onSet) {
+    const me = { onSet }, click = (attr, f) => $$(`[${attr}]`, root).forEach((b) => b.addEventListener("click", () => f(b)));
+    wired = me;
+    click("data-b-get", (b) => installer() && installer().get(installCtx(a), TOOLS[b.dataset.bGet].label));
+    click("data-b-ziphere", (b) => installZip(a, b.dataset.toolId, b.dataset.bZiphere));
+    click("data-b-zip", async (b) => {
+      try { const r = await a.pickFile({ kind: "archive" }); if (r && r.path) installZip(a, b.dataset.bZip, r.path); } catch (e) { refused(b.dataset.bZip, words(e)); }
+    });
+    click("data-b-toolfolder", async (b) => {
+      const id = b.dataset.bToolfolder;
+      try { handle(a, await a.pickFolder({ target: "settool:" + id }), id); } catch (e) { refused(id, words(e)); }
+    });
+    if (!a.on) return () => { if (wired === me) wired = null; };
+    const offDrag = a.on("drag", (d) => document.body.classList.toggle("b-dragging", !!(d && d.over)));
+    const offDrop = a.on("drop", (d) => { document.body.classList.remove("b-dragging"); onDrop(a, d); });
+    return () => { offDrag(); offDrop(); document.body.classList.remove("b-dragging"); if (wired === me) wired = null; };
+  }
+  // every other page (plug.js, once per window): a drop there works too, and is answered in a dialog
+  function dropAnywhere(a) {
+    let veil = null;
+    const show = (on) => {
+      if (on && !veil && !wired && !$(".dropveil")) {
+        veil = document.createElement("div");
+        veil.className = "dropveil";
+        veil.setAttribute("aria-hidden", "true");
+        veil.dataset.part = "tool-veil";
+        veil.innerHTML = `<div><div class="b-icon40">&#x2B07;</div><b>Drop a helper program</b><div class="muted">Its zip, its folder or its .exe. Concord looks at it first.</div></div>`;
+        document.body.appendChild(veil);
+      }
+      if (!on && veil) { veil.remove(); veil = null; }
+    };
+    a.on("drag", (d) => show(!!(d && d.over)));
+    a.on("drop", (d) => { show(false); if (!wired) onDrop(a, d); });
+  }
+
+  Object.assign(B, { TOOLS, toolId, ways, runtimeLine, toolDropMsg, wireToolDrop, dropAnywhere });
+})(window.Concord);

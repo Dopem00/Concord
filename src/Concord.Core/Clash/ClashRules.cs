@@ -117,7 +117,7 @@ public sealed class ClashRules(IClashSource source, ModGroups groups)
             FormId = source.FormId(chain.Key),
             Type = mine.Type,
             EditorId = Known(mine.EditorId) ?? Known(now.EditorId),
-            Name = Known(mine.Name) ?? Known(now.Name),
+            Name = Known(mine.Name) ?? Known(now.Name) ?? _fields.PlacedName(mine),
             Side = side,
             Mine = Name(chain, at),
             OtherMod = side == ClashSide.Wins ? ModOf(chain, at) : null,
@@ -317,7 +317,7 @@ public sealed class ClashRules(IClashSource source, ModGroups groups)
                 Verdict = ClashVerdict.Wanted,
                 Wanted = ClashWanted.Known,
                 Rule = 1,
-                Why = "A tool rebuilt it from your version",
+                Why = "A tool wrote this record again after your version",
                 By = _rules.Name(_chain, tool),
             }, tool, Everything));
         }
@@ -395,7 +395,7 @@ public sealed class ClashRules(IClashSource source, ModGroups groups)
             ClashFields.IsEntryList(_type, field) ? tool => IsListBack(tool, field, Gone(field), Returned(field)) : asItWas;
 
         private string ShowSpots(ClashVersion v, string field, List<int> spots) =>
-            string.Join(", ", spots.Take(MostWords).Select(o => _fields.ShowWord(v, field, o))) +
+            string.Join(", ", spots.Take(MostWords).Select(o => _fields.ShowSpot(v, field, o)).Distinct()) +
             (spots.Count > MostWords ? $" and {spots.Count - MostWords} more" : "");
 
         private string ExactSpots(ClashVersion v, string field, List<int> spots)

@@ -48,8 +48,26 @@ public sealed class Baseline
 
 public static class Baselines
 {
-    public static string Dir(Workspace ws) => Path.Combine(ws.Root, "baseline");
+    /// <summary>The baseline's folder. Concord stopped while it saved one: the new one when it was whole (its baseline.json
+    /// is written last), otherwise the one before, which is still there under another name.</summary>
+    public static string Dir(Workspace ws)
+    {
+        var dir = Path.Combine(ws.Root, "baseline");
+        return Whole(dir) ? dir : Whole(dir + "-new") ? dir + "-new" : Whole(dir + "-previous") ? dir + "-previous" : dir;
+    }
+
+    private static bool Whole(string dir) => System.IO.File.Exists(Path.Combine(dir, "baseline.json"));
     private static string File(Workspace ws) => Path.Combine(Dir(ws), "baseline.json");
+
+    /// <summary>What a stop while saving a baseline left, in plain words; null when nothing. The next save clears it up.</summary>
+    public static string? HalfDone(Workspace ws)
+    {
+        var dir = Path.Combine(ws.Root, "baseline");
+        var left = Directory.Exists(dir + "-new") && !Whole(dir + "-new") ? dir + "-new" : Directory.Exists(dir) && !Whole(dir) ? dir : null;
+        if (left == null || (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(left)).TotalMinutes < 10) return null;   // one may be saving now
+        return "Concord was stopped while it saved a new baseline (the state updates are compared with). " +
+            (Whole(Dir(ws)) ? "The one from before is still in use" : "There is no whole one now");
+    }
 
     public static Baseline? Load(Workspace ws) => Json.Read<Baseline>(File(ws));
 
@@ -103,20 +121,28 @@ public static class Baselines
 
     /// <summary>Stores b as the new baseline with copies of every current catalog, sheet and the edges; the previous
     /// baseline is kept as baseline-previous.</summary>
-    public static void Save(Workspace ws, Baseline b, MapContext ctx)
+    public static void Save(Workspace ws, Baseline b, MapContext ctx) =>
+        Save(ws, b, ctx.Inventory.ModsByName.Select(m => (m.Key, m.Value.EffectiveFingerprint)));
+
+    internal static void Save(Workspace ws, Baseline b, IEnumerable<(string Mod, string Fingerprint)> mods)
     {
-        var dir = Dir(ws);
-        var prev = dir + "-previous";
-        if (Directory.Exists(dir))
+        var place = Path.Combine(ws.Root, "baseline");
+        var prev = place + "-previous";
+        var dir = place + "-new";
+        // a save stopped before its last steps: a whole one goes to its place first, a half one goes
+        if (!Whole(place))
         {
-            if (Directory.Exists(prev)) Directory.Delete(prev, true);
-            Directory.Move(dir, prev);
+            if (Directory.Exists(place) && (Whole(dir) || Whole(prev))) Directory.Delete(place, true);
+            if (Whole(dir)) Util.SafeMove.Folder(dir, place);
+            else if (Whole(prev)) Util.SafeMove.Folder(prev, place);
         }
+        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        // made whole beside the one in use, then put in its place
         Directory.CreateDirectory(Path.Combine(dir, "catalog"));
         Directory.CreateDirectory(Path.Combine(dir, "sheets"));
-        foreach (var (mod, rec) in ctx.Inventory.ModsByName)
+        foreach (var (mod, fingerprint) in mods)
         {
-            var cat = Path.Combine(ws.CatalogDir, mod, rec.EffectiveFingerprint + ".json");
+            var cat = Path.Combine(ws.CatalogDir, mod, fingerprint + ".json");
             if (System.IO.File.Exists(cat)) Gzip(cat, Path.Combine(dir, "catalog", SafeName(mod) + ".json.gz"));
         }
         var sheets = Path.Combine(ws.StateDir, "sheets");
@@ -124,7 +150,13 @@ public static class Baselines
             foreach (var f in Directory.GetFiles(sheets, "*.json")) Gzip(f, Path.Combine(dir, "sheets", Path.GetFileName(f) + ".gz"));
         var edges = Path.Combine(ws.StateDir, "edges.jsonl");
         if (System.IO.File.Exists(edges)) Gzip(edges, Path.Combine(dir, "edges.jsonl.gz"));
-        Json.Write(File(ws), b);
+        Json.Write(Path.Combine(dir, "baseline.json"), b);
+        if (Directory.Exists(place))
+        {
+            if (Directory.Exists(prev)) Directory.Delete(prev, true);
+            Util.SafeMove.Folder(place, prev);
+        }
+        Util.SafeMove.Folder(dir, place);
     }
 
     public static ModCatalog? Catalog(Workspace ws, string mod) => ReadGz<ModCatalog>(Path.Combine(Dir(ws), "catalog", SafeName(mod) + ".json.gz"));

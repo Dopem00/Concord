@@ -8,17 +8,17 @@ To update: take the same files at a newer commit, re-apply the changes below, ru
 Python) and Concord's tests, and change the commit here and in each header. Fixes to SkySteward's logic go back there first.
 
 sha256 of each original at c27cf8c4                                   original                                       here
-0e02c7ddbee73a5f212e62147ce264c4a33ac459d60fd4d8a54ef3752ba6a1d6  mo2plugin/skysteward_capture/__init__.py    concord_capture/__init__.py
-6ae1ed67038f64c09f482d3202701731e110b85be173a4d01e88b212d76ea8c1  mo2plugin/skysteward_capture/bridge.py      concord_capture/bridge.py
-a72faa36cd04ff5280514b3a6fa758acb3dee963b5cc3082953a714df0b753b9  mo2plugin/skysteward_capture/controller.py  concord_capture/controller.py
-77bf9264be5112bcbc51aa11d9888e936e4aa9f8ac99e5e1f378b062e3c5b908  mo2plugin/skysteward_capture/dialogwatch.py concord_capture/dialogwatch.py
-a0d8b7b1c23ffa11ebedd4bcea181650298a4deaf054862de551ce759da2d85e  mo2plugin/skysteward_capture/window.py      concord_capture/window.py
-be83dd58bc2f3aa6c73197317df549a9f13f5257b25d0fc2d6d8d8ba7e4d5219  skysteward/__init__.py                      concord_capture/engine/skysteward/__init__.py
-b6473b0581fa3d031b4075f3b77f73e6d83443ad6613942c2af85b6d1294b11a  skysteward/capture.py                       concord_capture/engine/skysteward/capture.py
-16a71549d30c921479a88ec6ea31b67a9d10bef05112556bb1c5acd0bebc1773  skysteward/installations.py                 concord_capture/engine/skysteward/installations.py
-f185361dada7d6188dce55feb41db87a37ee23cd3d4faa778660c74e6987f9c7  skysteward/ricimport.py                     concord_capture/engine/skysteward/ricimport.py
-4fd93854f87c2c682d2cb928f32efdf0bde18f999c1655741117048ba241b907  skysteward/records.py                       concord_capture/engine/skysteward/records.py
-222c2202ec6fc64c0e21d5dfa47c0ef181bd7ae3984bfbd0f5d09961150a3350  skysteward/modnames.py                      concord_capture/engine/skysteward/modnames.py (trimmed)
+0e02c7ddbee73a5f212e62147ce264c4a33ac459d60fd4d8a54ef3752ba6a1d6  mo2plugin/skysteward_capture/__init__.py    concord/concord_capture/__init__.py
+6ae1ed67038f64c09f482d3202701731e110b85be173a4d01e88b212d76ea8c1  mo2plugin/skysteward_capture/bridge.py      concord/concord_capture/bridge.py
+a72faa36cd04ff5280514b3a6fa758acb3dee963b5cc3082953a714df0b753b9  mo2plugin/skysteward_capture/controller.py  concord/concord_capture/controller.py
+77bf9264be5112bcbc51aa11d9888e936e4aa9f8ac99e5e1f378b062e3c5b908  mo2plugin/skysteward_capture/dialogwatch.py concord/concord_capture/dialogwatch.py
+a0d8b7b1c23ffa11ebedd4bcea181650298a4deaf054862de551ce759da2d85e  mo2plugin/skysteward_capture/window.py      concord/concord_capture/window.py
+be83dd58bc2f3aa6c73197317df549a9f13f5257b25d0fc2d6d8d8ba7e4d5219  skysteward/__init__.py                      concord/concord_capture/engine/skysteward/__init__.py
+b6473b0581fa3d031b4075f3b77f73e6d83443ad6613942c2af85b6d1294b11a  skysteward/capture.py                       concord/concord_capture/engine/skysteward/capture.py
+16a71549d30c921479a88ec6ea31b67a9d10bef05112556bb1c5acd0bebc1773  skysteward/installations.py                 concord/concord_capture/engine/skysteward/installations.py
+f185361dada7d6188dce55feb41db87a37ee23cd3d4faa778660c74e6987f9c7  skysteward/ricimport.py                     concord/concord_capture/engine/skysteward/ricimport.py
+4fd93854f87c2c682d2cb928f32efdf0bde18f999c1655741117048ba241b907  skysteward/records.py                       concord/concord_capture/engine/skysteward/records.py
+222c2202ec6fc64c0e21d5dfa47c0ef181bd7ae3984bfbd0f5d09961150a3350  skysteward/modnames.py                      concord/concord_capture/engine/skysteward/modnames.py (trimmed)
 f62726dff2210e164a37b8378c4c13b348be189dd0a794414f7c9324c38b9886  tests/python/fixtures.py                    tests/fixtures.py
 d428c76bd25d4f0bebfef4f61db1dc90d0569ce92c5d22217ded5bec704eb79e  tests/python/test_capture.py                tests/test_capture.py
 5b9f175f63250277a7dfefe6c0d8e264e5d1a9157afa6210702a9d595e2b5919  tests/python/test_installations.py          tests/test_installations.py
@@ -40,7 +40,7 @@ Changes (besides the header on every file):
    the user, and `concord installs show` names the version once Concord's catalogue (behind its switch) holds the page.
 2. Catalogue store: modnames.catalogue_dir is Concord's: CONCORD_CATALOG_DIR, else %LOCALAPPDATA%\Concord\nexus-catalog
    (never %LOCALAPPDATA%\SkySteward); the plugin's nexus_catalog_folder setting overrides it. Read only.
-3. Engine location: the engine sits in concord_capture/engine/skysteward; bridge.py loads it from there, so there is no
+3. Engine location: the engine sits in concord/concord_capture/engine/skysteward; bridge.py loads it from there, so there is no
    SkySteward checkout and no skysteward_folder setting. It refuses to load beside SkySteward's own capture plugin.
 4. Names: plugin "Concord Capture" (settings are stored under that name in ModOrganizer.ini), window and status-bar
    labels, own-widget prefix ConcordCapture (dialogwatch skips its own windows by it), wording in evidence sentences.

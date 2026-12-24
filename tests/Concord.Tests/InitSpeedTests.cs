@@ -67,6 +67,22 @@ public static class InitSpeedTests
                     f.Has(m!, rel, dir: rel == "Scripts/Source"), $"{m} {rel}: the disk's answer");
     }
 
+    /// <summary>The page's list of rows is made from the folders the check has read: 4,000 mods asked again, four files
+    /// each, took 0.9 s of its 2 (23 Dec). A file put there after the check shows whether a folder was looked at again.</summary>
+    [Test]
+    public static void The_checklist_reads_no_mod_folder_again()
+    {
+        using var sb = Box();
+        sb.Write("mods/SN Mod/SKSE/Plugins/TheWatcher.dll", "MZ");
+        var inst = new Instance(sb.Root);
+        var pre = Preflight.Run(inst, "Test");
+        sb.Write("mods/Config Mod/SKSE/Plugins/BlackBox.dll", "MZ");
+        var said = string.Join("\n", Checklist.Build(pre, inst, "solo", []).Rows.Select(r => r.Detail));
+        Assert.Contains("The Watcher", said, "a recorder the check could see");
+        Assert.False(said.Contains("BlackBox"), "no folder is listed or asked a second time");
+        Assert.Contains("BlackBox", string.Join("\n", Checklist.Build(Preflight.Run(inst, "Test"), inst, "solo", []).Rows.Select(r => r.Detail)), "the next check sees it");
+    }
+
     [Test]
     public static void Init_prints_the_steps_for_the_loading_panel()
     {

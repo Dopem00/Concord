@@ -186,7 +186,7 @@ public static partial class Program
             // the earlier record is shape-checked only, not by SkySteward's records.check (Grok p339 (5))
             if (o.ContainsKey("merge"))
                 Console.WriteLine("The earlier record was carried over after a shape check only; run Concord Capture's records.py check on the new file " +
-                                  "(py -3.12 companion-mo2\\concord_capture\\engine\\skysteward\\records.py check FILE) before relying on it.");
+                                  "(py -3.12 companion-mo2\\concord\\concord_capture\\engine\\skysteward\\records.py check FILE) before relying on it.");
             return 0;
         }
         catch (Exception e) when (e is RicRefusal or IOException or UnauthorizedAccessException)

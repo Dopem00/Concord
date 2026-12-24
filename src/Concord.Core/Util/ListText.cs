@@ -22,6 +22,13 @@ public static class ListText
         catch (DecoderFallbackException) { return Ansi.GetString(line); }
     }
 
+    /// <summary>The text in the code page, null when it has no byte for a letter in it: MO2 leaves such a plugin out too.</summary>
+    public static byte[]? EncodeAnsi(string text)
+    {
+        var b = Ansi.GetBytes(text);
+        return Ansi.GetString(b) == text ? b : null;
+    }
+
     /// <summary>The lines without their ends (read with sharing: MO2 may write the file now).</summary>
     public static List<string> ReadLines(string path)
     {

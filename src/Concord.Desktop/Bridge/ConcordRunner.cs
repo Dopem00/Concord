@@ -194,7 +194,7 @@ public sealed class RunHandle
         }
         finally
         {
-            CancelFile.Remove(cancel);
+            CancelFile.Remove(cancel, Pid);
         }
     }
 
@@ -209,22 +209,45 @@ public sealed class RunHandle
 }
 
 /// <summary>&lt;workspace&gt;\gui\cancel: the gentle Stop (M15). Ctrl+C is not used: a child started without a window shares
-/// no console with the window (DESIGN 8).</summary>
+/// no console with the window (DESIGN 8). It names every run asked to stop and not ended yet, a "pid N" line each: Stop on
+/// a full check stops the plugin check and the quick check beside it at once.</summary>
 public static class CancelFile
 {
+    private static readonly Dictionary<string, List<int>> Asked = new(StringComparer.OrdinalIgnoreCase);
+
     public static string? PathFor(string? workspaceRoot) => workspaceRoot == null ? null : Path.Combine(workspaceRoot, "gui", "cancel");
 
     public static string? Write(string? workspaceRoot, int pid)
     {
         var path = PathFor(workspaceRoot);
         if (path == null) return null;
-        try { FileUtil.WriteAtomic(path, $"pid {pid}\nasked {DateTime.Now:s}\n"); return path; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        lock (Asked)
+        {
+            if (!Asked.TryGetValue(path, out var pids)) Asked[path] = pids = [];
+            pids.Add(pid);
+            try { Put(path, pids); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        return path;
     }
 
-    public static void Remove(string? path)
+    /// <summary>The run has ended: its line goes, and the file with the last one.</summary>
+    public static void Remove(string? path, int pid)
     {
         if (path == null) return;
-        try { File.Delete(path); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        lock (Asked)
+        {
+            var pids = Asked.GetValueOrDefault(path) ?? [];
+            pids.Remove(pid);
+            try
+            {
+                if (pids.Count > 0) Put(path, pids);
+                else { Asked.Remove(path); File.Delete(path); }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
     }
+
+    private static void Put(string path, List<int> pids) =>
+        FileUtil.WriteAtomic(path, string.Concat(pids.Select(p => $"pid {p}\n")) + $"asked {DateTime.Now:s}\n");
 }

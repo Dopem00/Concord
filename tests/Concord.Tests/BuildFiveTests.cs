@@ -257,9 +257,9 @@ public static class BuildFiveTests
     {
         var fixes = KnownFixes.Load();
         Assert.True(fixes.Any(f => f.Id == "door-path-null-cell" && f.Own), "the shipped file holds our own fixes");
-        Assert.Equal("Door Path Null Cell Fix", KnownFixes.ForCrash(fixes, "SkyrimSE.exe+01B4D9F", () => "[ 3][P] TeleportDoorSearch::ExpandNode_4E4D59").Single().Name, "location + stack");
-        Assert.Equal(0, KnownFixes.ForCrash(fixes, "SkyrimSE.exe+01B4D9F", () => "some other stack").Count, "the same address on another stack is not it");
-        Assert.Equal("Papyrus Long String Fix", KnownFixes.ForCrash(fixes, "SkyrimSE.exe+14AA7ED", () => "").Single().Name, "location only");
+        Assert.Equal("Door Path Null Cell Fix", KnownFixes.ForCrash(fixes, "SkyrimSE.exe+01B4D9F", () => "Skyrim SSE v1.7.104\n[ 3][P] TeleportDoorSearch::ExpandNode_4E4D59").Single().Name, "location + stack");
+        Assert.Equal(0, KnownFixes.ForCrash(fixes, "SkyrimSE.exe+01B4D9F", () => "Skyrim SSE v1.7.104\nsome other stack").Count, "the same address on another stack is not it");
+        Assert.Equal("Papyrus Long String Fix", KnownFixes.ForCrash(fixes, "SkyrimSE.exe+14AA7ED", () => "Skyrim SSE v1.7.104").Single().Name, "location and game version");
         Assert.Contains("by Concord's author", fixes.First(f => f.Own).Line, "our own say so plainly");
     }
 

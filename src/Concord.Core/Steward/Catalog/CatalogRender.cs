@@ -391,7 +391,7 @@ static class CatalogJson
                 w.WriteEndObject();
             }
             w.WriteEndArray();
-            w.WriteString("scopeNote", "the pages the catalogue was told to hold; never a view of Nexus as a whole");
+            w.WriteString("scopeNote", "Only the pages you asked Concord to keep on this PC, not all of Nexus.");
             w.WriteEndObject();
         }
         return Finish(ms);

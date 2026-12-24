@@ -1,15 +1,15 @@
 # Concord Capture's MO2 archive: release\ConcordCapture-<version>.zip (companion-mo2\README.md, "Install").
 #   1. runs the engine's Python tests with py -3.12 (MO2 2.5's Python); -NoTest skips them
-#   2. zips concord_capture\ (plugin + vendored engine, no __pycache__) with README.md, VENDORED.txt, LICENSE and NOTICE
+#   2. zips companion-mo2\concord\concord_capture\ (plugin + vendored engine, no __pycache__) with README.md, VENDORED.txt, LICENSE and NOTICE
 #      inside the plugin folder, so the archive's one top folder is what goes into <MO2 folder>\plugins
-# The version is the plugin's own VERSION in concord_capture\__init__.py. Nothing goes into MO2.
+# The version is the plugin's own VERSION in concord\concord_capture\__init__.py. Nothing goes into MO2.
 # Run it in PowerShell (from bash: powershell -ExecutionPolicy Bypass -File tools/package-capture.ps1).
 param([switch]$NoTest)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
 $src = Join-Path $root "companion-mo2"
-$init = Get-Content (Join-Path $src "concord_capture\__init__.py") -Raw
-if ($init -notmatch 'VERSION = \((\d+), (\d+), (\d+)\)') { throw "no VERSION in concord_capture\__init__.py" }
+$init = Get-Content (Join-Path $src "concord\concord_capture\__init__.py") -Raw
+if ($init -notmatch 'VERSION = \((\d+), (\d+), (\d+)\)') { throw "no VERSION in concord\concord_capture\__init__.py" }
 $version = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
 if (-not $NoTest) {
     $global:LASTEXITCODE = 0
@@ -18,7 +18,7 @@ if (-not $NoTest) {
 }
 $stage = Join-Path ([IO.Path]::GetTempPath()) ("concord-capture-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 $plugin = Join-Path $stage "concord_capture"
-Copy-Item -Recurse (Join-Path $src "concord_capture") $plugin
+Copy-Item -Recurse (Join-Path $src "concord\concord_capture") $plugin
 Get-ChildItem $plugin -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 foreach ($f in @("README.md", "VENDORED.txt")) { Copy-Item (Join-Path $src $f) $plugin }
 foreach ($f in @("LICENSE", "NOTICE")) { Copy-Item (Join-Path $root $f) $plugin }

@@ -11,7 +11,9 @@ window.Concord = window.Concord || {};
   const lines = (t) => t == null ? null : t.split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l));
   // copies are in MO2's order, lowest priority first, so the winner is the last copy
   const winnerOf = (row) => row.copies[row.copies.length - 1];
-  const label = (c) => c.layer + (c.loose ? "" : c.archive ? ` [${c.archive}]` : "");
+  // Concord's names for the two places that are no mod (VirtualData.GameLayer, OverwriteLayer), in words
+  const named = (t) => String(t || "").replace("<game Data>", "the game's own files").replace("<overwrite>", "MO2's Overwrite");
+  const label = (c) => named(c.layer) + (c.loose ? "" : c.archive ? ` [${c.archive}]` : "");
 
   // the summary object, or the same numbers counted from the rows (older Concord)
   function summarise(rows) {
@@ -44,11 +46,11 @@ window.Concord = window.Concord || {};
       if (!d) return `<a class="card" href="#card/conflicts"><div class="head"><span aria-hidden="true">&#x21C4;</span><h3>Which mod wins</h3>${badge("grey", "Not checked yet")}</div>
         <div class="big">Concord has not compared your mods' files yet.</div><div class="small muted">The next full check does it, or open the card and press Check again.</div>
         <div class="foot"><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("which --conflicts")}</a>`;
-      const s = d.sum, top = s.pairs[0];
+      const s = d.sum, top = s.pairs.find((p) => ![p.winner, p.loser].some((x) => /^</.test(x))) || s.pairs[0];
       return `<a class="card" href="#card/conflicts">
         <div class="head"><span aria-hidden="true">&#x21C4;</span><h3>Which mod wins</h3>${badge("grey", "For reference")}</div>
         <div class="big">${n(s.real)} files where mods really differ.</div>
-        <div class="small muted">${n(s.identical)} more are identical copies, so they are no conflict.${top ? ` Biggest: ${esc(top.winner)} over ${esc(top.loser)} (${n(top.n)} files).` : ""}</div>
+        <div class="small muted">${n(s.identical)} more are identical copies, so they are no conflict.${top ? ` Biggest: ${esc(named(top.winner))} over ${esc(named(top.loser))} (${n(top.n)} files).` : ""}</div>
         <div class="foot"><span>Loose files and archives</span><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("which --conflicts")}</a>`;
     }
   });
@@ -69,8 +71,8 @@ window.Concord = window.Concord || {};
     if (!w) return "";
     if (w.error) return `<div class="err" role="alert"><h3>&#x2716; The lookup stopped</h3><p class="mono small">${esc(w.error)}</p></div>`;
     if (!w.winner) return `<div class="panel" role="status"><h3 class="mono">${esc(w.path)}</h3><p>No mod in your list has this file. Check the spelling: a path inside Data, with forward or back slashes, for example <span class="mono">meshes/armor/iron/cuirass.nif</span>.</p></div>`;
-    const list = [...w.providers].reverse();
-    return `<div class="panel" role="status"><h3 class="mono">${esc(w.path)}</h3><p><b>Wins: ${esc(w.winner)}</b> ${w.loose ? "(a loose file)" : w.archive ? `(in ${esc(w.archive)})` : ""}</p>
+    const list = [...w.providers].reverse().map(named);
+    return `<div class="panel" role="status"><h3 class="mono">${esc(w.path)}</h3><p><b>Wins: ${esc(named(w.winner))}</b> ${w.loose ? "(a loose file)" : w.archive ? `(in ${esc(w.archive)})` : ""}</p>
       ${chain(list, 0)}<p class="small muted" data-fs="mt-8px">Left wins. ${list.length > 1 ? `${list.length - 1} other ${list.length === 2 ? "copy is" : "copies are"} hidden under it.` : "Only one mod has this file."}</p></div>`;
   }
 
@@ -82,15 +84,15 @@ window.Concord = window.Concord || {};
       why: "<p>When the wrong copy wins, a patch or a fix does nothing.</p>", todo: "<p>Press Check again to compare your mods' files. It takes about a minute on a big list.</p>",
       body: `${lookupForm(q)}${lookupResult(w)}<div class="panel"><h3>Not compared yet</h3><p class="muted">Concord has no comparison for this list yet. The lookup above still works.</p></div>` });
     const s = d.sum, real = (d.rows || []).filter((r) => r.real);
-    const shown = (filter ? real.filter((r) => r.path.includes(filter.toLowerCase()) || r.copies.some((c) => c.layer.toLowerCase().includes(filter.toLowerCase()))) : real).slice(0, 25);
+    const shown = (filter ? real.filter((r) => r.path.includes(filter.toLowerCase()) || r.copies.some((c) => named(c.layer).toLowerCase().includes(filter.toLowerCase()))) : real).slice(0, 25);
     const copy = `Which mod wins (Concord): ${s.paths} files with 2+ copies, ${s.real} really differ, ${s.identical} identical, ${s.unknown} not compared.\n`
-      + s.pairs.slice(0, 5).map((p) => `- ${p.winner} over ${p.loser}: ${p.n} files`).join("\n");
+      + s.pairs.slice(0, 5).map((p) => `- ${named(p.winner)} over ${named(p.loser)}: ${p.n} files`).join("\n");
     return F.detail({ title: "Which mod wins", args: ["which", "--conflicts"], report: "state\\conflicts.md", copy,
       what: `<p>Where two or more mods ship the same file, the one lower in MO2's left pane wins. Concord compares the copies, so identical files are not counted as conflicts.</p>`,
       why: `<p>When the wrong copy wins, a patch or a fix does nothing. Most conflicts are on purpose, and that is fine.</p>`,
       todo: `<p>Look up a file to see who wins. If the wrong mod wins, move it in MO2. Concord does not reorder for you.</p>`,
       body: `${lookupForm(q)}${lookupResult(w)}
-      <div class="grid2"><div class="panel"><h3>Who overrides whom most</h3>${s.pairs.length ? `<table><thead><tr><th>Wins</th><th>Over</th><th>Files</th></tr></thead><tbody>${s.pairs.map((p) => `<tr><td>${esc(p.winner)}</td><td>${esc(p.loser)}</td><td>${n(p.n)}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No mod overrides another with different files.</p>`}</div>
+      <div class="grid2"><div class="panel"><h3>Who overrides whom most</h3>${s.pairs.length ? `<table><thead><tr><th>Wins</th><th>Over</th><th>Files</th></tr></thead><tbody>${s.pairs.map((p) => `<tr><td>${esc(named(p.winner))}</td><td>${esc(named(p.loser))}</td><td>${n(p.n)}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No mod overrides another with different files.</p>`}</div>
       <div class="panel"><h3>Counts</h3><dl class="kv"><dt>Files with 2+ copies</dt><dd>${n(s.paths)}</dd><dt>Really differ</dt><dd>${n(s.real)}</dd><dt>Identical copies</dt><dd>${n(s.identical)} (no conflict)</dd><dt>Not compared</dt><dd>${n(s.unknown)} (too big for the time budget)</dd></dl>
         ${s.counted_here ? `<p class="small muted">Counted by this window from the rows file: this Concord writes no summary yet.</p>` : ""}</div></div>
       <div class="panel"><div class="row" data-fs="jc-space-between"><h3>Files where mods differ</h3>

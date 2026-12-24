@@ -41,7 +41,7 @@ public static class McpContractTests
             ("concord_chronicle", new() { ["action"] = "compact", ["step"] = "put" }, "'file'"), ("concord_bridge", new() { ["action"] = "migrate", ["op"] = "use" }, "'ids'"),
             ("concord_map", new() { ["action"] = "draft" }, "'all'"), ("concord_rank", new() { ["action"] = "draft" }, "'jobs'"),
             ("concord_crashes", new() { ["verdict"] = "fixed" }, "'number'"), ("concord_skyrimnet", new() { ["key"] = "k" }, "'verdict'"),
-            ("concord_live", new() { ["action"] = "apply" }, "'file'"), ("concord_ignore", new() { ["action"] = "add" }, "'mods'"),
+            ("concord_live", new() { ["action"] = "apply" }, "'file'"), ("concord_live", new() { ["action"] = "diff", ["file"] = "a" }, "'old'"), ("concord_ignore", new() { ["action"] = "add" }, "'mods'"),
             ("concord_dossier", new(), "'mods'"), ("concord_dossier", new() { ["mods"] = new JsonArray("M"), ["quest"] = "Q" }, "'dialogue'"),
             ("concord_controls", new() { ["all"] = false }, "'all'"), ("concord_which", new(), "'under'"),
         ];
@@ -144,7 +144,7 @@ public static class McpContractTests
                     Assert.Equal(1, Concord.Cli.Program.Dispatch([c, "bogus", "--workspace", ws]), $"{c} bogus fails");
                 Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), $"without waiting for the lock ({sw.Elapsed.TotalSeconds:0.0} s)");
                 Concord.Cli.Program.LockWait = TimeSpan.FromSeconds(1);
-                Assert.Equal(3, Concord.Cli.Program.Dispatch(["ignore", "--workspace", ws]), "the lock wait ends as busy (exit code 3, M16)");
+                Assert.Equal(3, Concord.Cli.Program.Dispatch(["ignore", "add", "X", "--workspace", ws]), "the lock wait ends as busy (exit code 3, M16)");
             }
             finally { Concord.Cli.Program.LockWait = wait; }
         }

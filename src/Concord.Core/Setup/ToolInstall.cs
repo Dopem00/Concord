@@ -14,7 +14,9 @@ namespace Concord.Core.Setup;
 /// into tools\.incoming\&lt;name&gt;-&lt;stamp&gt;\ (same volume) and moves in with one rename; an update moves the old copy
 /// aside first and sends it to the Recycle Bin only after the new one answered its start, else puts it back. Windows'
 /// downloaded-from-the-internet mark (the archive's Zone.Identifier stream) is copied onto every unpacked file.
-/// Zip through System.IO.Compression, 7z and rar through SharpCompress.</summary>
+/// Zip through System.IO.Compression, 7z and rar through SharpCompress. A folder that is unpacked already
+/// (`concord tools install FOLDER`, tooldrop_1224) goes the same way: listed, checked, copied, started, put back when it
+/// does not start; the folder it came from is only read.</summary>
 public static class ToolInstall
 {
     public const string Format = "concord-tools-install/1";
@@ -25,7 +27,7 @@ public static class ToolInstall
     {
         ["check"] = 0, ["nonet"] = 0, ["done"] = 0, ["update"] = 0,
         ["busy"] = 3, ["wrong"] = 10, ["other"] = 11, ["unsafe"] = 12, ["rollback"] = 13, ["needs-update"] = 14, ["unreadable"] = 15,
-        ["failed"] = 16,
+        ["failed"] = 16, ["offline"] = 17,
     };
 
     /// <summary>Tests make a step fail: called with the step's name (unpack, move-in, remember, rollback, old-back, recover-move,
@@ -47,6 +49,11 @@ public static class ToolInstall
     public static long MaxUnpacked { get; set; } = 4L << 30;
     public static int MaxEntries { get; set; } = 50_000;
     public const double MaxRatio = 200;
+
+    /// <summary>The most a folder may hold to be copied in (the window's ToolDrop.CopyMaxFiles / CopyMaxBytes): more is no
+    /// helper program's own folder.</summary>
+    public const int FolderMaxFiles = 4000;
+    public const long FolderMaxBytes = 1L << 30;
 
     /// <summary>Tests replace the test start (tool, program file) -> answered?, line.</summary>
     public static Func<ToolFinder.Tool, string, (bool Ok, string Line)>? ProbeOverride { get; set; }
@@ -165,11 +172,13 @@ public static class ToolInstall
         public string? OldKept { get; set; }
         public bool OldRecycled { get; set; }
         public string? Remembered { get; set; }
+        /// <summary>tools get: what is downloaded, from where, to where.</summary>
+        public ToolGet.Offer? Get { get; set; }
         public List<string> Notes { get; set; } = [];
         public int ExitCode => ExitCodes.GetValueOrDefault(State, 1);
     }
 
-    private sealed record Entry(string Key, long Size, long Packed, bool Dir, bool Encrypted, bool Link, Func<Stream> Open);
+    private sealed record Entry(string Key, long Size, long Packed, bool Dir, bool Encrypted, bool Link, Func<Stream> Open, string? Source = null);
 
     private sealed class Opened(string type, List<Entry> entries, IDisposable owner) : IDisposable
     {
@@ -178,8 +187,44 @@ public static class ToolInstall
         public void Dispose() => owner.Dispose();
     }
 
+    /// <summary>A folder's files as entries. Links are listed (and so refused), never followed; one file too many ends the
+    /// walk, so a big folder is not read whole.</summary>
+    private static Opened OpenFolder(string root)
+    {
+        var list = new List<Entry>();
+        var left = new Stack<DirectoryInfo>([new DirectoryInfo(root)]);
+        int files = 0;
+        long bytes = 0;
+        while (left.Count > 0 && files <= FolderMaxFiles && bytes <= FolderMaxBytes)
+            foreach (var i in left.Pop().EnumerateFileSystemInfos())
+            {
+                var key = Path.GetRelativePath(root, i.FullName).Replace('\\', '/');
+                var link = i.LinkTarget != null;
+                if (i is DirectoryInfo d)
+                {
+                    list.Add(new Entry(key + "/", 0, 0, true, false, link, () => Stream.Null));
+                    if (!link) left.Push(d);
+                    continue;
+                }
+                var f = (FileInfo)i;
+                list.Add(new Entry(key, f.Length, f.Length, false, false, link, f.OpenRead, f.FullName));
+                bytes += f.Length;
+                if (++files > FolderMaxFiles || bytes > FolderMaxBytes) break;
+            }
+        return new Opened("folder", list, Stream.Null);
+    }
+
+    /// <summary>A folder in, around or the same as Concord's tools folder: a copy of it would run into itself.</summary>
+    private static bool TouchesTools(string folder)
+    {
+        var a = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + "\\";
+        var b = Path.TrimEndingDirectorySeparator(Path.GetFullPath(ToolFinder.ToolsDir)) + "\\";
+        return a.StartsWith(b, StringComparison.OrdinalIgnoreCase) || b.StartsWith(a, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static Opened Open(string path)
     {
+        if (Directory.Exists(path)) return OpenFolder(path);
         var head = new byte[4];
         using (var f = File.OpenRead(path)) _ = f.Read(head, 0, 4);
         if (head[0] == (byte)'P' && head[1] == (byte)'K')
@@ -247,12 +292,24 @@ public static class ToolInstall
     public static Result Inspect(string archive, string? name, bool fingerprint = false, bool offline = false)
     {
         var path = Path.GetFullPath(archive.Trim().Trim('"'));
-        if (!File.Exists(path)) throw new FileNotFoundException($"no file {path}", path);
+        var folder = Directory.Exists(path);
+        if (!folder && !File.Exists(path)) throw new FileNotFoundException($"no file {path}", path);
+        var nothing = folder ? "Nothing was copied" : "Nothing was unpacked";
         var r = new Result { DryRun = true };
         var wanted = name is { Length: > 0 } ? ToolFinder.Get(name) : null;
         if (wanted != null) (r.Name, r.Label, r.Expected, r.Page) = (wanted.Name, wanted.Label, wanted.Program, wanted.Page);
         r.Archive.Path = path;
-        r.Archive.Bytes = new FileInfo(path).Length;
+        if (folder)
+        {
+            r.Archive.Type = "folder";
+            if (TouchesTools(path))
+            {
+                r.State = "wrong";
+                r.Message = $"{path} is Concord's own tools folder, or a folder in it or around it, so there is nothing to copy. {nothing}";
+                return r;
+            }
+        }
+        else r.Archive.Bytes = new FileInfo(path).Length;
         r.Archive.Zone = ReadZone(path);
         r.Archive.ZoneMark = r.Archive.Zone != null;
         Opened opened;
@@ -260,7 +317,8 @@ public static class ToolInstall
         catch (Exception e) when (e is not (OutOfMemoryException or StackOverflowException))
         {
             r.State = "unreadable";
-            r.Message = $"Concord cannot read {Path.GetFileName(path)} as a zip, 7z or rar archive ({e.Message.Split('\n')[0]}); get it again from the tool's own page";
+            r.Message = folder ? $"Concord cannot read all of {path} ({e.Message.Split('\n')[0]}). {nothing}"
+                : $"Concord cannot read {Path.GetFileName(path)} as a zip, 7z or rar archive ({e.Message.Split('\n')[0]}); get it again from the tool's own page";
             return r;
         }
         using (opened)
@@ -269,6 +327,12 @@ public static class ToolInstall
             var files = opened.Entries.Where(e => !e.Dir).ToList();
             r.Archive.Files = files.Count;
             r.Archive.UnpackedBytes = files.Sum(e => Math.Max(0, e.Size));
+            if (folder)
+            {
+                r.Archive.Bytes = r.Archive.UnpackedBytes;
+                if (files.Count > FolderMaxFiles || r.Archive.Bytes > FolderMaxBytes)
+                    r.Unsafe.Add(new Problem { Entry = "(whole folder)", Why = $"more than {FolderMaxFiles:N0} files or {FolderMaxBytes >> 20:N0} MB, too much for a helper program. Use it where it is" });
+            }
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var e in opened.Entries)
             {
@@ -286,8 +350,8 @@ public static class ToolInstall
             {
                 r.State = "unsafe";
                 var first = r.Unsafe[0];
-                r.Message = $"Concord will not unpack this archive: {first.Entry}: {first.Why}{(r.Unsafe.Count > 1 ? $" (and {r.Unsafe.Count - 1} more)" : "")}. " +
-                            "Nothing was unpacked; get it again from the tool's own page";
+                r.Message = $"Concord will not {(folder ? "copy this folder" : "unpack this archive")}: {first.Entry}: {first.Why}{(r.Unsafe.Count > 1 ? $" (and {r.Unsafe.Count - 1} more)" : "")}. " +
+                            (folder ? nothing : "Nothing was unpacked; get it again from the tool's own page");
                 return r;
             }
             var keys = files.Select(e => Norm(e.Key)).ToList();
@@ -311,24 +375,23 @@ public static class ToolInstall
                 r.State = "wrong";
                 var what = wanted?.Label ?? "a tool Concord runs (" + string.Join(", ", ToolFinder.Known.Select(t => t.Label)) + ")";
                 r.Message = $"This doesn't look like {what}: no {(wanted?.Program ?? string.Join(" / ", ToolFinder.Known.Select(t => t.Program)))} inside. " +
-                            $"It holds {Describe(r)}." + (r.LooksLikeMod ? " Mods go through Mod Organizer, like your other mods." : "") + " Nothing was unpacked";
+                            $"It holds {Describe(r)}." + (r.LooksLikeMod ? " Mods go through Mod Organizer, like your other mods." : "") + $" {nothing}";
                 return r;
             }
             var tool = pick.Tool;
             (r.Name, r.Label, r.Expected, r.Page) = (tool.Name, tool.Label, tool.Program, tool.Page);
             var program = pick.Key!;
-            // ToolFinder looks Depth folders below tools\: tools\<Label>\ is the first, so the program may sit Depth - 1
-            // folders below that. A single top folder over everything is taken off when it would sit deeper.
-            if (program.Count(c => c == '/') > ToolFinder.Depth - 1)
+            // a single top folder over everything is taken off when the program would sit more than two folders down. ToolFinder
+            // looks Depth folders below tools\: tools\<Label>\ is the first, so the program may sit Depth - 1 folders below that
+            if (program.Count(c => c == '/') is > 2 and var deep)
             {
                 var top = program[..(program.IndexOf('/') + 1)];
-                if (keys.All(k => k.StartsWith(top, StringComparison.OrdinalIgnoreCase)) && program.Count(c => c == '/') - 1 <= ToolFinder.Depth - 1)
-                    r.Strip = top;
-                else
+                if (keys.All(k => k.StartsWith(top, StringComparison.OrdinalIgnoreCase))) (r.Strip, deep) = (top, deep - 1);
+                if (deep > ToolFinder.Depth - 1)
                 {
                     r.State = "wrong";
                     r.Message = $"{tool.Program} is inside, but {program.Count(c => c == '/')} folders deep: Concord finds it only up to {ToolFinder.Depth - 1} " +
-                                $"folders below tools\\{tool.Label}. Unzip it yourself into tools\\{tool.Label} so that {tool.Program} is near the top. Nothing was unpacked";
+                                $"folders below tools\\{tool.Label}. Unzip it yourself into tools\\{tool.Label} so that {tool.Program} is near the top. {nothing}";
                     return r;
                 }
             }
@@ -347,15 +410,15 @@ public static class ToolInstall
             }
             if (File.Exists(Path.Combine(ToolFinder.ToolsDir, tool.Program))) r.Loose = Path.Combine(ToolFinder.ToolsDir, tool.Program);
         }
-        r.Archive.Md5 = Md5(path);
-        if (fingerprint) r.Fingerprint = offline ? new Fingerprint { State = "offline", Line = "Nexus not asked (offline)" } : Identify(r.Archive.Md5, r.Page);
+        if (!folder) r.Archive.Md5 = Md5(path);
+        if (fingerprint && !folder) r.Fingerprint = offline ? new Fingerprint { State = "offline", Line = "Nexus not asked (offline)" } : Identify(r.Archive.Md5, r.Page);
         r.State = r.InstalledExists ? "update" : r.Fingerprint.State is "skipped" or "offline" ? "nonet" : "check";
         r.Message = r.State switch
         {
             "update" => $"{r.Label} is in tools\\{r.Label} already{(r.Installed != null ? "" : " (without its program)")}. Installing this replaces it: " +
                         $"the old copy is kept until the new one answers its start, {OldGoesWords(r)} (--update)" +
                         OldOnlyWords(r) + ". " + StartWords(r),
-            _ => $"Ready: {r.Archive.Files:N0} files ({r.Archive.UnpackedBytes / 1024.0 / 1024:0.#} MB) go into tools\\{r.Label}; {r.Expected} is inside; nothing is run while unpacking. " +
+            _ => $"Ready: {r.Archive.Files:N0} files ({r.Archive.UnpackedBytes / 1024.0 / 1024:0.#} MB) go into tools\\{r.Label}; {r.Expected} is inside; nothing is run while {(folder ? "copying, and the folder it comes from stays as it is" : "unpacking")}. " +
                  StartWords(r),
         };
         return r;
@@ -440,6 +503,7 @@ public static class ToolInstall
                 r.Message = $"The new {tool.Label} did not start{(r.InstalledExists ? ", so the old one is back" : "; nothing is installed")}: {start.Line}";
                 return r;
             }
+            ToolStarted.Passed(tool, r.ProgramAfter!, start.Line);
             // the remembered path changes only now that the new copy answered; the old copy goes only after that
             Step("remember");
             r.Remembered = ToolFinder.Remember(tool.Name, r.ProgramAfter!);
@@ -485,7 +549,7 @@ public static class ToolInstall
                 : r.InstalledExists ? $"the old {tool.Label} is back in tools\\{tool.Label}" : $"something is left in tools\\{tool.Label}; look at it before you try again";
             r.Message = damaged
                 ? $"Concord could not unpack {Path.GetFileName(r.Archive.Path)}: part of it is damaged ({why}). Get it again from the tool's own page; {now}"
-                : $"Installing {tool.Label} stopped ({StepWords(step)}: {why}); {now}";
+                : $"Installing {tool.Label} stopped ({StepWords(step, r.Archive.Type == "folder")}: {why}); {now}";
             return r;
         }
         finally
@@ -501,10 +565,10 @@ public static class ToolInstall
         void Step(string s) { step = s; FailAt?.Invoke(s); }
     }
 
-    private static string StepWords(string step) => step switch
+    private static string StepWords(string step, bool folder) => step switch
     {
         "busy-check" => "while checking that the old copy is not in use",
-        "unpack" => "while unpacking",
+        "unpack" => folder ? "while copying" : "while unpacking",
         "move-aside" => "while moving the old copy aside",
         "move-in" => "while moving the new copy in",
         "start" => "at the test start",
@@ -568,13 +632,15 @@ public static class ToolInstall
                     {
                         r.State = "unsafe";
                         r.Unsafe.Add(new Problem { Entry = e.Key, Why = "it unpacks to more bytes than the archive says" });
-                        r.Message = $"Concord will not unpack this archive: {e.Key} is bigger than the archive says. Nothing was installed";
+                        r.Message = e.Source != null ? $"{e.Key} grew while Concord copied it, so Concord stopped. Nothing was installed"
+                            : $"Concord will not unpack this archive: {e.Key} is bigger than the archive says. Nothing was installed";
                         return;
                     }
                     dst.Write(buf, 0, read);
                 }
             }
-            if (r.Archive.Zone != null && !WriteZone(full, r.Archive.Zone) && !r.Notes.Any(n => n.StartsWith("the internet mark")))
+            // a folder: each file keeps its own mark
+            if ((e.Source != null ? ReadZone(e.Source) : r.Archive.Zone) is { } zone && !WriteZone(full, zone) && !r.Notes.Any(n => n.StartsWith("the internet mark")))
                 r.Notes.Add("the internet mark could not be written on the unpacked files (the tools folder is not on NTFS?); they are unmarked");
         }
     }
@@ -587,7 +653,7 @@ public static class ToolInstall
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) { return null; }
     }
 
-    private static bool WriteZone(string file, string zone)
+    internal static bool WriteZone(string file, string zone)
     {
         try { File.WriteAllText(file + ":Zone.Identifier", zone); return true; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) { return false; }
@@ -635,6 +701,16 @@ public static class ToolInstall
         {
             foreach (var d in Directory.GetDirectories(incoming, tool.Name + "-*"))
                 try { Directory.Delete(d, true); done.Add($"removed the unfinished unpack {Path.GetFileName(d)}"); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            // tools get: a download that still runs holds its .lock open, so the lock cannot be deleted and its folder stays
+            foreach (var d in Directory.GetFileSystemEntries(incoming, $"get-{tool.Name}-*").Select(p => p.EndsWith(".lock") ? p[..^5] : p).Distinct())
+                try
+                {
+                    File.Delete(d + ".lock");
+                    if (!Directory.Exists(d)) continue;
+                    Directory.Delete(d, true);
+                    done.Add($"removed the unfinished download {Path.GetFileName(d)}");
+                }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             try { if (!Directory.EnumerateFileSystemEntries(incoming).Any()) Directory.Delete(incoming); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -767,7 +843,7 @@ public static class ToolInstall
 
     /// <summary>The one start after the move, said before it happens (C28): no hash check stands before it.</summary>
     private static string StartWords(Result r) =>
-        $"After the move Concord starts {r.Expected} once to check it answers; the archive is not checked against a known hash, " +
+        $"After the move Concord starts {r.Expected} once to check it answers; the {(r.Archive.Type == "folder" ? "folder" : "archive")} is not checked against a known hash, " +
         "so take it from the tool's own page";
 
     /// <summary>The one test start: houseCARL answers the MCP handshake (and, given an instance, names the profile it
@@ -781,7 +857,7 @@ public static class ToolInstall
             {
                 case "housecarl":
                 {
-                    using var hc = HouseCarl.HouseCarlClient.Start(exe, profileIndependent: true);
+                    using var hc = HouseCarl.HouseCarlClient.Start(exe, profileIndependent: true, TimeSpan.FromMinutes(1));
                     var info = JsonNode.Parse(hc.ServerInfo is { Length: > 0 } s ? s : "{}");
                     var line = $"it answered ({info?["name"] ?? "houseCARL"} {info?["version"] ?? ""})".Replace(" )", ")");
                     if (instance != null)

@@ -445,6 +445,7 @@ public static class UdrPatchWriter
         {
             File.WriteAllBytes(tmp, bytes);
             File.Move(tmp, full, overwrite: false);
+            Util.AtomicFile.WrittenForTest?.Invoke();
         }
         finally
         {

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -47,6 +48,15 @@ public interface IConcordCli
     Task SetToolAsync(string tool, string path);
     /// <summary>`concord tools forget TOOL`.</summary>
     Task ForgetToolAsync(string tool);
+
+    /// <summary>`concord workspace fresh | remove-data --json`: without a token what goes and what stays, with the token of
+    /// that answer it is done.</summary>
+    Task<JsonObject> OwnAsync(string scope, string? root, bool keepUndo, bool decisions, string? token);
+
+    /// <summary>After remove-data, as the window closes: the window's own files go once this process has ended.</summary>
+    void OwnWindowFiles();
+    /// <summary>`concord tools off TOOL` / `tools on TOOL`: the switch "Do not use houseCARL".</summary>
+    Task SwitchToolAsync(string tool, bool off);
 }
 
 /// <summary>The real one: concord.exe through the runner, with the same rules as every other child.</summary>
@@ -58,6 +68,16 @@ public sealed partial class ConcordCli(ConcordRunner runner) : IConcordCli
     private static partial Regex VersionLine();
 
     private async Task<(int Code, string Out, string Err)> RunAsync(params string[] argv)
+    {
+        Interlocked.Increment(ref _asking);
+        try { return await RunOneAsync(argv).ConfigureAwait(false); }
+        finally { Interlocked.Decrement(ref _asking); }
+    }
+
+    /// <summary>This window's own short questions that still run.</summary>
+    private int _asking;
+
+    private async Task<(int Code, string Out, string Err)> RunOneAsync(string[] argv)
     {
         var o = new StringBuilder();
         var e = new StringBuilder();
@@ -153,9 +173,48 @@ public sealed partial class ConcordCli(ConcordRunner runner) : IConcordCli
         if (code != 0) throw new BridgeError("wrong-file", FirstError(err, output, code));
     }
 
+    public async Task SwitchToolAsync(string tool, bool off)
+    {
+        var (code, output, err) = await RunAsync("tools", off ? "off" : "on", tool).ConfigureAwait(false);
+        if (code != 0) throw new BridgeError("cli-failed", FirstError(err, output, code));
+    }
+
     public async Task ForgetToolAsync(string tool)
     {
         var (code, output, err) = await RunAsync("tools", "forget", tool).ConfigureAwait(false);
         if (code != 0) throw new BridgeError("cli-failed", FirstError(err, output, code));
+    }
+
+    /// <summary>The command line of OwnAsync; --from-window in both steps, so the token fits.</summary>
+    internal static List<string> OwnArgv(string scope, string? root, bool keepUndo, bool decisions, string? token)
+    {
+        var a = new List<string> { "workspace", scope == "fresh" ? "fresh" : "remove-data", "--json" };
+        if (root != null) a.AddRange(["--workspace", root]);
+        if (scope != "fresh") a.Add("--from-window");
+        else if (decisions) a.Add("--decisions");
+        if (!keepUndo) a.Add("--drop-undo");
+        if (token != null) a.AddRange(["--yes", "--expect", token]);
+        return a;
+    }
+
+    public async Task<JsonObject> OwnAsync(string scope, string? root, bool keepUndo, bool decisions, string? token)
+    {
+        if (!(await CapabilitiesAsync().ConfigureAwait(false)).Contains(Capability.OwnData))
+            throw new BridgeError("cli-too-old", "this concord.exe cannot do that yet; update Concord's main files");
+        // concord counts every other concord.exe as work: the window's own short questions end first
+        for (var i = 0; i < 100 && Volatile.Read(ref _asking) > 0; i++) await Task.Delay(100).ConfigureAwait(false);
+        var (code, output, err) = await RunAsync([.. OwnArgv(scope, root, keepUndo, decisions, token)]).ConfigureAwait(false);
+        try { if (JsonNode.Parse(output) is JsonObject o) return o; }
+        catch (JsonException) { }
+        throw new BridgeError("cli-failed", FirstError(err, output, code));
+    }
+
+    public void OwnWindowFiles()
+    {
+        // not through the runner: this one outlives the window and nobody reads what it says
+        var psi = new ProcessStartInfo(runner.Exe) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetTempPath() };
+        foreach (var a in new[] { "workspace", "remove-data", "--window-files", "--after", Environment.ProcessId.ToString(), "--yes" }) psi.ArgumentList.Add(a);
+        psi.Environment.Remove("CONCORD_WORKSPACE");
+        try { Process.Start(psi)?.Dispose(); } catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { }
     }
 }

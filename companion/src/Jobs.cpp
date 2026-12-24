@@ -1,5 +1,6 @@
 #include "Jobs.h"
 
+#include "GameTask.h"
 #include "Host.h"
 #include "OptionReader.h"
 
@@ -8,6 +9,11 @@ namespace Companion::Jobs
 	namespace
 	{
 		constexpr auto kOwner = "Concord";
+		constexpr auto kLoaded = "another save was loaded while the job ran: stopped";
+		constexpr auto kNoAnswer = "the game did not answer within 60 s (a loading screen, or its window is in the background and paused)";
+
+		// A full dump is several MB: its partial result goes to disk at most this often.
+		constexpr auto kPartialEvery = 15s;
 
 		// timeout_ms per host call, kept between 1 s and 2 min: a negative or huge value would let one menu that never
 		// answers hold the worker (and with restore the game paused) for as long as it says.
@@ -30,6 +36,25 @@ namespace Companion::Jobs
 		{
 			return a_result == MCM_HOST_TIMED_OUT || a_result == MCM_HOST_INVALID_DATA || a_result == MCM_HOST_DISPATCH_FAILED ||
 			       a_result == MCM_HOST_CANCELLED || a_result == MCM_HOST_SESSION_INVALIDATED;
+		}
+
+		// The game's own controls on a key while the player walks around ("Sprint"), with the player's own remaps. The menus'
+		// contexts are left out: a mod's key rarely works there.
+		// Nothing when the game did not answer: that is not "no use".
+		std::optional<std::vector<std::string>> GameUses(std::int32_t a_code)
+		{
+			return OnGame<std::vector<std::string>>([a_code]() {
+				std::vector<std::string> uses;
+				const auto*              map = RE::ControlMap::GetSingleton();
+				const auto*              context = map ? map->controlMap[RE::UserEvents::INPUT_CONTEXT_ID::kGameplay] : nullptr;
+				const auto [device, key] = DeviceKey(a_code);
+				if (!context || device < 0)
+					return uses;
+				for (const auto& m : context->deviceMappings[device])
+					if (m.inputKey == key && m.modifier == 0 && !m.eventID.empty())
+						uses.emplace_back(m.eventID.c_str());
+				return uses;
+			});
 		}
 
 		const char* DialogCall(std::uint32_t a_type)
@@ -95,6 +120,8 @@ namespace Companion::Jobs
 				j["disabled"] = true;
 			if (a_control.hidden)
 				j["hidden"] = true;
+			if (a_control.canUnmap)
+				j["can_unmap"] = true;
 			if (a_control.dialogReady) {
 				const auto& n = a_control.numbers;
 				switch (a_control.type) {
@@ -102,7 +129,11 @@ namespace Companion::Jobs
 					j["slider"] = { { "start", n[0] }, { "default", n[1] }, { "min", n[2] }, { "max", n[3] }, { "step", n[4] } };
 					break;
 				case MCM_HOST_MENU:
-					j["menu"] = { { "index", a_control.menuIndex }, { "default", a_control.menuDefault }, { "items", a_control.menuItems } };
+					j["menu"] = { { "index", a_control.menuIndex }, { "default", a_control.menuDefault } };
+					if (a_control.itemsUnknown)
+						j["menu"]["items_unknown"] = true;
+					else
+						j["menu"]["items"] = a_control.menuItems;
 					break;
 				case MCM_HOST_COLOR:
 					j["color"] = { { "start", static_cast<std::int64_t>(n[0]) }, { "default", static_cast<std::int64_t>(n[1]) } };
@@ -135,6 +166,8 @@ namespace Companion::Jobs
 		struct Session
 		{
 			Host&          host{ Host::Get() };
+			std::uint64_t  loads{ Host::Get().Loads() };  // the job's game: another count = a save was loaded since
+			const Hooks*   hooks{};
 			MCMHostContext context{};
 			bool           restore{};
 			std::uint32_t  timeout{ 15000 };
@@ -147,15 +180,28 @@ namespace Companion::Jobs
 			// restore the game paused, until the session ends.
 			~Session() { End(true); }
 
+			bool Moved() const { return host.Loads() != loads; }
+			bool Stopped() const { return hooks && hooks->stop && hooks->stop(); }
+
 			bool Begin()
 			{
 				// The player in a menu, or another client (MCM Memory), may hold the host: wait up to 60 s.
 				for (int attempt = 0; attempt < 120; ++attempt) {
 					const auto r = host.Begin(kOwner, restore, context);
+					// MCM Bridge gives a context in the newly loaded game too: without this the job would go on there.
+					if (Moved()) {
+						End();
+						error = kLoaded;
+						return false;
+					}
 					if (r == MCM_HOST_OK)
 						return true;
 					if (r != MCM_HOST_BUSY) {
-						error = std::format("begin_context: {}", ResultName(r));
+						error = r == MCM_HOST_TIMED_OUT ? std::string(kNoAnswer) : std::format("begin_context: {}", ResultName(r));
+						return false;
+					}
+					if (Stopped()) {
+						error = "stopped on request before the host was free";
 						return false;
 					}
 					std::this_thread::sleep_for(500ms);
@@ -180,7 +226,12 @@ namespace Companion::Jobs
 
 			CallResult Call(const std::string& a_mod, const char* a_function, std::vector<MCMHostArgument> a_args = {})
 			{
-				const auto r = host.Call(context, a_mod, a_function, std::move(a_args), timeout);
+				CallResult r;
+				if (!Moved())
+					r = host.Call(context, a_mod, a_function, std::move(a_args), timeout);
+				// After a load MCM Bridge answers "unavailable" to the old context, which alone does not say why.
+				if (r.result != MCM_HOST_OK && Moved())
+					r.result = MCM_HOST_SESSION_INVALIDATED;
 				if (r.result == MCM_HOST_OK)
 					spdlog::debug("  {} -> ok ({:.0f} ms)", a_function, r.ms);
 				else
@@ -262,6 +313,10 @@ namespace Companion::Jobs
 			for (const auto& [name, index] : visit) {
 				if (a_outcome.lost)
 					break;
+				if (a_session.Stopped()) {
+					errors.push_back("stopped on request");
+					break;
+				}
 				json jp;
 				jp["name"] = name;
 				jp["index"] = index;
@@ -291,6 +346,8 @@ namespace Companion::Jobs
 				for (const auto& control : page ? page->controls : std::vector<Control>{}) {
 					Control     shown = control;
 					std::string dialogError;
+					if (a_dialogs && a_session.Stopped())
+						break;  // the page loop says so; a last page's cut is said below
 					const auto* dialog = a_dialogs && !control.disabled ? DialogCall(control.type) : nullptr;
 					if (dialog) {
 						const auto d = a_session.Call(a_mod.id, dialog, { Int(control.index) });
@@ -321,6 +378,8 @@ namespace Companion::Jobs
 				jp["options"] = std::move(options);
 				pages.push_back(std::move(jp));
 			}
+			if (errors.empty() && a_session.Stopped())
+				errors.push_back("stopped on request");
 			if (!a_outcome.lost) {
 				const auto close = a_session.Call(a_mod.id, "CloseConfig");
 				if (close.result != MCM_HOST_OK)
@@ -333,7 +392,7 @@ namespace Companion::Jobs
 			return jm;
 		}
 
-		json Dump(const json& a_request, json a_result, const Progress& a_progress)
+		json Dump(const json& a_request, json a_result, const Hooks& a_hooks)
 		{
 			Snapshot registry;
 			if (const auto r = Host::Get().Read(0, registry); r != MCM_HOST_OK) {
@@ -344,30 +403,45 @@ namespace Companion::Jobs
 			const bool dialogs = a_request.value("dialogs", true);
 			a_result["dialogs"] = dialogs;
 			Session session;
+			session.hooks = &a_hooks;
 			session.timeout = TimeoutOf(a_request);
 			if (!session.Begin()) {
 				a_result["error"] = session.error;
 				return a_result;
 			}
 			json mods = json::array();
+			auto saved = std::chrono::steady_clock::now();
 			for (const auto& mod : selected) {
+				if (session.Stopped()) {
+					a_result["stopped"] = std::format("stopped on request after {} of {} menus", mods.size(), selected.size());
+					break;
+				}
 				spdlog::info("dump {} ({})", mod.name, mod.id);
 				// A full dump runs for minutes: status.json names the menu it is on, Concord shows it.
-				if (a_progress)
-					a_progress(std::format("dump {}/{} {}", mods.size() + 1, selected.size(), mod.name));
+				if (a_hooks.progress)
+					a_hooks.progress(std::format("dump {}/{} {}", mods.size() + 1, selected.size(), mod.name));
 				Outcome    outcome;
 				const auto started = std::chrono::steady_clock::now();
 				mods.push_back(DumpMod(session, mod, dialogs, outcome));
 				mods.back()["ms"] = std::llround(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
 				if (outcome.fatal) {
-					a_result["error"] = "the game session changed (a save was loaded): dump stopped";
+					a_result["error"] = kLoaded;
 					break;
 				}
 				if (outcome.lost && !session.Reset()) {
 					a_result["error"] = session.error;
 					break;
 				}
+				if (a_hooks.partial && std::chrono::steady_clock::now() - saved >= kPartialEvery) {
+					auto sofar = a_result;
+					sofar["menus_selected"] = selected.size();
+					sofar["mods"] = mods;
+					a_hooks.partial(sofar);
+					saved = std::chrono::steady_clock::now();
+				}
 			}
+			if (session.Stopped() && !a_result.contains("stopped") && !a_result.contains("error") && !mods.empty() && mods.back()["status"] != "ok")
+				a_result["stopped"] = std::format("stopped on request in menu {} of {}", mods.size(), selected.size());
 			session.End();
 			a_result["mods"] = std::move(mods);
 			return a_result;
@@ -382,6 +456,7 @@ namespace Companion::Jobs
 			std::string  page;
 			OptionRef    option;  // OptionReader.h
 			json         value;
+			std::vector<std::string> choices;  // a menu's items from an earlier dump, for a host that cannot read them
 		};
 
 		std::optional<Change> ParseChange(const json& a_raw, std::string& a_error)
@@ -405,6 +480,7 @@ namespace Companion::Jobs
 				change.option.type = option.value("type", std::string{});
 				change.option.nth = option.value("nth", 0);
 				change.option.index = option.value("index", -1);
+				change.choices = a_raw.value("choices", std::vector<std::string>{});
 			} catch (const std::exception& e) {
 				a_error = std::format("a field has the wrong type: {}", e.what());
 				return std::nullopt;
@@ -454,19 +530,66 @@ namespace Companion::Jobs
 		std::optional<std::int32_t> ColorOf(const json& a_value)
 		{
 			if (a_value.is_number_integer())
-				return a_value.get<std::int32_t>();
-			if (a_value.is_string()) {
-				auto text = a_value.get<std::string>();
-				if (text.starts_with("0x") || text.starts_with("0X"))
-					text = text.substr(2);
-				else if (text.starts_with("#"))
-					text = text.substr(1);
-				try {
-					return static_cast<std::int32_t>(std::stoul(text, nullptr, 16));
-				} catch (...) {
-				}
-			}
+				return InRange(a_value.get<std::int64_t>(), kMaxColor);
+			if (a_value.is_string())
+				return ParseColor(a_value.get<std::string>());
 			return std::nullopt;
+		}
+
+		// What the option holds after its setter ran: "set" only when the menu reads back what was asked for.
+		void ReadBack(Session& a_session, const Change& a_change, const Control& a_control, const std::function<bool(const Control&)>& a_verify,
+			json& a_out, Outcome& a_outcome)
+		{
+			Snapshot after;
+			if (const auto r = a_session.Read(after); r != MCM_HOST_OK) {
+				Note(a_outcome, r);
+				a_out["status"] = "set_unverified";
+				a_out["detail"] = std::format("read after set: {}", ResultName(r));
+				return;
+			}
+			std::string again;
+			std::string againFallback;
+			const auto* now = after.Current() ? Find(*after.Current(), a_change, again, againFallback) : nullptr;
+			// A menu reads its index back as the dump does: its dialog requested again (the shown text is often no item's
+			// text, and MCM Bridge may give none: SkyUI's icon theme came back set_unverified though it landed, 20 Dec).
+			if (a_control.type == MCM_HOST_MENU) {
+				const auto target = a_out["want_index"].get<std::int32_t>();
+				std::string item;
+				std::optional<Control> dialog;
+				if (now) {
+					json readBack;
+					dialog = WithDialog(a_session, a_change, now->index, "RequestMenuDialogData", readBack, a_outcome);
+					const auto& items = dialog && dialog->itemsUnknown ? a_change.choices : dialog ? dialog->menuItems : std::vector<std::string>{};
+					if (static_cast<std::size_t>(target) < items.size())
+						item = items[static_cast<std::size_t>(target)];
+					else if (!dialog)
+						a_out["detail"] = readBack.value("detail", "");
+				}
+				const auto check = MenuReadBack(dialog ? &*dialog : nullptr, now, target, item);
+				a_out["after"] = dialog && dialog->menuIndex >= 0 ? json(dialog->menuIndex) : json(nullptr);
+				if (!item.empty())
+					a_out["after_text"] = item;
+				if (std::string_view(check) == "set") {
+					a_out["status"] = "set";
+					a_out.erase("detail");
+					return;
+				}
+				a_out["status"] = "set_unverified";
+				if (!now)
+					a_out["detail"] = "the option is gone from the page after the change (the page was rebuilt)";
+				else if (std::string_view(check) == "differs")
+					a_out["detail"] = std::format("the menu's dialog reads index {} after the change, not {}", dialog->menuIndex, target);
+				else if (!a_out.contains("detail"))
+					a_out["detail"] = "the menu's dialog gave no index after the change";
+				return;
+			}
+			if (!now) {
+				a_out["status"] = "set_unverified";
+				a_out["detail"] = "the option is gone from the page after the change (the page was rebuilt)";
+				return;
+			}
+			a_out["after"] = ValueOf(*now);
+			a_out["status"] = a_verify(*now) ? "set" : "set_unverified";
 		}
 
 		// One change, on the page the host has open. Clicks only through the option's own handler; never presses a
@@ -481,16 +604,19 @@ namespace Companion::Jobs
 				return;
 			}
 			const auto* page = snapshot.Current();
-			if (page) {
-				if (auto wrong = WrongPage(*page, a_change.page); !wrong.empty()) {
-					a_out["status"] = "wrong_page";
-					a_out["detail"] = std::move(wrong);
-					return;
-				}
+			if (!page) {
+				a_out["status"] = "failed";
+				a_out["detail"] = "the host showed no current page after SetPage: nothing set";
+				return;
+			}
+			if (auto wrong = WrongPage(*page, a_change.page); !wrong.empty()) {
+				a_out["status"] = "wrong_page";
+				a_out["detail"] = std::move(wrong);
+				return;
 			}
 			std::string how;
 			std::string fallback;
-			const auto* found = page ? Find(*page, a_change, how, fallback) : nullptr;
+			const auto* found = Find(*page, a_change, how, fallback);
 			if (!found) {
 				a_out["status"] = "not_found";
 				return;
@@ -571,19 +697,19 @@ namespace Companion::Jobs
 					const auto dialog = WithDialog(a_session, a_change, control.index, "RequestMenuDialogData", a_out, a_outcome);
 					if (!dialog)
 						return;
-					const auto&  items = dialog->menuItems;
+					const auto&  items = dialog->itemsUnknown ? a_change.choices : dialog->menuItems;
+					if (dialog->itemsUnknown) {
+						if (items.empty())
+							return bad("this menu's choices cannot be read without MCM Bridge, and no earlier dump has them");
+						if (const auto stale = StaleChoices(items, dialog->menuIndex, control.text); !stale.empty())
+							return bad(std::format("the choices from the earlier dump do not fit this menu any more: {}", stale));
+						a_out["choices_from"] = "request";
+					}
 					std::int32_t target = -1;
 					if (want.is_number_integer())
-						target = want.get<std::int32_t>();
-					else if (want.is_string()) {
-						const auto name = want.get<std::string>();
-						for (std::size_t i = 0; i < items.size() && target < 0; ++i)
-							if (items[i] == name)
-								target = static_cast<std::int32_t>(i);
-						for (std::size_t i = 0; i < items.size() && target < 0; ++i)
-							if (Lower(items[i]) == Lower(name))
-								target = static_cast<std::int32_t>(i);
-					}
+						target = InRange(want.get<std::int64_t>(), static_cast<std::int32_t>(items.size())).value_or(-1);
+					else if (want.is_string())
+						target = ItemNamed(items, want.get<std::string>());
 					if (target < 0 || target >= static_cast<std::int32_t>(items.size())) {
 						a_out["items"] = items;
 						return bad("a menu takes one of its items (text or index)");
@@ -604,7 +730,7 @@ namespace Companion::Jobs
 				{
 					const auto color = ColorOf(want);
 					if (!color)
-						return bad("a color takes 0xRRGGBB or an integer");
+						return bad("a color takes 0xRRGGBB or a whole number from 0 to 16777215");
 					if (control.valueType == MCM_HOST_INTEGER && control.integer == *color) {
 						a_out["status"] = "unchanged";
 						return;
@@ -634,13 +760,21 @@ namespace Companion::Jobs
 				}
 			case MCM_HOST_KEYMAP:
 				{
-					if (!want.is_number_integer() || want.get<std::int32_t>() < 0)
-						return bad("a keymap takes a key code (unbinding stays manual)");
-					const auto code = want.get<std::int32_t>();
+					if (control.canUnmap)
+						a_out["can_unmap"] = true;  // the way back to "no key" is open
+					const auto key = want.is_number_integer() ? KeyOf(want.get<std::int64_t>(), control.canUnmap) : std::nullopt;
+					if (!key)
+						return bad(control.canUnmap ? "a keymap takes a key code from 0 to 281, or -1 for no key" :
+						                              "a keymap takes a key code from 0 to 281 (this mod does not let its key be removed)");
+					const auto code = *key;
 					if (control.integer == code) {
 						a_out["status"] = "unchanged";
 						return;
 					}
+					if (const auto uses = GameUses(code); !uses)
+						a_out["game_uses"] = nullptr;
+					else if (!uses->empty())
+						a_out["game_uses"] = *uses;
 					setter = "RemapKey";
 					text.clear();  // no conflict control / name: Concord checks key clashes before it asks
 					args = { Int(control.index), Int(code), Str(text), Str(text) };
@@ -657,6 +791,12 @@ namespace Companion::Jobs
 				return;
 			}
 			const auto set = a_session.Call(a_change.mod, setter, std::move(args));
+			if (set.neverRan) {
+				Note(a_outcome, set.result);
+				a_out["status"] = "failed";
+				a_out["detail"] = std::format("{}: {} - nothing was set", setter, kNoAnswer);
+				return;
+			}
 			// C20: a setter that timed out may still run in the host: not "failed", the option may be set or not
 			if (MayStillLand(set.result)) {
 				Note(a_outcome, set.result);
@@ -670,69 +810,38 @@ namespace Companion::Jobs
 				a_out["detail"] = std::format("{}: {}", setter, ResultName(set.result));
 				// MCM Bridge pauses the game before every write (its "Pause during setting changes") and refuses the
 				// write when the pause is not on within 2 s.
-				if (set.result == MCM_HOST_UNAVAILABLE || set.result == MCM_HOST_BUSY)
+				if (&a_session.host == &Host::Bridge() && (set.result == MCM_HOST_UNAVAILABLE || set.result == MCM_HOST_BUSY))
 					a_out["detail"] = std::format("{}: {} - MCM Bridge did not get the game paused for the write (its pause "
 												  "menu must be able to open: game window running, no loading screen)",
 						setter, ResultName(set.result));
 				return;
 			}
+			ReadBack(a_session, a_change, control, verify, a_out, a_outcome);
 			if (set.declined) {
-				a_out["status"] = "declined";
-				a_out["detail"] = "the mod asked for a confirmation; it was declined";
-				return;
+				a_out["status"] = DeclinedStatus(a_out["status"].get<std::string>(), a_out.contains("after") && a_out["after"] == a_out["before"]);
+				a_out["detail"] = a_out["status"] == "declined" ? "the mod asked for a confirmation; it was declined" :
+				                  a_out["status"] == "set"      ? "the mod showed a message; it was answered with No, the value landed" :
+				                                                  "the mod asked for a confirmation; it was declined, and the option does not read as before";
 			}
-			Snapshot after;
-			if (const auto r = a_session.Read(after); r != MCM_HOST_OK) {
-				Note(a_outcome, r);
-				a_out["status"] = "set_unverified";
-				a_out["detail"] = std::format("read after set: {}", ResultName(r));
-				return;
-			}
-			std::string again;
-			std::string againFallback;
-			const auto* now = after.Current() ? Find(*after.Current(), a_change, again, againFallback) : nullptr;
-			// A menu reads its index back as the dump does: its dialog requested again (the shown text is often no item's
-			// text, and MCM Bridge may give none: SkyUI's icon theme came back set_unverified though it landed, 20 Dec).
-			if (control.type == MCM_HOST_MENU) {
-				const auto target = a_out["want_index"].get<std::int32_t>();
-				std::string item;
-				std::optional<Control> dialog;
-				if (now) {
-					json readBack;
-					dialog = WithDialog(a_session, a_change, now->index, "RequestMenuDialogData", readBack, a_outcome);
-					if (dialog && static_cast<std::size_t>(target) < dialog->menuItems.size())
-						item = dialog->menuItems[static_cast<std::size_t>(target)];
-					else if (!dialog)
-						a_out["detail"] = readBack.value("detail", "");
-				}
-				const auto check = MenuReadBack(dialog ? &*dialog : nullptr, now, target, item);
-				a_out["after"] = dialog && dialog->menuIndex >= 0 ? json(dialog->menuIndex) : json(nullptr);
-				if (!item.empty())
-					a_out["after_text"] = item;
-				if (std::string_view(check) == "set") {
-					a_out["status"] = "set";
-					a_out.erase("detail");
-					return;
-				}
-				a_out["status"] = "set_unverified";
-				if (!now)
-					a_out["detail"] = "the option is gone from the page after the change (the page was rebuilt)";
-				else if (std::string_view(check) == "differs")
-					a_out["detail"] = std::format("the menu's dialog reads index {} after the change, not {}", dialog->menuIndex, target);
-				else if (!a_out.contains("detail"))
-					a_out["detail"] = "the menu's dialog gave no index after the change";
-				return;
-			}
-			if (!now) {
-				a_out["status"] = "set_unverified";
-				a_out["detail"] = "the option is gone from the page after the change (the page was rebuilt)";
-				return;
-			}
-			a_out["after"] = ValueOf(*now);
-			a_out["status"] = verify(*now) ? "set" : "set_unverified";
 		}
 
-		json Apply(const json& a_request, json a_result)
+		json Summary(const json& a_changes)
+		{
+			json summary = json::object();
+			for (const auto& c : a_changes) {
+				const auto status = c.value("status", std::string{ "?" });
+				summary[status] = summary.value(status, 0) + 1;
+			}
+			return summary;
+		}
+
+		// The statuses after a setter was called: the option may hold another value than before.
+		bool MayHaveSet(const std::string& a_status)
+		{
+			return a_status == "set" || a_status == "set_unverified" || a_status == "timed_out" || a_status == "declined" || a_status == "failed";
+		}
+
+		json Apply(const json& a_request, json a_result, const Hooks& a_hooks)
 		{
 			// A real apply must say so: dry_run defaults to true.
 			const bool dryRun = a_request.value("dry_run", true);
@@ -741,6 +850,10 @@ namespace Companion::Jobs
 			const auto allowIt = a_request.find("allow_fallback");
 			const bool allowFallback = allowIt == a_request.end() || !allowIt->is_boolean() || allowIt->get<bool>();
 			const auto raw = a_request.contains("changes") ? a_request["changes"] : json::array();
+			if (!raw.is_array()) {
+				a_result["error"] = "changes must be a list";
+				return a_result;
+			}
 			std::vector<Change> changes;
 			json                results = json::array();
 			for (const auto& r : raw) {
@@ -762,13 +875,21 @@ namespace Companion::Jobs
 					mods.push_back(c.mod);
 
 			Session session;
+			session.hooks = &a_hooks;
 			session.restore = !dryRun;  // the host pauses the game while it writes
 			session.timeout = TimeoutOf(a_request);
 			if (!changes.empty() && !session.Begin()) {
 				a_result["error"] = session.error;
 				return a_result;
 			}
-			bool stop{};
+			bool        stop{};
+			std::size_t ran{};
+			// The player's stop, asked before every change; the open menu is still closed as usual.
+			const auto stopped = [&] {
+				if (!a_result.contains("stopped") && session.Stopped())
+					a_result["stopped"] = std::format("stopped on request after {} of {} changes", ran, changes.size());
+				return a_result.contains("stopped");
+			};
 			for (const auto& modID : mods) {
 				std::vector<const Change*> mine;
 				for (const auto& c : changes)
@@ -778,7 +899,7 @@ namespace Companion::Jobs
 					a_out["change"] = a_change.raw;
 					results.push_back(std::move(a_out));
 				};
-				if (stop) {
+				if (stop || stopped()) {
 					for (const auto* c : mine)
 						record(*c, { { "status", "not_run" } });
 					continue;
@@ -789,14 +910,20 @@ namespace Companion::Jobs
 					continue;
 				}
 				spdlog::info("apply {} change(s) to {}{}", mine.size(), modID, dryRun ? " (dry run)" : "");
+				if (a_hooks.progress)
+					a_hooks.progress(std::format("apply {}/{} {}", ran + 1, changes.size(), modID));
 				Outcome    outcome;
 				const auto open = session.Call(modID, "OpenConfig");
 				Snapshot   navigation;
-				if (open.result != MCM_HOST_OK || session.Read(navigation) != MCM_HOST_OK) {
+				const auto read = open.result == MCM_HOST_OK ? session.Read(navigation) : MCM_HOST_OK;
+				if (open.result != MCM_HOST_OK || read != MCM_HOST_OK) {
 					Note(outcome, open.result);
+					Note(outcome, read);
 					outcome.lost = true;
+					const auto detail = open.result != MCM_HOST_OK ? std::format("OpenConfig: {}", ResultName(open.result)) :
+					                                                 std::format("read pages: {}", ResultName(read));
 					for (const auto* c : mine)
-						record(*c, { { "status", "failed" }, { "detail", std::format("OpenConfig: {}", ResultName(open.result)) } });
+						record(*c, { { "status", "failed" }, { "detail", detail } });
 				} else {
 					std::vector<std::string> pageOrder;
 					for (const auto* c : mine)
@@ -815,7 +942,7 @@ namespace Companion::Jobs
 							if (c->page != pageName)
 								continue;
 							json out;
-							if (outcome.lost)
+							if (outcome.lost || stopped())
 								out["status"] = "not_run";
 							else if (!known)
 								out["status"] = "page_not_found";
@@ -828,8 +955,17 @@ namespace Companion::Jobs
 									out["detail"] = std::format("SetPage: {}", ResultName(set.result));
 								} else
 									ApplyOne(session, *c, dryRun, allowFallback, out, outcome);
+								++ran;
 							}
+							const bool touched = MayHaveSet(out.value("status", std::string{}));
 							record(*c, std::move(out));
+							// What was set so far, with its old value, survives a game that closes before the end.
+							if (a_hooks.partial && !dryRun && touched) {
+								auto sofar = a_result;
+								sofar["summary"] = Summary(results);
+								sofar["changes"] = results;
+								a_hooks.partial(sofar);
+							}
 						}
 					}
 					if (!outcome.lost) {
@@ -840,7 +976,7 @@ namespace Companion::Jobs
 					}
 				}
 				if (outcome.fatal) {
-					a_result["error"] = "the game session changed (a save was loaded): apply stopped";
+					a_result["error"] = kLoaded;
 					stop = true;
 				} else if (outcome.lost && !session.Reset()) {
 					a_result["error"] = session.error;
@@ -848,12 +984,7 @@ namespace Companion::Jobs
 				}
 			}
 			session.End();
-			json summary = json::object();
-			for (const auto& r : results) {
-				const auto status = r.value("status", std::string{ "?" });
-				summary[status] = summary.value(status, 0) + 1;
-			}
-			a_result["summary"] = std::move(summary);
+			a_result["summary"] = Summary(results);
 			a_result["changes"] = std::move(results);
 			return a_result;
 		}
@@ -879,32 +1010,42 @@ namespace Companion::Jobs
 		return std::format("{:%Y-%m-%dT%H:%M:%SZ}", std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
 	}
 
-	json Run(const json& a_request, const std::string& a_id, const Progress& a_progress)
+	json Run(const json& a_request, const std::string& a_id, const Hooks& a_hooks)
 	{
 		json result;
 		result["id"] = a_id;
 		result["companion"] = kVersion;
 		result["source"] = std::string(kSource);
-		result["bridge_version"] = Host::Get().BridgeVersion();
+		result["bridge_version"] = Host::Bridge().BridgeVersion();
 		result["started"] = Now();
 		try {
 			const auto action = a_request.is_object() ? a_request.value("action", std::string{}) : std::string{};
 			result["action"] = action;
-			auto& host = Host::Get();
+			// Off unless the request asks for it: MCM Bridge stays the way every request goes without "host".
+			const auto wanted = a_request.is_object() ? a_request.value("host", std::string{ "bridge" }) : std::string{ "bridge" };
+			const bool own = wanted == "own";
+			auto&      host = own ? Host::Own() : Host::Bridge();
+			Host::Use(host);
+			result["host"] = host.Name();
 			if (!a_request.is_object())
 				result["error"] = "the request is not a JSON object";
+			else if (!own && wanted != "bridge")
+				result["error"] = "unknown host (bridge | own)";
+			else if (own && (Host::Bridge().Loaded() || !Host::Bridge().BridgeVersion().empty()))
+				result["error"] = "MCM Bridge is loaded: it runs the mod menus itself, so Concord Companion's own way is refused. Nothing was "
+				                  "done; ask without \"host\": \"own\"";
 			else if (!host.Loaded())
 				result["error"] = "MCM Bridge is not loaded: it must be the MCM host in this profile";
 			else if (const auto ready = host.Ready(); !ready)
-				result["error"] = "timed out: the game did not answer within 60 s (a loading screen?) - nothing was done; try again";
+				result["error"] = std::format("timed out: {} - nothing was done; try again", kNoAnswer);
 			else if (!*ready)
-				result["error"] = "MCM Bridge is not ready: load a save first";
+				result["error"] = own ? "the game is not ready: load a save first" : "MCM Bridge is not ready: load a save first";
 			else if (action == "status")
 				result = Status(std::move(result));
 			else if (action == "dump")
-				result = Dump(a_request, std::move(result), a_progress);
+				result = Dump(a_request, std::move(result), a_hooks);
 			else if (action == "apply")
-				result = Apply(a_request, std::move(result));
+				result = Apply(a_request, std::move(result), a_hooks);
 			else
 				result["error"] = "unknown action (status | dump | apply)";
 		} catch (const std::exception& e) {

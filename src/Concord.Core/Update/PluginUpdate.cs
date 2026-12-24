@@ -55,7 +55,7 @@ public sealed class PuPlugin
         var p = new PuPlugin { Path = path, Name = System.IO.Path.GetFileName(path), Bytes = data };
         if (data.Length < 24 || BinaryPrimitives.ReadUInt32LittleEndian(data) != EspRecords.Tes4)
             throw new InvalidDataException($"{path} is no plugin (no TES4 header)");
-        p.HeaderSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4));
+        p.HeaderSize = EspRecords.Size(data.AsSpan(4));
         p.HeaderFlags = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(8));
         if (24L + p.HeaderSize > data.Length) throw new InvalidDataException($"{path}: the TES4 header runs past the end of the file");
         foreach (var f in PluginUpdate.Fields(data.AsSpan(24, p.HeaderSize), 24))

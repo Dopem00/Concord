@@ -70,6 +70,9 @@ public interface IClashSource
     /// state file and decision.</summary>
     string Id(ulong key);
 
+    /// <summary>What the player calls the record: its name, else its Editor ID, or null when it has neither.</summary>
+    string? Name(ulong key) => null;
+
     /// <summary>The 8 digits xEdit shows: 000354EE, FE00A812.</summary>
     string FormId(ulong key);
 

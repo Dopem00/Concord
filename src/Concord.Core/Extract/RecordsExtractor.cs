@@ -59,6 +59,14 @@ public static class RecordsExtractor
     /// are re-read whole with the rows form, so no script is dropped.</summary>
     private const int AliasScriptsRead = 12;
 
+    /// <summary>What one houseCARL read takes on a 4,000-mod list, and what stays free for Concord and Windows.</summary>
+    private const long ReadMemory = 2L << 30, KeepFree = 2L << 30;
+
+    private sealed class Released(SemaphoreSlim turns) : IDisposable
+    {
+        public void Dispose() => turns.Release();
+    }
+
     /// <param name="ignoredPlugins">Plugins of ignored mods. houseCARL reads the live MO2 order, so their records come back;
     /// rows they win are dropped here (and counted in the log).</param>
     /// <param name="reuse">The load-order key and each plugin's content hash (LoadOrderKey): reads whose inputs did not
@@ -178,8 +186,14 @@ public static class RecordsExtractor
             // them the meter's lines say how long the part has run
             using var meter = log.Part("reading quests, dialogue and scripts through houseCARL", reads.Count, "parts done")
                 .With(() => Volatile.Read(ref connected) == 0 ? "houseCARL is starting" : "");
+            // side by side only as many as fit into the free memory
+            var room = Util.FreeMemory.Readers(reads.Count, ReadMemory, KeepFree, Util.FreeMemory.Now());
+            if (room < reads.Count) log.Info($"little memory is free: {room} of the {reads.Count} reads at a time");
+            using var turns = new SemaphoreSlim(room);
             WaitAllPlain(reads.Select(r => Task.Run(() =>
             {
+                turns.Wait();
+                using var turn = new Released(turns);
                 using var one = HouseCarlClient.Start();
                 if (Interlocked.Exchange(ref connected, 1) == 0) log.Info(one.Started);
                 one.CallTool("housecarl_records", r.Request, r.Timeout);
@@ -290,12 +304,15 @@ public static class RecordsExtractor
             log.Info($"VMAD houseCARL cannot parse, read from the plugin file: {string.Join("; ", recovered.Select(r => $"{r.EditorId ?? r.FormId} ({r.Plugin}): {string.Join(", ", r.Scripts.DefaultIfEmpty("no scripts"))}"))}");
         var dialogue = new List<DialogueRecord>();
         var topicText = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        var modLines = new List<(JsonNode Row, Dictionary<string, string> F)>();
+        var modLines = new List<DialogueRecord>();
         foreach (var row in Kept(infoModFile, ignoredPlugins, dropped))
         {
             var f = Fields(row);
-            modLines.Add((row, f));
-            topicText[Str(row, "formid") ?? ""] = f.GetValueOrDefault("*parent.Name");
+            var id = Str(row, "formid") ?? "";
+            var topic = topicText[id] = f.GetValueOrDefault("*parent.Name");
+            modLines.Add(new DialogueRecord(id, Str(row, "editorid"), Str(row, "winner") ?? "", f.GetValueOrDefault("*parent.EditorID"),
+                topic, f.GetValueOrDefault("*parent.Quest"), f.GetValueOrDefault("Prompt"),
+                f.GetValueOrDefault("Responses[0].Text"), ParseInt(f.GetValueOrDefault("Conditions[*count]")) ?? 0, null, [], []));
         }
         var scripted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in Kept(infoFile, ignoredPlugins, dropped))
@@ -311,14 +328,7 @@ public static class RecordsExtractor
                 Calls(script, f.GetValueOrDefault("VirtualMachineAdapter.ScriptFragments.OnBegin.FragmentName")),
                 Calls(script, f.GetValueOrDefault("VirtualMachineAdapter.ScriptFragments.OnEnd.FragmentName"))));
         }
-        foreach (var (row, f) in modLines)
-        {
-            var id = Str(row, "formid") ?? "";
-            if (scripted.Contains(id)) continue;
-            dialogue.Add(new DialogueRecord(id, Str(row, "editorid"), Str(row, "winner") ?? "", f.GetValueOrDefault("*parent.EditorID"),
-                f.GetValueOrDefault("*parent.Name"), f.GetValueOrDefault("*parent.Quest"), f.GetValueOrDefault("Prompt"),
-                f.GetValueOrDefault("Responses[0].Text"), ParseInt(f.GetValueOrDefault("Conditions[*count]")) ?? 0, null, [], []));
-        }
+        dialogue.AddRange(modLines.Where(d => !scripted.Contains(d.FormId)));
         var attachments = new List<ScriptAttachment>();
         var fullAliases = File.Exists(aliasFile)
             ? ReadRows(aliasFile).ToDictionary(r => Str(r, "formid") ?? "", Fields)

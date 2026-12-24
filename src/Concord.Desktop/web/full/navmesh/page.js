@@ -75,8 +75,8 @@ window.Concord = window.Concord || {};
       <p>${badge(t, word)}${r && r.nvpp_total ? ` <span class="small muted">From the navmesh check of ${esc(day(r.taken))}.</span>` : ""}</p>
       ${planHtml}
       <div class="row"><button class="btn" data-nav="nvpp">${plan ? "Plan the routes again" : "Plan the routes"}</button></div>
-      <p class="small muted">Nothing in your list changes from this page.</p><p class="small muted">This page cannot write the route patch.</p>${cmd('navmesh nvpp patch --plugins "A.esm,B.esp,..." --out PATCH.esp --dry-run')}
-      ${cmd("navmesh plan nvpp · navmesh nvpp check --plugins ... --json")}</div>`;
+      <p class="small muted">This page only plans: Concord does not write the route patch from here, and nothing in your list changes. Use the plan to see which mod broke a route, then look for a patch between it and the mod the route runs through, or ask on their pages.</p>
+      ${cmd("navmesh plan nvpp · navmesh nvpp patch --plugins ... --out PATCH.esp --dry-run")}</div>`;
   }
 
   async function view(ctx) {

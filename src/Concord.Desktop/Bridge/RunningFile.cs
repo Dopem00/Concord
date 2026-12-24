@@ -6,7 +6,8 @@ namespace Concord.Desktop.Bridge;
 
 /// <summary>A check the window started, as &lt;workspace&gt;\gui\running.json holds it (DESIGN 8, "Running pid in the
 /// workspace"): the window's own file, outside state\ and outside Concord's lock. The next start of the window finds a
-/// check that outlived it, shows it and can stop it; a reused pid is never taken for it (the start time must match).</summary>
+/// check that outlived it, shows it and can stop it; a reused pid is never taken for it (the start time must match). The
+/// plugin check has a file of its own (running-plugins.json), because quick checks run beside it.</summary>
 public sealed record RunningInfo
 {
     public required string RunId { get; init; }
@@ -32,16 +33,21 @@ public static class RunningFile
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    public static string PathFor(string workspaceRoot) => Path.Combine(workspaceRoot, "gui", "running.json");
+    public static string PathFor(string workspaceRoot, bool plugins = false) => Path.Combine(workspaceRoot, "gui", plugins ? "running-plugins.json" : "running.json");
+    private static string PathFor(string workspaceRoot, RunningInfo info) => PathFor(workspaceRoot, CommandPolicy.IsPluginCheck(info.Argv));
     public static string FinishedDir(string workspaceRoot) => Path.Combine(workspaceRoot, "gui", "finished");
 
-    public static void Write(string workspaceRoot, RunningInfo info) => FileUtil.WriteAtomic(PathFor(workspaceRoot), JsonSerializer.Serialize(info, Options));
+    public static void Write(string workspaceRoot, RunningInfo info) => FileUtil.WriteAtomic(PathFor(workspaceRoot, info), JsonSerializer.Serialize(info, Options));
 
-    public static RunningInfo? Read(string workspaceRoot)
+    public static RunningInfo? Read(string workspaceRoot, bool plugins = false)
     {
-        try { return JsonSerializer.Deserialize<RunningInfo>(File.ReadAllText(PathFor(workspaceRoot)), Options); }
+        try { return JsonSerializer.Deserialize<RunningInfo>(File.ReadAllText(PathFor(workspaceRoot, plugins)), Options); }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return null; }
     }
+
+    /// <summary>What the file of this run says, or null when no file names it (any more).</summary>
+    public static RunningInfo? Of(string workspaceRoot, string runId) =>
+        new[] { false, true }.Select(p => Read(workspaceRoot, p)).FirstOrDefault(i => i?.RunId == runId);
 
     /// <summary>Moves running.json to gui\finished\&lt;yyyyMMdd-HHmmss&gt;-&lt;pid&gt;.json with how it ended (null: not known,
     /// it ended while no window watched; the run folder's log tells).</summary>
@@ -51,7 +57,7 @@ public static class RunningFile
         var dir = FinishedDir(workspaceRoot);
         var target = Path.Combine(dir, $"{DateTime.Now:yyyyMMdd-HHmmss}-{info.Pid}.json");
         FileUtil.WriteAtomic(target, JsonSerializer.Serialize(done, Options));
-        try { File.Delete(PathFor(workspaceRoot)); } catch (IOException) { }
+        try { File.Delete(PathFor(workspaceRoot, info)); } catch (IOException) { }
     }
 
     /// <summary>True when the pid is alive and is the same process (same start time).</summary>
@@ -76,13 +82,13 @@ public static class RunningFile
 
     /// <summary>The window starts: a running.json whose process is gone moves to finished\ (Grok round 2); one whose
     /// process lives is returned, to show on Running and to stop.</summary>
-    public static RunningInfo? Adopt(string workspaceRoot)
+    public static RunningInfo? Adopt(string workspaceRoot, bool plugins = false)
     {
-        if (Read(workspaceRoot) is not { } info)
+        if (Read(workspaceRoot, plugins) is not { } info)
         {
             // an unreadable leftover: out of the way, never in the next run's way
-            if (File.Exists(PathFor(workspaceRoot)))
-                try { File.Move(PathFor(workspaceRoot), Path.Combine(Directory.CreateDirectory(FinishedDir(workspaceRoot)).FullName, $"{DateTime.Now:yyyyMMdd-HHmmss}-unreadable.json")); }
+            if (File.Exists(PathFor(workspaceRoot, plugins)))
+                try { File.Move(PathFor(workspaceRoot, plugins), Path.Combine(Directory.CreateDirectory(FinishedDir(workspaceRoot)).FullName, $"{DateTime.Now:yyyyMMdd-HHmmss}-unreadable.json")); }
                 catch (IOException) { }
             return null;
         }
@@ -107,6 +113,6 @@ public static class RunningFile
             Finish(workspaceRoot, info, Outcome.Killed, null);
             return "killed";
         }
-        finally { CancelFile.Remove(cancel); }
+        finally { CancelFile.Remove(cancel, info.Pid); }
     }
 }

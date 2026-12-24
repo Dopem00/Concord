@@ -254,7 +254,7 @@ public static class SetupGuiTests
         using var sb = new Sandbox();
         var (after, text, ws) = SetupInit(sb, null);
         Assert.Equal(ws, after, "no last-workspace.txt: the setup's list is the default (an AI app added later finds it)");
-        Assert.Contains("default:   commands without --workspace now use this one", text, "says so");
+        Assert.Contains("default:   commands that only read use this one", text, "says so");
         (after, _, ws) = SetupInit(sb, "  \r\n");
         Assert.Equal(ws, after, "an empty last-workspace.txt counts as none");
     });

@@ -8,6 +8,8 @@
     const t = day(j.ended || j.started).split(" ").pop();
     // a run that ended while no window watched: the host knows it ended, not how; its results are on the cards
     if (j.unwatched) return `<tr data-job="${esc(j.id)}"><td>${badge("grey", "Ended")}</td><td>${esc(j.title)}<br><span class="small muted">Its results are on the cards.</span></td><td class="muted small">${t}</td></tr>`;
+    if (j.state === "done" && j.left) return `<tr data-job="${esc(j.id)}"><td>${badge("green", "Done")}</td><td>${esc(j.title)}<br><span class="small">Done without the plugin check. ${C.noHc.reason(j.left.error)}</span>
+      <details><summary class="small muted pointer">Technical detail</summary><div class="logtail detail mt6">${esc(C.errors.explain(Object.assign({ step: j.left.steps[0] }, j.left.error)).detail)}</div></details></td><td class="small">${C.noHc.button(j)}</td></tr>`;
     if (j.state === "done") return `<tr data-job="${esc(j.id)}"><td>${badge("green", "Done")}</td><td>${esc(j.title)}</td><td class="muted small">${t}</td></tr>`;
     if (j.state === "stopped") {
       const skipped = j.steps.filter((s) => s.state === "skipped" || s.state === "stopped").length;

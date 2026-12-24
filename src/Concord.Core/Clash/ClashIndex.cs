@@ -30,6 +30,12 @@ public sealed class ClashIndex : IClashSource, IDisposable
     private readonly ConcurrentDictionary<int, Lazy<SafeFileHandle?>> _files = new();
     private readonly ConcurrentDictionary<(int Plugin, uint FormId), byte> _unread = new();
     private readonly ConcurrentQueue<string> _warnings = new();
+    // where each plugin's own records with a name start, by FormID; names read so far
+    private readonly (uint[] Ids, uint[] At)[] _named;
+    private readonly int _skyrim = -1;
+    /// <summary>Per plugin: its own records' ids below 0x800, the range of the game's own forms.</summary>
+    private readonly HashSet<uint>[] _low;
+    private readonly ConcurrentDictionary<ulong, string?> _names = new();
 
     public IReadOnlyList<ClashPlugin> Plugins => _plugins;
     public ClashChains Chains { get; }
@@ -126,6 +132,11 @@ public sealed class ClashIndex : IClashSource, IDisposable
             }
         }
 
+        _skyrim = _lo.IndexOf("Skyrim.esm");
+        // a plugin's own records carry its number of masters in the top byte
+        _low = [.. files.Select((f, i) => f == null ? [] : f.Heads.Where(h => h.FormId >> 24 >= _lo.Plugins[i].Masters.Length)
+            .Select(h => h.FormId & (_lo.Plugins[i].Light ? 0xFFFu : 0xFFFFFFu)).Where(id => id < 0x800).ToHashSet())];
+
         var heads = new ClashHead[]?[n];
         for (var i = 0; i < n; i++)
         {
@@ -141,6 +152,8 @@ public sealed class ClashIndex : IClashSource, IDisposable
                 _problems.Add(new ClashProblem(x.Name, mod, "These records belong to a plugin that is not loaded or not readable: " +
                     string.Join(", ", x.MasterNames.Where((_, m) => x.Masters[m] < 0)) + ".", lost));
         }
+        _named = new (uint[], uint[])[n];
+        Parallel.For(0, n, many, i => _named[i] = Named(i, heads[i] ?? []));
         Records = heads.Sum(h => h?.Length ?? 0);
         Chains = ClashChains.Build(heads, Resolve);
         ListKey = Hashing.Lines(active.Select(a => $"{a.Name}|{a.Mod}|{(_lo.IndexOf(a.Name) is >= 0 and var i ? keys[i] : "")}"));
@@ -228,9 +241,12 @@ public sealed class ClashIndex : IClashSource, IDisposable
     // ------------------------------------------------------------ ids
 
     /// <summary>XfixLoadOrder.Resolve, with the id of a light plugin's own record cut to its three digits: the game and xEdit
-    /// ignore the digits above them.</summary>
+    /// ignore the digits above them. An id below 0x800 with no master byte that the first master has no record for is a form of
+    /// the game itself (the player is 00000014 in every file, whatever its masters are): Skyrim.esm's.</summary>
     public ulong Resolve(int plugin, uint raw)
     {
+        if (raw is > 0 and < 0x800 && _skyrim >= 0 && (_lo.Plugins[plugin].Masters is [var first, ..] ? first : plugin) is var owner &&
+            owner >= 0 && owner != _skyrim && !_low[owner].Contains(raw)) return XfixLoadOrder.Key(_skyrim, raw);
         var key = _lo.Resolve(plugin, raw);
         return key != XfixLoadOrder.None && _lo.Plugins[XfixLoadOrder.PluginOf(key)].Light ? key & ~0xFFF000UL : key;
     }
@@ -326,6 +342,52 @@ public sealed class ClashIndex : IClashSource, IDisposable
     {
         try { return File.OpenHandle(_plugins[p].Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static readonly HashSet<string> Nameless = ["REFR", "ACHR", "LAND", "NAVM", "NAVI", "INFO", "PGRE", "PHZD", "PMIS", "TES4"];
+
+    private (uint[] Ids, uint[] At) Named(int plugin, ClashHead[] heads)
+    {
+        var skip = Nameless.Select(EspRecords.Sig).ToHashSet();
+        var own = heads.Where(h => !skip.Contains(h.Sig) && Resolve(plugin, h.FormId) is var k && k != XfixLoadOrder.None && XfixLoadOrder.PluginOf(k) == plugin).ToArray();
+        var (ids, at) = (own.Select(h => h.FormId & 0xFFFFFF).ToArray(), own.Select(h => h.Offset).ToArray());
+        Array.Sort(ids, at);
+        return (ids, at);
+    }
+
+    /// <summary>The name as the last plugin gives it, else the one of the plugin that made the record.</summary>
+    public string? Name(ulong key) => _names.GetOrAdd(key, k =>
+    {
+        if (Chains.Find(k) is { } chain)
+            return Nameless.Contains(chain.Type) ? null : Read(chain.Winner) is { } r ? NameIn(chain.Winner.Plugin, r.Subs()) : null;
+        var plugin = XfixLoadOrder.PluginOf(k);
+        if (plugin >= _named.Length) return null;
+        var (ids, at) = _named[plugin];
+        var number = (uint)(k & 0xFFFFFF);
+        if (Array.BinarySearch(ids, number) is not (>= 0 and var i) || _files.GetOrAdd(plugin, p => new(() => OpenPlugin(p))).Value is not { } file) return null;
+        try
+        {
+            var head = new byte[24];
+            if (RandomAccess.Read(file, head, at[i]) != 24) return null;
+            uint U(int o) => BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(o));
+            return (U(12) & 0xFFFFFF) == number || _lo.Plugins[plugin].Light
+                ? Read(new ClashLink(plugin, new ClashHead(U(12), U(0), U(8), at[i], U(4), 0, 0, 0))) is { } r ? NameIn(plugin, r.Subs()) : null
+                : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    });
+
+    private string? NameIn(int plugin, IEnumerable<(uint Sig, ReadOnlyMemory<byte> Data)> subs)
+    {
+        string? editorId = null;
+        foreach (var (sig, data) in subs)
+            if (sig == EspRecords.Sig("EDID")) editorId = EspRecords.ZString(data.Span);
+            else if (sig == EspRecords.Sig("FULL"))
+            {
+                var name = data.Length == 4 && _plugins[plugin].Localized ? Text(plugin, BinaryPrimitives.ReadUInt32LittleEndian(data.Span)) : ClashFields.Decode(data.Span);
+                if (!string.IsNullOrWhiteSpace(name)) return name.Trim();
+            }
+        return editorId is { Length: > 0 } ? editorId : null;
     }
 
     public string? Text(int plugin, uint stringId)

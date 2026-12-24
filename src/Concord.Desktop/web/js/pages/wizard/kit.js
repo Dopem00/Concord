@@ -64,7 +64,7 @@ window.Concord = window.Concord || {};
     if (sa) { o.tool = o.tool || sa[0]; o.folder = o.folder || sa[1]; o.exe = o.exe || sa[2]; }
     // where a standalone tool was found (ToolFinder's words): "the path you set" = picked by the person
     if (!o.where && o.found_in) o.where = /you set|picked/i.test(o.found_in) ? "picked" : /tools folder/i.test(o.found_in) ? "folder" : "other";
-    if (o.status === "off") o.status = "warn";
+    if (o.status === "off" && o.id !== "housecarl") o.status = "warn";   // houseCARL off = "Do not use houseCARL"
     // slim release: Codex (one click in the CLI) gets lines to copy in the window, so its "Do this" says so
     if (o.app && o.part === "server" && !ONE_CLICK.includes(o.app) && o.status !== "ok")
       o.fix = "Press Show the lines, paste them into the file named there, then press Check again.";
@@ -77,12 +77,35 @@ window.Concord = window.Concord || {};
   }
   const normed = (r, f) => r.ok ? { ok: true, data: f(r.data) } : r;
   const setupArgs = (mode, apps) => ["setup", "--json", "--mode", mode].concat(apps && apps.length ? ["--apps", apps.join(";")] : []);
-  let lastSetup = null, setupAge = 0;   // setupAge: up by one each time the answer is forgotten
-  async function setup(a, mode, apps) {
-    const args = setupArgs(mode, apps), age = setupAge;
-    const r = normed(await callJson(a, args), normSetup);
-    if (age === setupAge) lastSetup = r.ok ? { key: args.join("\u0001"), at: Date.now(), r } : null;
-    return r;
+  let asking = null;   // the setup call under way: a second page that wants the same answer waits for it
+  let lastSetup = null, savedTried = false, setupAge = 0;   // setupAge: up by one each time the answers are forgotten
+  const untimed = (d) => JSON.stringify({ ...d, taken: "" });
+  function setup(a, mode, apps) {
+    const args = setupArgs(mode, apps), key = args.join("\u0001"), age = setupAge;
+    if (asking && asking.key === key && asking.age === age) return asking.p;
+    const mine = { key, age };
+    asking = mine;
+    mine.p = (async () => {
+      try {
+        const r = normed(await callJson(a, args), normSetup);
+        if (age === setupAge) {
+          lastSetup = r.ok ? { key, at: Date.now(), r } : null;
+          // Home and the checks read state\setup.json only at start: a fresh answer tells them about houseCARL at once
+          const hc = r.ok && C.noHc && C.app && C.noHc.rowOf(r.data);
+          if (hc) C.noHc.know(hc.status, hc.detail);
+        }
+        return r;
+      } finally { if (asking === mine) asking = null; }
+    })();
+    return mine.p;
+  }
+  // "Do not use houseCARL" was switched: the kept answer shows it at once (off) and is read again behind it
+  function houseCarlSwitched(off) {
+    const kept = lastSetup;
+    forgetSetup();
+    if (!off || !kept || !kept.r.ok) return;
+    const checks = kept.r.data.checks.map((c) => c.id !== "housecarl" ? c : { ...c, status: "off", where: "none", found_in: null, fix: null, tech: null, detail: "switched off by you; nothing was deleted" });
+    lastSetup = { key: kept.key, at: Date.now() - 16000, r: { ok: true, data: { ...kept.r.data, checks } } };
   }
   // the answer read in the last two minutes with the same mode (any apps: the counts and tools do not depend on them),
   // else a fresh one (test_noai finding 9b: Get ready -> First check took 20 s for the same answer)
@@ -90,7 +113,7 @@ window.Concord = window.Concord || {};
     if (lastSetup && Date.now() - lastSetup.at < 120000 && lastSetup.key.split("\u0001")[3] === mode) return lastSetup.r;
     return setup(a, mode, apps);
   }
-  const forgetSetup = () => { lastSetup = null; setupAge++; };
+  const forgetSetup = () => { lastSetup = null; savedTried = true; setupAge++; };
   // Settings and Your tools: the last answer of this mode (up to 10 minutes old) at once, and a fresh one read behind it
   // when it is older than 15 s; then(fresh) runs when that one differs, so the page draws again from it (no-AI re-test
   // 21 Dec, B10: about 18 s on every open). A connect, a tool set or Check again forgets it (forgetSetup).
@@ -98,10 +121,22 @@ window.Concord = window.Concord || {};
     const hit = lastSetup && lastSetup.r.ok && lastSetup.key.split("\u0001")[3] === mode && Date.now() - lastSetup.at < 600000 ? lastSetup : null;
     if (!hit) return null;
     if (Date.now() - hit.at > 15000) {
-      const before = JSON.stringify(hit.r.data);
-      setup(a, mode).then((r) => { if (r.ok && JSON.stringify(r.data) !== before && then) then(r); }).catch(() => null);
+      const before = untimed(hit.r.data);
+      setup(a, mode).then((r) => { if (r.ok && untimed(r.data) !== before && then) then(r); }).catch(() => null);
     }
     return { r: hit.r, age: Math.round((Date.now() - hit.at) / 1000) };
+  }
+  // the first open of a window has no answer yet: the one the last check of this mode left in the workspace (up to a day
+  // old) stands in while a fresh one is read (over 2 s on 4,000 mods). Used once, and never after something changed;
+  // then() also runs when the fresh check fails, so its error shows instead of the old answer
+  async function setupSaved(a, mode, then) {
+    if (lastSetup || savedTried) return null;
+    savedTried = true;
+    const d = await a.read("state\\checklist.json").catch(() => null);
+    if (!d || !d.rows || d.mode !== mode || !(Date.now() - Date.parse(d.taken) < 86400000)) return null;
+    const r = { ok: true, data: normSetup(d) }, before = untimed(r.data);
+    setup(a, mode).then((x) => { if ((!x.ok || untimed(x.data) !== before) && then) then(x); }).catch(() => { if (then) then(null); });
+    return { r, age: Math.round((Date.now() - Date.parse(d.taken)) / 1000) };
   }
   // the mode step runs before any workspace: the AI apps alone (setup without a workspace answers ai_apps only: B1)
   const aiApps = async (a) => normed(await callJson(a, ["setup", "--json", "--apps-only"]), (d) => ({ ai_apps: (d.ai_apps || []).map(normApp) }));
@@ -206,55 +241,6 @@ window.Concord = window.Concord || {};
       offDrag(); offDrop();
     };
   }
-  // ---------- a tool dropped on its row or on the tools panel (tooldrop020) ----------
-  // Settings > Tools Concord uses and Your tools: a row is data-drop="settool:<name>" (the CLI's tool names), the panel
-  // data-drop="settool:any". The host works out which tool's program the exe or folder is and sets it as Set file...
-  // does (concord tools set); the page says which file it took, why it refused, or asks which tool when a folder holds
-  // several. The row's note stays through the page being drawn again (dropNote, for half a minute).
-  const toolHint = () => `<div class="b-tooldrop small muted" data-part="tooldrop-hint">&#x2B07; Drop its folder or .exe here</div>`;
-  let dropNote = null;
-  function toolDropMsg(where) {
-    const html = dropNote && dropNote.where === where && Date.now() < dropNote.until ? dropNote.html : "";
-    return `<div data-part="tooldrop-msg" data-for="${esc(where)}" aria-live="polite">${html}</div>`;
-  }
-  function wireToolDrop(root, a, onSet) {
-    if (!a.on) return () => {};
-    const box = (where) => $(`[data-part="tooldrop-msg"][data-for="${where}"]`, root) || $('[data-part="tooldrop-msg"][data-for="any"]', root);
-    const say = (where, html) => { const b = box(where); if (b) b.innerHTML = html; else toast(html); return b; };
-    const refused = (where, why) => {
-      if (dropNote && dropNote.where === where) dropNote = null; // an earlier "Set by you" note no longer stands there
-      return say(where, `<div class="err small" role="alert" data-state="refused">&#x2716; Not set: ${esc(why)}. Nothing was changed.</div>`);
-    };
-    const handle = (r, where) => {
-      if (!r) return;
-      if (r.refused) return refused(where, r.refused);
-      if (r.choose && r.choose.length) {
-        const b = say(where, `<div class="small" data-state="choose">This folder holds more than one tool Concord runs. Which one did you mean?
-          <div class="row mt6">${r.choose.map((c) => `<button class="btn ghost" data-b-droptool="${esc(c.tool)}" title="${esc(c.exe)}">${esc(c.label)}</button>`).join("")}</div></div>`);
-        if (b) $$("[data-b-droptool]", b).forEach((btn) => btn.addEventListener("click", async () => {
-          try { handle(await a.routeDrop(r.dropId, "settool:" + btn.dataset.bDroptool), where); } catch (e) { refused(where, (e && e.message) || String(e)); }
-        }));
-        return;
-      }
-      if (r.exe) {
-        const html = `<div class="small" data-state="set">&#x2714; Set by you: Concord uses <span class="mono">${esc(r.exe)}</span> for ${esc(r.label || r.tool)}.</div>`;
-        dropNote = { where: box(r.tool) && box(r.tool).dataset.for === r.tool ? r.tool : where, html, until: Date.now() + 30000 };
-        say(dropNote.where, html);
-        forgetSetup();
-        toast(`&#x2714; Concord remembers ${esc(r.exe)}.`);
-        if (onSet) onSet(r);
-      }
-    };
-    const offDrag = a.on("drag", (d) => document.body.classList.toggle("b-dragging", !!(d && d.over)));
-    const offDrop = a.on("drop", (d) => {
-      document.body.classList.remove("b-dragging");
-      if (!d || !/^settool:/.test(d.target || "")) return;
-      const where = d.target.slice(8);
-      if (d.error) return refused(where, (d.error && d.error.message) || String(d.error));
-      handle(d.tool, where);
-    });
-    return () => { offDrag(); offDrop(); document.body.classList.remove("b-dragging"); };
-  }
 
   // Pick another folder...: the host's folder picker, then the same check as a drop
   async function pickAndCheck(a) {
@@ -293,6 +279,12 @@ window.Concord = window.Concord || {};
       stays: ["It adds one entry named <b>housecarl</b> to your Claude Code settings, so your AI app can read records and plugins through houseCARL too.", "Nothing else in your Claude Code settings changes."],
       undo: "Remove (here or in Settings) runs Claude Code's own remove command for the <b>housecarl</b> entry.",
       after: "Afterwards: start a new Claude Code session, or type <span class=\"mono\">/mcp</span> in a running one." },
+    // not an AI app: `connect mo2 --part button` copies files, so the pop-up lists the files themselves (Mo2Button.cs)
+    button: { files: true, where: "Mod Organizer", thing: "the Concord button", title: "Add a button to Mod Organizer?", undoTitle: "Remove the button from Mod Organizer?", intro: "Concord copies these files into Mod Organizer's plugins folder:",
+      stays: ["It adds <b>Concord</b> to Mod Organizer's Tools menu. The button opens this window for the list and profile you have open there.", "After the game closes with a new crash log, Mod Organizer shows one line you can close. You can switch it off in Mod Organizer: Settings, Plugins, Concord.", "Nothing else in Mod Organizer changes. Your mods, profiles and load order are not touched."],
+      undo: "Remove (here or in Settings) takes these files out again.",
+      undoIntro: "Concord deletes these files from Mod Organizer's plugins folder:", undoStays: "Only files Concord copied there are deleted. A file you changed stays.",
+      after: "<b>Close Mod Organizer and start it again afterwards.</b> It looks for new plugins only when it starts.", undoAfter: "If Mod Organizer is open, the button goes away when you start it again." },
   };
   // which list Claude Code's concord uses (p402 Q2): the PC's default (status --json default_workspace, last-workspace.txt),
   // not the window's. One line, only when it can surprise: another list is the default, or this MO2 has several lists;
@@ -320,6 +312,7 @@ window.Concord = window.Concord || {};
     const t = CONNECT_TEXT[part];
     const mode = undoOrMode === true ? "undo" : undoOrMode || "", undo = mode === "undo", replace = mode === "replace";
     const args = ["connect", app, "--part", part].concat(undo ? ["--undo"] : replace ? ["--replace"] : []);
+    const where = t.where || "Claude Code", thing = t.thing || "Concord";
     const title = replace ? "Replace the concord entry in Claude Code?" : undo ? t.undoTitle : t.title;
     const m = modal(`<h2 id="modal-title">${title}</h2><p class="muted">Reading the exact change&hellip;</p>
       <div class="row end mt12"><button class="btn ghost" data-close>Cancel</button></div>`);
@@ -327,21 +320,21 @@ window.Concord = window.Concord || {};
     const dry = await callJson(a, args.concat(["--dry-run", "--json"]));
     const ok = dry.ok && dry.data.state !== "unavailable" && dry.data.state !== "failed";
     const err = ok ? null : dry.ok ? { exit_code: dry.data.exit, first_line: dry.data.message, tail: dry.data.notes || [] } : dry.error;
-    const shown = ok ? (dry.data.changes || []).map((c) => c.text).join("\n") : "";
+    const shown = ok ? (dry.data.changes || []).map((c) => t.files ? c.target : c.text).join("\n") : "";
     // no `claude` on PATH (rctest1221): the lines to run in a terminal, since the message says to run them
     const byHand = !ok && dry.ok && dry.data.state === "unavailable" && (dry.data.changes || []).some((c) => c.kind === "run")
       ? dry.data.changes.filter((c) => c.kind === "run").map((c) => c.text).join("\n") : "";
     // exists-outside: a "concord" entry that starts ANOTHER Concord; never "done", never removed by Remove; its words, and
     // Replace offered only from the add side
     const outside = ok && dry.data.state === "exists-outside";
-    const nothing = ok && (dry.data.state === "already" || dry.data.state === "not-added" || outside);
+    const nothing = ok && (dry.data.state === "already" || dry.data.state === "not-added" || outside || (t.files && dry.data.state === "edited"));
     m.innerHTML = `<h2 id="modal-title">${title}</h2>
-      ${outside ? `<p>${esc(dry.data.message)}</p><p class="small">${undo ? "Concord leaves that entry alone: it was not added by this Concord." : part === "server" ? "Concord leaves it alone unless you replace it. Replace it only if you no longer use the other Concord." : "It is your own entry: Concord leaves it as it is. If it works for you, there is nothing to do."}</p>`
-        : nothing ? `<p>${esc(dry.data.message)}</p>` : ok ? `<p>${undo || replace ? "Concord runs Claude Code's own commands for this:" : t.intro}</p><div class="pathbox b-prewrap">${esc(shown)}</div>
-      <ul>${undo ? `<li>Only ${part === "plugin" ? "Concord's plugin" : `the <b>${part === "housecarl" ? "housecarl" : "concord"}</b> entry`} this Concord added is taken out. Nothing else in your Claude Code settings changes.</li>`
+      ${outside ? `<p>${esc(dry.data.message)}</p><p class="small">${t.files ? "Concord leaves that folder as it is." : undo ? "Concord leaves that entry alone: it was not added by this Concord." : part === "server" ? "Concord leaves it alone unless you replace it. Replace it only if you no longer use the other Concord." : "It is your own entry: Concord leaves it as it is. If it works for you, there is nothing to do."}</p>`
+        : nothing ? `<p>${esc(dry.data.message)}</p>` : ok ? `<p>${undo && t.undoIntro ? t.undoIntro : undo || replace ? "Concord runs Claude Code's own commands for this:" : t.intro}</p><div class="pathbox b-prewrap">${esc(shown)}</div>
+      <ul>${undo && t.undoStays ? `<li>${t.undoStays}</li>` + (dry.data.notes || []).map((n) => `<li>${esc(n)}</li>`).join("") : undo ? `<li>Only ${part === "plugin" ? "Concord's plugin" : `the <b>${part === "housecarl" ? "housecarl" : "concord"}</b> entry`} this Concord added is taken out. Nothing else in your Claude Code settings changes.</li>`
         : replace ? "<li>The <b>concord</b> entry that starts the other Concord is removed, then this one is added. Nothing else changes.</li><li><b>To undo:</b> Remove takes this one out; add the other one back in its own way.</li>"
         : t.stays.map((s) => `<li>${s}</li>`).join("") + `<li><b>To undo:</b> ${t.undo}</li>`}</ul>
-      ${undo ? "" : `<p class="small">${t.after}</p>`}${undo || part !== "server" ? "" : listNote(C.app && C.app.status)}` : byHand ? `<p>Concord could not find Claude Code's <span class="mono">claude</span> command on this PC, so it cannot run it for you. Nothing was changed. Run ${byHand.includes("\n") ? "these lines" : "this line"} in a new terminal yourself (it is Claude Code's own command), then press Check again:</p><div class="pathbox b-prewrap" data-part="by-hand">${esc(byHand)}</div>`
+      ${undo ? (t.undoAfter ? `<p class="small">${t.undoAfter}</p>` : "") : `<p class="small">${t.after}</p>`}${undo || part !== "server" ? "" : listNote(C.app && C.app.status)}` : byHand ? `<p>Concord could not find Claude Code's <span class="mono">claude</span> command on this PC, so it cannot run it for you. Nothing was changed. Run ${byHand.includes("\n") ? "these lines" : "this line"} in a new terminal yourself (it is Claude Code's own command), then press Check again:</p><div class="pathbox b-prewrap" data-part="by-hand">${esc(byHand)}</div>`
         : errorBox(undo ? "Concord could not prepare the removal" : "Concord could not prepare the change", err)}
       <div class="row end mt12"><span class="copied" aria-live="polite" data-b-copied></span><button class="btn ghost" data-close>Cancel</button>${byHand ? `<button class="btn" data-b-copyhand>Copy</button>` : ""}${outside && !undo && part === "server" ? `<button class="btn" data-b-replace>Replace it&hellip;</button>` : ""}${ok && !nothing ? `<button class="btn primary" data-b-go>${undo ? "Remove it" : replace ? "Replace it" : "Add it"}</button>` : ""}</div>
       ${cmd(args.join(" ") + "   (the dry run above; the button runs it)")}`;
@@ -360,9 +353,9 @@ window.Concord = window.Concord || {};
         // without --yes connect only shows the change (Connect.cs "needs-yes"); the token covers exactly these arguments
         const run = args.concat(["--yes"]);
         const { token } = await a.token(run);
-        const { job_id } = await a.run({ title: (undo ? "Remove Concord from " : replace ? "Replace Concord in " : "Add Concord to ") + "Claude Code", steps: [{ id: "connect", label: title, args: run }] }, { tokens: { connect: token } });
+        const { job_id } = await a.run({ title: (undo ? `Remove ${thing} from ` : replace ? `Replace ${thing} in ` : `Add ${thing} to `) + where, steps: [{ id: "connect", label: title, args: run }] }, { tokens: { connect: token } });
         closeModal();
-        toast(`&#x23F3; ${undo ? "Removing" : replace ? "Replacing" : "Adding"} Concord ${undo ? "from" : replace ? "in" : "to"} Claude Code. The checklist updates when it is done.`);
+        toast(`&#x23F3; ${undo ? "Removing" : replace ? "Replacing" : "Adding"} ${thing} ${undo ? "from" : replace ? "in" : "to"} ${where}. The checklist updates when it is done.`);
         if (after) after(job_id);
       } catch (e) {
         m.innerHTML = errorBox("Concord could not make the change", { exit_code: null, first_line: (e && e.message) || String(e), tail: [] }) + `<div class="row end"><button class="btn" data-close>Close</button></div>`;
@@ -404,6 +397,7 @@ window.Concord = window.Concord || {};
   //        action, kind: standalone|mod|mo2plugin|app|system, folder, exe, where, tech }
   const linkOf = (r) => !r.link ? null : typeof r.link === "string" ? { url: r.link, label: r.link_label || "Its page" } : { url: r.link.url || r.link[0], label: r.link.label || r.link[1] };
   function statusBadge(r) {
+    if (r.status === "off") return badge("grey", "Switched off");
     if (r.status === "ok") return badge("green", r.app ? "Done" : "Found");
     if (r.status === "warn" && r.app && /replace/.test(r.action || "")) return badge("amber", "Another Concord");
     if (r.status === "warn") return badge("amber", "Check");
@@ -435,36 +429,56 @@ window.Concord = window.Concord || {};
       } else if (!done && part === "server") {
         out.push(`<button class="btn${r.need === "required" ? " primary" : ""}" data-b-copy="${esc(app.id)}">Show the lines&hellip;</button>`);
       }
+    } else if (r.id === "mo2_button") {
+      // --undo on a row that is not done: a file was changed since, only Remove helps
+      if (r.action) out.push(done || /--undo/.test(r.action) ? `<button class="btn ghost" data-b-connect="mo2|button|undo">Remove&hellip;</button>`
+        : `<button class="btn" data-b-connect="mo2|button">${r.status === "warn" ? "Update the button" : "Add a button"}&hellip;</button>`);
+    } else if (r.status === "off") {
+      out.push(C.noHc.useAgain());
     } else if (!done) {
-      const l = linkOf(r);
+      // a helper program Concord runs has its three ways in the row below (toolways.js)
+      const l = r.kind === "standalone" ? null : linkOf(r);
       if (l) out.push(`<a class="btn" href="${esc(l.url)}" data-ext="1" rel="noopener">${esc(l.label)} &#x2197;</a>`);
-      if (r.kind === "standalone" && r.tool) out.push(`<button class="btn ghost" data-b-settool="${esc(r.tool)}">Set file&hellip;</button>`);
+      if (r.id === "housecarl") out.push(C.noHc.goWithout());
     }
-    if (!done && r.need === "suggested") out.push(`<button class="btn ghost" data-b-skip>Skip</button>`);
+    // houseCARL has "Go on without it" instead: remembered, not only for this page
+    if (!done && r.need === "suggested" && r.id !== "housecarl") out.push(`<button class="btn ghost" data-b-skip>Skip</button>`);
     return out.join("");
   }
   // a required row that is only a note: MO2 has another profile selected
   const isNote = (r) => r.id === "mo2" && r.status === "warn";
   function ckRow(r, ctx) {
     const done = r.status === "ok", note = isNote(r);
-    const place = r.kind === "standalone" && r.folder ? `<div class="dropzone slim b-place">${badge("grey", "Where it goes")} Unzip it into <span class="mono">tools\\${esc(r.folder)}</span> in Concord's folder, or press <b>Set file&hellip;</b> and pick <span class="mono">${esc(r.exe || "the program")}</span> wherever it is.
-        <div class="row mt6"><button class="btn ghost" data-b-toolsfolder="${esc(r.tool || "")}">&#x1F4C2; Open tools folder</button><button class="btn ghost" data-b-recheck>&#x21BB; Check again</button></div></div>`
+    const helper = r.kind === "standalone" && r.status !== "off" && r.tool, drop = helper ? ` data-drop="settool:${esc(C.B.toolId(r.tool))}"` : "";
+    const place = helper ? `<div class="row b-mt4"><button class="btn ghost" data-b-toolsfolder="${esc(r.tool)}">&#x1F4C2; Open tools folder</button><button class="btn ghost" data-b-recheck>&#x21BB; Check again</button></div>`
       : r.kind === "mod" ? `<div class="small b-mt4">${badge("grey", "A mod")} Install it through Mod Organizer, like your other mods. Concord finds it in your profile.</div>`
       : r.kind === "mo2plugin" ? `<div class="small b-mt4">${badge("grey", "A Mod Organizer plugin")} It comes with its own installer.</div>` : "";
-    return `<tr class="${done || note ? "" : r.need === "required" ? "need" : ""}" data-row="${esc(r.id)}"><td>${statusBadge(r)}</td>
-      <td><b>${esc(r.name)}</b>${r.recommended ? ` ${badge("gold", "Recommended")}` : ""}<br><span class="small muted">${pathBreaks(r.detail || "")}</span>
-        ${!done && r.need === "required" && r.fix ? `<div class="doit${note ? " note" : ""}"><b>${note ? "Note" : r.status === "warn" ? "Your call" : "Do this"}:</b> ${ticks(r.fix)}</div>` : ""}
+    // what a row still needs stays in sight; where Concord looked, what is lost without it and where it goes open on a click
+    // (a list of 16 rows was three screens long, most of it paths)
+    const detail = `<span class="small muted">${pathBreaks(r.detail || "")}</span>`;
+    const more = done || r.status === "off" ? "" : `
         ${/* a standalone tool's own "Where it goes" box below says what to do with the window's buttons; Concord's fix line
              names command-line steps ("Set folder...", "concord tools set") the window does not have (test_noai 20) */ ""}
-        ${!done && r.need !== "required" && r.fix && r.kind !== "mod" && r.kind !== "standalone" && !r.app ? `<div class="small b-mt4">${ticks(r.fix[0].toUpperCase() + r.fix.slice(1))}${/[.!?]$/.test(r.fix) ? "" : "."}</div>` : ""}
-        ${!done && r.without ? `<div class="small b-mt4">Without it: ${ticks(r.without)}</div>` : ""}
-        ${!done ? place : ""}
-        ${!done && r.tech ? `<details class="small"><summary class="muted pointer">Technical detail</summary><div class="logtail b-mt4 b-wrap">${esc(r.tech)}</div></details>` : ""}
+        ${r.need !== "required" && r.fix && r.kind !== "mod" && r.kind !== "standalone" && !r.app ? `<div class="small b-mt4">${ticks(r.fix[0].toUpperCase() + r.fix.slice(1))}${/[.!?]$/.test(r.fix) ? "" : "."}</div>` : ""}
+        ${r.without ? `<div class="small b-mt4">Without it: ${ticks(r.without)}</div>` : ""}
+        ${place}
+        ${r.tech ? `<details class="small"><summary class="muted pointer">Technical detail</summary><div class="logtail b-mt4 b-wrap">${esc(r.tech)}</div></details>` : ""}`;
+    return `<tr class="${done || note ? "" : r.need === "required" ? "need" : ""}" data-row="${esc(r.id)}"${drop}><td>${statusBadge(r)}</td>
+      <td><b>${esc(r.name)}</b>${r.recommended ? ` ${badge("gold", "Recommended")}` : ""}${done || r.need === "required" || r.status === "warn" || r.status === "off" ? `<br>${detail}` : ""}
+        ${!done && r.need === "required" && r.fix ? `<div class="doit${note ? " note" : ""}"><b>${note ? "Note" : r.status === "warn" ? "Your call" : "Do this"}:</b> ${ticks(r.fix)}</div>` : ""}
+        ${more.trim() ? `<details class="small" data-part="how"><summary class="muted pointer">${r.status === "warn" || helper ? "More" : "How to get it"}</summary>${r.need === "required" || r.status === "warn" ? "" : detail}${more}</details>` : ""}
         ${C.toolRowLater(r)}</td>
       <td class="small">${r.adds ? "Adds: " + ticks(r.adds) : ""}</td>
-      <td class="nowrap"><div class="row end">${rowActions(r, ctx)}</div></td></tr>`;
+      <td class="nowrap"><div class="row end">${rowActions(r, ctx)}</div></td></tr>${helper ? `
+      <tr class="b-waysrow"${drop}><td colspan="4">${C.B.ways(r.tool, r, { mode: ctx.mode, internet: ctx.internet, page: (linkOf(r) || {}).url, there: r.status !== "missing" })}</td></tr>` : ""}`;
   }
-  const ckTable = (rows, ctx) => rows.length ? `<table class="ck"><tbody>${rows.map((r) => ckRow(r, ctx)).join("")}</tbody></table>` : "";
+  const ckRows = (rows, ctx) => rows.length ? `<table class="ck"><tbody>${rows.map((r) => ckRow(r, ctx)).join("")}</tbody></table>` : "";
+  // the rows that are fine fold into one line with their names
+  const ckFold = (label, rows, ctx, part) => rows.length ? `<details class="b-fold" data-part="${part}"><summary class="pointer">${label} <span class="small muted">${rows.map((r) => esc(r.name)).join(" &middot; ")}</span></summary>${ckRows(rows, ctx)}</details>` : "";
+  const ckTable = (rows, ctx) => {
+    const ok = rows.filter((r) => r.status === "ok");
+    return ckRows(rows.filter((r) => r.status !== "ok"), ctx) + ckFold(badge("green", ok.length + " found"), ok, ctx, "found");
+  };
 
   // wires the buttons the rows above draw; onChange() re-reads setup --json (Check again, after a connect)
   function wireRows(root, a, ctx, onChange) {
@@ -517,8 +531,9 @@ window.Concord = window.Concord || {};
     }
   }
 
-  // houseCARL's three states for Settings and Your tools (DESIGN 10.6, 11.4): Not installed / Found / Set by you
+  // houseCARL's three states for Settings and Your tools (DESIGN 10.6, 11.4): Not installed / Found / Set by you; and switched off
   function houseCarlState(row) {
+    if (row && row.status === "off") return { kind: "off", badge: badge("grey", "Switched off") };
     if (!row || C.util.houseCarlGone(row)) return { kind: "missing", badge: badge("amber", "Not installed") };
     if (row.where === "picked") return { kind: "set", badge: badge("green", "Set by you") };
     return { kind: "found", badge: row.status === "warn" ? badge("amber", "Check") : badge("green", "Found") };
@@ -529,7 +544,7 @@ window.Concord = window.Concord || {};
 
   C.B = {
     ctxOf, HOUSECARL_PAGE, RESAVER_PAGE, ONE_CLICK, callJson, aiApps, normSetup, lines, errorBox, setup, instances, checkFolder, settings, set, modal, closeModal, toast,
-    VERDICT, isGood, verdictBox, dropVeil, wireDrop, toolHint, toolDropMsg, wireToolDrop, pickAndCheck, oneClick, appName, openConnect, listNote, openCopy, statusBadge, isNote, ckRow, ckTable,
-    wireRows, watchJob, setTool, clearTool, openToolsFolder, houseCarlState, name, setupRecent, setupCached, forgetSetup, ticks, pathBreaks,
+    ckFold, VERDICT, isGood, verdictBox, dropVeil, wireDrop, pickAndCheck, oneClick, appName, openConnect, listNote, openCopy, statusBadge, rowActions, isNote, ckRow, ckTable,
+    wireRows, watchJob, setTool, clearTool, openToolsFolder, houseCarlState, name, setupRecent, setupCached, setupSaved, forgetSetup, houseCarlSwitched, ticks, pathBreaks,
   };
 })(window.Concord);

@@ -164,10 +164,12 @@ public static class Sheets
         b != null && (SettingDecisions.Num(a) is { } x && SettingDecisions.Num(b) is { } y ? Math.Abs(x - y) < 1e-6 : a.Trim() == b.Trim());
 
     /// <summary>Every loose StorageUtil JSON file of the virtual Data folder (skse\plugins\StorageUtilData), flattened to
-    /// lower-case key -> value over its float / int / string sections.</summary>
+    /// lower-case key -> value over its float / int / string sections. Only the keys some menu shows, and only files with
+    /// five of them (LoaderValues asks for no other): most of these files are a mod's data, 100 MB and more on a big list.</summary>
     private static List<(string File, string Layer, Dictionary<string, string> Keys)> StorageFiles(MapContext ctx)
     {
         var list = new List<(string, string, Dictionary<string, string>)>();
+        var shown = ctx.Catalogs.Values.SelectMany(c => c.McmMenus).SelectMany(m => m.Options).Select(o => ShowsKey(o.Shows)).OfType<string>().ToHashSet();
         foreach (var (rel, provs) in ctx.Data.Files.Where(kv => kv.Key.StartsWith("skse/plugins/storageutildata/") && kv.Key.EndsWith(".json")))
         {
             var w = provs[^1];
@@ -179,8 +181,8 @@ public static class Sheets
                 foreach (var section in new[] { "float", "int", "string" })
                     if (root[section] is System.Text.Json.Nodes.JsonObject o)
                         foreach (var (k, v) in o)
-                            if (v is System.Text.Json.Nodes.JsonValue jv) keys[k.ToLowerInvariant()] = jv.ToString();
-                if (keys.Count > 0) list.Add((rel, w.Layer, keys));
+                            if (v is System.Text.Json.Nodes.JsonValue jv && k.ToLowerInvariant() is var key && shown.Contains(key)) keys[key] = jv.ToString();
+                if (keys.Count >= 5) list.Add((rel, w.Layer, keys));
             }
             catch (Exception e) when (e is IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { }
         }
@@ -330,6 +332,9 @@ public static class Sheets
                     // MCM Helper writes this file in game, so in a stock MO2 setup it is only in overwrite: read the
                     // winner of the virtual Data when it is not a mod's own file
                     if (live.File == null && OverwriteFile(ctx, file) is { } ow) live = ow;
+                    // a key can repeat: the first one counts here
+                    var liveValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var k in live.File?.Keys ?? []) liveValues.TryAdd(k.Key, k.Value);
                     var seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
                     foreach (var o in m.Options.Where(o => o.Id != null && o.Kind != "header"))
                     {
@@ -343,7 +348,7 @@ public static class Sheets
                         seen[o.Id!] = rows.Count;
                         var parts = o.Id!.Split(':');
                         var key = parts.Length == 2 ? $"{parts[1]}.{parts[0]}" : o.Id;
-                        var lv = live.File?.Keys?.FirstOrDefault(k => k.Key.Equals(key, StringComparison.OrdinalIgnoreCase))?.Value;
+                        var lv = liveValues.GetValueOrDefault(key);
                         // MCM Memory captures MCM Helper menus too; their values live in the ini, so its entries are only consumed
                         if (m.Script != null) memIx.Find(m.Script, null, o.Page, o.Text ?? o.RawText ?? "", 0);
                         rows.Add(new SettingRow($"mcmhelper:{m.Name}|{o.Id}", mod, "mcmhelper", m.Name, T(m.DisplayName) ?? m.Name, T(o.Page), T(o.Section),

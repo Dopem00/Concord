@@ -19,12 +19,31 @@
 .b-overall { margin: 10px 0 14px; }
 .dropzone.b-place { cursor: default; }
 /* a tool's row takes a dropped folder or .exe (tooldrop020); every drop zone is outlined while something is dragged */
-.b-tooldrop { margin-top: 6px; border: 1px dashed #3b5288; border-radius: 6px; padding: 3px 8px; display: inline-block; }
+.b-tooldrop { margin-top: 6px; border: 1px dashed var(--navy-38); border-radius: 6px; padding: 3px 8px; display: inline-block; }
 body.b-dragging [data-drop] { outline: 2px dashed var(--gold); outline-offset: 2px; }
-body.b-dragging [data-drop] [data-drop] { outline-color: #7fa7ff; }
+body.b-dragging [data-drop] [data-drop] { outline-color: var(--navy-75); }
 [data-part="tooldrop-msg"]:empty { display: none; }
 [data-part="tooldrop-msg"] { margin-top: 6px; }
 /* Your tools' "Goes in" cell (toolscheck020): a folder name never splits mid-word (it showed tools\ReSave / r++); the
    path breaks only after a backslash (pathBreaks) */
 .content td.b-goes, .content td.b-goes .mono { overflow-wrap: normal; word-break: normal; }
 .b-here { min-width: 210px; }
+.b-fold { margin-top: 10px; }
+.b-fold > summary { padding: 6px 0; }
+
+/* the three ways to give Concord a helper program (toolways.js, tooldrop_1224): one row over the whole table */
+.b-waysrow > td { padding-top: 0; }
+.ck tr.skipped + .b-waysrow { display: none; }
+.b-ways { border: 1px solid var(--navy-38); border-radius: 8px; padding: 10px 12px; margin: 2px 0 8px; }
+.b-wayfor { margin-bottom: 8px; }
+.b-hcnote { border-left: 4px solid var(--gold); padding: 6px 10px; margin: 0 0 10px; font-size: 15px; }
+.b-ziphere { margin: 0 0 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.b-waygrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+.b-way { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.b-way + .b-way { border-left: 1px solid var(--navy-38); padding-left: 12px; }
+.b-way .b-tooldrop { margin: 0; padding: 8px 10px; }
+.b-ask { border: 1px solid var(--gold); border-radius: 8px; padding: 10px 12px; }
+.b-gettable td { padding: 3px 12px 3px 0; vertical-align: top; overflow-wrap: anywhere; }
+.b-gettable td:first-child { white-space: nowrap; }
+.b-runtime { margin: 0 0 8px; }
+.b-runtime[data-state="missing"] { border-left: 4px solid var(--red); padding: 6px 10px; }

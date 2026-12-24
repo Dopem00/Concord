@@ -71,6 +71,7 @@ find_package(spdlog CONFIG REQUIRED)
 set(SOURCES
     src/Plugin.cpp
     src/Host.cpp
+    src/OwnHost.cpp
     src/Jobs.cpp
 )
 

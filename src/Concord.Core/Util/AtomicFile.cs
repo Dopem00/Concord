@@ -50,7 +50,7 @@ public static class AtomicFile
             foreach (var f in files)
             {
                 var m = System.Text.RegularExpressions.Regex.Match(Path.GetFileName(f), @"^\..+\.(\d+)\.[0-9a-f]{32}\.tmp$");
-                if (!m.Success || !int.TryParse(m.Groups[1].Value, out var pid) || pid == Environment.ProcessId || Alive(pid, f)) continue;
+                if (!m.Success || !int.TryParse(m.Groups[1].Value, out var pid) || pid == Environment.ProcessId || Alive(pid, File.GetCreationTimeUtc(f))) continue;
                 try { File.Delete(f); deleted++; }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }
@@ -62,7 +62,7 @@ public static class AtomicFile
     /// 22 Dec, C45): CleanStale sees only a workspace's own folders, so a hard kill during a write into MO2's profile or
     /// mods folder left a .modlist.txt.&lt;pid&gt;.&lt;guid&gt;.tmp there for good. Only a gone writer's files go, as in
     /// CleanStale; this process's own (another write of the same file now) stay. Never fails the write it follows.</summary>
-    private static void CleanLeftovers(string full)
+    internal static void CleanLeftovers(string full)
     {
         try
         {
@@ -71,7 +71,7 @@ public static class AtomicFile
             foreach (var f in Directory.EnumerateFiles(Path.GetDirectoryName(full)!, "." + name + ".*.tmp"))
             {
                 var m = own.Match(Path.GetFileName(f));
-                if (!m.Success || !int.TryParse(m.Groups[1].Value, out var pid) || pid == Environment.ProcessId || Alive(pid, f)) continue;
+                if (!m.Success || !int.TryParse(m.Groups[1].Value, out var pid) || pid == Environment.ProcessId || Alive(pid, File.GetCreationTimeUtc(f))) continue;
                 try { File.Delete(f); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }
@@ -79,13 +79,13 @@ public static class AtomicFile
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
     }
 
-    /// <summary>The process that wrote the file is still running (its pid is alive and was started before the file).</summary>
-    private static bool Alive(int pid, string file)
+    /// <summary>The process that wrote something then is still running (its pid is alive and was started before that).</summary>
+    internal static bool Alive(int pid, DateTime thenUtc)
     {
         try
         {
             using var p = System.Diagnostics.Process.GetProcessById(pid);
-            return p.StartTime.ToUniversalTime() <= File.GetCreationTimeUtc(file).AddSeconds(2);
+            return p.StartTime.ToUniversalTime() <= thenUtc.AddSeconds(2);
         }
         catch (ArgumentException) { return false; } // no such process
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return true; }
@@ -95,11 +95,20 @@ public static class AtomicFile
     internal static string TempFor(string path) =>
         Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, $".{Path.GetFileName(path)}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp");
 
+    /// <summary>Tests only: called after each file written and each folder or file moved, on the same thread: every point
+    /// where a crash or a power cut could stop a change half way.</summary>
+    [ThreadStatic] internal static Action? WrittenForTest;
+
+    /// <summary>A workspace the running command only reads (nobody named it): a write under it is refused.</summary>
+    public static string? ReadOnlyRoot { get; set; }
+
     /// <summary>Writes through the given action into a temporary file, then renames it over the target (asked again for
     /// up to ~2 s while another process holds the target open).</summary>
     public static void Write(string path, Action<Stream> fill, DateTime? lastWriteUtc = null)
     {
         var full = Path.GetFullPath(path);
+        if (ReadOnlyRoot is { Length: > 0 } root && full.StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"nothing was written: no workspace was named, and this would change {full}. If you mean that one, add --workspace \"{root}\"");
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         var tmp = TempFor(full);
         try
@@ -116,6 +125,7 @@ public static class AtomicFile
                 {
                     File.Move(tmp, full, overwrite: true);
                     CleanLeftovers(full);
+                    WrittenForTest?.Invoke();
                     return;
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 20 && File.Exists(tmp))

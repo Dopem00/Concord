@@ -119,6 +119,115 @@ public static class GuiCliCTests
             });
     }
 
+    // ---------------------------------------------------------------- install: a folder that is unpacked already
+
+    private static string Folder(string root, string name, params (string File, string Text)[] files)
+    {
+        var dir = Path.Combine(root, name);
+        foreach (var (file, text) in files)
+        {
+            var p = Path.Combine(dir, file.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+            File.WriteAllText(p, text);
+        }
+        return dir;
+    }
+
+    [Test]
+    public static void A_folder_is_copied_in_started_once_and_stays_as_it_is()
+    {
+        With(root =>
+        {
+            var from = Folder(root, "housecarl", ("server/housecarl-mcp.exe", "exe"), ("server/housecarl-core.dll", "dll"), ("skills/a/SKILL.md", "text"));
+            File.WriteAllText(Path.Combine(from, "server", "housecarl-mcp.exe:Zone.Identifier"), "[ZoneTransfer]\r\nZoneId=3\r\n");
+            var before = Tree(from);
+            var (code, text) = Cli("tools", "install", from, "--name", "housecarl", "--dry-run", "--json");
+            var j = JsonNode.Parse(text)!;
+            Assert.Equal(0, code, text);
+            Assert.Equal(("nonet", "folder", 3), ((string)j["state"]!, (string)j["archive"]!["type"]!, (int)j["archive"]!["files"]!), "listed");
+            Assert.Equal("", Tree(ToolFinder.ToolsDir), "a listing writes nothing");
+
+            (code, text) = Cli("tools", "install", from, "--json");
+            j = JsonNode.Parse(text)!;
+            Assert.Equal("done", (string?)j["state"], text);
+            var exe = Path.Combine(ToolFinder.ToolsDir, "houseCARL", "server", "housecarl-mcp.exe");
+            Assert.Equal(before, Tree(Path.Combine(ToolFinder.ToolsDir, "houseCARL")), "every file, nothing more");
+            Assert.Equal("houseCARL", string.Join("|", Directory.GetFileSystemEntries(ToolFinder.ToolsDir).Select(Path.GetFileName)), "no temp folder left");
+            Assert.Equal(exe, Started.Single(), "the copy is started, not the folder it came from");
+            Assert.Equal(exe, ToolFinder.Remembered("housecarl"), "the copy is remembered");
+            Assert.Contains("ZoneId=3", File.ReadAllText(exe + ":Zone.Identifier"), "a file's internet mark stays on it");
+            Assert.False(File.Exists(Path.Combine(ToolFinder.ToolsDir, "houseCARL", "server", "housecarl-core.dll:Zone.Identifier")), "a file without one gets none");
+            Assert.Equal(before, Tree(from), "the folder stays as it is");
+
+            Assert.Equal("needs-update", ToolInstall.Install(from, null, allowUpdate: false).State, "there already");
+            File.WriteAllText(Path.Combine(from, "server", "housecarl-core.dll"), "newer");
+            Assert.Equal("done", ToolInstall.Install(from, null, allowUpdate: true).State, "an update");
+            Assert.Equal("newer", File.ReadAllText(Path.Combine(ToolFinder.ToolsDir, "houseCARL", "server", "housecarl-core.dll")), "the new files");
+            Assert.Equal(1, Recycled.Count, "the old copy to the Recycle Bin");
+        });
+    }
+
+    [Test]
+    public static void A_folder_that_does_not_start_or_stops_half_way_leaves_nothing()
+    {
+        With(root =>
+        {
+            var from = Folder(root, "hc", ("server/housecarl-mcp.exe", "exe"), ("server/b.dll", "b"));
+            var r = ToolInstall.Install(from, null, allowUpdate: false);
+            Assert.Equal("rollback", r.State, r.Message);
+            Assert.Equal("", Tree(ToolFinder.ToolsDir), "nothing left");
+            Assert.True(ToolFinder.Remembered("housecarl") == null, "nothing remembered");
+            Assert.Equal("server|server/b.dll|server/housecarl-mcp.exe", Tree(from), "the folder stays");
+        }, startOk: false);
+        With(root =>
+        {
+            var from = Folder(root, "hc", ("server/housecarl-mcp.exe", "exe"), ("server/b.dll", "b"));
+            var n = 0;
+            ToolInstall.FailAt = s => { if (s == "unpack" && ++n == 2) throw new IOException("disk full (test)"); };
+            var r = ToolInstall.Install(from, null, allowUpdate: false);
+            Assert.Equal("failed", r.State, r.Message);
+            Assert.Contains("while copying", r.Message, "a folder is copied, not unpacked");
+            Assert.Equal("", Tree(ToolFinder.ToolsDir), "nothing left");
+        });
+    }
+
+    [Test]
+    public static void Folders_that_are_not_copied()
+    {
+        With(root =>
+        {
+            var mod = Folder(root, "SomeMod", ("SomeMod.esp", "TES4"));
+            var r = ToolInstall.Install(mod, "housecarl", allowUpdate: false);
+            Assert.Equal("wrong", r.State, r.Message);
+            Assert.Contains("Nothing was copied", r.Message, "said for a folder");
+
+            var own = Folder(ToolFinder.ToolsDir, "houseCARL", ("server/housecarl-mcp.exe", "exe"));
+            foreach (var d in new[] { own, Path.Combine(own, "server"), ToolFinder.ToolsDir, Path.GetDirectoryName(ToolFinder.ToolsDir)! })
+            {
+                r = ToolInstall.Install(d, null, allowUpdate: true);
+                Assert.Equal("wrong", r.State, d + ": " + r.Message);
+                Assert.Contains("Concord's own tools folder", r.Message, d);
+            }
+            Assert.Equal("server|server/housecarl-mcp.exe", Tree(own), "untouched");
+
+            var big = Folder(root, "big", ("housecarl-mcp.exe", "exe"));
+            for (var i = 0; i < ToolInstall.FolderMaxFiles; i++) File.WriteAllText(Path.Combine(big, i + ".txt"), "");
+            r = ToolInstall.Install(big, null, allowUpdate: true);
+            Assert.Equal("unsafe", r.State, r.Message);
+            Assert.Contains("Use it where it is", r.Message, "what to do instead");
+
+            var linked = Folder(root, "linked", ("housecarl-mcp.exe", "exe"));
+            var mk = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{Path.Combine(linked, "mods")}\" \"{mod}\"")
+                { CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })!;
+            mk.WaitForExit();
+            r = ToolInstall.Install(linked, null, allowUpdate: true);
+            Assert.Equal("unsafe", r.State, r.Message);
+            Directory.Delete(Path.Combine(linked, "mods"));
+            Assert.True(File.Exists(Path.Combine(mod, "SomeMod.esp")), "the linked folder's files are untouched");
+            Assert.Equal("server|server/housecarl-mcp.exe", Tree(own), "still untouched");
+        });
+    }
+
     // ---------------------------------------------------------------- install: what it refuses
 
     [Test]

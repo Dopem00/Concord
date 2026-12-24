@@ -54,9 +54,9 @@ public static class OpsToolsTests
         Assert.Equal("META-SAYS-UPDATED", byHand.Verdict2, "a stale file id");
         Assert.Equal("CURRENT", byHand.Verdict, "an update already installed is not newer");
         var other = UpdatePlan.Analyze(new InstalledMod("O", "9", "1.0", ["1"], null, 0),
-            Page("9", "1.1", new LiveFile(1, "Alpha Core 1.0", "1.0", "MAIN", Day("2026-11-01")), new LiveFile(2, "Totally Different Thing", "1.1", "MAIN", Day("2026-12-01"))));
-        Assert.Equal("NEWER-OTHER-FILE", other.Verdict, "a differently named main file above the installed version, the page above it too");
-        Assert.Contains("Totally Different Thing 1.1 [MAIN]", other.OtherFiles.FirstOrDefault() ?? "", "the file is named");
+            Page("9", "1.1", new LiveFile(1, "Alpha Core 1.0", "1.0", "MAIN", Day("2026-11-01")), new LiveFile(2, "Alpha Core Complete", "1.1", "MAIN", Day("2026-12-01"))));
+        Assert.Equal("NEWER-OTHER-FILE", other.Verdict, "a longer name of the installed main file above its version, the page above it too");
+        Assert.Contains("Alpha Core Complete 1.1 [MAIN]", other.OtherFiles.FirstOrDefault() ?? "", "the file is named");
         var sameLevel = UpdatePlan.Analyze(new InstalledMod("O", "9", "1.0", ["1"], null, 0),
             Page("9", "1.0", new LiveFile(1, "Alpha Core 1.0", "1.0", "MAIN", Day("2026-11-01")), new LiveFile(2, "Totally Different Thing", "1.0", "MAIN", Day("2026-12-01"))));
         Assert.Equal("CURRENT", sameLevel.Verdict, "another main file at the installed version is another option of the page");
@@ -405,7 +405,8 @@ public static class OpsToolsTests
         var changed = (byte[])a.Clone();
         // a byte early in .text, among the IL method bodies: the middle of .text can land in the debug directory's data,
         // which is (rightly) not code, depending on the build (rc020b: it failed for one commit's build, passed for the next)
-        changed[text.RawPtr + Math.Min(0x200, text.RawSize / 2)] ^= 0xFF;
+        // eight bytes: one alone can equal the link time's first byte (1 build in 256) and then reads as a stamp
+        for (var i = 0; i < 8; i++) changed[text.RawPtr + Math.Min(0x200, text.RawSize / 2) + i] ^= 0xFF;
         var diff = PeCompare.Compare(a, changed);
         Assert.Equal("DIFFERENT-CODE", diff.Verdict, "a .text byte");
         Assert.False(diff.TextSame, ".text differs");

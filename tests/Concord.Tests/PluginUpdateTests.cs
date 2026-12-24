@@ -358,6 +358,41 @@ public static class PluginUpdateTests
         throw new AssertException("it should have been refused");
     }
 
+    /// <summary>Review 22 Dec, C: a stop at any point of the write leaves nothing undo does not know.</summary>
+    [Test]
+    public static void A_stop_at_any_point_is_undone_as_if_nothing_was_written()
+    {
+        foreach (var how in new[] { "patch", "in-place" })
+        {
+            using var box = Box(out var f);
+            using var files = f;
+            var mods = Path.Combine(box.Root, "mods");
+            var mapFile = Path.Combine(mods, "Bath Mod", "Bath.esp.csv");   // in the folder that is put back at each point
+            File.Copy(f.Map, mapFile);
+            byte[] ours = File.ReadAllBytes(f.Ours), map = File.ReadAllBytes(mapFile);
+            var folders = Directory.GetDirectories(mods).Length;
+            bool AsBefore() => File.ReadAllBytes(f.Ours).AsSpan().SequenceEqual(ours) && File.ReadAllBytes(mapFile).AsSpan().SequenceEqual(map) && Directory.GetDirectories(mods).Length == folders;
+            var x = PluginUpdate.Compare(f.Ours, f.New, f.Old, mapFile);
+            var plan = PluginUpdate.Plan(x, how, "Bath.esp", false);
+            var points = Stops.Each(box.Root, () => Write(box, x, plan), i =>
+            {
+                if (AsBefore())
+                {
+                    // nothing written yet, made again: the good one is not taken for a half one
+                    Write(box, x, plan);
+                    Assert.True(PluginUpdateApply.Changes(Path.Combine(box.Ws, "state")).All(c => PluginUpdateApply.HalfDone(c) == null), $"{how}, made again after stop {i}: nothing is half done");
+                    return;
+                }
+                var s = PluginUpdateApply.Changes(Path.Combine(box.Ws, "state")).SingleOrDefault();
+                Assert.True(s != null, $"{how}, stop {i}: on record");
+                Undo(box, s!.Id);
+                Assert.True(AsBefore(), $"{how}, stop {i}: undo brought all of it back");
+                Assert.True(PluginUpdateApply.HalfDone(PluginUpdateApply.Changes(Path.Combine(box.Ws, "state")).Single()) == null, $"{how}, stop {i}: nothing half done after it");
+            });
+            Assert.True(points >= 3, $"{how}: {points} points");
+        }
+    }
+
     /// <summary>Review 22 Dec, M6: plugin and map are written both or not at all, and an undo that stopped goes on.</summary>
     [Test]
     public static void In_place_a_locked_map_changes_nothing_and_an_undo_can_be_finished_later()

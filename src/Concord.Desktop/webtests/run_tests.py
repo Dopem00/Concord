@@ -28,19 +28,30 @@ SUITES = {
     "one": "scenario=normal&speed=20",
     "upd": "scenario=normal&speed=20",
     "tooldrop": "scenario=normal&speed=20",
+    "tool3": "scenario=normal&speed=20",
     "tools020": "scenario=normal&speed=20",
     "first021": "scenario=normal&speed=20",
     "progress": "scenario=normal&speed=20",
     "fixit021": "scenario=normal&speed=20",
     "clicks": "scenario=normal&speed=20",
+    "real022": "scenario=normal&speed=20",
+    "own": "scenario=normal&speed=20",
+    "own-blocked": "scenario=normal&speed=20&own=blocked",
+    "own-refused": "scenario=normal&speed=20&own=refused",
+    "own-busy": "scenario=normal&speed=20&own=busy",
+    "own-partly": "scenario=normal&speed=20&own=partly",
+    "own-known": "scenario=normal&speed=20&known=1",
+    "nohc022": "scenario=normal&speed=20",
+    "nohcoff022": "scenario=normal&speed=20",
+    "firstuse": "scenario=normal&speed=20",
     "small": "scenario=normal&speed=20&set=resaver:C:\\Users\\you\\Tools\\ReSaver++",
     "laptop": "scenario=normal&speed=20&set=resaver:C:\\Users\\you\\Tools\\ReSaver++",
 }
 # milliseconds of page time a suite may take (the others: 30000)
-BUDGET = {"clicks": 900000, "small": 900000, "laptop": 900000}
+BUDGET = {"tool3": 90000, "clicks": 900000, "small": 900000, "laptop": 900000}
 # the window of a suite (the others: 1400,1000): a page of 900x560 (the smallest window) and of 1280x650 (a 1080p
 # screen at 150 percent); a headless window has 22 and 98 more
-SIZE = {"small": "922,658", "laptop": "1302,748"}
+SIZE = {"small": "922,658", "laptop": "1302,748", "real022": "1302,1000"}
 
 
 def run(suite, prof):

@@ -126,6 +126,15 @@ public static partial class Program
                 readNotes.Insert(0, $"masters read from the plugin headers in {string.Join(" / ", dirs)}: {read.Count} plugin(s) need another of the list" +
                                     (given != null ? "; --masters added to them" : ""));
             }
+            // the list's own bisect: each plugin's masters from the file that wins in the profile, so no master goes off under its patch
+            else if (given == null && !o.ContainsKey("state") && Data(OpenWorkspace(o)) is { } data)
+            {
+                var listed = candidates.Concat(pinned).ToList();
+                var won = listed.Select(p => data.Winner(p)?.FullPath).OfType<string>().Select(f => Path.GetDirectoryName(f)!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var gone = listed.Where(p => data.Winner(p) == null).ToList();
+                if (gone.Count > 0) return Fail($"not in this profile: {string.Join(", ", gone)}. Write each plugin's file name as MO2 shows it");
+                read = CellBisect.ReadMasters(listed, won, readNotes);
+            }
             var masters = read != null ? CellBisect.MergeMasters(read, given) : given;
             var s = CellBisect.Init(target, candidates, pinned, masters, options);
             s.Notes.InsertRange(0, readNotes);

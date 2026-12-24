@@ -135,6 +135,83 @@ public static class BridgeTests
         h.Dispose();
     }
 
+    private static async Task<JsonNode> Track(BridgeHost h, params string[] args) =>
+        (await Ask(h, "run", new JsonObject { ["args"] = Json.Arr(args), ["track"] = true }))["data"]!;
+    private static bool Is(JsonObject e, string id) => e["data"]!["runId"]!.GetValue<string>() == id;
+
+    /// <summary>checkspeed_1223: a quick check runs beside the plugin check, a write waits for both and says for which; each
+    /// running check has its own file, and Stop reaches each.</summary>
+    [Test]
+    public static async Task QuickChecksRunBesideThePluginCheck()
+    {
+        var (h, ui, _, _) = Make();
+        h.SideBySide = true;
+        var root = await UseList(h);
+        Environment.SetEnvironmentVariable(Fake.ModeVar, "cancel");
+        var plugins = await Track(h, "hccheck");
+        var a = plugins["runId"]!.GetValue<string>();
+        Assert.False(plugins["queued"]!.GetValue<bool>(), "starts at once");
+        await ui.WaitFor("run.started", e => Is(e, a));
+        var quick = await Track(h, "dlls");
+        var b = quick["runId"]!.GetValue<string>();
+        Assert.False(quick["queued"]!.GetValue<bool>(), "does not wait for the plugin check");
+        await ui.WaitFor("run.started", e => Is(e, b));
+        for (var i = 0; i < 50 && RunningFile.Of(root, b) == null; i++) await Task.Delay(20);
+        Assert.True(File.Exists(RunningFile.PathFor(root, plugins: true)) && File.Exists(RunningFile.PathFor(root)), "a file each");
+        Assert.Equal(b, RunningFile.Read(root)?.RunId, "the quick one in running.json");
+
+        // a second quick check waits for the first, a check that reads the plugin check's answer for the plugin check
+        var second = await Track(h, "deps");
+        Assert.Equal("waiting for the SKSE plugin check to finish", second["waiting"]!.GetValue<string>(), "named");
+        await Ask(h, "stop", new JsonObject { ["runId"] = second["runId"]!.GetValue<string>() });
+        var c = (await Track(h, "records"))["runId"]!.GetValue<string>();
+        await ui.WaitFor("run.waiting", e => Is(e, c));
+        await Ask(h, "stop", new JsonObject { ["runId"] = b });
+        await ui.WaitFor("run.waiting", e => Is(e, c) && e["data"]!["line"]!.GetValue<string>() == "waiting for the plugin check to finish");
+        Assert.False(ui.Events("run.started").Any(e => Is(e, c)), "records does not run beside the plugin check");
+        // while records waits, the list queue is its: a quick check asked for later comes after it
+        await Ask(h, "stop", new JsonObject { ["runId"] = c });
+        await ui.WaitFor("run.exit", e => Is(e, c));
+        var d = await Track(h, "crashes");
+        await ui.WaitFor("run.started", e => Is(e, d["runId"]!.GetValue<string>()));
+        // Stop on a full check asks both at once: one cancel file, both end by themselves
+        var stops = await Task.WhenAll(Ask(h, "stop", new JsonObject { ["runId"] = d["runId"]!.GetValue<string>() }), Ask(h, "stop", new JsonObject { ["runId"] = a }));
+        foreach (var x in stops) Assert.Equal("gentle", x["data"]!["result"]!.GetValue<string>(), "not killed");
+        await ui.WaitFor("run.exit", e => Is(e, a));
+        for (var i = 0; i < 50 && File.Exists(RunningFile.PathFor(root, plugins: true)); i++) await Task.Delay(20);
+        Assert.False(File.Exists(RunningFile.PathFor(root, plugins: true)), "its file is gone after the end");
+        h.Dispose();
+    }
+
+    [Test]
+    public static async Task OnASmallPcAQuickCheckWaitsForThePluginCheck()
+    {
+        var (h, ui, _, _) = Make();
+        h.SideBySide = false;
+        await UseList(h);
+        Environment.SetEnvironmentVariable(Fake.ModeVar, "cancel");
+        var a = (await Track(h, "hccheck"))["runId"]!.GetValue<string>();
+        await ui.WaitFor("run.started", e => Is(e, a));
+        var quick = await Track(h, "dlls");
+        var b = quick["runId"]!.GetValue<string>();
+        Assert.Equal("waiting for the plugin check to finish", quick["waiting"]!.GetValue<string>(), "says what it waits for");
+        await Ask(h, "stop", new JsonObject { ["runId"] = a });
+        await ui.WaitFor("run.started", e => Is(e, b));
+        await Ask(h, "stop", new JsonObject { ["runId"] = b });
+        await ui.WaitFor("run.exit", e => Is(e, b));
+        h.Dispose();
+    }
+
+    [Test]
+    public static void OnlyQuickReadsRunBesideThePluginCheck()
+    {
+        string[][] beside = [["crashes"], ["dlls"], ["saves"], ["deps"], ["loot"], ["which", "--conflicts"]];
+        foreach (var r in beside) Assert.True(CommandPolicy.RunsBesidePluginCheck(r), string.Join(" ", r));
+        string[][] after = [["extract"], ["records"], ["health"], ["fixit"], ["darkface"], ["sheet"], ["crashes", "verdict", "x"], ["saves", "clean", "Save 212"], ["hotkeys"], ["hccheck"]];
+        foreach (var r in after) Assert.False(CommandPolicy.RunsBesidePluginCheck(r), string.Join(" ", r));
+        Assert.Equal(RunQueue.Plugins, CommandPolicy.QueueOf(["hccheck"]), "its own queue");
+    }
+
     /// <summary>Grok p327 note 1: Stop on a run still waiting in the queue takes it out; it never starts.</summary>
     [Test]
     public static async Task StopTakesAQueuedRunOut()

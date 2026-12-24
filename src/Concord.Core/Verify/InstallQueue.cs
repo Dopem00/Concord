@@ -228,7 +228,7 @@ public static class InstallQueue
         if (!profile.Equals(System.IO.Path.GetFileName(c.ProfileDir.TrimEnd('\\', '/')), StringComparison.OrdinalIgnoreCase))
             return $"MO2 has the profile '{profile}' selected, not this workspace's '{System.IO.Path.GetFileName(c.ProfileDir.TrimEnd('\\', '/'))}': select it in MO2 first";
         if (!(info["extensions"] as JsonArray ?? []).Any(x => x?.ToString() == Extension))
-            return $"MO2 has no '{Extension}' extension: copy companion-mo2\\concord_install into MO2's plugins folder and restart MO2 (it hands an archive to MO2's own installer)";
+            return $"MO2 has no '{Extension}' extension: copy companion-mo2\\concord\\concord_install into MO2's plugins folder and restart MO2 (it hands an archive to MO2's own installer)";
         if (info["in_use"]?.GetValue<bool>() == true && !c.Confirmed)
             return $"MO2 is in use ({info["in_use_why"]}): leave it for a few minutes, or run again with --confirm \"<who approved>\"";
         var g = Mo2WriteGuard.Check(c.ProfileDir, c.LockFile, null, c.Floor, TimeSpan.FromHours(24), c.Running, mo2MayRun: true);
@@ -265,11 +265,13 @@ public static class InstallQueue
                 InstallOne(item, done, agent, c, say, () => Json.Write(OpenFile(c.StateDir), run));
                 var d = Mo2Change.Check(s, c.RunningNow());
                 done.Check = Mo2Change.Summary(d);
+                Mo2Change.Saw(c.StateDir, s);
                 if (d.Errors.Count > 0) throw new InvalidOperationException("mo2 check: " + string.Join("; ", d.Errors));
                 done.State = "installed";
                 say($"  {item.N}. {item.Folder}: installed, enabled{(item.Plugins.Count > 0 ? ", ticked " + string.Join(", ", item.Plugins) : "")}; mo2 check: no errors");
             }
-            catch (Exception e) when (e is InvalidOperationException or IOException or TimeoutException or System.Net.Sockets.SocketException or AggregateException or System.Text.Json.JsonException)
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or TimeoutException or System.Net.Sockets.SocketException
+                                          or AggregateException or System.Text.Json.JsonException)
             {
                 done.State = "failed";
                 done.Error = (e is AggregateException ae ? ae.InnerException ?? e : e).Message;
@@ -277,6 +279,9 @@ public static class InstallQueue
                 run.Outcome = "stopped";
                 run.Error = $"{item.N}. {item.Folder}: {done.Error}";
                 Json.Write(OpenFile(c.StateDir), run);
+                // what this install changed in the lists so far is the queue's own: a rollback takes it back without asking
+                try { Mo2Change.Saw(c.StateDir, s); }
+                catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
                 say($"  {item.N}. {item.Folder}: FAILED - {done.Error}");
                 return run;
             }
@@ -289,7 +294,7 @@ public static class InstallQueue
             var (_, e) = Mo2Change.End(c.StateDir, c.LedgerFile, s, c.RunningNow(), c.Source, false, DateTime.Now);
             run.Ledger = e?.Id;
         }
-        catch (Exception e) when (e is InvalidOperationException or IOException)
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
             run.Outcome = "stopped";
             run.Error = "the window's last check: " + e.Message;
@@ -398,7 +403,7 @@ public static class InstallQueue
                 if (SafeMove.Folder(System.IO.Path.Combine(modsDir, d.Folder), dest) is { } rest)
                     left.Add($"{d.Folder} is in the backup, but its old copy {rest} could not be deleted: delete that one by hand");
             }
-            catch (IOException e) { left.Add(e.Message); continue; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add(e.Message); continue; }
             d.State = MovedOut;
             moved.Add(d.Folder);
             Json.Write(Open(stateDir)?.Id == run.Id ? OpenFile(stateDir) : DoneFile(stateDir, run.Id), run);

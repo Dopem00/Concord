@@ -15,7 +15,7 @@
     <AssemblyTitle>Concord</AssemblyTitle>
     <Product>Concord Desktop</Product>
     <RootNamespace>Concord.Desktop</RootNamespace>
-    <Version>0.2.1</Version>
+    <Version>0.2.2</Version>
     <InvariantGlobalization>true</InvariantGlobalization>
     <RollForward>LatestMajor</RollForward>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
@@ -40,6 +40,8 @@
     <!-- no reference to Concord.Core: ModOrganizer.ini is read by the Concord.Core.dll beside concord.exe, loaded at run
          time (Mo2Ini), so the window and the CLI read it with the same code and cannot drift (DESIGN 8) -->
     <InternalsVisibleTo Include="Concord.Desktop.Tests" />
+    <!-- what a password or a key looks like: one source for both programs -->
+    <Compile Include="..\Concord.Core\SkyrimNet\SecretShape.cs" Link="Bridge\SecretShape.cs" />
   </ItemGroup>
 
   <ItemGroup>

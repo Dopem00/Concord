@@ -88,7 +88,7 @@ public static class Fake
                 var cancel = CancelFile.PathFor(workspace)!;
                 for (var i = 0; i < 600; i++)
                 {
-                    if (File.Exists(cancel)) { Console.Error.WriteLine("stopped: cancel file seen"); return 4; }
+                    if (Named(cancel)) { Console.Error.WriteLine("stopped: cancel file seen"); return 4; }
                     Thread.Sleep(50);
                 }
                 return 0;
@@ -117,6 +117,13 @@ public static class Fake
                 Console.Error.WriteLine($"error: fake mode '{mode}' unknown");
                 return 1;
         }
+    }
+
+    /// <summary>The cancel file is there and names this process, as the real Concord reads it.</summary>
+    private static bool Named(string file)
+    {
+        try { return File.ReadAllLines(file).Contains($"pid {Environment.ProcessId}"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
     /// <summary>A small stand-in for M21: enough verdicts for the host's routing (ok, inside-mo2, no-profiles, not-mo2).</summary>
@@ -182,6 +189,8 @@ public sealed class FakeUi : IHostUi
     public Task<string?> PickFileAsync(string title, string fileName) => Task.FromResult(FileAnswer);
     public void OpenExternal(Uri url) => Opened.Add(url.AbsoluteUri);
     public void OpenPath(string fullPath, bool folder) => Opened.Add((folder ? "folder:" : "file:") + fullPath);
+    public int Closed;
+    public void CloseWindow() => Closed++;
 }
 
 /// <summary>An IConcordCli with fixed answers.</summary>
@@ -221,7 +230,23 @@ public sealed class FakeCli(params string[] caps) : IConcordCli
         ToolsSet[tool] = path;
         return Task.CompletedTask;
     }
+    public readonly HashSet<string> ToolsOff = [];
+    public Task SwitchToolAsync(string tool, bool off) { if (off) ToolsOff.Add(tool); else ToolsOff.Remove(tool); return Task.CompletedTask; }
     public Task ForgetToolAsync(string tool) { ToolsSet.Remove(tool); return Task.CompletedTask; }
+
+    /// <summary>workspace fresh / remove-data: what was asked, how it ends, and what happens meanwhile.</summary>
+    public readonly List<string> Own = [];
+    public string State = "done";
+    public Action? OnDo;
+    public int WindowFiles;
+    public Task<JsonObject> OwnAsync(string scope, string? root, bool keepUndo, bool decisions, string? token)
+    {
+        Own.Add($"{(token == null ? "show" : "do")} {scope} {root ?? "-"} undo={keepUndo} decisions={decisions}{(token == null ? "" : " " + token)}");
+        if (token == null) return Task.FromResult(new JsonObject { ["scope"] = scope, ["goes"] = new JsonArray(), ["token"] = "T1" });
+        OnDo?.Invoke();
+        return Task.FromResult(new JsonObject { ["state"] = State, ["message"] = "said by concord", ["left"] = new JsonArray() });
+    }
+    public void OwnWindowFiles() => WindowFiles++;
 }
 
 public static class Json

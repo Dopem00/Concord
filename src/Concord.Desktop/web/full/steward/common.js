@@ -62,10 +62,13 @@ window.Concord = window.Concord || {};
   // patches age: a plugin not in the profile, an --out of the same second) leaves the page showing the file before; the
   // plan's end is read here, a toast says so at once and the card keeps a line (Grok p356 (3))
   const refused = new Map();   // title -> { html, at }
+  F.forgets.push(() => refused.clear());
   // the plans running now, by title: their buttons say so and wait (re-tests 21 Dec, B12: Look now did not change for 20 s)
   const busy = new Set();
   const running = (prefix) => [...busy].some((t) => t.startsWith(prefix));
   // after(o): called once the plan's end is noted here (search.js draws its page again then)
+  // a step that needs the list (or the plugins) read first says what to press, not the command's name
+  const why = (line) => (C.errors.explain({ first_line: line }).id === "not-read" ? plain(line) : F.lineHtml(line));
   async function runSteps(ctx, title, steps, after) {
     const id = await F.start(ctx, { title, steps: steps.map((args, i) => ({ id: args[0] + (i ? "-" + i : ""), label: title, args })) });
     if (id) {
@@ -77,8 +80,8 @@ window.Concord = window.Concord || {};
         const o = outcome(j);
         if (o.ok) refused.delete(title);
         else {
-          refused.set(title, { html: o.offline || F.lineHtml(o.line), at: Date.now() });
-          F.toast(o.offline ? `${esc(title)}: ${o.offline}` : `&#x2716; ${esc(title)}: Concord did not finish it (${F.lineHtml(o.line)}). The page still shows the answer before.`);
+          refused.set(title, { html: o.offline || why(o.line), at: Date.now() });
+          F.toast(o.offline ? `${esc(title)}: ${o.offline}` : `&#x2716; ${esc(title)}: Concord did not finish it. ${why(o.line).replace(/[.]$/, "")}. The page still shows the answer before.`);
         }
         if (after) after(o);
       });
@@ -103,14 +106,8 @@ window.Concord = window.Concord || {};
     ? `<button class="btn" data-title="${esc(title)}" data-steward-run="${esc(JSON.stringify(steps))}" disabled>&#x23F3; Running&hellip;</button>`
     : `<button class="btn${opts && opts.primary ? " primary" : ""}" data-title="${esc(title)}" data-steward-run="${esc(JSON.stringify(steps))}"${opts && opts.disabled ? " disabled" : ""}>${label}</button>`;
 
-  // the way without an AI app, for a card whose work an AI app usually starts (no-AI re-test 21 Dec, B5: Patch search,
-  // Author advice and Patch tracking only said "ask your AI app"): what the window does instead, then the command
-  // lines, which only show when the person turned them on in Settings. steps: [{ say, cmd }] (cmd without "concord ")
-  function noAi({ intro, window: w, steps }) {
-    const line = (steps || []).filter((s) => s.cmd).map((s) => s.cmd).join(" · ");
-    return `<div class="panel" data-part="no-ai"><h3>Without an AI app</h3>${intro ? `<p>${intro}</p>` : ""}${w ? `<p>${w}</p>` : ""}
-      ${line ? cmd(line) : ""}</div>`;
-  }
+  // the way without an AI app, for a card whose work an AI app does (Author advice): what the window does instead
+  const noAi = ({ intro, window: w }) => `<div class="panel" data-part="no-ai"><h3>Without an AI app</h3>${intro ? `<p>${intro}</p>` : ""}${w ? `<p>${w}</p>` : ""}</div>`;
 
   // a Nexus page link from a mod id
   const page = (id, text) => id ? C.util.ext(`https://www.nexusmods.com/skyrimspecialedition/mods/${id}`, text || `Nexus page ${id}`) : "";

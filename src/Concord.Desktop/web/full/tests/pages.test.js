@@ -5,12 +5,12 @@
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const ROOT = path.join(__dirname, "..");
 // ../js/core/errors.js: the steward cards say a known CLI line in its plain words (rctest1221)
-const SCRIPTS = ["_local/util.js", "_local/fake-adapter.js", "../js/core/errors.js", "core.js", "_local/shell.js", "whichwins/sample.js", "hotkeys/sample.js",
+const SCRIPTS = ["_local/util.js", "_local/fake-adapter.js", "../js/core/errors.js", "core.js", "_local/shell.js", "whichwins/sample.js", "hotkeys/sample.js", "allsettings/sample.js",
   "history/sample.js", "tips/tips-data.js", "tips/sample.js", "install/sample.js", "codex/sample.js", "devbench/sample.js", "perf/sample.js",
-  "history/ledger.js", "whichwins/page.js", "hotkeys/page.js", "changes/page.js", "history/page.js", "tips/tips.js", "tips/page.js",
+  "history/ledger.js", "whichwins/page.js", "hotkeys/page.js", "hotkeys/keys.js", "allsettings/page.js", "changes/page.js", "history/page.js", "tips/tips.js", "tips/page.js",
   "install/page.js", "codex/page.js", "devbench/page.js", "perf/page.js", "steward/sample.js", "steward/common.js", "steward/patches.js",
   "steward/pages.js", "steward/search.js", "steward/age.js", "steward/installs.js", "steward/author.js", "steward/tracking.js", "steward/tools.js",
-  "fixit/sample.js", "fixit/page.js", "maintain/sample.js", "maintain/page.js", "maintain/writers.js", "navmesh/sample.js", "navmesh/page.js",
+  "switch/sample.js", "fixit/sample.js", "fixit/files-sample.js", "fixit/symptom-sample.js", "fixit/files.js", "fixit/symptom.js", "fixit/page.js", "switch/page.js", "maintain/sample.js", "maintain/page.js", "maintain/writers.js", "navmesh/sample.js", "navmesh/page.js",
   "recordclashes/sample.js", "recordclashes/page.js"];
 
 // the scripts listed in preview.html must be exactly these (plus start.js), so the test covers what the page loads
@@ -34,9 +34,9 @@ const BAD = /undefined|NaN|\[object |null(?![-\w])/;
 const strip = (h) => h.replace(/<[^>]+>/g, " "); // text only: attribute values may legally say null
 
 const ROUTES = ["card/conflicts", "card/conflicts/scripts%2Fski_configbase.pex", "card/conflicts/nothing%2Fhere.nif", "card/conflicts//riverwood",
-  "card/hotkeys", "card/changes", "history", "history/decisions", "history/edits", "full/tips", "full/tips/open", "install", "full/codex",
+  "card/hotkeys", "full/allsettings", "card/changes", "history", "history/decisions", "history/edits", "full/tips", "full/tips/open", "install", "full/codex",
   "full/devbench", "full/perf", "card/patches", "card/pages", "card/pages/9200", "card/pages/search/Armour", "card/search", "card/age", "card/installs",
-  "card/author", "card/tracking", "full/fixit", "full/maintain", "full/navmesh",
+  "card/author", "card/tracking", "full/fixit", "full/switch", "full/maintain", "full/navmesh",
   "card/recordclashes", "card/recordclashes/AI%20Overhaul%20SSE", "card/recordclashes/AI%20Overhaul%20SSE%7CSome%20Unread%20Mod"];
 const SCEN = ["normal", "nohc", "empty", "old", "override"];
 
@@ -96,6 +96,11 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   const qcf = led.filter((e) => /follower limit/.test(e.what));
   ok(qcf.length === 1 && qcf[0].corrected && /limit 4/.test(qcf[0].what), "ledger correction folded", JSON.stringify(qcf));
   ok(led[0].when >= led[led.length - 1].when, "ledger newest first");
+  const mw = 'MO2 write: Turn the mod "A" off (the tick boxes). - mods: off 1 (A) | plugins: unticked 1 (A.esp) | ticked 5 -> 4';
+  ok(F.ledger.said({ what: mw }) === 'Turn the mod "A" off (the tick boxes).' && F.ledger.said({ what: "MO2 write: undo 20261223-062212 (Turn A off.) - mods: on 1 (A) | plugins: no change | ticked 4 -> 5" }) === "Undone: Turn A off."
+    && F.ledger.said({ what: "Lantern radius - 380" }) === "Lantern radius - 380", "ledger: an MO2 change in words, other entries as they are");
+  ok(F.ledger.why({ why: "concord mo2 20261223-062438 by you" }) === "asked for through Concord" && F.ledger.why({ why: "too dark" }) === "too dark", "ledger: the reason in words");
+  ok(F.coresSaid("0xFFFFFFFF", 32) === "all cores" && F.coresSaid("0xFFFF0000", 32) === "cores 16-31" && F.coresSaid("0x5", 32) === "cores 0, 2" && F.coresSaid("all (no CPU sets)", 96) === "all (no CPU sets)", "performance: cores in words");
   // decisions without M11: Concord's stores, states marked not checked
   const dd = await F.history.decisions(old);
   ok(dd.unchecked && dd.items.some((x) => x.kind === "pin") && dd.items.some((x) => x.kind === "redo"), "decisions fallback reads the stores");
@@ -158,6 +163,7 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   const ib = new C.FullFakeAdapter({});
   const jw = await F.write({ adapter: ib }, "Install houseCARL", ["tools", "install", A.good.file, "--name", "housecarl", "--json"], { id: "install" });
   const done = F.read.install(F.lastJson(jw.stdout), "houseCARL");
+  ok(!/answered \(/.test(F.install.state(Object.assign({}, done, { profile: "it answered (houseCARL 2.2.3), and it reads your Mod Organizer (Default)" }), "ask")[1].replace("it answered (houseCARL", "")), "the installed line says once that it answered");
   ok(jw.state === "done" && done.state === "done" && /answered/.test(F.install.state(done, "ask")[1]), "install through F.write: done, it answered", JSON.stringify(done).slice(0, 200));
   // review C22: Stop in the Installing dialog stops the run (the host's stop for its job), and the end dialog says it stopped
   {
@@ -269,9 +275,6 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     }
     const ah = strip(await F.pages.find((p) => p.route.test("card/author")).render({ adapter: new C.FullFakeAdapter({ scenario: "empty" }) }, ["card", "author"]));
     ok(!/keeps the pages on this PC \(saving/.test(ah), "author: the Saved Nexus pages line says it can save a page");
-    // Patch search's steps build the candidate record before marking one
-    const sh = strip(await F.pages.find((p) => p.route.test("card/search")).render({ adapter: new C.FullFakeAdapter({ scenario: "empty" }) }, ["card", "search"]));
-    ok(/patches candidates build/.test(sh) && sh.indexOf("patches candidates build") < sh.indexOf("patches candidates mark"), "search: the steps build the candidates file before mark", sh.slice(sh.indexOf("catalog add"), sh.indexOf("catalog add") + 600));
     // C44: no test wording on Patch age
     const agh = strip(await F.pages.find((p) => p.route.test("card/age")).render({ adapter: new C.FullFakeAdapter({ scenario: "empty" }) }, ["card", "age"]));
     ok(!/in our test|4,225/.test(agh), "age: no test wording");
@@ -308,6 +311,17 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   const KP = F.install.state({ state: "kept", tool: "houseCARL", message: "The folder is now E:\\Concord\\tools\\houseCARL.kept-1" }, "ask");
   ok(/files are kept/.test(KP[0]) && /kept-1/.test(KP[1]) && !/Recycle/.test(KP.join("")), "remove with no Recycle Bin: said as kept", KP.join(" "));
   const RC = F.read.conflicts({ format: "concord-conflicts-summary/1", taken: "2026-12-21T01:51:54", paths: 2, differ: 1, identical: 1, unknown: 0, mods_involved: 2, pairs: [{ winner: "Overlap B", loser: "Overlap A", own_archive: false, paths: 1 }], notes: [] });
+  // a mod over its own archive is no pair, the game's folder and Overwrite are words, the tile names two mods when it can
+  {
+    const pairs = [["Lic", "Lic", true, 2637], ["Hair Mod", "<game Data>", false, 900], ["B", "A", false, 5], ["<overwrite>", "A", false, 2]].map(([winner, loser, own_archive, paths]) => ({ winner, loser, own_archive, paths }));
+    const sum = { format: "concord-conflicts-summary/1", taken: "t", paths: 9, differ: 9, identical: 0, unknown: 0, pairs };
+    ok(F.read.conflicts(sum).pairs.length === 3, "which mod wins: a mod over its own archive is left out");
+    const a = { read: async () => sum, readText: async () => null, kind: "fake" };
+    const tile = await F.homeCards.find((c) => c.id === "conflicts").render({ adapter: a });
+    ok(/Biggest: B over A \(5 files\)/.test(tile), "which mod wins tile: the biggest pair of two mods", tile.slice(0, 600));
+    const pg = JSON.stringify(await F.pages.find((p) => p.route.test("card/conflicts")).render({ adapter: a }, ["card", "conflicts"]));
+    ok(/the game(&#39;|')s own files/.test(pg) && /MO2(&#39;|')s Overwrite/.test(pg) && !/game Data|&lt;overwrite/.test(pg), "which mod wins: the game and Overwrite in words");
+  }
   ok(RC.real === 1 && RC.identical === 1 && RC.pairs[0].n === 1 && RC.pairs[0].winner === "Overlap B", "real conflicts summary", JSON.stringify(RC));
   const RH = F.read.hotkeys({ format: "concord-hotkeys-summary/1", bindings: 4, keys: 3, clash_candidates: 2, settled: 0, free_keys: [{ code: 2, name: "1" }],
     clashes: [{ code: 34, key_name: "G", verdict: "clash", contexts: [], bindings: [{ mod: "A", label: "a", where: "w" }, { mod: "B", label: "b", where: "w" }] },
@@ -494,18 +508,24 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   ok(/class="card gone"/.test(await cardRaw("steward-tracking", "nohc")) && /Needs houseCARL/.test(await card("steward-tracking", "nohc")), "tracking greyed without houseCARL");
   // Grok p369: Preflight writes a missing houseCARL as "info" + "not found" since 0.2.0 ("missing" before); both are not there,
   // a found one (ok / warn) and no row at all (setup not run) are not. Hotkeys and Patch tracking ask C.util.houseCarlGone
+  if (!sandbox.document) sandbox.document = { addEventListener() {} };
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "../js/core/nohc.js"), "utf8"), sandbox, { filename: "nohc.js" });
   for (const [row, gone] of [[{ status: "info", detail: "not found" }, true], [{ status: "missing" }, true], [{ status: "ok", detail: "2.2.3" }, false],
-    [{ status: "warn", detail: "2.1.0 (tested with 2.2.3)" }, false], [null, false]]) {
+    [{ status: "warn", detail: "2.1.0 (tested with 2.2.3)" }, false], [{ status: "off", detail: "switched off by you" }, true], [null, false]]) {
     const a = new C.FullFakeAdapter({ scenario: "nohc" });
     a.files["state\\setup.json"] = { checks: row ? [Object.assign({ id: "housecarl", group: "stages" }, row)] : [] };
-    const tag = row ? row.status : "no row";
+    const tag = row ? row.status : "no row", appWas = C.app;
+    C.app = Object.assign({}, appWas, { setup: a.files["state\\setup.json"] });
     ok(C.util.houseCarlGone(row) === gone, `houseCarlGone(${tag}) = ${gone}`);
     const hk = await F.homeCards.find((c) => c.id === "hotkeys").render({ adapter: a });
     ok(/Needs houseCARL/.test(hk) === gone, `hotkeys card with houseCARL ${tag}: ${gone ? "MCM keys need houseCARL" : "no houseCARL line"}`);
     const tr = await F.homeCards.find((c) => c.id === "steward-tracking").render({ adapter: a });
     ok(/Needs houseCARL/.test(tr) === gone, `tracking card with houseCARL ${tag}: ${gone ? "greyed" : "not greyed"}`);
     const tp = strip(await F.pages.find((pg) => pg.route.test("card/tracking")).render({ adapter: a, openModal: async () => null, closeModal() {} }, ["card", "tracking"]));
-    ok(/houseCARL not installed/.test(tp) === gone, `tracking page with houseCARL ${tag}: ${gone ? "the not-installed line" : "no such line"}`);
+    const off = !!row && row.status === "off";
+    ok(/houseCARL not installed/.test(tp) === (gone && !off), `tracking page with houseCARL ${tag}: ${gone && !off ? "the not-installed line" : "no such line"}`);
+    ok(/houseCARL switched off/.test(tp) === off, `tracking page with houseCARL ${tag}: ${off ? "says it is switched off" : "does not say switched off"}`);
+    C.app = appWas;
   }
   const pz = await page("card/patches", "nohc");
   ok(/7-Zip not found/.test(pz) && /data-part="pool"[\s\S]*Needs 7-Zip/.test(pz) && /data-steward-run="[^"]*pool[^"]*" disabled/.test(pz), "patches: downloads part greyed and its button off without 7-Zip");
@@ -629,17 +649,31 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   const poolPanel = (/data-part="pool"[\s\S]*?(?=data-part="not-yours"|<\/div>\s*<div class="panel" data-part="fomod")/.exec(pv) || [""])[0];
   ok(/1 patch to look at/.test(strip(poolPanel)) && !/Estates - CACO/.test(poolPanel.split("data-part=\"not-yours\"")[0]), "patches: only the usable download counts as a candidate");
   ok(!/Estates/.test(await home("steward-patches", pa)) || /candidate/.test(await home("steward-patches", pa)), "patches card: counts what is usable");
-  // no-AI B5: Patch search, Author advice and Patch tracking give the no-AI user a way
+  // no-AI B5: Author advice gives the no-AI user a way; Patch search and Patch tracking do it in the window
   const solo = { internet: "never", mode: "solo" };
   const empty = fa("empty", solo);
-  for (const r of ["card/search", "card/author", "card/tracking"]) ok(/data-part="no-ai"/.test(await view(r, empty)), r + ": a Without an AI app panel");
+  for (const r of ["card/author"]) ok(/data-part="no-ai"/.test(await view(r, empty)), r + ": a Without an AI app panel");
+  const se = await view("card/search", empty);
+  ok(/data-pair-search/.test(se) && /data-names="plugin"/.test(se) && !/concord\.exe|data-part="no-ai"/.test(se), "search: a form with one button, no command to type");
   // owner test 23 Dec: no command line in the window; it only shows as the grey line Settings can turn on
-  const sv = await view("card/search", empty);
   const noCmd = (h) => h.replace(/<div class="cmd"[\s\S]*?<\/div>/g, "");
-  ok(/class="cmd"[^>]*>concord catalog add 12345 · patches search --pair/.test(sv), "search: the commands are in the line Settings can turn on");
   for (const r of ["card/search", "card/author", "card/tracking"]) ok(!/concord\.exe|PowerShell|command line|concord patches/i.test(strip(noCmd(await view(r, empty)))), r + ": no command line on the page");
+  // the form: one confirm, then the two pages, the search and the record; Never asks Nexus nothing
+  for (const never of [false, true]) {
+    const sent = [], said = [], V = { p1: "A.esp", m1: "https://www.nexusmods.com/skyrimspecialedition/mods/12", n1: "Mod A", p2: "B.esm", m2: "34", n2: "Mod B" };
+    const btn = { on: {}, addEventListener(e, f) { this.on[e] = f; } };
+    const a = { settings: async () => ({ internet: never ? "never" : "allow" }), read: async () => null, readText: async () => null, token: async (x) => { sent.push(x); return { token: "t" }; },
+      run: async () => ({ job_id: "j" + sent.length }), jobs: async () => sent.map((x, i) => ({ id: "j" + (i + 1), state: "done", steps: [{ exit_code: 0 }], log: [] })), on: () => () => {} };
+    const root = { querySelectorAll: (q) => q === "[data-pair-search]" ? [btn] : [], querySelector: (q) => ({ value: V[/"(\w+)"/.exec(q)[1]] }) };
+    F.pages.find((p) => p.route.test("card/search")).bind(root, { adapter: a, openModal: async (h) => { said.push(h); return "ok"; }, closeModal() {} });
+    await btn.on.click();
+    ok(sent.map((x) => x.slice(0, 3).join(" ")).join("; ") === (never ? "" : "catalog add 12; catalog add 34; ") + "patches search --pair; patches candidates build" && said.length === 1,
+      "search: " + (never ? "Never: only the saved pages" : "pages, search, record behind one confirm"), JSON.stringify(sent));
+    ok(sent.some((x) => x.includes("A.esp=12=Mod A") && x.includes("B.esm=34=Mod B")), "search: each pair as PLUGIN=NUMBER=NAME");
+  }
   ok(/data-track-add/.test(await view("card/tracking", empty)), "tracking: the window's own Track it");
-  ok(/Needs your AI app/.test(await home("steward-search", empty)), "search card on its own: not an empty dead end");
+  ok(/data-track-again="/.test(await view("card/tracking", fa("normal"))) && !/data-part="no-ai"/.test(await view("card/tracking", empty)), "tracking: Read again and compare for each tracked patch");
+  ok(/name two plugins, and Concord searches/.test(await home("steward-search", empty)), "search card on its own: not an empty dead end");
   // both re-tests B4: Concord Capture is not said to come with Concord; the card says where it is
   const iv = strip(await view("card/installs", fa("nohc")));
   ok(!/comes with Concord/.test(iv), "installs: no 'comes with Concord'");
@@ -665,6 +699,57 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   F.forgetCall();
   await F.cachedCall(ca, ["setup", "--json", "--mode", "solo"]);
   ok(calls === 2, "after forgetCall it asks again", String(calls));
+  // a list with something missing answers with exit 2: an answer as good as exit 0, kept the same way
+  F.forgetCall(); calls = 0;
+  const c2 = { call: async () => { calls++; return { exit_code: 2, stdout: '{"rows":[]}' }; } };
+  await F.cachedCall(c2, ["setup", "--json", "--mode", "solo"]);
+  await F.cachedCall(c2, ["setup", "--json", "--mode", "solo"]);
+  ok(calls === 1, "setup's exit 2 answer is kept too", String(calls));
+  F.forgetCall();
+  // 4,000 mods (23 Dec): the first open of a window draws from the answer the last check left, and a fresh one follows
+  {
+    const load = (extra) => {
+      const w = Object.assign({}, sandbox); w.window = w; delete w.Concord;
+      vm.createContext(w);
+      for (const s of ["_local/util.js", "../js/core/errors.js", "core.js"].concat(extra || [])) vm.runInContext(fs.readFileSync(path.join(ROOT, s), "utf8"), w, { filename: s });
+      return w.Concord;
+    };
+    const saved = (mode, hours) => ({ taken: new Date(Date.now() - hours * 3600000).toISOString(), mode, rows: [{ id: "mo2", name: "MO2", status: "ok" }], ai_apps: [] });
+    const args = ["setup", "--json", "--mode", "solo"];
+    const slow = (d, answer) => ({ asked: 0, read: async () => d, call() { this.asked++; return new Promise((r) => setTimeout(r, 60, answer)); } });
+    const fast = async (p) => Promise.race([p, new Promise((r) => setTimeout(r, 30, "waits"))]);
+    const later = () => new Promise((r) => setTimeout(r, 90));
+    const other = { exit_code: 0, stdout: JSON.stringify({ ...saved("solo", 0), rows: [] }) }, same = (d) => ({ exit_code: 0, stdout: JSON.stringify({ ...d, taken: "now" }) });
+    const d1 = saved("solo", 3);
+    let again = 0, a1 = slow(d1, other), G = load().full;
+    const h1 = await fast(G.cachedCall(a1, args, () => { again++; }));
+    ok(h1 !== "waits" && JSON.parse(h1.stdout).rows.length === 1, "first open: the saved answer at once");
+    await later();
+    ok(a1.asked === 1 && again === 1 && JSON.parse((await G.cachedCall(a1, args)).stdout).rows.length === 0, "a fresh answer follows it and the page draws again", `${a1.asked} ${again}`);
+    again = 0; a1 = slow(d1, same(d1)); G = load().full;
+    await G.cachedCall(a1, args, () => { again++; }); await later();
+    ok(again === 0, "the same answer draws nothing again");
+    ok(await fast(load().full.cachedCall(slow(saved("solo", 30), other), args)) === "waits", "an answer older than a day is not used");
+    ok(await fast(load().full.cachedCall(slow(saved("ai", 1), other), args)) === "waits", "nor one of the other mode");
+    ok(await fast(load().full.cachedCall(slow(saved("ai", 1), other), args, null, true)) !== "waits", "unless the page reads only what no mode changes");
+    G = load().full; a1 = slow(d1, other);
+    await G.cachedCall(a1, args); await later();
+    ok(await fast(G.cachedCall(a1, ["setup", "--json", "--mode", "ai"], null, true)) !== "waits", "each page's own call has its turn");
+    G = load().full; G.forgetCall();
+    ok(await fast(G.cachedCall(slow(d1, other), args)) === "waits", "nor one from before a change");
+    // Settings and Your tools: the same
+    const kit = ["../js/pages/wizard/kit.js"];
+    let B = load(kit).B; again = 0; a1 = slow(d1, other);
+    const k1 = await fast(B.setupSaved(a1, "solo", () => { again++; }));
+    ok(k1 && k1 !== "waits" && k1.r.ok && k1.r.data.checks.length === 1, "Your tools: the saved answer at once");
+    await later();
+    ok(again === 1 && B.setupCached(a1, "solo").r.data.checks.length === 0, "Your tools: the fresh one follows", String(again));
+    B = load(kit).B; again = 0; a1 = slow(d1, { exit_code: 1, stderr: "error: no" });
+    await B.setupSaved(a1, "solo", () => { again++; }); await later();
+    ok(again === 1 && !B.setupCached(a1, "solo") && await B.setupSaved(a1, "solo") === null, "a failed fresh check draws the page again, without the old answer");
+    B = load(kit).B; B.forgetSetup();
+    ok(await B.setupSaved(slow(d1, other), "solo") === null, "Your tools: nothing saved from before a change");
+  }
   }
 
   const files = [];
@@ -686,7 +771,7 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   const fx = await F.pages.find((p) => p.route.test("full/fixit")).render(fctx, ["full", "fixit"]);
   ok(/Door Path Null Cell Fix/.test(fx) && /mods\/203747/.test(fx) && /data-ext/.test(fx), "fixit: a known fix with its page link");
   ok(/Update SKSE to 2\.2\.7/.test(fx) && /You have version 1\.2/.test(fx), "fixit: SKSE first, the version MO2 recorded");
-  ok(/data-undo="20261221-205000"/.test(fx) && /data-part="by-hand"(?! open)/.test(fx) && /data-pick="Snowy Paths"/.test(fx) && !/id="fx-name"/.test(fx), "fixit: a list to pick from under a closed line, and the undo button");
+  ok(/data-undo="20261221-205000"/.test(fx) && /data-part="by-hand"(?! open)/.test(fx) && /data-pick="Old Stone Bridges"/.test(fx) && !/id="fx-name"/.test(fx), "fixit: a list to pick from under a closed line, and the undo button");
   const fe = await F.pages.find((p) => p.route.test("full/fixit")).render({ adapter: new C.FullFakeAdapter({ scenario: "empty" }) }, ["full", "fixit"]);
   ok(/Not checked yet/.test(fe), "fixit: not checked yet without fixit.json");
   const fp = await fa.call(["mo2", "set", "--mod", "Snowy Paths", "--off", "--json"]);
@@ -694,6 +779,29 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   let fxRefused = false;
   try { await fa.run({ title: "x", steps: [{ id: "mo2", label: "x", args: ["mo2", "set", "--mod", "Snowy Paths", "--off", "--apply"] }] }, {}); } catch (e) { fxRefused = e.code === "no-token"; }
   ok(fxRefused, "fixit: applying a change needs the dialog's token");
+
+  // the exact file of each step (lane fix022): the button, the read that fills the page, the two links
+  const fixitPage = (ad) => F.pages.find((p) => p.route.test("full/fixit")).render({ adapter: ad }, ["full", "fixit"]);
+  ok(/data-find-files="first"/.test(fx) && /look at 3 pages/.test(fx) && !/data-part="fix-file"/.test(fx), "fixit files: the button, and no file before it was pressed");
+  const xa = new C.FullFakeAdapter({});
+  const startWas3 = F.start; F.start = async (c, plan) => (await c.adapter.run(plan, {})).job_id;
+  let drawn = 0;
+  F.fixitFiles.here = () => true;
+  await F.fixitFiles.find({ adapter: xa, rerender: async () => { drawn++; } }, false);
+  ok(drawn === 1, "fixit files: the page is drawn again when the read ended");
+  const asked = xa.log.filter((l) => l.run).map((l) => l.run.steps[0].args.join(" "));
+  const xf = await fixitPage(xa);
+  ok(asked.length === 1 && asked[0] === "fixit files" && (xf.match(/data-part="fix-file"/g) || []).length === 3, "fixit files: one read, then a file under each of the three steps");
+  ok(/data-find-files="again"/.test(xf) && /Concord downloads nothing/.test(xf), "fixit files: ask again, and it says that it downloads nothing");
+  ok(/file_id=501"/.test(xf) && !/file_id=501&amp;nmm=1/.test(xf) && /file_id=733&amp;nmm=1/.test(xf), "fixit files: SKSE has no MO2 link, a mod has one");
+  ok(/Snowy Paths &lt;b&gt;AE/.test(xf) && !/Snowy Paths <b>AE/.test(xf), "fixit files: a file name from Nexus is text, not HTML");
+  ok(/You choose/.test(xf) && /Likely the file/.test(xf), "fixit files: it says how sure it is");
+  await F.fixitFiles.find({ adapter: xa }, true);
+  ok(xa.log.filter((l) => l.run).pop().run.steps[0].args.join(" ") === "fixit files --refresh", "fixit files: ask again asks Nexus now");
+  F.start = startWas3;
+  const was = xa.files["state\\fixit.json"];
+  xa.files["state\\fixit.json"] = Object.assign({}, typeof was === "string" ? JSON.parse(was) : was, { runtime: "1.7.104.0" });
+  ok(!/data-part="fix-file"/.test(await fixitPage(xa)), "fixit files: files found for another game version are not shown");
 
   // Fix it, items 4 + 5 (lane concordwrite2_1221): the cleaned save copy and the broken-link patch as steps with their
   // buttons; the preview is a read, writing the patch, its undo and the cleaned copy are writes that need the token
@@ -711,6 +819,27 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     ok(refused, "fixit: needs the dialog's token: " + args.join(" "));
   }
 
+  // What do you see in the game? (lane noattack_1224): one button per symptom Concord has rules for, found by the words a
+  // player types; the answer in the player's order, with the mod, the file, the proof and what to do
+  const Y = F.symptom;
+  ok(/data-part="symptom"[\s\S]*What do you see in the game\?[\s\S]*data-symptom="npc-no-attack"[^>]*>NPCs don(&#39;|')t attack</.test(fx), "symptom: the button is on Fix it");
+  ok(fx.indexOf('data-part="symptom"') < fx.indexOf('data-part="install"'), "symptom: it stands before the other panels");
+  for (const w of ["not attacking", "stand", "circle", "block only", "ATTACK npcs", "don’t attack"]) ok(Y.find(Y.now.all, w).length === 1, "symptom: found by the words: " + w);
+  ok(Y.find(Y.now.all, "dragons fly backwards").length === 0, "symptom: other words find nothing");
+  const yr = await Y.look(fa, "npc-no-attack"), yh = Y.panel();
+  const yo = ["symptom-found", "symptom-possible", "symptom-fine", "symptom-unseen"].map((p) => yh.indexOf(`data-part="${p}"`));
+  ok(yr && yo.every((x, i) => x > (i ? yo[i - 1] : 0)), "symptom: found, possible, fine, unseen, in this order");
+  ok(yh.includes("Old Combat Pack") && yh.includes("meshes\\animationdatasinglefile.txt") && /5 attack animations/.test(yh) && /What to do:/.test(yh), "symptom: the mod, the file, the proof and what to do");
+  ok(/data-ext[^>]*>GitHub/.test(yh) && !/this is the cause/i.test(yh), "symptom: the source is a link, and no text says it is the cause");
+  ok(/Not proven/.test(yh) && /Look again: NPCs/.test(yh) && !/<b>Heavy<\/b>/.test(yh), "symptom: possible says so, and a mod's name is text");
+  const ye = await Y.look({ call: async () => ({ exit_code: 1, stdout: "", stderr: "error: no workspace here" }) }, "npc-no-attack");
+  ok(ye === null && /Not done/.test(Y.panel()) && /no workspace here/.test(Y.panel()) && !/symptom-found/.test(Y.panel()), "symptom: a check that failed says so and shows no old answer");
+  let answerNow;
+  const late = Y.look({ call: () => new Promise((r) => { answerNow = r; }) }, "npc-no-attack");
+  F.forgets.forEach((f) => f());
+  answerNow({ exit_code: 0, stdout: JSON.stringify(yr) });
+  ok(await late === null && Y.now.answer === null, "symptom: an answer about the list before is not shown");
+
   // Since it last worked (lane concord_desktop_wave2_ui): the anchor, the net counts, Refresh and Mark as good; since-good
   // is a read, mark-good a write that needs the dialog's token and then moves the anchor
   const ha = new C.FullFakeAdapter({});
@@ -725,6 +854,9 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   const hEmpty = await F.pages.find((p) => p.route.test("history")).render({ adapter: new C.FullFakeAdapter({ scenario: "empty" }) }, ["history"]);
   const sinceText = strip(hEmpty.slice(hEmpty.indexOf('data-part="since-good"')).replace(/<details[\s\S]*?<\/details>/g, ""));
   ok(!/'concord |no anchor|--since/.test(sinceText), "since-good: no command line in the words", sinceText.slice(0, 300));
+  const cEmpty = await F.pages.find((p) => p.route.test("card/changes")).render({ adapter: new C.FullFakeAdapter({ scenario: "empty" }) }, ["card", "changes"]);
+  for (const [w, h] of [["history", hEmpty], ["what changed", cEmpty]])
+    ok(!/Nothing written down yet/.test(h) && /Concord has no change of this list in its notes yet/.test(h) && /Import from MO2 backups/.test(h), w + ": no line yet is not said as nothing changed, with the way to MO2's backups");
   ok(/No good point yet/.test(hEmpty) && /data-since="mark"/.test(hEmpty), "since-good: no anchor yet says so and offers the mark");
   let mgRefused = false;
   try { await ha.run({ title: "x", steps: [{ id: "mark-good", label: "x", args: ["ledger", "mark-good"] }] }, {}); } catch (e) { mgRefused = e.code === "no-token"; }
@@ -755,11 +887,108 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   ok(redoA.log.some((x) => x.call && x.call.join(" ") === "redo apply --dry-run --json"), "redo: the preview is redo apply --dry-run --json");
   ok(redoA.log.some((x) => x.run && x.run.steps[0].args.join(" ") === "redo apply --yes"), "redo: the write is redo apply --yes");
 
+  // write down a hand edit (redo add): the form's own fields, the token, and a missing field writes nothing
+  {
+    const form = (v) => async (h, bind) => {
+      const inputs = ["mod", "file", "change", "set", "why"].map((k) => ({ dataset: { edit: k }, value: v[k] || "", addEventListener(n, f) { this.f = f; } }));
+      bind({ querySelectorAll: () => inputs }); inputs.forEach((i) => i.f()); return "ok";
+    };
+    const hand = async (v) => { const ad = new C.FullFakeAdapter({}); await F.history.handEdit({ adapter: ad, openModal: form(v), closeModal() {} }); return ad.log.filter((x) => x.run).map((x) => x.run.steps[0].args.join("|")); };
+    ok((await hand({ mod: " A Mod ", file: "SKSE/a.ini", change: "off", set: "x=0" })).join() === "redo|add|--mod|A Mod|--file|SKSE/a.ini|--change|off|--set|x=0", "hand edit: runs redo add with what was typed");
+    // a box left empty: nothing written, and the question comes back with what was typed (review022b)
+    const again = async (fn, first) => {
+      const seen = [], ad = new C.FullFakeAdapter({});
+      await fn({ adapter: ad, openModal: async (h, bind) => { seen.push(h); return seen.length === 1 ? first(h, bind) : null; }, closeModal() {} });
+      return { seen, runs: ad.log.filter((x) => x.run).length };
+    };
+    const h1 = await again(F.history.handEdit, form({ mod: 'A "Mod"', change: "off" }));
+    ok(h1.runs === 0 && h1.seen.length === 2 && h1.seen[1].includes('value="A &quot;Mod&quot;"') && /value="off"/.test(h1.seen[1]) && /role="alert"[^>]*>Nothing written yet: name/.test(h1.seen[1]), "hand edit: no file named, nothing written and nothing typed is lost");
+    const h2 = await again(F.history.record, async (h, bind) => {
+      const el = (v) => ({ value: v, addEventListener(n, f) { this.f = f; } }), m = { "#rk": el("update"), "#rw": el(""), "#ry": el("crash on equip") };
+      bind({ querySelector: (s) => m[s] }); Object.values(m).forEach((x) => x.f({ target: x })); return "ok";
+    });
+    ok(h2.runs === 0 && h2.seen.length === 2 && /value="update" selected/.test(h2.seen[1]) && /value="crash on equip"/.test(h2.seen[1]) && /role="alert"[^>]*>Nothing written yet: say/.test(h2.seen[1]), "write down a change: the same");
+    ok(/data-hand-edit/.test(redoN) && !/concord redo add/.test(redoN), "hand edit: a button, no command line");
+  }
+
+  // Home: page cards with nothing to say stand in one folded line; one that found something, and a lone quiet one, stay out
+  {
+    const box = (id, h) => ({ id, order: 1, render: async () => h }), grey = (n) => `<div class="card"><h3>${n}</h3><span class="badge b-grey">Not checked yet</span></div>`;
+    const home2 = async (cards) => {
+      const w = { Concord: { full: { pages: [], homeCards: cards, dialogs: {} }, ui: C.ui, util: C.util } };
+      vm.runInNewContext(fs.readFileSync(path.join(ROOT, "plug.js"), "utf8"), Object.assign(w, { window: w, document: { addEventListener() {} }, setInterval: () => 0, clearInterval() {}, console }));
+      return w.Concord.homeExtra({});
+    };
+    const warn = `<div class="card warn"><h3>Found</h3><span class="badge b-grey">x</span></div>`;
+    const two = await home2([box("steward-a", grey("One")), box("steward-b", warn), box("steward-c", grey("Two")), box("perf", grey("Perf"))]);
+    ok(/<b>2 more, for when you need them<\/b>.*One &middot; Two/.test(two) && two.indexOf("Found") < two.indexOf("<details") && two.indexOf("Perf") < two.indexOf("<details"), "home: the quiet page cards are folded", two);
+    ok(!/<details/.test(await home2([box("steward-a", grey("One"))])), "home: a lone quiet card is not folded");
+  }
+
+  // the window test on a real list (24 Dec 2026): a question whose page was left is dropped, a result is told anywhere
+  {
+    const shown = [], said = [], w = { Concord: { full: { pages: [{ route: /^full\/slow(\/|$)/, render: async () => "" }], homeCards: [], dialogs: {}, toast: (t) => said.push(t), toastEnd() {} },
+      ui: { openModal: (h) => shown.push(h), closeModal() {} }, util: C.util, app: {} }, location: { hash: "#full/slow" } };
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, "plug.js"), "utf8"), Object.assign(w, { window: w, document: { addEventListener() {} }, setInterval: () => 0, clearInterval() {}, console }));
+    const ctx = {};
+    await w.Concord.full.match("full", ["slow"]).render(ctx);
+    ctx.openModal("here");
+    ok(shown.join() === "here" && !said.length, "late question: on its own page it opens");
+    w.location.hash = "#card/hotkeys";
+    ctx.openModal("late");
+    ok(shown.length === 1 && /You left the page.*Nothing was changed/.test(said.join()), "late question: dropped on another page, with a line", shown.join());
+    ctx.openModal("done", null, true);
+    ok(shown.join() === "here,done", "late question: a result opens on any page", shown.join());
+  }
+  // All settings: the shares of its four columns, and the menus step that finds the import buttons
+  {
+    const css = fs.readFileSync(path.join(ROOT, "full.css"), "utf8"), src = fs.readFileSync(path.join(ROOT, "allsettings/page.js"), "utf8");
+    ok(/\.as-four \{ table-layout: fixed; \}/.test(css) && (src.match(/class="as-list as-four"/g) || []).length === 2, "settings: the four columns have fixed shares, in the list and in the comparison");
+    const page = F.pages.find((p) => p.route.test("full/allsettings"));
+    const stepsOf = async (setup) => {
+      F.allsettings.forget();
+      const h = await page.render({ adapter: new C.FullFakeAdapter({}), setup, openModal: async () => null, closeModal() {} }, ["full", "allsettings"]);
+      const m = /data-act="check"[^>]*data-steps="([^"]*)"/.exec(h);
+      return m ? JSON.parse(m[1].replace(/&quot;/g, '"')).map((x) => x[0]).join(" ") : "no steps";
+    };
+    const row = (status) => ({ checks: [{ id: "housecarl", status }] });
+    ok(await stepsOf(row("ok")) === "extract menus sheet settings" && await stepsOf(row("warn")) === "extract menus sheet settings", "settings: the menus are read when houseCARL is there");
+    ok(await stepsOf(row("info")) === "extract sheet settings" && await stepsOf(null) === "extract sheet settings", "settings: no step that would end the check without it");
+    F.allsettings.forget();
+  }
+
+  // the two looks: every colour stands in the lists at the top of concord.css, and each one has a light value too
+  {
+    const css = (f) => fs.readFileSync(path.join(ROOT, "..", f), "utf8").replace(/\/\*[\s\S]*?\*\//g, ""), main = css("css/concord.css");
+    const list = (re) => [...main.matchAll(re)].flatMap((m) => [...m[1].matchAll(/(--[\w-]+):\s*(#[0-9a-f]+|rgba?\()/gi)].map((x) => x[1]));
+    const dark = list(/:root\s*\{([^}]*)\}/g), light = new Set(list(/:root\[data-theme="light"\]\s*\{([^}]*)\}/g));
+    ok(dark.length > 60 && dark.every((n) => light.has(n)), "looks: every colour has a light value", dark.filter((n) => !light.has(n)).join(" "));
+    const raw = ["css/concord.css", "css/desktop.css", "js/pages/wizard/web-b.css", "full/full.css"].flatMap((f) => css(f).replace(/:root[^{]*\{[^}]*\}/g, "").match(/:[^;{}]*(#[0-9a-f]{3,8}\b|rgba?\()[^;{}]*/gi) || []);
+    ok(raw.length === 0, "looks: no colour written outside the lists", raw.slice(0, 3).join(" | "));
+    const used = new Set(["css/concord.css", "css/desktop.css", "js/pages/wizard/web-b.css", "full/full.css"].flatMap((f) => css(f).match(/var\(--[\w-]+/g) || []).map((x) => x.slice(4)));
+    ok([...used].every((n) => n === "--radius" || light.has(n)), "looks: every colour used is in the lists", [...used].filter((n) => !light.has(n)).join(" "));
+  }
+
   // Maintenance (lane concord_desktop_wave2_ui): plugin slots, dark faces, ITM copies; previews are reads, writes need the token
   const ma = new C.FullFakeAdapter({});
   const mctx = { adapter: ma, openModal: async () => null, closeModal() {} };
   const mv = await F.pages.find((p) => p.route.test("full/maintain")).render(mctx, ["full", "maintain"]);
   ok(/data-part="slots"/.test(mv) && /data-part="faces"/.test(mv) && /data-part="itm"/.test(mv), "maintain: three cards");
+  {
+    // 4,000 mods (23 Dec): the face report takes 5 s; the page shows without it and draws again when it is there
+    const sa = new C.FullFakeAdapter({}), call = sa.call.bind(sa), page = F.pages.find((p) => p.route.test("full/maintain"));
+    let asked = 0, drawn = 0;
+    sa.call = async (x, ...r) => { if (x[0] === "darkface") { asked++; await new Promise((z) => setTimeout(z, 700)); } return call(x, ...r); };
+    const sctx = { adapter: sa, openModal: async () => null, closeModal() {}, rerender: () => { drawn++; } }, was = F.ctx, hash = sandbox.location.hash;
+    F.ctx = sctx; sandbox.location.hash = "#full/maintain";
+    const t0 = Date.now(), first = await page.render(sctx, ["full", "maintain"]), took = Date.now() - t0;
+    ok(took < 650 && /data-part="slots"/.test(first) && /fills in by itself/.test(first), "maintain: the page does not wait for the face report", `${took} ms`);
+    await new Promise((z) => setTimeout(z, 700));
+    ok(drawn === 1, "maintain: it draws again when the report is there", String(drawn));
+    const second = await page.render(sctx, ["full", "maintain"]);
+    ok(/1 face Concord can fix/.test(second) && asked === 1, "maintain: with the report, asked for once", String(asked));
+    F.ctx = was; sandbox.location.hash = hash;
+  }
   ok(/Full plugins: 241 \/ 254/.test(mv) && /Light plugins: 1,312 \/ 4,096/.test(mv) && /data-pct="95"/.test(mv), "maintain: full and light slot counts with bars");
   ok(/Getting tight/.test(mv) && /18 can be flagged as they are/.test(mv) && /6 only by renumbering/.test(mv), "maintain: pressure, flag-only and renumbering counts");
   ok(/Frost Armour Pack\.esp/.test(mv) && /renumbering breaks that save/.test(mv), "maintain: a renumbering pick with its save warning");
@@ -1084,6 +1313,9 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     await F.result(rc, "Write it", { state: "done", stdout: ["wrote 1 file", "ledger entry 4d2a6b8c0e13"] }, { undo: "Undo on this card.", next: "Turn it on in MO2." });
     const r0 = rc.modals[0];
     ok(/&#x2714; Write it/.test(r0) && /data-result/.test(r0) && /wrote 1 file/.test(r0), "result: done, with Concord's own lines");
+    const rs = wctx(new C.FullFakeAdapter({}));
+    await F.result(rs, "Turn it off", { state: "done", stdout: ["Done (change 20261222-091500):", "  Turn the mod \"A\" off.", "  the lists as they were: C:/x; ledger entry 4b8e2a6c1d30", "  undo: concord mo2 undo 20261222-091500 --apply"] }, {});
+    ok(/Turn the mod/.test(rs.modals[0]) && /kept a copy of the lists/.test(rs.modals[0]) && /entry\/4b8e2a6c1d30/.test(rs.modals[0]) && !/undo: concord|C:\/x|change 2026/.test(rs.modals[0]), "result: no path and no command line in the lines");
     ok(/href="#history\/entry\/4d2a6b8c0e13"/.test(r0) && /Written down in History \(entry 4d2a6b8c0e13\)/.test(r0), "result: the ledger entry links into History");
     ok(/To take it back:<\/b> Undo on this card\./.test(r0) && /Turn it on in MO2\./.test(r0), "result: the undo and the next step");
     await F.result(rc, "Write it", { state: "failed", stdout: ["error: nothing written: ModOrganizer is running"], error: { first_line: "error: nothing written: ModOrganizer is running" } }, { undo: "x" });
@@ -1275,13 +1507,40 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
       const hview = (ad) => HKP.render({ adapter: ad, openModal: async () => null, closeModal() {} }, ["card", "hotkeys"]);
       const NRO = "config:skse/plugins/nro.ini#Keys.iShowMap", HOOD = "mcmhelper:FrostArmour|iHoodKey:Controls", ZOOM = "config:skse/plugins/riverwoodview.ini#Main.iZoomButton";
       const SUMF = "state\\hotkeys-summary.json";
-      const ka = new C.FullFakeAdapter({});
+      let ka = new C.FullFakeAdapter({});
       const hv = await hview(ka);
       ok(hv.includes(`data-hk-change="${NRO}"`) && hv.includes(`data-hk-change="${HOOD}"`) && hv.includes(`data-hk-change="${ZOOM}"`), "hotkeys: Change key on each proven kind");
       ok(!/data-hk-change="iCommandKey"/.test(hv) && !/data-hk-change="mcmhelper:FrostArmour\|iEquipKey/.test(hv) && !/data-hk-change="mcmhelper:HearthLighting/.test(hv), "hotkeys: no button for a save value, an unproven key, a file Overwrite wins");
-      ok(/Change it in the game: MCM &gt; Quiet Camp Followers &gt; Keys/.test(hv) && /data-act="copy" data-text="Quiet Camp Followers, Command menu: Change it in the game/.test(hv) && /Why not from here\?/.test(hv), "hotkeys: those say where in the game, with a copy button and the reason");
-      ok(/right-click Overwrite and choose Create Mod/.test(hv), "hotkeys: a copy in Overwrite is named");
-      ok(/data-part="hk-all"/.test(hv) && !/data-part="hk-changes"/.test(hv) && !/data-part="hk-stale"/.test(hv), "hotkeys: every binding listed; no changes yet");
+      ok(/data-part="hk-keys"/.test(hv) && !/data-part="hk-all"/.test(hv) && !/data-part="hk-changes"/.test(hv) && !/data-part="hk-stale"/.test(hv), "hotkeys: every key listed; no changes yet");
+      ok(/Esc &gt; Mod Configuration &gt; Quiet Camp Followers &gt; Keys &gt; Command menu/.test(hv) && /data-act="copy" data-text="Quiet Camp Followers, Command menu: Concord Companion can set it/.test(hv), "hotkeys: a menu key says where in the game, with a copy button");
+      ok(/right-click Overwrite in MO2 and choose Create Mod/.test(hv), "hotkeys: a copy in Overwrite is named");
+      // a concord.exe before the verdicts (0.2.1): the same page as before
+      const v21 = new C.FullFakeAdapter({});
+      v21.files[SUMF].all.forEach((b) => Object.keys(b).filter((k) => /^verdict|^see$/.test(k)).forEach((k) => delete b[k]));
+      delete v21.files[SUMF].more; delete v21.files[SUMF].not_known;
+      const hv21 = await hview(v21);
+      ok(/Change it in the game: MCM &gt; Quiet Camp Followers &gt; Keys/.test(hv21) && /data-act="copy" data-text="Quiet Camp Followers, Command menu: Change it in the game/.test(hv21) && /Why not from here\?/.test(hv21), "hotkeys 0.2.1 summary: those say where in the game, with a copy button and the reason");
+      ok(/right-click Overwrite and choose Create Mod/.test(hv21), "hotkeys 0.2.1 summary: a copy in Overwrite is named");
+      ok(/data-part="hk-all"/.test(hv21) && !/data-part="hk-changes"/.test(hv21) && !/data-part="hk-stale"/.test(hv21), "hotkeys 0.2.1 summary: every binding listed; no changes yet");
+
+      // every key and how to change it (lane keys022)
+      const KS = await HK.load(ka), ids = (v, q) => HK.matches(KS, v, q).map((b) => b.label).join();
+      ok(KS.all.concat(KS.more).every((b) => b.verdict && b.verdict_name && b.verdict_why && b.verdict_do), "keys: no key without an answer");
+      ok(ids("", "F6") === "Quick equip,int.equipkey" && ids("", "64") === ids("", "F6") && ids("unsure", "f6") === "int.equipkey", "keys: a key's name or code finds exactly its users");
+      ok(ids("", "winter") === "Light a fire" && ids("fixed", "") === "FishingScript.OnInit" && ids("", "nothing like this") === "", "keys: a part of a name, a verdict, no hit");
+      ok(HK.codeOf("num 8") === 72 && HK.codeOf("Left Shift") === 42 && HK.codeOf("right control") === 157 && HK.codeOf("numpad 0") === 82 && HK.codeOf("5") === 6 && HK.codeOf("65") === 65 && HK.codeOf("pg up") === 201
+        && HK.codeOf("Pad A") === 276 && HK.codeOf("camp") === null && HK.codeOf(" ") === null, "keys: the names people write");
+      const at = async (verdict, text) => { Object.assign(HK.search, { verdict, text }); const h = await hview(ka); Object.assign(HK.search, { verdict: "", text: "" }); return h.slice(h.indexOf('data-part="hk-keys"')); };
+      ok(/F7<\/b> \(code 65\): no mod Concord can read uses it/.test(await at("", "f7")) && /Skyrim uses it for the journal by default/.test(await at("", "J")), "keys: a key nobody uses is free, with Skyrim's own use");
+      ok(/1 key fits the search under All/.test(await at("fixed", "winter")) && /No key fits &quot;zzzz&quot;|No key fits "zzzz"/.test(await at("", "zzzz")), "keys: no hit says so");
+      ok(/data-hk-see="mcmhelper:FrostArmour\|iEquipKey:Controls"/.test(await at("unsure", "")), "keys: a copied key leads to the menu's own");
+      ok(/data-hk-change="mcmhelper:WinterCamps\|FireKey">Set a key/.test(await at("here", "winter")), "keys: a key that is not set can be set");
+      ok(/data-hk-verdict="helper" aria-pressed="true">Requires Concord Companion \(\d+\)/.test(await at("helper", "")), "keys: the chosen answer is marked, with its count");
+      ok(/data-part="hk-free"/.test(hv) && /F7<\/b> <span class="muted">code 65/.test(hv) && /number of 1 key\./.test(hv), "keys: the free keys with their codes, and what may still be taken");
+      const kset = wctx(ka = new C.FullFakeAdapter({}), ["ok"]);
+      ok((await HK.changeKey(kset, "mcmhelper:WinterCamps|FireKey", 65) || {}).state === "done", "keys: a key that was not set is written the same way");
+      ka = new C.FullFakeAdapter({});
+
       ok(!ka.log.some((x) => x.call && x.call[0] === "hotkeys"), "hotkeys: nothing is asked while there is no change");
       ok(!BAD.test(strip(hv)), "hotkeys: plain words only");
 
@@ -1294,6 +1553,9 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
       ok(kinds(NRO) === "Keyboard" && kinds(HOOD) === "Keyboard,Mouse,Controller" && kinds(ZOOM) === "Mouse", "keys: a keyboard, an MCM and a mouse button setting offer what they take");
       const ks = await HK.load(ka);
       ok(/In use/.test(HK.pickNote(ks, by(NRO), 49)) && /Frost Armour Pack \(Toggle hood\)/.test(HK.pickNote(ks, by(NRO), 49)), "keys: a key in use names the mod");
+      const twice = { all: ["a.ini", "b.ini"].map((f) => ({ mod: "Lantern Pack", label: "Menu.iKey", where: "`x/" + f + "`", setting: "config:x/" + f + "#Menu.iKey", code: 66, key_name: "F8" })) };
+      ok(HK.pickNote(twice, by(NRO), 66).split("Lantern Pack").length === 2, "keys: a mod with the key in two files is named once");
+      ok(HK.where(twice.all[0]) === '<span class="mono">x/a.ini</span>' && HK.where({ where: "MCM A > B" }) === "MCM A &gt; B", "keys: a file shows without its backticks");
       ok(/Free/.test(HK.pickNote(ks, by(NRO), 65)) && /the key it has now/.test(HK.pickNote(ks, by(NRO), 34)) && /the journal by default/.test(HK.pickNote(ks, by(NRO), 36)), "keys: free, the key it has, Skyrim's own");
 
       // change: the preview, no, yes, the result, the list, undo
@@ -1302,6 +1564,12 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
       const kp = k0.modals[0];
       ok(/data-preview/.test(kp) && /skse\/plugins\/nro\.ini/.test(kp) && /Keys\.iShowMap/.test(kp) && />34<\/span> \(G\)/.test(kp) && />65<\/span> \(F7\)/.test(kp), "change key: the preview shows file, setting, old and new value");
       ok(/Concord - Hotkeys/.test(kp) && /MO2 and the game must be closed/.test(kp) && /not on in MO2 yet/.test(kp) && />Change the key</.test(kp), "change key: the preview says where it goes and what is left to do");
+      // SkyrimNet's Hotkey.yaml lies in Overwrite: changed there, MO2 may stay open
+      const kover = Object.create(ka);
+      kover.call = async (args) => { const r = await ka.call(args), j = F.lastJson(r.stdout); Object.assign(j.preview, { in_overwrite: true, mod_on: true, target_mod: "MO2's Overwrite folder" }); return Object.assign({}, r, { stdout: JSON.stringify(j) }); };
+      const ko = wctx(kover, [null]);
+      await HK.changeKey(ko, NRO, 65);
+      ok(/in the file itself, in MO2(&#39;|')s Overwrite folder/.test(ko.modals[0]) && /The game must be closed\. MO2 may stay open\./.test(ko.modals[0]) && !/Concord - Hotkeys|not on in MO2|own files stay/.test(ko.modals[0]) && !BAD.test(strip(ko.modals[0])), "change key: a SkyrimNet key in Overwrite says where it goes and that only the game must be closed", strip(ko.modals[0]).slice(0, 500));
       const ku = wctx(ka, [null]);
       await HK.changeKey(ku, NRO, 49);
       ok(/In use/.test(ku.modals[0]) && /<b>Frost Armour Pack: Toggle hood<\/b>/.test(ku.modals[0]) && />Change it anyway</.test(ku.modals[0]), "change key: a taken key warns with the mod's name");
@@ -1354,7 +1622,106 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
       F.shell = shellH;
       const na2 = new C.FullFakeAdapter({});
       delete na2.files[SUMF].all;
+      delete na2.files[SUMF].more;
       ok(!/data-hk-change/.test(await hview(na2)), "hotkeys: an older summary has no buttons");
+      await sleep(40);
+    }
+
+    {
+      // All settings (lane w023-settings)
+      const ASP = F.pages.find((p) => p.route.test("full/allsettings")), AS = F.allsettings;
+      const draw = (ad) => { AS.forget(); return ASP.render({ adapter: ad, openModal: async () => null, closeModal() {} }, ["full", "allsettings"]); };
+      const RAIN = "config:skse/plugins/rainfall.ini#Main.fRainAmount", STYLE = "mcmhelper:FrostArmour|iStyle:Main", LEDGER = "mcm:Ledger Menu|Town|Curfew hour#0", CAMP = "mcm:Quiet Camp Followers|Camp|Campfire size#0", KEY = "mcmhelper:FrostArmour|iHoodKey:Controls";
+      const PG = "state\\settings-page.json", sa = new C.FullFakeAdapter({});
+      const v0 = await draw(sa), has = (h, id) => h.includes(`data-as-change="${C.util.esc(id)}"`);
+      ok(has(v0, RAIN) && has(v0, STYLE) && has(v0, LEDGER) && has(v0, 'mcm:Ledger Menu|Town|"Closed" sign#0') && has(v0, "gameini:Skyrim.ini#Display.fShadowDistance"), "settings: Change on what Concord can write");
+      ok(!has(v0, CAMP) && !has(v0, KEY) && !has(v0, "config:skse/plugins/rainfall.ini#Login.sApiKey") && !has(v0, "config:skse/plugins/rainfall.ini#Main.sNotRead"), "settings: none on a save value, a key, a password, an unproven file");
+      ok(["Change here", "Import in the game", "Requires Concord Companion", "In a file, not proven"].every((m) => strip(v0).includes(m)), "settings: the marks");
+      ok(/Hidden: it looks like a password/.test(v0) && /Only the game knows it/.test(v0) && /href="#card\/hotkeys">Change it on the Hotkeys page/.test(v0), "settings: hidden, not known, the hotkeys page");
+      ok(/Default: <\/span>40/.test(v0) && /<b class="as-v">Short<\/b> <span class="small muted">\(0\)/.test(v0) && /In the game: MCM &gt; Ledger Menu &gt; Files &gt; Load settings/.test(v0), "settings: default, a choice by its name, what to press");
+      ok(!/Pack up/.test(v0) && /<b>12 settings<\/b> of 5 mods/.test(v0), "settings: a button line stays out until asked for", (/data-as-count>.{0,120}/.exec(v0) || [])[0]);
+      ok(/looks renamed to <b>Hood up in the cold/.test(v0) && /<b>Old fur look<\/b> is gone/.test(v0) && /Values left over/.test(v0), "settings: the update panel");
+      ok(/2 menus load their settings/.test(v0) && /export button in the game once/.test(v0), "settings: the menus that import");
+      ok(!BAD.test(strip(v0)), "settings: plain words only", (BAD.exec(strip(v0)) || [])[0]);
+      ok(!sa.log.some((x) => x.call || x.run), "settings: looking runs nothing");
+
+      // the search: by mod, name, value; words in any order; marks and switches
+      const d = await AS.load(sa), ui = (o) => Object.assign({ q: "", look: "all", mark: "", mod: -1, changed: false, lines: false }, o), ids = (o) => AS.find(d, ui(o)).map((i) => d.rows[i][0]);
+      ok(ids({ q: "frost warm" }).join() === "mcmhelper:FrostArmour|fWarmth:Main", "find: two words, mod and name");
+      ok(ids({ q: "rain", look: "mod" }).length === 4 && ids({ q: "RAIN", look: "name" }).join() === RAIN, "find: in mod names, in setting names");
+      ok(ids({ q: "short", look: "value" }).join() === STYLE && ids({ q: "3000", look: "value" }).length === 1, "find: a value, by its number or its name");
+      ok(ids({ q: "ledger.json" }).length === 2 && ids({ q: "no such thing" }).length === 0, "find: a file name; nothing");
+      ok(ids({ mark: "helper" }).join() === CAMP && ids({ mark: "helper", lines: true }).length === 2 && ids({ changed: true }).length === 3 && ids({ mod: d.rows[0][1] }).length === 4, "find: mark, buttons, changed ones, one mod", ids({ changed: true }).join());
+      ok(ids({ q: "hood" })[0].includes("bHood") && !ids({ q: "sk-" }).length, "find: names first; a hidden value is not findable");
+
+      // change: no, refused, yes, the list, undo
+      const c0 = wctx(sa, [null]);
+      ok((await AS.change(c0, RAIN, "2.5")) === null && !runs(sa, /^settings/).length, "change: Cancel writes nothing");
+      ok(/data-preview/.test(c0.modals[0]) && /1\.5 &#x2192; <b>2\.5<\/b>/.test(c0.modals[0]) && /Concord - Settings/.test(c0.modals[0]) && /MO2 and the game must be closed/.test(c0.modals[0]), "change: the preview says what goes where");
+      const sover = Object.create(sa), as = (file) => { sover.call = async (args) => { const r = await sa.call(args), j = F.lastJson(r.stdout); Object.assign(j.preview, { where: "overwrite", file, target_mod: "MO2's Overwrite folder" }); return Object.assign({}, r, { stdout: JSON.stringify(j) }); }; };
+      as("skse/plugins/skyrimnet/config/chatui.yaml");
+      const co = wctx(sover, [null, null]);
+      await AS.change(co, RAIN, "2.5");
+      as("skse/plugins/other.ini");
+      await AS.change(co, RAIN, "2.5");
+      ok(/Into the file itself, in MO2(&#39;|')s Overwrite folder\. Concord keeps a copy of it first/.test(co.modals[0]) && /The game must be closed\. MO2 may stay open\. You can undo it/.test(co.modals[0]) && /MO2 and the game must be closed/.test(co.modals[1]), "change: a SkyrimNet file in Overwrite needs only the game closed", strip(co.modals[0]).slice(0, 500));
+      const c1 = wctx(sa, ["ok"]);
+      ok((await AS.change(c1, RAIN, "much")) === null && /Type a number/.test(c1.modals[0]) && !/data-close="ok"/.test(c1.modals[0]) && !runs(sa, /^settings/).length, "change: a refused value has no yes");
+      ok((await AS.change(wctx(sa, ["ok"]), CAMP, "5")) === null && (await AS.change(wctx(sa, ["ok"]), KEY, "50")) === null && !runs(sa, /^settings/).length, "change: a save value and a key are not changed here");
+      const c2 = wctx(sa, ["ok"]), j2 = await AS.change(c2, RAIN, "2.5");
+      ok(j2 && j2.state === "done" && runs(sa, /^settings change config:skse\/plugins\/rainfall\.ini#Main\.fRainAmount --value 2\.5 --apply --json$/).length === 1, "change: yes runs the same line with --apply");
+      ok(/fRainAmount is 2\.5, was 1\.5/.test(c2.modals[1]) && /href="#history\/entry\/a7b2c3d4e501"/.test(c2.modals[1]) && /turn on <b>Concord - Settings<\/b>/.test(c2.modals[1]), "change: the result, History, the step left");
+      const c3 = wctx(sa, ["ok"]);
+      await AS.change(c3, STYLE, "1");
+      ok(/Short &#x2192; <b>Long<\/b>/.test(c3.modals[0]), "change: a choice by its name");
+      const c4 = wctx(sa, ["ok"]);
+      await AS.change(c4, LEDGER, "21");
+      ok(/Then, in the game/.test(c4.modals[0]) && /press <b>MCM &gt; Ledger Menu &gt; Files &gt; Load settings<\/b>/.test(c4.modals[1]), "change: an import says what to press");
+      const v1 = await draw(sa);
+      ok(/data-part="as-changes"/.test(v1) && (v1.match(/data-as-undo="/g) || []).length === 3 && /Not on yet/.test(v1) && /It counts once Concord - Settings is on/.test(v1), "settings: the changes are listed, and wait for MO2");
+      const cu = wctx(sa, ["ok"]), ju = await AS.undo(cu, "20261222-121001-ce01", "fRainAmount");
+      ok(ju && ju.state === "done" && /goes back from 2\.5 to 1\.5/.test(cu.modals[0]) && /History|history/.test(cu.modals[1]) && sa.files[PG].rows[0][8] === "1.5", "undo: preview, result, the old value");
+      ok((await AS.undo(wctx(sa, [null]), "20261222-121002-ce02", "Cloak style")) === null && runs(sa, /^settings undo/).length === 1, "undo: Cancel writes nothing");
+      const sb = new C.FullFakeAdapter({});
+      sb.scenario = "busy";
+      AS.forget();
+      const cb = wctx(sb, ["ok"]);
+      await AS.change(cb, RAIN, "2");
+      ok(/ModOrganizer is running/.test(cb.modals[1]) && sb.files[PG].rows[0][8] === "1.5", "change: a refused write says why");
+
+      // an update shipped a new file
+      const ss = new C.FullFakeAdapter({});
+      ss.files[PG].stale = [{ file: "skse/plugins/rainfall.ini", mod: "Rainfall", keys: ["Main.fRainAmount"], why: "Rainfall shipped a new version of this file.", can_reapply: true }];
+      ok(/data-as-reapply/.test(await draw(ss)), "stale: said, with a button");
+      const cs = wctx(ss, ["ok"]);
+      await AS.bringUp(cs);
+      ok(runs(ss, /^settings reapply --apply --json$/).length === 1 && /made again from the new version/.test(cs.modals[1]) && !ss.files[PG].stale.length, "stale: bring up to date");
+
+      // compare and export
+      const ce = wctx(sa);
+      await AS.save(ce);
+      ok(/my-settings\.json/.test(ce.modals[0]) && /1 setting was left out/.test(ce.modals[0]), "export: where the file is, what is left out");
+      AS.forget();
+      ok((await AS.compare(wctx(sa))) !== null && sa.log.some((x) => x.pickFile === "settings"), "compare: a picked file");
+      const vc = await draw(sa);
+      ok(/7 the same, <b>3 different<\/b>, 1 only in yours, 1 only in theirs/.test(vc) && (vc.match(/data-wish="/g) || []).length === 2 && /looks like your Hood up in the cold/.test(vc) && /Snowy Paths <span class="muted">\(theirs\)/.test(vc), "compare: the result, Use theirs where Concord can");
+      ok(!BAD.test(strip(vc)), "compare: plain words only");
+      sa.pick = { settings: null };
+      ok((await AS.compare(wctx(sa))) === null, "compare: closing the file dialog does nothing");
+      sa.pick = { settings: "C:\\x\\broken.json" };
+      const cx = wctx(sa);
+      ok((await AS.compare(cx)) === null && /cannot read this file/.test(cx.modals[0]), "compare: an unreadable file says so");
+
+      // no data yet; an older concord.exe
+      const so = new C.FullFakeAdapter({});
+      delete so.files[PG];
+      const vo = await draw(so);
+      ok(/Not read yet/.test(vo) && /data-steps="[^"]*settings/.test(vo), "settings: not read yet, Check again does it");
+      const sh = F.shell;
+      F.shell = { allowed: () => false };
+      ok(!/data-as-change=|data-as-reapply/.test(await draw(ss)), "settings: no change without the capability");
+      F.shell = sh;
+      AS.forget();
       await sleep(40);
     }
   }
@@ -1380,7 +1747,7 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     ok(/1 route no longer reachable/.test(nn) && /The plan checks out/.test(nn), "navmesh: unreachable routes and the plan's own check");
     ok(/come from\s*Roadside Inns\.esp/.test(nn) && /load after\s*Greener Plains\.esp/.test(nn), "navmesh: whose routes win now and where a patch would load");
     ok(/data-nav="nvpp"/.test(nh) && /Plan the routes again/.test(nn) && /data-nav="preflight"/.test(nh), "navmesh: route plan and pre-flight buttons");
-    ok(/navmesh nvpp patch/.test(nn) && /cannot write the route patch/.test(nn) && !/data-nav="patch"|data-act="write"/.test(nh), "navmesh: says it cannot write the NAVI patch, no write button");
+    ok(/navmesh nvpp patch/.test(nn) && /does not write the route patch from here/.test(nn) && !/data-nav="patch"|data-act="write"/.test(nh), "navmesh: the page says it only plans, no write button");
     const ne = strip(await nav("empty"));
     ok(/Not checked yet/.test(ne) && /Run the pre-flight/.test(ne) && /No route plan yet/.test(ne) && /Plan the routes(?! again)/.test(ne), "navmesh: not checked yet, the pre-flight and the route plan still offered");
     const nb = strip(await nav("nohc"));
@@ -1416,7 +1783,10 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     ok(/SnowyPaths\.dll\+0003A10/.test(xt) && /Address Library id 11045/.test(xt), "crash loop: the crash fingerprint");
     ok(xh.indexOf("Turned Lantern Patch.esp off") > 0 && xh.indexOf("Turned Lantern Patch.esp off") < xh.indexOf("Updated Snowy Paths"), "crash loop: newest fix first");
     ok(/data-args='\["crash","loop","verify","--json"\]'/.test(xh) && /data-crash="checkin"/.test(xh), "crash loop: Did it come back? (verify) and the clean-run button");
-    ok(/1 game session without a crash marked by you/.test(xt) && !/crash loop track/.test(xt) && !/data-crash="track"/.test(xh), "crash loop: check-ins counted, no command line");
+    const P0 = F.fixit.crashLoopPanel({ fixes: [], checkIns: [], crashes: [{ number: 2, where: "Snowy Paths", last: "2026-12-22T21:04:11", files: ["Crashlogs/a.log", "Crashlogs/b.log"] }] });
+    ok(/data-crash="track"/.test(P0) && /value="Crashlogs\/b\.log"/.test(P0) && /Snowy Paths \(crash 2\)/.test(strip(P0)), "crash loop: a crash of the list can be watched, by its newest log");
+    ok(F.fixit.crashLoopPanel({ fixes: [], checkIns: [], crashes: [] }) === "", "crash loop: nothing watched and no crash read: the panel stays away");
+    ok(/1 game session without a crash marked by you/.test(xt) && !/crash loop track/.test(xt), "crash loop: check-ins counted, no command line");
     const xe = await fixPage.render({ adapter: new C.FullFakeAdapter({ scenario: "empty" }), openModal: async () => null, closeModal() {} }, ["full", "fixit"]);
     ok(!/data-part="crash-loop"/.test(xe) && !/data-crash="checkin"/.test(xe) && !/"crash","loop","verify"/.test(xe), "crash loop: nothing tracked, no panel at all");
     // the reads run without a token; the clean run is a write behind its dialog
@@ -1462,13 +1832,14 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     ok(/This round/.test(bt) && /On:\s*Roadside Inns\.esp, Greener Plains\.esp/.test(bt) && /Off:\s*Riverwood Expanded\.esp/.test(bt), "cell bisect: the active plugins this round");
     ok(/Still suspected \(3\)/.test(bt) && /Cleared \(3\):\s*Riverwood Expanded\.esp, Snowy Paths\.esp, Lantern Patch\.esp/.test(bt), "cell bisect: suspects and innocent plugins");
     ok(/every plugin on, to see the crash happens/.test(bt) && /crashed/.test(bt) && /no crash/.test(bt) && /stayed 2 minutes/.test(bt), "cell bisect: the rounds so far");
-    ok(!/To blame/.test(bt) && /bisect cell record --verdict/.test(bt) && !/"bisect","cell","record"|"bisect","cell","next"/.test(bh), "cell bisect: no culprit yet; rounds stay on the command line");
+    ok(!/To blame/.test(bt) && /data-bisect="clean"/.test(bh) && /data-bisect="crash"/.test(bh) && /data-bisect="abort"/.test(bh) && !/data-bisect="init"/.test(bh), "cell bisect: no culprit yet; the round's answer is a button");
     ok(/data-args='\["bisect","cell","status","--json"\]'/.test(bh), "cell bisect: Read it again runs bisect cell status --json");
     const bf = strip(await db("nohc"));
     ok(/Found the plugin/.test(bf) && /To blame\s*Roadside Inns\.esp/.test(bf) && /Finished after 5 rounds/.test(bf), "cell bisect: a finished bisect names the culprit plugin");
     ok(!/This round/.test(bf) && !/Still suspected/.test(bf) && /Cleared \(5\)/.test(bf), "cell bisect: finished: no round to play, every other plugin cleared");
-    const be = strip(await db("empty"));
-    ok(/No cell bisect/.test(be) && /bisect cell init --cell/.test(be) && !/no cell bisect in C:/.test(be), "cell bisect: none running says how to start one, not the CLI's error");
+    ok(/data-bisect="init"/.test(await db("nohc")), "cell bisect: finished: a new one can start");
+    const beh = await db("empty"), be = strip(beh);
+    ok(/No cell bisect/.test(be) && /data-bisect="init"/.test(beh) && !/no cell bisect in C:/.test(be), "cell bisect: none running says how to start one, not the CLI's error");
     ok(/Not read/.test(F.devbench.bisectPanel({ error: "error: the workspace is busy" })) && /the workspace is busy/.test(F.devbench.bisectPanel({ error: "error: the workspace is busy" })), "cell bisect: a failed read says so");
     const ba = new C.FullFakeAdapter({});
     const br = await ba.run({ title: "b", steps: [{ id: "bisect", label: "b", args: ["bisect", "cell", "status", "--json"] }] }, {});
@@ -1583,8 +1954,9 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   {
     const box = { console, setTimeout, clearTimeout, setInterval, clearInterval, Promise, JSON, Date, Math, Object, Array, String, Number, Map, Set, RegExp, Error };
     box.window = box;
+    box.document = { addEventListener() {} };
     vm.createContext(box);
-    for (const s of ["../js/core/util.js", "../js/core/components.js", "../js/core/bridge-adapter.js"]) vm.runInContext(fs.readFileSync(path.join(ROOT, s), "utf8"), box, { filename: s });
+    for (const s of ["../js/core/util.js", "../js/core/components.js", "../js/core/nohc.js", "../js/core/bridge-adapter.js"]) vm.runInContext(fs.readFileSync(path.join(ROOT, s), "utf8"), box, { filename: s });
     const A = box.Concord, U = A.util, T0 = 5e6, at = (x) => T0 + x * 1000;
     const st = { state: "running", done: 0, total: 0, elapsed_s: 0 };
     U.noteProgress(st, { part: "Nexus page facts", done: 0, total: 2397 }, at(0));
@@ -1615,6 +1987,75 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     await new Promise((r) => setTimeout(r, 1200));
     ok(ticks.length === n1, "and stops when the step ends", JSON.stringify(ticks));
   }
+  // lane wave022: the best match first, names offered while typing, a refusal that stays, the result as a list
+  {
+    const mods = ["Requiem - AI Overhaul SSE Patch", "Bandits", "AI Overhaul SSE - Patches", "Chaos Overlays", "AI Overhaul SSE"];
+    const id = (x) => x;
+    ok(F.bestFirst(mods.slice(0, 1).concat(mods.slice(2, 3), mods.slice(4)), "AI Over", id).join("|") === "AI Overhaul SSE|AI Overhaul SSE - Patches|Requiem - AI Overhaul SSE Patch", "search: the mod itself before its patches");
+    ok(F.bestFirst(["Xai Mod", "The AI", "AI"], "ai", id).join("|") === "AI|The AI|Xai Mod", "search: the name, then a word in it, then a part of a word");
+    ok(F.bestFirst([{ m: "Harbour", p: "ai.esp" }, { m: "Town AI" }], "ai", (x) => x.m)[0].m === "Town AI", "search: a mod found by its plugin comes last");
+    ok(F.bestFirst(mods, "", id).join() === mods.join(), "search: no word, the order stays");
+    const lists = { mods: mods.map((name) => ({ name })), plugins: [{ name: "AI Overhaul.esp" }, { name: "Bandits.esp" }] };
+    ok(F.namesFor(lists, "mod", "ai o")[0] === "AI Overhaul SSE" && F.namesFor(lists, "plugin", "band").join() === "Bandits.esp" && !F.namesFor(null, "mod", "x").length, "names: mods or plugins, none without the lists");
+    ok(F.namesFor({ mods: Array.from({ length: 40 }, (_, i) => ({ name: "Mod " + i })) }, "mod", "mod").length === 12, "names: twelve at most");
+    const la = new C.FullFakeAdapter({ scenario: "normal" }), got = await F.mo2Lists(la);
+    await F.mo2Lists(la);
+    ok(got.mods.length === 139 && la.log.filter((x) => x.call && x.call[1] === "list").length === 1, "names: MO2's lists are read once");
+
+    const gid = sandbox.document.getElementById, timer = sandbox.setTimeout, times = [];
+    const box = { attrs: {}, gone: false, setAttribute(k, v) { this.attrs[k] = v; }, remove() { this.gone = true; } };
+    sandbox.document.getElementById = (x) => x === "fulltoast" ? box : gid(x);
+    sandbox.setTimeout = (f, ms) => { times.push(ms); return 0; };
+    F.toast("&#x2716; Name one plugin file.");
+    ok(!times.length && box.attrs.role === "alert" && /data-toast-close/.test(box.innerHTML), "toast: a refusal stays and has a Close button");
+    box.onclick({ target: { closest: () => box } });
+    ok(box.gone, "toast: Close closes it");
+    F.toast("&#x2714; Read again.");
+    ok(times.join() === "4000" && box.attrs.role === "status" && !/data-toast-close/.test(box.innerHTML), "toast: a good line goes by itself");
+    sandbox.setTimeout = timer; sandbox.document.getElementById = gid;
+
+    const shown = [];
+    await F.result({ openModal: async (h) => { shown.push(h); return null; } }, "Undo", { state: "done", stdout: ["  the lists are back", "a <b>"] }, {});
+    ok(/<ul[^>]*data-result[^>]*><li>the lists are back<\/li><li>a &lt;b&gt;<\/li><\/ul>/.test(shown[0]) && !/logtail/.test(shown[0]), "result: Concord's lines as a list, no console box");
+    const src = ["allsettings/page.js", "hotkeys/page.js", "maintain/page.js", "maintain/writers.js", "fixit/page.js", "recordclashes/page.js"].map((f) => fs.readFileSync(path.join(ROOT, f), "utf8")).join("");
+    ok(!/\(F5\)|press F5/.test(src) && /already open, press F5/.test(F.MO2_SHOW), "one wording for MO2 after a write: it is closed then");
+  }
+  // Mods on or off (lane fix022): the list, the search, the preview with "Only the mod", the change and its undo
+  {
+    const W = F.switch, ad = new C.FullFakeAdapter({ scenario: "normal" });
+    const ctxOf = (answers) => { const m = []; return { adapter: ad, modals: m, openModal: async (h) => { m.push(h); return answers.shift() || null; }, closeModal() {} }; };
+    W.S.data = null; W.S.at = 0;
+    ok(/Reading your mods and plugins/.test(W.view()), "switch: says it reads before the list is there");
+    await W.load(ad);
+    const lists = () => ad.log.filter((x) => x.call && x.call[1] === "list").length;
+    await W.load(ad);
+    ok(lists() === 1, "switch: a redraw right after does not read again (no endless loop)", lists());
+    await W.load(ad, true);
+    ok(lists() === 2, "switch: Read again does");
+    const h = W.listHtml();
+    ok((h.match(/<tr>/g) || []).length === 100 && /139 mods/.test(h) && /Show 39 more/.test(h), "switch: 100 rows, then more");
+    ok(/Better Candle Smoke &lt;b&gt;/.test(h) && !/Smoke <b>/.test(h), "switch: a mod's name is text");
+    ok(W.pick(W.S.data, "mods", "all", "lights FOG").map((x) => x.name).join() === "Harbour Lights", "switch: found by its plugin's name, every word counts");
+    ok(W.pick(W.S.data, "mods", "off", "places").length === 1 && W.pick(W.S.data, "plugins", "all", "warm")[0].name === "Warm Lanterns.esp", "switch: the filter, the heading, the plugins");
+    const c1 = ctxOf(["ok"]);
+    await W.turn(c1, "mod", "Warm Lanterns", false, true);
+    ok(/together with its plugin/.test(c1.modals[0]) && /Only the mod/.test(c1.modals[0]) && /No mod file is changed or deleted/.test(c1.modals[0]) && /Keep that save/.test(c1.modals[0]), "switch: the dialog says what it does first");
+    ok(/&#x2714; Turn Warm Lanterns off/.test(c1.modals[1]) && /href="#history\/entry\/4b8e2a6c1d30"/.test(c1.modals[1]), "switch: the result links its History line");
+    await W.load(ad);
+    ok(W.S.data.mods.find((m) => m.name === "Warm Lanterns").on === false && W.S.data.plugins.find((m) => m.name === "Warm Lanterns.esp").on === false, "switch: the list is read again after a change");
+    const c2 = ctxOf(["only", null]), runs = () => ad.log.filter((x) => x.run).length, r0 = runs();
+    await W.turn(c2, "mod", "Riverside Village", false, true);
+    ok(c2.modals.length === 2 && !/together with/.test(c2.modals[1]) && !/Only the mod/.test(c2.modals[1]) && runs() === r0, "switch: Only the mod shows its own preview, Cancel changes nothing");
+    ok(/data-sw="undo" data-id="20261221-205000"/.test(W.recentHtml()), "switch: recent changes with Undo");
+    let refused = false;
+    try { await ad.run({ title: "x", steps: [{ id: "mo2", args: ["mo2", "set", "--mod", "Warm Lanterns", "--on", "--with-plugins", "--apply"] }] }, {}); } catch (e) { refused = e.code === "no-token"; }
+    ok(refused, "switch: a change needs the dialog's token");
+    const ea = new C.FullFakeAdapter({ scenario: "empty" });
+    await W.load(ea);
+    ok(/could not be read/.test(W.listHtml()) && /no modlist\.txt/.test(W.listHtml()), "switch: a profile that cannot be read says why");
+    W.S.data = null; W.S.error = ""; W.S.at = 0;
+  }
+
   // record clashes (w022-clash-page): the states, the words, the folding and the answers. Clicks and keys: recordclashes.chrome.js
   {
     const R = F.recordclashes, SAVED = "decisions\\record-clashes.json";
@@ -1641,14 +2082,14 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     // the big mod: ten cards and one line per kind, nothing dropped
     const big = await rc("rc-big"), m = await R.load({ adapter: big.a }), g = R.sort(m, m.mods[0].mod, "loses", "look");
     ok(g.all.length === m.mods[0].loses.look_cards && g.open.length + g.small.length + g.others.length + g.later.length + g.done.length === g.all.length, "record clashes: folding drops no card");
-    ok(g.open.every((c) => c.tier === 1 && !c.small) && g.open.every((c, k) => !k || g.open[k - 1].records >= c.records), "record clashes: a big mod opens with what can break, most records first");
+    ok(g.open.every((c) => c.tier === 1 && !c.small) && g.open.every((c, k) => !k || !!g.open[k - 1].fixable > !!c.fixable || !!g.open[k - 1].fixable === !!c.fixable && g.open[k - 1].records >= c.records), "record clashes: a big mod opens with what can break: what can be put back, then most records");
     ok((big.html.match(/<article/g) || []).length === 10 && (big.html.match(/class="rc-fold"/g) || []).length + 10 <= 40, "record clashes: a big mod's first view is 40 lines at most");
     const lines = (h) => h.replace(/<article[\s\S]*?<\/article>/g, "").split("are normal")[0].match(/class="rc-fold"/g) || [];
     ok(g.open.length + lines(big.html).length <= 40 && lines(big.html).length > 5 && /up to \d+ changes each|one change each/.test(strip(big.html)), "record clashes: also with every card shown, and the small ones say how small");
 
     // an answer counts only while the three values are the ones answered
     const one = await rc("normal", "AI Overhaul SSE"), rows = JSON.parse("[" + (await one.a.readText("state\\record-clashes\\AI Overhaul SSE.jsonl")).trim().split("\n").join(",") + "]");
-    const row = rows.find((x) => x.verdict === "look" && x.side === "loses"), plug = row.card.split("|")[2];
+    const top = R.sort(await R.load({ adapter: one.a }, "AI%20Overhaul%20SSE"), "AI Overhaul SSE", "loses", "look").open[0].id, row = rows.find((x) => x.card === top), plug = row.card.split("|")[2];
     const store2 = (now) => { one.a.files[SAVED] = { format: "concord-record-clash-decisions/1", items: [{ id: `AI Overhaul SSE|${row.id}|${plug}`, value: "fine", now, card: row.card }] }; };
     R.ui.open["list¦AI Overhaul SSE¦loses¦look¦done"] = true; // an answered card stands in a closed line
     const again = async () => { const p = F.pages.find((x) => x.route.test("card/recordclashes")); return strip(await p.render({ adapter: one.a }, ["card", "recordclashes", "AI%20Overhaul%20SSE"])); };
@@ -1705,6 +2146,96 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     h = await fx(at([], null)); ok(/card good/.test(h), "fixit card: no plan yet, only the install check speaks");
     h = await fx(at([{ do: "Update SKSE" }], [{ severity: "Warning" }])); ok(/1 step/.test(strip(h)) && /Update SKSE/.test(h), "fixit card: something to install still comes first");
   }
+
+  // "I checked it" pressed after the comparison shown: page and card say so, and do not call it unchecked (24 Dec)
+  {
+    const a = new C.FullFakeAdapter({}), P = "decisions\\patch-tracking\\", trk = F.pages.find((p) => p.route.test("card/tracking")), card = F.homeCards.find((c) => c.id === "steward-tracking");
+    const patch = a.files[P + "compare-20261221-010500.json"].patch, both = async () => [strip(await trk.render({ adapter: a }, ["card", "tracking"])), strip(await card.render({ adapter: a }))];
+    a.files[P + "compare-20261221-010500.json"] = Object.assign({}, a.files[P + "compare-20261221-010500.json"], { review: null });
+    const review = (name, of) => { a.files[P + name] = { kind: "decisions", decisions: [{ date: "2026-12-21", patchReview: { patch: of } }] }; };
+    ok(/You have not checked this patch yet/.test((await both())[0]), "track: not checked yet is said while it is true");
+    review("decisions-20261220-120000.json", patch);
+    ok(/You have not checked this patch yet/.test((await both())[0]), "track: a review from before the comparison does not count for it");
+    review("decisions-20261221-020000-123.json", patch);
+    const [page, home] = await both();
+    ok(/You checked this patch/.test(page) && /next comparison shows only what is new/.test(page) && !/have not checked this patch/.test(page), "track: checked after the comparison: the page says so", page.slice(0, 700));
+    ok(/you checked it/.test(home) && !/have not checked it yet|to look at/.test(home), "track: and the Home card too", home);
+    review("decisions-20261221-020000-123.json", "Another Patch.esp");
+    ok(/You have not checked this patch yet/.test((await both())[0]), "track: a review of another patch does not count");
+  }
+
+  // another list picked in the open window: nothing of the list before stays on a page (review022b, B1 to B3)
+  {
+    const AS = F.allsettings, swp = F.switch, a = new C.FullFakeAdapter({}), P = "state\\settings-page.json", one = a.files[P];
+    const forgetList = () => { if (F.forgetList) F.forgetList(); };
+    AS.forget(); Object.assign(AS.UI, { mod: -1, modName: null });
+    const ctx = { adapter: a, openModal: async () => null, closeModal() {} }, ASP = F.pages.find((p) => p.route.test("full/allsettings"));
+    ok(/Rainfall/.test(await ASP.render(ctx, ["full", "allsettings"])), "list change: the first list's settings");
+    const other = JSON.parse(JSON.stringify(one));
+    other.mods = other.mods.map((m) => (m === "Rainfall" ? "Winterwind" : m)).reverse();
+    other.rows.forEach((r) => { r[1] = other.mods.length - 1 - r[1]; });
+    const only = (page) => Object.assign(AS.UI, { mod: page.mods.indexOf("Frost Armour Pack"), modName: "Frost Armour Pack" });
+    only(one); a.files[P] = other; forgetList();
+    ok(/Winterwind/.test(await ASP.render(ctx, ["full", "allsettings"])) && AS.UI.mod === -1, "list change: All settings shows the new list, with no mod picked");
+    // the same list read again: "only this mod" stays on the mod, not on its place in the list
+    only(other); a.files[P] = one; AS.forget();
+    ok(/Only Frost Armour Pack/.test(await ASP.render(ctx, ["full", "allsettings"])), "only this mod: still the same mod after a new check");
+    const gone = JSON.parse(JSON.stringify(one));
+    gone.mods = gone.mods.map((m) => (m === "Frost Armour Pack" ? "Other Armour" : m));
+    only(one); a.files[P] = gone; AS.forget();
+    ok(!/data-as-all-mods/.test(await ASP.render(ctx, ["full", "allsettings"])), "only this mod: gone from the list, all mods again");
+    Object.assign(AS.UI, { mod: -1, modName: null }); AS.forget();
+
+    // Mods on or off: the kept list, and one still on its way
+    let gate = null, name = "Old Mod";
+    const b = {
+      call: async (x) => { const n = name; if (gate) await gate; if (x[1] === "list") b.said = n; return { exit_code: 0, stdout: "{}", stderr: "" }; },
+      read: async () => ({ mods: [{ name: b.said, on: true }], plugins: [] })
+    };
+    await swp.load(b, true);
+    name = "New Mod"; forgetList(); await swp.load(b);
+    ok(swp.S.data.mods[0].name === "New Mod", "list change: Mods on or off reads the new list at once", swp.S.data.mods[0].name);
+    let open;
+    gate = new Promise((r) => { open = r; }); name = "Late Mod";
+    const late = swp.load(b, true);
+    gate = null; name = "Right Mod"; forgetList();
+    const right = swp.load(b);
+    await Promise.race([right, new Promise((r) => setTimeout(r, 50))]);
+    open(); await late; await right;
+    ok(swp.S.data.mods[0].name === "Right Mod", "list change: an answer of the old list that comes late is dropped", swp.S.data.mods[0].name);
+    Object.assign(swp.S, { data: null, at: 0, adapter: null, changes: [], error: "" });
+
+    // a kept answer that was still on its way when the list changed is not kept
+    let go2, calls = 0, wait = new Promise((r) => { go2 = r; });
+    const c = { call: async () => { const k = ++calls; if (wait) await wait; return { exit_code: 0, stdout: `"${k}"`, stderr: "" }; } };
+    const p1 = F.cachedCall(c, ["review022b"]);
+    await new Promise((r) => setTimeout(r, 5));
+    wait = null; F.forgetCall(); go2(); await p1;
+    ok((await F.cachedCall(c, ["review022b"])).stdout === '"2"', "forgetCall: an answer still on its way is not kept either");
+    F.forgetCall();
+  }
+
+  // a choice or a switch that is not set yet: the value written is the one the menu would write (review022b, B4)
+  {
+    const a = new C.FullFakeAdapter({}), P = "state\\settings-page.json", AS = F.allsettings, page = JSON.parse(JSON.stringify(a.files[P]));
+    const STYLE = "mcmhelper:FrostArmour|iStyle:Main", HOOD = "mcmhelper:FrostArmour|bHood:Main", row = (id) => page.rows.find((r) => r[0] === id);
+    a.files[P] = page;
+    const ask = async (id, v, def) => {
+      row(id)[8] = v; row(id)[9] = def; AS.forget();
+      let h = "";
+      await AS.ask({ adapter: a, openModal: async (x) => { h = h || x; return null; }, closeModal() {} }, id);
+      return (/<select id="as-value".*?<\/select>|<input type="text" id="as-value"[^>]*>/.exec(h) || [""])[0];
+    };
+    ok(/<option value="1">Long/.test(await ask(STYLE, null, "0")), "change: a choice not set yet is written by its number, as its default is");
+    ok(/<option value="1">Long/.test(await ask(STYLE, null, null)), "change: an MCM Helper list is always a number");
+    ok(/<option value="0" selected>Short/.test(await ask(STYLE, null, "0")), "change: not set yet starts at the default");
+    ok(/<option value="1">On<.*<option value="0" selected>Off</.test(await ask(HOOD, null, "0")), "change: a switch not set yet offers On and Off");
+    const odd = await ask(STYLE, "7", "0");
+    ok(/<option value="7" selected>7/.test(odd) && /<option value="0">Short/.test(odd), "change: a value outside the choices is shown, not another one picked for it", odd);
+    AS.forget();
+  }
+
+  ok(F.coresSaid("0x0", 32) === "no cores", "cores: none ticked", F.coresSaid("0x0", 32));
 
   console.log(`${passes} passed, ${fails} failed`);
   process.exit(fails ? 1 : 0);

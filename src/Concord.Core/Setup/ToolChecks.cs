@@ -20,7 +20,7 @@ public static class ToolChecks
     [
         new("mo2_agent_control", "MO2 Agent Control", ["mo2_agent_control", "MO2AgentControl", "ApocryphaAgentControl"],
             "https://www.nexusmods.com/skyrimspecialedition/mods/196723"),
-        new("concord_capture", "Concord Capture", ["concord_capture"], "https://github.com/Dopem00/Concord/tree/main/companion-mo2"),
+        new("concord_capture", "Concord Capture", ["concord_capture", @"concord\concord_capture"], "https://github.com/Dopem00/Concord/tree/main/companion-mo2"),
         new("ric", "Remember Installation Choices", ["remember_installation_choices"], "https://www.nexusmods.com/skyrimspecialedition/mods/140678"),
     ];
 

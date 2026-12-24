@@ -20,7 +20,7 @@ window.Concord = window.Concord || {};
       const s = await load(ctx.adapter);
       const base = { href: "card/installs", icon: "&#x1F4E5;", title: "Installs", run: "installs show --json" };
       if (s.error) return ST().failed(base, s.error);
-      if (!s.d) return ST().notYet(Object.assign(base, { big: "Concord has not read an installation history yet.", small: "It is recorded by Concord Capture, a small add-on for Mod Organizer that comes later as its own download." }));
+      if (!s.d) return ST().notYet(Object.assign(base, { big: "Concord has not read an installation history yet.", small: "It is recorded by Concord Capture, an optional add-on for Mod Organizer. It is not in this download." }));
       const d = s.d;
       if (!d.capture_folder) return ST().card(Object.assign(base, { kind: "gone", tag: badge("grey", "Needs Concord Capture"), big: "Needs Concord Capture in Mod Organizer to record your installs.", small: "It records which archive went into which folder, its version and your installer choices, while you install.", foot: "Concord Capture: Your tools" }));
       // gaps: null + gaps_error (the gap check failed): not "Up to date" over a check that did not run (polish020)
@@ -51,11 +51,11 @@ window.Concord = window.Concord || {};
     const why = `<p>Mod Organizer keeps one version per folder. This history keeps each archive, so an update knows what you had and which choices to repeat.</p>`;
     const args = ["installs", "show", "--json"];
     if (s.error) return F.detail({ title: "Installs", args, what, why, todo: "<p>Press Check again.</p>", body: ST().errorPanel(s.error) });
-    if (!s.d) return F.detail({ title: "Installs", args, what, why, todo: "<p>Press Check again.</p>", body: `<div class="panel"><h3>Not read yet</h3><p class="muted">Concord has not read the installation history for this list yet.</p></div>` });
+    if (!s.d) return F.detail({ title: "Installs", args, what, why, todo: "<p>Put Concord Capture into Mod Organizer, install mods as usual, then press Check again.</p>", body: `<div class="panel"><h3>No history yet</h3><p>Concord Capture, a small add-on for Mod Organizer, writes this history while you install. It is optional, and it is not in Concord's download: <a href="#tools">Your tools</a> says where to get it.</p><p class="muted">With it in place, press Check again to read what it wrote.</p></div>` });
     const d = s.d;
     if (!d.capture_folder) return F.detail({ title: "Installs", args, what, why,
       // Concord Capture is in neither 0.2.0 zip (it has not run in a real Mod Organizer yet): say where it is (re-tests 21 Dec, B4)
-      todo: `<p>Concord Capture is a small Mod Organizer plugin. It is not in this download yet: it comes later as its own file. Its source is in the companion-mo2 folder of ${ext("https://github.com/Dopem00/Concord/tree/main/companion-mo2", "Concord on GitHub")}, with the steps to install it. Give it this folder: <span class="mono">${esc(d.suggested_folder || "")}</span>. From then on every install through Mod Organizer is recorded.</p>`,
+      todo: `<p>Concord Capture is a small Mod Organizer plugin. It is optional and not in this download. Its source is in the companion-mo2 folder of ${ext("https://github.com/Dopem00/Concord/tree/main/companion-mo2", "Concord on GitHub")}, with the steps to install it. Give it this folder: <span class="mono">${esc(d.suggested_folder || "")}</span>. From then on every install through Mod Organizer is recorded.</p>`,
       body: `<div class="panel">${badge("grey", "Needs Concord Capture")} <p>No installation history for this list yet. Concord Capture records installs only while it runs, so it knows nothing about the mods you installed before.</p>
         <p class="small muted">Setting it up in Mod Organizer is a separate step; this window does not change Mod Organizer. <a href="#tools">Your tools</a></p></div>${ST().CREDIT}` });
     const g = d.gaps || {};

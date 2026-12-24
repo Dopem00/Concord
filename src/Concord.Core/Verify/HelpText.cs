@@ -8,6 +8,9 @@ namespace Concord.Core.Verify;
 /// %USERPROFILE%. The window's Copy for help, `concord crashes --share N` and the MCP action all use these.</summary>
 public static class HelpText
 {
+    /// <summary>Concord's Nexus page: the last line says once where the text came from.</summary>
+    public const string Page = "https://www.nexusmods.com/skyrimspecialedition/mods/204041";
+
     /// <summary>The versions a helper asks for first. Null = not known (left out).</summary>
     public sealed record Versions(string? Game = null, string? Skse = null, string? Logger = null, string? Concord = null)
     {
@@ -40,23 +43,31 @@ public static class HelpText
         return m.Success ? $"{m.Groups[1].Value} {m.Groups[2].Value}" : null;
     }
 
-    /// <summary>What a crash is put on, in a user's words: the user's verdict (never the note beside it), the mod whose own DLL it crashed in, the
+    /// <summary>What a crash is put on, in a user's words: the user's verdict (never
+    /// the note beside it: that is the user's own), the mod whose own DLL it crashed in, the
     /// crash family, Lean Crash Helper NG's explanation; null when nothing names one.</summary>
     public static string? Cause(CrashGroup g)
     {
         if (g.Verdict is "understood" && g.Mod != null) return $"marked as caused by the mod {g.Mod}";
         if (g.Verdict is "harmless") return "marked harmless";
+        if (g.KnownCauses.Count > 0) return $"{g.KnownCauses[0].Head}: {g.KnownCauses[0].Title}";
         if (g.Mod != null) return $"it happened in the mod {g.Mod}'s own SKSE plugin";
         if (g.FamilyLabel is { Length: > 0 } fam) return fam;
         if (g.Explained.Count > 0) return g.Explained[0][(g.Explained[0].IndexOf(": ", StringComparison.Ordinal) is var c and > 0 ? c + 2 : 0)..];
         return null;
     }
 
+    /// <summary>"1.7.104" of a log's "Skyrim SSE v1.7.104" and of the DLL check's "Skyrim 1.7.104.0".</summary>
+    private static string? GameOf(string? game) =>
+        Regex.Match(game ?? "", @"\d+(\.\d+)+") is { Success: true } m ? string.Join('.', m.Value.Split('.').Take(3)) : null;
+
     /// <summary>The text for one crash signature.</summary>
     public static string ForCrash(CrashGroup g, Versions v, string? home = null)
     {
-        // the crash log's own game and logger lines win: they say what crashed, not what is installed today
-        v = v with { Game = g.Game ?? v.Game, Logger = g.Logger ?? v.Logger };
+        // the crash log's own game and logger lines win: they say what crashed, not what is installed today. A log of
+        // another game version: today's SKSE did not run then, so it has a line of its own
+        var today = GameOf(g.Game) is { } then && GameOf(v.Game) is { } now && then != now ? new Versions(v.Game, v.Skse) : null;
+        v = v with { Game = g.Game ?? v.Game, Skse = today == null ? v.Skse : null, Logger = g.Logger ?? v.Logger };
         var sb = new StringBuilder();
         sb.AppendLine($"**Skyrim crash: {g.Exception} in {g.Where}**");
         sb.AppendLine($"- Where: `{g.Location}`{(g.AddressId != null ? $" (Address Library id {g.AddressId})" : "")}" +
@@ -66,16 +77,23 @@ public static class HelpText
                       (g.SessionsKept > 0 ? $"; in {g.SessionsWith} of the last {g.SessionsKept} game sessions" : ""));
         sb.AppendLine($"- Named cause: {Cause(g) ?? "none named yet (the lines below are what sat near the crash: leads, not a verdict)"}");
         if (g.Reopened) sb.AppendLine("- It came back after it was marked fixed.");
+        else if (g.CameBackSay != null) sb.AppendLine($"- It {g.CameBackSay.Replace("your note", "a note")}.");
+        foreach (var c in g.KnownCauses)
+            sb.AppendLine($"- Known cause to check: {string.Join(" and ", c.Mods.Select(m => $"{m.Name}{(m.Version != null ? " " + m.Version : "")} ({m.Url})"))}. {c.Have}.");
         foreach (var f in g.KnownFixes)
             sb.AppendLine($"- Known fix: {f.Name}{(f.Url.Length > 0 ? $" ({f.Url})" : "")}" +
                           (f.InstalledIn == null ? ": not installed" : $": installed{(f.InstalledIn != f.Name ? $" (mod {f.InstalledIn})" : "")}" +
                               (f.OrderKnown ? f.CrashedSince ? ", and it crashed this way again after that" : ", the crash is older than the fix" : "")));
         if (g.KnownFixes.Count == 0) sb.AppendLine("- Known fix: none known for this crash");
+        if (g.Near.Count > 0) sb.AppendLine($"- Nearest object: {g.Near[0].Say}");
+        if (g.Shared.Count > 0) sb.AppendLine($"- The same in all {g.Files.Count} logs: {string.Join("; ", g.Shared)}");
         if (g.Dlls.Count > 0) sb.AppendLine($"- SKSE plugins near it: {string.Join("; ", g.Dlls.Take(4))}");
         if (g.Plugins.Count > 0) sb.AppendLine($"- Plugins near it: {string.Join("; ", g.Plugins.Take(5))}");
         if (v.Line.Length > 0) sb.AppendLine($"- Versions: {v.Line}");
+        if (today != null) sb.AppendLine($"- Now installed: {today.Line} (the crash is from another game version)");
         if (g.Files.Count > 0) sb.AppendLine($"- Newest log: {Path.GetFileName(g.Files[^1])} (attach it, or paste it to a paste site)");
-        sb.Append("(Summary by Concord's crash check: the cause and fix lines are what the log matches, not a final verdict.)");
+        sb.AppendLine("- The cause and fix lines are what the log matches, not a final verdict.");
+        sb.Append($"(Made with Concord: {Page})");
         return Anonymize(sb.ToString(), home);
     }
 
@@ -88,7 +106,7 @@ public static class HelpText
         sb.AppendLine($"- Known fix: {(string.IsNullOrWhiteSpace(fix) ? "none known yet" : fix)}");
         foreach (var d in details.Where(d => !string.IsNullOrWhiteSpace(d)).Take(6)) sb.AppendLine($"- {d}");
         if (v.Line.Length > 0) sb.AppendLine($"- Versions: {v.Line}");
-        sb.Append("(Summary by Concord's check.)");
+        sb.Append($"(Made with Concord: {Page})");
         return Anonymize(sb.ToString(), home);
     }
 

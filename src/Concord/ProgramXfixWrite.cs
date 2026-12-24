@@ -161,15 +161,8 @@ public static partial class Program
     private static IEnumerable<string> LeftOut(IEnumerable<string> whys) =>
         whys.GroupBy(w => w).OrderByDescending(g => g.Count()).Take(5).Select(g => $"{g.Count():N0} left out: {g.Key}");
 
-    /// <summary>The records of changes that cannot be read, on the error stream: the lists leave them out.</summary>
-    private static void SayDamaged<T>(string dir)
-    {
-        foreach (var said in Json.Damaged<T>(dir)) Console.Error.WriteLine("NOTE: " + said);
-    }
-
     private static int RunXfixChanges(Workspace ws, Dictionary<string, string> o)
     {
-        SayDamaged<XfixWriteSession>(XfixWrite.SessionsDir(ws.StateDir));
         var rows = XfixWrite.Changes(ws.StateDir).Select(s => (S: s, U: XfixWrite.Undoable(s, ws.StateDir))).ToList();
         if (o.ContainsKey("json"))
         {
@@ -194,7 +187,6 @@ public static partial class Program
         if (a.Count < 2) return Fail("usage: concord xfix undo ID [--all] [--apply]  ('concord xfix changes' lists the ids)");
         var id = a[1];
         var s = XfixWrite.Changes(ws.StateDir).FirstOrDefault(x => x.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
-        if (s == null) SayDamaged<XfixWriteSession>(XfixWrite.SessionsDir(ws.StateDir));
         if (s == null) return Fail($"no xfix patch {id} in this workspace ('concord xfix changes' lists them)");
         var (ok, why) = XfixWrite.Undoable(s, ws.StateDir);
         var profileDir = Mo2ProfileDir(ws, o);

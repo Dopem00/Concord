@@ -102,6 +102,22 @@ public static class SafeMoveTests
                 });
     }
 
+    /// <summary>A virus scanner or the search index opens a new folder for a few milliseconds: no reason to refuse the move
+    /// (final test of 0.2.1, 23 Dec).</summary>
+    [Test]
+    public static void A_folder_that_is_open_for_a_moment_is_moved() => With(d =>
+    {
+        var mod = Mod(d);
+        var to = Path.Combine(d, "kept", "Moved");
+        var open = new FileStream(Path.Combine(mod, "a.esp"), FileMode.Open, FileAccess.Read, FileShare.Read);
+        var other = new Thread(() => { Thread.Sleep(60); open.Dispose(); });
+        other.Start();
+        SafeMove.Folder(mod, to);
+        other.Join();
+        Assert.Equal(2, Directory.GetFiles(to, "*", SearchOption.AllDirectories).Length, "moved whole");
+        Assert.False(Directory.Exists(mod), "and gone from where it was");
+    });
+
     [Test]
     public static void What_is_at_the_target_is_never_touched() => With(d =>
     {

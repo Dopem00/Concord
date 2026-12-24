@@ -112,8 +112,17 @@ public static partial class Ledger
         }
         if (added.Count == 0) return added;
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)!);
-        using var w = new StreamWriter(file, append: true, new UTF8Encoding(false));
-        foreach (var e in added.OrderBy(e => e.When, StringComparer.Ordinal)) w.WriteLine(JsonSerializer.Serialize(e, Line));
+        // a last line a crash cut short must not swallow the next one
+        var cut = false;
+        if (File.Exists(file))
+            using (var r = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                if (r.Length > 0) { r.Seek(-1, SeekOrigin.End); cut = r.ReadByte() != '\n'; }
+        using (var w = new StreamWriter(file, append: true, new UTF8Encoding(false)))
+        {
+            if (cut) w.WriteLine();
+            foreach (var e in added.OrderBy(e => e.When, StringComparer.Ordinal)) w.WriteLine(JsonSerializer.Serialize(e, Line));
+        }
+        Util.AtomicFile.WrittenForTest?.Invoke();
         return added;
     }
 

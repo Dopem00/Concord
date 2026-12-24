@@ -12,10 +12,10 @@ public static class Program
     public const string WebView2Page = "https://developer.microsoft.com/microsoft-edge/webview2/";
 
     [STAThread]
-    public static int Main()
+    public static int Main(string[] args)
     {
         // an error nothing else caught ends the window with a message and a log, never in silence (review C11)
-        try { return Start(); }
+        try { return Start(args); }
         catch (Exception e)
         {
             var log = WriteErrorLog(e);
@@ -33,6 +33,7 @@ public static class Program
     /// at the end. null when even that cannot be written.</summary>
     internal static string? WriteErrorLog(Exception e, string? folder = null)
     {
+        if (folder == null && Bridge.BridgeHost.DataRemoved) return null;
         try
         {
             folder ??= Bridge.WindowSettings.Folder;
@@ -44,7 +45,7 @@ public static class Program
         catch { return null; }
     }
 
-    private static int Start()
+    private static int Start(string[] args)
     {
         ApplicationConfiguration.Initialize();
         var exe = FindConcord();
@@ -66,7 +67,15 @@ public static class Program
                 ("Get it", WebView2Page));
             return 3;
         }
-        Application.Run(new MainForm(exe));
+        var asked = Bridge.OpenRequest.Parse(args);
+        // the unseen self-test window never answers for the user's own
+        if (Environment.GetEnvironmentVariable("CONCORD_DESKTOP_SELFTEST") is { Length: > 0 }) { Application.Run(new MainForm(exe, asked)); return 0; }
+        var name = OneWindow.NameFor(Bridge.WindowSettings.Folder, AppContext.BaseDirectory);
+        using var one = OneWindow.Take(name);
+        if (one == null && OneWindow.Send(name, asked)) return 0;
+        var form = new MainForm(exe, asked);
+        if (one != null) form.HandleCreated += (_, _) => one.Received = form.Open;
+        Application.Run(form);
         return 0;
     }
 

@@ -730,7 +730,7 @@ public static class ClashPatch
             plan.Notes.Add($"Put the patch before {string.Join(", ", made)} in MO2, then run {tool} again. Until then the game does not use these values.");
         if (tools.Count == 0) plan.Notes.Add("Turn the patch on in MO2 and keep it after every plugin named here.");
         if (plan.Merges.Values.Any(m => m.ChangesFace))
-            plan.Notes.Add("The patch changes how a person looks. Their face files must come from the same mod, or the face goes dark.");
+            plan.Notes.Add("The patch changes how a person looks. If their face is dark or grey in the game, move the mod whose look you kept further down in MO2's left list, so its face files are used too.");
         var written = new ReadBack(index, patch.Bytes);
         foreach (var r in patch.Records) plan.Records.Add(Describe(index, written, r, plan.Merges[r.Record]));
         if (Check(written, plan) is { Count: > 0 } problems)
@@ -786,7 +786,7 @@ public static class ClashPatch
     {
         var (now, patch) = (merge.Now, written[r.Record]!);
         string Words(ClashVersion v, ClashMerge.Done c) =>
-            string.Join(", ", c.Words.Select(o => written.Fields.ShowWord(v.Plugin, ClashFields.WordAt(v, c.Field, o), v[c.Field][0].IsFid(o))));
+            string.Join(", ", c.Words.Select(o => written.Fields.ShowSpot(v, c.Field, o)).Distinct());
         string Value(ClashVersion v, ClashMerge.Done c) => c.Kind switch
         {
             ClashMerge.Kind.State => ClashFields.ShowState(v.State),
@@ -798,7 +798,7 @@ public static class ClashPatch
         return new ClashFixRecord
         {
             Id = index.Id(r.Record), FormId = index.FormId(r.Record), Type = r.Sig, EditorId = r.EditorId.Length > 0 ? r.EditorId : null,
-            Name = now.Name.Length > 0 ? now.Name : null, Base = r.Source, LeftOut = [.. merge.LeftOut],
+            Name = now.Name.Length > 0 ? now.Name : written.Fields.PlacedName(now), Base = r.Source, LeftOut = [.. merge.LeftOut],
             Fields = [.. merge.Changes.Where(c => !c.Follows).Select(c => new ClashFixField
             {
                 Field = c.Field, Label = c.Label, Old = Value(now, c), New = Value(patch, c), Mod = c.Mod, From = index.Plugins[c.From.Plugin].Name,
@@ -836,6 +836,7 @@ public static class ClashPatch
             });
         }
 
+        public string? Name(ulong key) => _index.Name(key);
         public ulong Resolve(int plugin, uint raw)
         {
             if (plugin != _at) return _index.Resolve(plugin, raw);
@@ -931,7 +932,7 @@ public static class ClashPatch
 
     /// <summary>The patch in place that Concord wrote and nobody changed since; null when there is none.</summary>
     public static XfixWriteSession? InPlace(string stateDir) =>
-        XfixWrite.Changes(stateDir).FirstOrDefault(s => s.Port == Port && XfixWrite.Undoable(s, stateDir).Ok);
+        XfixWrite.Changes(stateDir).FirstOrDefault(s => s.Port == Port && XfixWrite.HalfDone(s) == null && XfixWrite.Undoable(s, stateDir).Ok);
 
     /// <param name="overwrite">Masters whose file is in MO2's overwrite folder.</param>
     public static ClashFixPreview Preview(ClashPatchPlan plan, string modsDir, string stateDir, Func<string, bool> inLoadOrder, IEnumerable<string> overwrite,
@@ -945,6 +946,8 @@ public static class ClashPatch
             plan.Records.Select(Line), plan.Notes, overwrite, allowOverwrite, now);
         p.Title = Title;
         if (plan.Refusal != null) p.Refusal = plan.Refusal;
+        if (XfixWrite.Changes(stateDir).FirstOrDefault(s => s.Port == Port && XfixWrite.HalfDone(s) != null) is { } half)
+            p.Refusal = $"{XfixWrite.HalfDone(half)}. Take that back first: concord xfix undo {half.Id} --apply";
         if (old == null && name != PatchName) p.Notes.Add($"'{PatchName}' is there already and is not as Concord wrote it. Turn it off, or the two will clash.");
         var preview = new ClashFixPreview { Patch = p, Records = plan.Records, Skipped = plan.Skipped, Replaces = old?.Id };
         if (plan.Bytes.Length == 0 && plan.Patch.Masters.Count <= UdrPatchWriter.MaxMasters && old != null)
@@ -1001,13 +1004,6 @@ public static class ClashPatch
             XfixWrite.Undo(stateDir, keptRoot, ledgerFile, p.Replaces!, running, source, now, bringBack: false);
             return null;
         }
-        if (p.Replaces == null) return XfixWrite.Apply(p.Patch, previewed.Patch.Sha, bytes, modsDir, stateDir, ledgerFile, keptRoot, running, verify, source, now);
-        XfixWrite.Undo(stateDir, keptRoot, ledgerFile, p.Replaces, running, source, now, bringBack: false);
-        try { return XfixWrite.Apply(p.Patch, previewed.Patch.Sha, bytes, modsDir, stateDir, ledgerFile, keptRoot, running, verify, source, now, p.Replaces); }
-        catch
-        {
-            XfixWrite.BringBack(stateDir, ledgerFile, p.Replaces, source, now);
-            throw;
-        }
+        return XfixWrite.Apply(p.Patch, previewed.Patch.Sha, bytes, modsDir, stateDir, ledgerFile, keptRoot, running, verify, source, now, p.Replaces);
     }
 }

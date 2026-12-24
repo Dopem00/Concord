@@ -15,7 +15,8 @@
 //   call(args, opts)         a READ-ONLY concord command, waited for: { exit_code, outcome, stdout, stderr, error_line,
 //                            error_key }. For the commands that answer on stdout (status --json, setup --json)
 //   run(plan, opts)          a plan { title, steps: [{ id, label, args }] }: one concord.exe per step, in order; a step
-//                            that fails or is stopped ends the plan (the rest: "skipped"). opts: { online: the user said
+//                            that fails or is stopped ends the plan (the rest: "skipped"); a failed houseCARL
+//                            step only leaves out itself and what is built on it ("left", job.left = { steps, error }). opts: { online: the user said
 //                            Allow this time to the Nexus question, tokens: { <step id>: write token } }. -> { job_id }
 //   jobs()                   the jobs of this window (running and finished), shape below
 //   stop(job_id)             Stop: the host asks the step to end, then ends its process tree (DESIGN 8)
@@ -25,10 +26,10 @@
 //   openExternal(url)        the default browser, allow-listed hosts only (the host checks)
 //   copyText(text)           the clipboard
 //   settings()               the window's settings (host names): { mode, internet: never|ask|allow, houseCarl, reSaver,
-//                            showCommands, largerText, reduceMotion, checkOnStart, workspace, pickedFolders }
+//                            showCommands, lightTheme, largerText, reduceMotion, checkOnStart, workspace, pickedFolders }
 //   setSetting(key, value)
 //   routeDrop(dropId, target)  answers the host's "drop" event (lane web B's drop zones; "none" elsewhere)
-//   on(event, handler)       "changed" { paths }, "job" { job }, "settings" { settings }, "drag.over", "drag.leave",
+//   on(event, handler)       "changed" { paths }, "job" { job }, "settings" { settings }, "workspace" { instance, profile } (another list picked), "drag.over", "drag.leave",
 //                            "drop" (the host's events as they are). Returns an unsubscribe function (not a Promise)
 //
 // A job: { id, title, state: running|done|failed|stopped, started, ended, offline, steps: [{ id, label, args, state:

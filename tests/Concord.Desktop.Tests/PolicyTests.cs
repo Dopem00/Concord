@@ -33,14 +33,14 @@ public static class PolicyTests
     public static void FullVersionCommands()
     {
         foreach (var read in new[] { new[] { "perf", "status", "--json" }, ["perf", "explain"], ["devbench", "status", "--json"], ["decide", "show", "--json"],
-                     ["session", "--list", "--json"], ["tools", "--json"], ["tools", "install", @"C:\Downloads\h.zip", "--name", "housecarl", "--dry-run", "--json"],
+                     ["session", "--list", "--json"], ["tools", "--json"], ["tools", "install", @"C:\Downloads\h.zip", "--name", "housecarl", "--dry-run", "--json"], ["tools", "get", "housecarl", "--dry-run", "--json"],
                      ["ledger", "import", "--mo2", "--dry-run"], ["pin", "check"], ["redo", "check"], ["which", "--conflicts"], ["hotkeys"],
                      ["connect", "codex", "--part", "server", "--dry-run", "--json"],
                      // redo apply / undo without --yes: the preview and the list (lane w021-redo)
                      ["redo", "apply", "--dry-run", "--json"], ["redo", "apply"], ["redo", "undo"], ["redo", "undo", "20261222-1000-ab12"] })
             Assert.False(CommandPolicy.NeedsToken(read), string.Join(" ", read) + " is a read");
         foreach (var write in new[] { new[] { "perf", "on" }, ["perf", "off"], ["perf", "ab", "--log", "x", "--arm", "A"], ["perf", "watch"], ["devbench", "run", "t1", "--json"],
-                     ["tools", "install", @"C:\Downloads\h.zip", "--name", "housecarl", "--json"], ["tools", "remove", "housecarl"], ["ledger", "import", "--mo2"],
+                     ["tools", "install", @"C:\Downloads\h.zip", "--name", "housecarl", "--json"], ["tools", "get", "housecarl", "--json"], ["tools", "remove", "housecarl"], ["ledger", "import", "--mo2"],
                      ["update", "accept", "--why", "ok"], ["connect", "codex", "--part", "server", "--yes", "--json"], ["decide", "auto"],
                      ["redo", "apply", "--yes"], ["redo", "undo", "20261222-1000-ab12", "--yes"], ["redo", "add", "--mod", "M", "--file", "f.ini", "--change", "x=1"] })
             Assert.True(CommandPolicy.NeedsToken(write), string.Join(" ", write) + " needs the dialog's token");
@@ -174,6 +174,7 @@ public static class PolicyTests
             ["eslifier", "check", "--json"], ["itm", "status"], ["itm", "status", "--json"], ["itm", "check", "--json"], ["itm", "plan", "Snowy Paths.esp"],
             ["darkface", "status", "--json"], ["darkface", "status", "--all", "--json"], ["darkface", "explain", "SP_Innkeeper", "--json"], ["darkface", "explain", "Snowy Paths.esp|000801"],
             ["darkface", "plan", "--json"], ["darkface", "plan", "--mod", "Concord - FaceGen Fixes", "--json"],
+            ["symptom", "list", "--json"], ["symptom", "npc-no-attack", "--json"],
         ];
         foreach (var r in reads)
         {
@@ -327,8 +328,8 @@ public static class PolicyTests
             Assert.Equal("refused", Assert.Throws<BridgeError>(() => CommandPolicy.Build(r, Ctx()), string.Join(" ", r)).Code, "refused: " + string.Join(" ", r));
     }
 
-    /// <summary>The crash loop card: status / plan / verify [--json] are reads; checkin (a clean run) needs the token; track
-    /// and every path option stay on the command line.</summary>
+    /// <summary>The crash loop card: status / plan / verify [--json] are reads; checkin (a clean run) and track (a log by the
+    /// name the crash check gives it) need the token; every path option stays on the command line.</summary>
     [Test]
     public static void CrashLoopCommands()
     {
@@ -350,9 +351,13 @@ public static class PolicyTests
         foreach (var w in writes) Assert.True(CommandPolicy.NeedsToken(w), "write: " + string.Join(" ", w));
         Assert.Equal("crash|loop|checkin|--note|played an hour", string.Join("|", CommandPolicy.Build(["crash", "loop", "checkin", "--note", "played an hour"], Ctx()).Argv.Take(5)),
             "checkin runs (with the token)");
+        Assert.Equal("crash|loop|track|--crash-log|Crashlogs/2026-12-22-21-04-11.log|--fix|updated Snowy Paths", string.Join("|", CommandPolicy.Build(["crash", "loop", "track", "--crash-log", "Crashlogs/2026-12-22-21-04-11.log", "--fix", "updated Snowy Paths"], Ctx()).Argv.Take(7)),
+            "track runs with a log of the crash list (with the token)");
         string[][] refused =
         [
             ["crash", "loop", "track", "--signature", "X@Y+1", "--cause", "x", "--fix", "y"], ["crash", "loop", "track", "--crash-log", @"C:\x.log", "--fix", "y"],
+            ["crash", "loop", "track", "--crash-log", @"..\x.log", "--fix", "y"], ["crash", "loop", "track", "--crash-log", "/x.log", "--fix", "y"], ["crash", "loop", "track", "--crash-log", "a.exe", "--fix", "y"],
+            ["crash", "loop", "track", "--crash-log", "a.log", "--fix", "a\nb"], ["crash", "loop", "track", "--crash-log", "a.log", "--fix", ""],
             ["crash", "loop", "status", "--store", @"C:\elsewhere\store.json"], ["crash", "loop", "verify", "--dir", @"C:\Logs"], ["crash", "loop", "plan", @"C:\crash.log"],
             ["crash", "loop", "plan", "--dir", @"C:\Logs"], ["crash", "loop", "verify", "--sessions", "0"], ["crash", "loop", "verify", "--sessions", "-1"], ["crash", "loop", "verify", "--sessions", "x"],
             ["crash", "loop", "verify", "--sessions"], ["crash", "loop", "checkin", "--note", "a\nb"], ["crash", "loop", "checkin", "--store", "x.json"], ["crash", "loop", "status", "extra"],
@@ -363,7 +368,7 @@ public static class PolicyTests
     }
 
     /// <summary>The Health Fix Plan card and the Cell Bisect Status card: health plan [--json] and bisect cell status [--json]
-    /// are reads, word for word; the cell bisect's other steps stay on the command line; health and bisect's other uses keep
+    /// are reads, word for word; the cell bisect's init, record and abort run with the token on the list's own state file; health and bisect's other uses keep
     /// their rules.</summary>
     [Test]
     public static void HealthPlanAndCellBisectCommands()
@@ -383,12 +388,22 @@ public static class PolicyTests
         string[][] refused =
         [
             ["health", "plan", "--my-games", @"C:\Games"], ["health", "plan", "extra"], ["health", "--my-games", @"C:\Games", "plan"], ["health", "plan", "--json=1"],
-            ["bisect", "cell", "status", "--state", @"C:\elsewhere\cell.json"], ["bisect", "cell", "status", "extra"], ["bisect", "cell", "init", "--cell", "4,-3", "--candidates", "A.esp"],
-            ["bisect", "cell", "next", "--emit-devbench", @"C:\Windows\x.json"], ["bisect", "cell", "record", "--verdict", "crash"], ["bisect", "cell", "abort"], ["bisect", "cell"],
+            ["bisect", "cell", "status", "--state", @"C:\elsewhere\cell.json"], ["bisect", "cell", "status", "extra"], ["bisect", "cell", "init", "--cell", "4,-3", "--candidates", @"C:\A.esp"],
+            ["bisect", "cell", "init", "--cell", "4,-3", "--candidates", "A.esp;notes.txt"], ["bisect", "cell", "init", "--cell", "4,-3", "--state", @"C:\x.json"], ["bisect", "cell", "init", "--cell", "4,-3", "--data-dir", @"C:\x"],
+            ["bisect", "cell", "next", "--emit-devbench", @"C:\Windows\x.json"], ["bisect", "cell", "record", "--verdict", "maybe"], ["bisect", "cell", "record", "--state", "x"], ["bisect", "cell"],
             ["bisect", "--state", "x", "cell", "status"],
         ];
         foreach (var r in refused)
             Assert.Equal("refused", Assert.Throws<BridgeError>(() => CommandPolicy.Build(r, Ctx()), string.Join(" ", r)).Code, "refused: " + string.Join(" ", r));
+        string[][] steps =
+        [
+            ["bisect", "cell", "init", "--cell", "Tamriel:5,-1", "--candidates", "A.esp;B, with a comma.esm"], ["bisect", "cell", "record", "--verdict", "crash"], ["bisect", "cell", "record", "--verdict", "timeout"], ["bisect", "cell", "abort"],
+        ];
+        foreach (var w in steps)
+        {
+            Assert.True(CommandPolicy.NeedsToken(w), "write: " + string.Join(" ", w));
+            Assert.Equal(string.Join("|", w) + $"|--workspace|{Ws.Root}", string.Join("|", CommandPolicy.Build(w, Ctx()).Argv), "runs with the token: " + string.Join(" ", w));
+        }
         // the rest of health and bisect as before: the health check, comparing two sessions
         Assert.False(CommandPolicy.NeedsToken(["health", "--json"]), "the health check is a read");
         Assert.Equal("health|--json", string.Join("|", CommandPolicy.Build(["health", "--json"], Ctx()).Argv.Take(2)), "health is not shaped");
@@ -463,10 +478,10 @@ public static class PolicyTests
             Assert.False(CommandPolicy.NeedsToken(c), "a session compare is a read: " + string.Join(" ", c));
             Assert.Equal(string.Join("|", c) + $"|--workspace|{Ws.Root}", string.Join("|", CommandPolicy.Build(c, Ctx()).Argv), "runs as given: " + string.Join(" ", c));
         }
-        // bisect cell as before: status is the read, its steps need a token and the window refuses them
+        // bisect cell as before: status is the read, its steps need a token, and a step in other words is refused
         Assert.False(CommandPolicy.NeedsToken(["bisect", "cell", "status", "--json"]), "bisect cell status is a read");
         Assert.Equal($"bisect|cell|status|--json|--workspace|{Ws.Root}", string.Join("|", CommandPolicy.Build(["bisect", "cell", "status", "--json"], Ctx()).Argv), "bisect cell status runs as given");
-        string[][] cellRefused = [["bisect", "cell", "init", "--cell", "4,-3"], ["bisect", "CELL", "next"], ["bisect", "cell", "record", "--verdict", "clean"], ["bisect", "cell", "abort"]];
+        string[][] cellRefused = [["bisect", "CELL", "init", "--cell", "4,-3"], ["bisect", "CELL", "next"], ["bisect", "cell", "next"], ["bisect", "CELL", "abort"]];
         foreach (var r in cellRefused)
         {
             Assert.True(CommandPolicy.NeedsToken(r), "write: " + string.Join(" ", r));

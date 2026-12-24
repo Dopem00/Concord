@@ -50,7 +50,8 @@ public static partial class Program
 
             var inst = new Instance(ws.Config.Instance);
             var (active, groupFiles) = ClashFixPlugins(ws, inst);
-            var names = active.Select(a => a.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            // a line whose file is gone (an undone patch, until MO2 is opened) takes no name
+            var names = active.Where(a => a.Path != "").Select(a => a.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var hashes = HashCache.Load(ws);
             ClashIndex Open() => ClashIndex.Open(ws, [.. active.Where(a => !ClashPatch.IsOurs(a.Name))], hashes, new RunLog { Quiet = true });
             ClashPatchPlan plan;
@@ -67,10 +68,11 @@ public static partial class Program
             var saved = yes && File.Exists(file) ? Json.Read<ClashFixPreview>(file) : null;
             if (!yes || saved == null || saved.Patch.Sha != preview.Patch.Sha || saved.Remove != preview.Remove || saved.Replaces != preview.Replaces)
             {
-                Json.Write(file, preview);
+                // not kept as the preview: the same line once more would write what nobody looked at
                 if (yes)
                     return Fail(saved == null ? "no preview yet: run the same line without --yes first and look at it"
-                        : $"nothing written: your list or your answers changed since the preview. The new preview is in {file}; look at it and try again");
+                        : "nothing written: your list or your answers changed since the preview. Run the same line without --yes, look at the new preview and try again");
+                Json.Write(file, preview);
                 if (json) Console.WriteLine(JsonSerializer.Serialize(new { applied = false, preview }, Json.Options));
                 else
                 {

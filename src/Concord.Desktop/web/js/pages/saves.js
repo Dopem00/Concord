@@ -28,7 +28,13 @@
     let saves;
     try { saves = await saveList(ctx); } catch (e) { return K.errorModel(Object.assign({ code: "io" }, e), DIR + "\\list.json"); }
     const resaver = K.has(ctx, "resaver") || !!(ctx.settings && ctx.settings.resaver);
-    if (!saves.length) return { state: "empty", level: "empty", resaver };
+    if (!saves.length) {
+      // looked and found none is not "not checked yet": the last check of the saves keeps where it looked
+      const looked = (await ctx.a.jobs()).filter((j) => j.state !== "running").flatMap((j) => (j.steps || []).filter((s) => s.id === "saves" && (s.state === "done" || s.state === "failed")).map((s) => ({ s, at: String(j.ended || j.started || "") })))
+        .sort((p, q) => q.at.localeCompare(p.at))[0];
+      const none = looked && looked.s.note === "No saves yet" ? { where: looked.s.where || "" } : null;
+      return { state: "empty", level: "empty", resaver, none };
+    }
     saves.sort((p, q) => String(q.written).localeCompare(String(p.written)));
     const newest = saves[0];
     const r = await K.readOr(ctx, newest.report || `${DIR}\\${newest.save}.json`);
@@ -46,12 +52,14 @@
   const longest = (s) => [...(s.long_strings || []), ...(s.near_strings || [])].sort((p, q) => q.bytes - p.bytes)[0];
   const top = (list) => (list || []).slice().sort((p, q) => q.count - p.count)[0];
   const shortName = (save) => String(save).split(" - ")[0];
-  // for a text the user passes on: "Save12_ABCDEF01_0_4C79646961_..." holds the character's name too (as hex)
-  const shareName = (save) => shortName(save).replace(/^([A-Za-z]+\d*)_.*$/, "$1");
+  // for text that leaves this PC: the game puts the character's name and place into the save's name, plain or as code
+  // ("Save81_0A1B2C3D_0_41656C61_...")
+  const publicName = (save) => shortName(save).split("_")[0];
   const clip = (t, k) => t.length > k ? t.slice(0, k - 1) + "…" : t;
   // Concord's verdict line in words: "OK: no string at or near the 4096 limit [387 active / 193 suspended stacks, ...]"
-  // -> the sentence for the person, the bracket for Technical detail (test_noai finding 16)
-  const plainLine = (v) => { const t = String(v || "").replace(/\s*\[[^\]]*\]\s*$/, "").replace(/^(OK|RISKY|WILL CRASH):\s*/i, "").replace(/\b4096\b/g, "4,096-byte"); return t ? t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".") : ""; };
+  // -> the sentence for the person, the bracket for Technical detail (test_noai finding 16). What "the 4096 limit" is, a
+  // player cannot know: the good line says what it means instead
+  const plainLine = (v) => { const t = String(v || "").replace(/\s*\[[^\]]*\]\s*$/, "").replace(/^(OK|RISKY|WILL CRASH):\s*/i, "").replace(/^no string at or near the 4096 limit/i, "Nothing in it is near the size that stops a save from loading").replace(/\b4096\b/g, "4,096-byte"); return t ? t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".") : ""; };
   const techLine = (v) => { const m = String(v || "").match(/\[([^\]]*)\]\s*$/); return m ? m[1] : ""; };
   // a script the save keeps without a name ("<no data>", "<empty>"): said so, never the placeholder itself
   const scriptName = (x) => /^<.*>$/.test(String(x || "").trim()) || !x ? "scripts the save keeps no name for" : `<span class="mono">${esc(x)}</span>`;
@@ -59,7 +67,8 @@
   function tile(m) {
     const base = { id: "saves", icon: "&#x1F4BE;", title: "Saves", href: "#card/saves", level: m.level, cmd: "saves" };
     if (m.state === "error") return Object.assign(base, { big: "Concord's save notes could not be read.", small: "Open the card for what happened and Try again." });
-    if (m.state === "empty") return Object.assign(base, { big: "Not checked yet.", small: "Check again reads your newest save on a copy. Your saves are never changed." });
+    if (m.none) return Object.assign(base, { badgeText: "No save yet", big: "No save found yet.", small: "Play and save once, then check again. Are your saves somewhere else? Open this card." });
+    if (m.state === "empty") return Object.assign(base, { big: "No save read yet.", small: "Check now reads this profile's newest save, on a copy. A profile without a save has nothing to read: play, save once, then check again." });
     const s = m.s, v = VERDICT[s.verdict] || ["grey", s.verdict];
     const l = longest(s);
     const fix = (s.fixes || []).map(parseFix).find((f) => f.name);
@@ -76,7 +85,8 @@
   function page(m, ctx) {
     const frame = (body, wwd) => ui.detailFrame(Object.assign({ title: "Saves", plan: "saves", report: m.s ? `state\\saves\\${m.s.save}.md` : null, cmd: "saves", body }, wwd || {}));
     if (m.state === "error") return frame(ui.errorPanel(C.errors.explain(m.error), { card: "saves" }));
-    if (m.state === "empty") return frame(ui.emptyState({ title: "Not checked yet", body: "Concord has not read a save of this list yet. Check again reads your newest save on a copy: long script strings, stuck scripts, StorageUtil growth. Your saves are never changed.", action: { label: "Check now", action: "check", card: "saves" }, cmd: "saves" }));
+    if (m.none) return frame(ui.emptyState({ title: "No save found yet", body: `Concord looked and found no save in ${m.none.where ? `<span class="mono">${esc(m.none.where)}</span>` : "this profile's saves folder"}. Play and save once, then check again. Are your saves somewhere else? <a href="#settings" data-part="logs-setting">Set the game logs folder in Settings</a> (Concord looks for the saves in the same My Games folder).`, action: { label: "Check again", action: "check", card: "saves" }, cmd: "saves" }));
+    if (m.state === "empty") return frame(ui.emptyState({ title: "Not checked yet", body: "Concord has not read a save of this profile yet. Check now reads the newest one, on a copy, and looks for what stops a save from loading: script text that is too long, stuck scripts, mod data that keeps growing. Your saves are never changed. If this profile has no save, there is nothing to read: play, save once, then check again.", action: { label: "Check now", action: "check", card: "saves" }, cmd: "saves" }));
     const s = m.s, v = VERDICT[s.verdict] || ["grey", s.verdict];
     const l = longest(s), susp = top(s.suspended_by_script), act = top(s.active_by_script);
     const fixes = (s.fixes || []).map(parseFix);
@@ -112,7 +122,7 @@
   function text(m) {
     if (m.state !== "ok") return "Saves: not checked yet.";
     const s = m.s;
-    return [`Newest save: ${shareName(s.save)} (${day(s.written)}): ${s.verdict} - ${plainLine(s.verdict_line)}`, ...(s.fixes || []).map((f) => `Known fix: ${f}`)].join("\n");
+    return [`Newest save: ${publicName(s.save)} (${day(s.written)}): ${s.verdict} - ${plainLine(s.verdict_line)}`, ...(s.fixes || []).map((f) => `Known fix: ${f}`)].join("\n");
   }
 
   const plan = () => ({ title: "Saves", steps: [

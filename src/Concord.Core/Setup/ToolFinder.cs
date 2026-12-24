@@ -55,7 +55,16 @@ public static class ToolFinder
     /// <summary>Tests point Concord's own folder elsewhere (null = the folder concord.exe runs from).</summary>
     public static string? ConcordDirOverride { get; set; }
 
-    public static string ConcordDir => (ConcordDirOverride ?? AppContext.BaseDirectory).TrimEnd('\\', '/');
+    public static string ConcordDir => ConcordDirOverride?.TrimEnd('\\', '/') ?? HomeOf(AppContext.BaseDirectory);
+
+    /// <summary>The folder people unzipped, from the one the program files are in: the download keeps those in app\ and
+    /// concord.exe above it, so tools\, plugin\ and companion\ stay where a person sees them.</summary>
+    public static string HomeOf(string programDir)
+    {
+        var dir = programDir.TrimEnd('\\', '/');
+        return string.Equals(System.IO.Path.GetFileName(dir), "app", StringComparison.OrdinalIgnoreCase)
+            && System.IO.Path.GetDirectoryName(dir) is { Length: > 0 } above && File.Exists(System.IO.Path.Combine(above, "concord.exe")) ? above : dir;
+    }
 
     /// <summary>Concord\tools\: unzip standalone tools here.</summary>
     public static string ToolsDir => System.IO.Path.Combine(ConcordDir, "tools");
@@ -65,7 +74,10 @@ public static class ToolFinder
     public static string OwnFolder(string name) => System.IO.Path.Combine(ToolsDir, Get(name).Label);
 
     /// <summary>How many folders below a searched folder the program file may be.</summary>
-    public const int Depth = 3;
+    public const int Depth = 6;
+
+    /// <summary>InFolder looks into at most this many folders (a folder full of mods set as a tool's folder).</summary>
+    public const int MaxDirs = 3000;
 
     /// <summary>Every remembered path, by tool name. None when the file cannot be read just now.</summary>
     public static Dictionary<string, string> All()
@@ -110,7 +122,8 @@ public static class ToolFinder
         var tool = Get(name);
         var exe = Resolve(path, tool.Program) ?? throw new FileNotFoundException(
             $"no {tool.Program} at {path} (give the program file, or a folder that holds it up to {Depth} folders down)");
-        Write(all => all[tool.Name] = exe);
+        // a file the person names is wanted: the switch "Do not use" is on again (0.2.2)
+        Write(all => { all[tool.Name] = exe; all.Remove(tool.Name + OffSuffix); });
         return exe;
     }
 
@@ -121,6 +134,20 @@ public static class ToolFinder
         var had = false;
         Write(all => had = all.Remove(tool.Name));
         return had;
+    }
+
+    private const string OffSuffix = "-off";
+
+    /// <summary>"Do not use houseCARL" (0.2.2): the person switched the tool off. Kept in tools.json, so the command line, the
+    /// window and the AI apps all follow it; it wins over every place the tool is found (HouseCarlClient.Locate).</summary>
+    public static bool IsOff(string name) => All().ContainsKey(Get(name).Name + OffSuffix);
+
+    /// <summary>Switches a tool off or on again; nothing is deleted, and the remembered path stays.</summary>
+    public static void Switch(string name, bool off)
+    {
+        var key = Get(name).Name + OffSuffix;
+        if (off) RememberValue(key, "1");
+        else if (All().ContainsKey(key)) ForgetValue(key);
     }
 
     /// <summary>Remembers a value that is no tool's program file (the game logs folder, Util.GameFolders) in the same file,
@@ -172,20 +199,24 @@ public static class ToolFinder
     public const string KeptMark = ".kept-";
 
     /// <summary>The program file in dir or up to depth folders below it, the shallowest first (by name within a level);
-    /// null when none.</summary>
+    /// null when none. Concord's own folders in tools\ (the .NET it lends, an install under way) are left out.</summary>
     public static string? InFolder(string dir, string program, int depth = Depth)
     {
         if (!Directory.Exists(dir)) return null;
         var level = new List<string> { dir };
+        var seen = 0;
         for (var d = 0; d <= depth && level.Count > 0; d++)
         {
-            foreach (var folder in level)
+            foreach (var folder in level.Take(MaxDirs - seen))
                 if (File.Exists(System.IO.Path.Combine(folder, program))) return System.IO.Path.GetFullPath(System.IO.Path.Combine(folder, program));
+            seen += level.Count;
             var next = new List<string>();
             foreach (var folder in level)
+                if (seen + next.Count >= MaxDirs) break;
+                else
                 try
                 {
-                    next.AddRange(Directory.GetDirectories(folder).Where(f => !System.IO.Path.GetFileName(f).Contains(KeptMark, StringComparison.OrdinalIgnoreCase))
+                    next.AddRange(Directory.GetDirectories(folder).Where(f => System.IO.Path.GetFileName(f) is var n && !n.Contains(KeptMark, StringComparison.OrdinalIgnoreCase) && n is not (DotNet.FolderName or ".incoming"))
                         .Order(StringComparer.OrdinalIgnoreCase));
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -193,6 +224,22 @@ public static class ToolFinder
         }
         return null;
     }
+
+    /// <summary>An archive of the tool lying in tools\ or tools\&lt;Label&gt;\, not unpacked (its name holds the tool's), the
+    /// newest; null when none.</summary>
+    public static string? ZipHere(string name)
+    {
+        var words = Get(name).FolderNames.Append(name).Select(Letters).Distinct().ToList();
+        try
+        {
+            return new[] { ToolsDir, OwnFolder(name) }.Where(Directory.Exists).SelectMany(d => new DirectoryInfo(d).EnumerateFiles())
+                .Where(f => f.Extension.ToLowerInvariant() is ".zip" or ".7z" or ".rar" && words.Any(w => Letters(f.Name).Contains(w)))
+                .MaxBy(f => f.LastWriteTimeUtc)?.FullName;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static string Letters(string s) => string.Concat(s.Where(char.IsLetterOrDigit)).ToLowerInvariant();
 
     /// <summary>One tool: the remembered path, then Concord\tools\, then a folder of its name next to Concord's folder (the
     /// label or another spelling, Tool.Folders), then later (each: where, in words, and how to look; a look that throws
@@ -237,7 +284,7 @@ public static class ToolFinder
         if (tool.Page.Length == 0)
             return $"{tool.Label} has no public download yet: if you have a copy, put it into its own folder inside Concord's tools folder " +
                    $"({OwnFolder(tool.Name)}), or point Concord at it with concord tools set {tool.Name} <path>";
-        return $"download {tool.Label}{(tool.Page.Length > 0 ? $" from {tool.Page}" : "")} and unzip it into its own folder inside Concord's tools folder ({OwnFolder(tool.Name)}), " +
-               $"or point Concord at it with concord tools set {tool.Name} <path>";
+        return $"download {tool.Label}{(tool.Page.Length > 0 ? $" from {tool.Page}" : "")} and drop the zip on Concord's window, or concord tools install <zip>, or unzip it into its own folder inside Concord's tools folder ({OwnFolder(tool.Name)})" +
+               $"{(tool.Name == "housecarl" ? " (do not run houseCARL-Setup.exe, it is only for AI apps)" : "")}, or point Concord at it with concord tools set {tool.Name} <path>";
     }
 }

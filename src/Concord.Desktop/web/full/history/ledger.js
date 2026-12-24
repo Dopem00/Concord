@@ -28,5 +28,8 @@ window.Concord = window.Concord || {};
   // the GUI's own save-clean (M19) and note entries)
   const KIND = { deploy: ["gold", "deploy"], update: ["gold", "update"], setting: ["grey", "setting"], mo2: ["grey", "MO2"], revert: ["amber", "revert"],
     "save-clean": ["green", "cleaned save"], tool: ["grey", "tool"], note: ["grey", "note"], patch: ["gold", "patch"] };
-  F.ledger = { FILE, fold, read, KIND };
+  // an MO2 change in words: its reason, without the prefix and the counts the file keeps beside it
+  const said = (e) => String(e.what || "").replace(/^MO2 write: /, "").replace(/ - mods: .* \| plugins: .*$/, "").replace(/^undo [0-9-]+ \((.*)\)$/, "Undone: $1");
+  const why = (e) => String(e.why || "").replace(/^concord mo2 [0-9-]+ by .*$/, "asked for through Concord");
+  F.ledger = { FILE, fold, read, KIND, said, why };
 })(window.Concord);

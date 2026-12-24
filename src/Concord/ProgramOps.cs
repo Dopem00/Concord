@@ -95,7 +95,9 @@ public static partial class Program
             using var meter = log.Part("Nexus changelogs", cand.Count, "pages");
             foreach (var (id, p) in NexusLive.Fetch(cand, UpdatesHttp, changelog: true, progress: RunLog.Jsonl ? null : RunLog.Line, counted: meter.Set))
             {
-                if (!p.Missing) cache.Pages[id] = p;
+                // a candidate has files: an answer without them failed, and is asked again next time (review 22 Dec, C)
+                if (p.Missing || p.Files.Count == 0) continue;
+                cache.Pages[id] = p;
                 cache.Changelogs.Add(id);
             }
         }
@@ -109,6 +111,7 @@ public static partial class Program
         // the workspace's redo records (concord redo) count like REDO_AFTER_UPDATE.md sections, with their state now
         var records = RedoNow(ws, inst);
         RedoRecords.MergeInto(redo, records);
+        foreach (var (k, v) in UpdatePlan.RedoNames(src.Redo)) redo[k] = v;
         var registry = UpdatePlan.Registry(src.Registry);
         var held = UpdatePlan.HeldList(src.Held).Concat(UpdatePlan.HeldPlan(src.HeldPlan)).ToList();
         bool HasDll(string folder)
@@ -116,7 +119,27 @@ public static partial class Program
             var d = Path.Combine(inst.ModsDir, folder, "SKSE", "Plugins");
             return Directory.Exists(d) && Directory.EnumerateFiles(d, "*.dll").Any();
         }
-        var r = UpdatePlan.Build(mods, pages, redo, registry, held, HasDll);
+        static IEnumerable<string> PluginsIn(string dir) => !Directory.Exists(dir) ? [] :
+            Directory.EnumerateFiles(dir).Where(f => Path.GetExtension(f).ToLowerInvariant() is ".esp" or ".esm" or ".esl");
+        // master -> the active plugins that name it (the winning copies' headers only, read when the first update asks)
+        var needs = new Lazy<ILookup<string, string>>(() =>
+        {
+            var where = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var mod in profile.EnabledModsLowToHigh())
+                foreach (var f in PluginsIn(Path.Combine(inst.ModsDir, mod))) where[Path.GetFileName(f)] = f;
+            return profile.Plugins().Where(p => p.Active && where.ContainsKey(p.Name))
+                .SelectMany(p => (Concord.Core.Steward.PatchFind.PatchIndex.TryReadMasters(where[p.Name]) ?? []).Select(m => (Master: m, p.Name)))
+                .ToLookup(x => x.Master, x => x.Name, StringComparer.OrdinalIgnoreCase);
+        });
+        int Dependents(string folder)
+        {
+            var own = PluginsIn(Path.Combine(inst.ModsDir, folder)).Select(f => Path.GetFileName(f)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return own.SelectMany(p => needs.Value[p]).Where(p => !own.Contains(p)).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        }
+        // only a list that uses PGPatcher has an output to make again
+        var pgOutput = new Lazy<bool>(() => profile.EnabledModsLowToHigh().Any(m => UpdatePlan.IsPgPatcherOutput(Path.Combine(inst.ModsDir, m))));
+        bool FeedsPgPatcher(string folder) => UpdatePlan.HasPbrFiles(Path.Combine(inst.ModsDir, folder)) && pgOutput.Value;
+        var r = UpdatePlan.Build(mods, pages, redo, registry, held, HasDll, Dependents, FeedsPgPatcher);
         r.Enabled = profile.EnabledModsLowToHigh().Count;
         r.NexusTaken = cache.Taken;
         (r.Offline, r.NoAnswer, r.NotAsked) = (offline, noAnswer, offline || noAnswer ? ids.Count : 0);
@@ -381,7 +404,6 @@ public static partial class Program
     private static int RunRedoUndo(Workspace ws, string store, RedoFile data, List<string> a, Dictionary<string, string> o)
     {
         var all = RedoApply.Changes(ws.StateDir);
-        if (a.Count < 2 || !all.Any(x => x.Id.Equals(a[1], StringComparison.OrdinalIgnoreCase))) SayDamaged<RedoSession>(RedoApply.SessionsDir(ws.StateDir));
         if (a.Count < 2)
         {
             if (all.Count == 0) { Console.WriteLine("no redo apply written in this workspace"); return 0; }
@@ -467,10 +489,10 @@ public static partial class Program
     }
 
     /// <summary>A check's report with no --out (review C41): the workspace's state folder when one is there (--workspace,
-    /// CONCORD_WORKSPACE or the last init), else null = printed only, nothing written.</summary>
+    /// or CONCORD_WORKSPACE), else null = printed only, nothing written.</summary>
     internal static string? ReportInWorkspace(Dictionary<string, string> o, string name)
     {
-        var root = o.GetValueOrDefault("workspace") is { Length: > 0 } w ? w : DefaultWorkspace();
+        var root = o.GetValueOrDefault("workspace") is { Length: > 0 } w ? w : EnvWorkspace();
         if (root is not { Length: > 0 } || !File.Exists(Path.Combine(root, "workspace.json"))) return null;
         return Path.Combine(Path.GetFullPath(root), "state", name);
     }

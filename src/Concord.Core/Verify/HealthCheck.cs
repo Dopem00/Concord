@@ -26,15 +26,17 @@ public static class HealthCheck
 {
     private static readonly string[] Newer = ["OUTDATED", "NEWER-SAME-NAME", "NEWER-OTHER-FILE"];
 
-    public static HealthSummary Build(Work.Workspace ws, DateTime now)
+    /// <param name="env">this PC's app settings (what a stopped `connect` left); null: not looked at</param>
+    public static HealthSummary Build(Work.Workspace ws, DateTime now, Setup.AppEnv? env = null)
     {
         var st = ws.StateDir;
-        var lines = new List<HealthLine>();
+        var lines = Work.HalfDone.Find(ws, env).Select(h => new HealthLine("Half done", "needs", h.Text, h.Next)).ToList();
 
         // crashes: open ones, a known fix not installed, crashes that came back
         if (Json.Read<CrashReport>(Path.Combine(st, "crashes.json")) is { } c)
         {
-            var open = c.Groups.Count(g => g.Reopened || g.Counts && g.Verdict == null);
+            // a crash whose fix went in after it needs only a tick, not the user (as the window's Crashes card)
+            var open = c.Groups.Count(g => g.Reopened || g.Counts && g.Verdict == null && !g.KnownFixes.Any(f => f.InstalledIn != null && !f.CrashedSince));
             var fix = c.Groups.SelectMany(g => g.KnownFixes.Where(f => f.InstalledIn == null).Select(f => (g, f))).FirstOrDefault();
             var back = c.Groups.Count(g => g.Reopened);
             lines.Add(c.Groups.Count == 0
@@ -79,7 +81,7 @@ public static class HealthCheck
         if (health == null && hc == null) lines.Add(new("Plugins", "unknown", "Not checked yet.", "concord deps"));
         else if (masters > 0) lines.Add(new("Plugins", "needs", $"{Count(masters, "plugin")} {(masters == 1 ? "needs a master that is" : "need masters that are")} not active: the game will not start.", "Open Plugin check for which ones."));
         else if (Json.Read<LightIdReport>(LightId.FileFor(st)) is { Look: > 0 } lid)
-            lines.Add(new("Plugins", "look", $"{Count(lid.Rows.Count(x => x.Items.Any(i => i.Look)), "plugin has", "plugins have")} IDs too high for a light master: in game they change the wrong object or add a copy.", "Open Plugin check, then Light IDs."));
+            lines.Add(new("Plugins", "look", $"{Count(lid.Rows.Count(x => x.Items.Any(i => i.Look)), "plugin has", "plugins have")} IDs too high for a light plugin (light master): in game they change the wrong object or add a copy.", "Open Plugin check, then IDs in light plugins."));
         else lines.Add(new("Plugins", hc == null ? "unknown" : "ok", hc == null ? "Every plugin's masters are there. houseCARL's plugin check has not run." : "Every plugin's masters are there."));
 
         // updates: newer files on Nexus

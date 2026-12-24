@@ -48,6 +48,54 @@ public static class KnownFixesTests
         Assert.Equal("", Ids(KnownFixes.ForCrash(fixes, "nvwgf2umx.dll+03F7C3A", () => "Skyrim SSE v1.7.104")), "a driver crash names no fix");
     }
 
+    /// <summary>A made-up log in Crash Logger's format: the header, the exception line, the crash's frame and one more frame,
+    /// each with its Address Library id behind "->" (null: a log without ids).</summary>
+    private static string Log(string game, string location, string? id, string frame = "SkyrimSE.exe+0111111\tFUN_1 -> 1+0x1") =>
+        $"CRASH TIME: 2026-12-23 01:00:00\n{game}\nCrashLoggerSSE v1-29-3-0\n\nUnhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x7FF6B3684D9F {location}\tcmp [rdi], eax\n\n" +
+        $"CALL STACK ([P]robable / [S]tack scan):\n\t[ 0][P] 0x7FF6B3684D9F                   {location}\tcmp [rdi], eax{(id != null ? $" -> {id}\tcmp [rdi], eax" : "")}\n\t[ 3][P] 0x7FF6B3684E00                   {frame}\n";
+
+    [Test]
+    public static void An_address_library_id_matches_on_every_version()
+    {
+        var fixes = KnownFixes.Load();
+        string On(string game, string location, string? id, string frame = "SkyrimSE.exe+0111111\tFUN_1 -> 1+0x1") =>
+            Ids(KnownFixes.ForCrash(fixes, location, () => Log(game, location, id, frame)));
+
+        // the address of a game version no rule lists: the id says it
+        Assert.Equal("papyrus-long-string", On("Skyrim SSE v1.6.353", "SkyrimSE.exe+137B22D", "104661+0x2ED"), "1.6.353 by id");
+        Assert.Equal("papyrus-long-string", On("Skyrim SSE v1.7.200", "SkyrimSE.exe+1500000", "104661+0x2ED"), "a later 1.7 by id");
+        Assert.Equal("papyrus-long-string", On("Skyrim SSE v1.5.97", "SkyrimSE.exe+12515D4", "97939+0x44"), "1.5.97 by its own id");
+        Assert.Equal("", On("Skyrim SSE v1.6.353", "SkyrimSE.exe+137B22E", "104661+0x2EE"), "another place in the same function");
+        Assert.Equal("", On("Skyrim SSE v1.6.353", "SkyrimSE.exe+1111111", "97939+0x44"), "1.5.97's number on 1.6 is another function");
+        Assert.Equal("", On("Skyrim SSE v1.6.353", "SkyrimSE.exe+1111111", "2104661+0x2ED"), "a longer id is another id");
+        Assert.Equal("", On("Skyrim SSE v1.6.353", "SomeMod.dll+0001000", "104661+0x2ED"), "an id behind a DLL's frame is not the crash");
+
+        const string ae = "SkyrimSE.exe+04DD449\tFUN_1404dd3e0 -> 30933+0x69", se = "SkyrimSE.exe+0481289\tFUN_140481220 -> 30122+0x69";
+        Assert.Equal("door-path-null-cell", On("Skyrim SSE v1.6.1130", "SkyrimSE.exe+01AF6FF", "13663+0x1F", ae), "door, 1.6.1130, no function name");
+        Assert.Equal("door-path-null-cell", On("Skyrim SSE v1.5.97", "SkyrimSE.exe+0132BEF", "12210+0x1F", se), "door, 1.5.97");
+        Assert.Equal("door-path-null-cell", On("Skyrim VR v1.4.15", "SkyrimVR.exe+014339F", "12210+0x1F", se.Replace("SkyrimSE", "SkyrimVR")), "door, VR");
+        Assert.Equal("", On("Skyrim SSE v1.6.1130", "SkyrimSE.exe+01AF6FF", "13663+0x1F"), "the lock without the door search is another crash");
+        Assert.Equal("", On("Skyrim SSE v1.6.1130", "SkyrimSE.exe+01AF6FF", "13663+0x1F", se), "30122 on 1.6 is not the door search");
+    }
+
+    [Test]
+    public static void Logs_without_ids_match_by_the_address_of_their_version()
+    {
+        var fixes = KnownFixes.Load();
+        foreach (var (game, at) in new[] { ("SkyrimSE v1.7.104", "SkyrimSE.exe+14AA7ED"), ("SkyrimSE v1.6.1170", "SkyrimSE.exe+143E7DD"), ("SkyrimSE v1.6.640", "SkyrimSE.exe+13789ED"),
+                     ("SkyrimSE v1.5.97", "SkyrimSE.exe+12515D4"), ("Skyrim VR v1.4.15", "SkyrimVR.exe+12AC034") })
+        {
+            Assert.Equal("papyrus-long-string", Ids(KnownFixes.ForCrash(fixes, at, () => Log(game, at, null))), $"long string on {game}");
+            Assert.Equal("", Ids(KnownFixes.ForCrash(fixes, at, () => Log("SkyrimSE v1.6.353", at, null))), $"{at} on another version");
+        }
+        const string door = "SkyrimSE.exe+0111111\tTeleportDoorSearch::ExpandNode";
+        foreach (var (game, at) in new[] { ("SkyrimSE v1.7.104", "SkyrimSE.exe+01B4D9F"), ("SkyrimSE v1.6.1170", "SkyrimSE.exe+01AF7EF"), ("SkyrimSE v1.6.640", "SkyrimSE.exe+0170EBF") })
+        {
+            Assert.Equal("door-path-null-cell", Ids(KnownFixes.ForCrash(fixes, at, () => Log(game, at, null, door))), $"door on {game}");
+            Assert.Equal("", Ids(KnownFixes.ForCrash(fixes, at, () => Log(game, at, null))), $"{at} without the door search");
+        }
+    }
+
     [Test]
     public static void One_address_three_fixes_the_stack_tells_which()
     {
@@ -147,7 +195,7 @@ public static class KnownFixesTests
             Assert.True(f.Url.StartsWith("https://www.nexusmods.com/skyrimspecialedition/mods/", StringComparison.Ordinal), $"{f.Id}: a Nexus page");
             Assert.True(f.Author.Length > 1 && f.Source.Length > 10 && f.Fixes.Length > 10, $"{f.Id}: author, source, what");
             Assert.True(f.Crash.Count + f.Log.Count + f.Dll.Count + f.Papyrus.Count > 0 || f.Id == "facemorphlock", $"{f.Id}: something to match");
-            Assert.True(f.Crash.All(c => c.Runtime == null || builds.Contains(c.Runtime)), $"{f.Id}: a known game build");
+            Assert.True(f.Crash.All(c => c.Runtime == null || builds.Contains(c.Runtime) || c.Id && c.Runtime == "ae"), $"{f.Id}: a known game build");
         }
     }
 }

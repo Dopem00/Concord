@@ -76,6 +76,10 @@ public static class EspRecords
 
     public static uint Sig(string s) => (uint)(s[0] | s[1] << 8 | s[2] << 16 | s[3] << 24);
 
+    /// <summary>A size field as a number to add to a place in the file. One that no plugin can have (a broken file) comes back
+    /// as 1 GB: past the end of any plugin, and never below zero, where a walk would go back or stand still.</summary>
+    public static int Size(ReadOnlySpan<byte> at) => (int)Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(at), 0x3FFFFFFF);
+
     public static string SigName(uint sig) =>
         string.Create(4, sig, (c, v) => { for (var i = 0; i < 4; i++) c[i] = (char)((v >> (8 * i)) & 0xFF); });
 
@@ -188,7 +192,7 @@ public static class EspRecords
         try
         {
             using var z = new ZLibStream(new MemoryStream(raw[4..].ToArray()), CompressionMode.Decompress);
-            var outBuf = new byte[expect];
+            var outBuf = new byte[Math.Min(expect, (raw.Length + 1L) * 1040)];   // zlib never packs tighter: a bigger size is a broken one
             var read = 0;
             while (read < outBuf.Length)
             {

@@ -40,7 +40,7 @@ public static class ToolDropTests
     }
 
     /// <summary>The folder the ReSaver++ download unpacks to (ReSaverPP.exe and resaverpp-cli.exe), on the row and on the
-    /// panel; the window's exe dropped means the CLI beside it; one folder down is found, two are not.</summary>
+    /// panel; the window's exe dropped means the CLI beside it; folders further down are found, up to ToolDrop.Depth.</summary>
     [Test]
     public static void AFolderOrExeResolvesToTheProgram()
     {
@@ -54,9 +54,12 @@ public static class ToolDropTests
 
         var parent = Path.GetDirectoryName(rs)!;
         One(ToolDrop.Resolve(parent, "resaver"), "resaver", cli, "one folder up (the program one level down)");
-        var two = Path.GetDirectoryName(Touch(Path.Combine(Temp.Dir("deep"), "a", "b", "resaverpp-cli.exe")))!;
-        Assert.Contains("found no resaverpp-cli.exe", Refused(ToolDrop.Resolve(Path.GetDirectoryName(Path.GetDirectoryName(two))!, "resaver"), "two folders down"),
-            "two folders down is not searched");
+        var deep = Temp.Dir("deep");
+        var two = Touch(Path.Combine(deep, "a", "b", "resaverpp-cli.exe"));
+        One(ToolDrop.Resolve(deep, "resaver"), "resaver", two, "two folders down (tooldrop_1224)");
+        var far = Temp.Dir("far");
+        Touch(Path.Combine(far, "1", "2", "3", "4", "5", "6", "7", "resaverpp-cli.exe"));
+        Assert.Contains("found no resaverpp-cli.exe", Refused(ToolDrop.Resolve(far, "resaver"), "seven folders down"), "a bounded search");
 
         var hc = Touch(Path.Combine(Temp.Dir("hc"), "server", "housecarl-mcp.exe"));
         One(ToolDrop.Resolve(Path.GetDirectoryName(Path.GetDirectoryName(hc))!, null), "housecarl", hc, "houseCARL's folder on the panel");
@@ -151,6 +154,115 @@ public static class ToolDropTests
         return (JsonObject)r["data"]!;
     }
 
+    /// <summary>The answer "Use it where it is" to the question about a folder.</summary>
+    private static async Task<JsonObject> Used(BridgeHost h, JsonObject asked)
+    {
+        Assert.True(asked["ask"]?.GetValue<bool>() == true && asked["exe"] != null, "asked first: " + Json.Text(asked));
+        var r = Json.Parse(await h.HandleAsync(Json.Req("drop.route", new JsonObject { ["dropId"] = asked["dropId"]!.DeepClone(), ["target"] = "use:" + asked["tool"]!.GetValue<string>() })));
+        Assert.True(Json.Ok(r), "use: " + Json.Text(r));
+        return (JsonObject)r["data"]!;
+    }
+
+    /// <summary>Windows' Extract All: a folder named as the zip, the zip's own folder in it, then houseCARL\server (the
+    /// owner's helper programs, 24 Dec). The nearest copy counts, and an older one deeper down is not asked about.</summary>
+    [Test]
+    public static void AnExtractAllFolderIsFound()
+    {
+        var root = Path.Combine(Temp.Dir("x"), "houseCARL 181738 2.2.3 2026-12-08T09-34Z OyYrP2IC1");
+        var hc = Touch(Path.Combine(root, "houseCARL", "housecarl", "server", "housecarl-mcp.exe"));
+        Touch(Path.Combine(root, "houseCARL", "houseCARL-Setup.exe"));
+        One(ToolDrop.Resolve(root, null), "housecarl", hc, "the folder Extract All made");
+        One(ToolDrop.Resolve(Path.GetDirectoryName(root)!, "housecarl"), "housecarl", hc, "one folder above it");
+        Assert.Equal(Path.Combine(root, "houseCARL", "housecarl"), ToolDrop.ProgramFolder(new("housecarl", "houseCARL", hc)), "the program's own folder, not the whole download");
+        Touch(Path.Combine(root, "houseCARL", "housecarl", "server", "old", "housecarl-mcp.exe"));
+        One(ToolDrop.Resolve(root, null), "housecarl", hc, "the nearest one");
+    }
+
+    /// <summary>houseCARL-Setup.exe is for AI apps and is never run (LEAD_NOTE_1): the program in its folder counts, else
+    /// the words say what to do.</summary>
+    [Test]
+    public static void TheSetupProgramIsNeverRun()
+    {
+        var dl = Temp.Dir("setup");
+        var setup = Touch(Path.Combine(dl, "houseCARL-Setup.exe"));
+        foreach (var name in new[] { "housecarl", null })
+        {
+            var why = Refused(ToolDrop.Resolve(setup, name), "alone");
+            Assert.Contains("only for AI apps", why, "what it is");
+            Assert.Contains("Drop the zip instead", why, "what to do");
+        }
+        var hc = Touch(Path.Combine(dl, "housecarl", "server", "housecarl-mcp.exe"));
+        One(ToolDrop.Resolve(setup, null), "housecarl", hc, "the program beside it");
+    }
+
+    /// <summary>A zip, 7z or rar goes back to the page as an archive from every zone: the install dialog looks into it.
+    /// Nothing is set, and the Mod Organizer check is not asked.</summary>
+    [Test]
+    public static async Task AZipIsAnArchiveOnEveryPage()
+    {
+        var (h, ui, cli) = Make(Capability.LogsFolder);
+        foreach (var ext in new[] { ".zip", ".7z", ".RAR" })
+        foreach (var target in new[] { "settool:any", "settool:housecarl", "setup", "settings" })
+        {
+            var zip = Touch(Path.Combine(Temp.Dir("zip"), "houseCARL 181738 2.2.3" + ext));
+            var r = await Route(h, ui, zip, target);
+            Assert.True(r["archive"]?.GetValue<bool>() == true && r["target"]?.GetValue<string>() == "settool" && r["refused"] == null, $"{ext} on {target}: {Json.Text(r)}");
+            Assert.Equal(zip, r["path"]?.GetValue<string>(), "its path");
+        }
+        Assert.Equal(0, cli.ToolsSet.Count, "nothing set");
+        h.Dispose();
+    }
+
+    /// <summary>A dropped folder is asked about once, with a copy recommended when it lies in Downloads or Temp; one in
+    /// Concord's own tools folder is taken at once.</summary>
+    [Test]
+    public static async Task AFolderIsAskedAboutOnce()
+    {
+        var (h, ui, cli) = Make(Capability.LogsFolder);
+        var root = Path.Combine(Temp.Dir("ask"), "Downloads", "hc");
+        var hc = Touch(Path.Combine(root, "housecarl", "server", "housecarl-mcp.exe"));
+        foreach (var target in new[] { "settool:any", "settool:housecarl", "settings", "setup" })
+        {
+            var r = await Route(h, ui, root, target);
+            Assert.True(r["ask"]?.GetValue<bool>() == true && r["recommend"]?.GetValue<bool>() == true && r["can_copy"]?.GetValue<bool>() == true, target + ": " + Json.Text(r));
+            Assert.Equal(Path.Combine(root, "housecarl"), r["folder"]?.GetValue<string>(), "what a copy would take");
+        }
+        Assert.Equal(0, cli.ToolsSet.Count, "nothing set before the answer");
+        await Used(h, await Route(h, ui, root, "settool:any"));
+        Assert.Equal(hc, cli.ToolsSet.GetValueOrDefault("housecarl"), "used where it is");
+        h.Dispose();
+    }
+
+    /// <summary>A program lying loose in Downloads: its folder is never copied. A drive neither.</summary>
+    [Test]
+    public static void ALooseFolderIsNotCopied()
+    {
+        var user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        Assert.False(ToolDrop.CanCopy(user) || ToolDrop.CanCopy(Path.Combine(user, "Downloads")) || ToolDrop.CanCopy(Path.GetPathRoot(user)!) || ToolDrop.CanCopy(Path.GetTempPath()), "not these");
+        Assert.True(ToolDrop.CanCopy(ReSaverFolder()), "a program's own folder");
+        Assert.True(ToolDrop.Fleeting(@"C:\Users\you\Downloads\hc") && !ToolDrop.Fleeting(@"C:\Tools\hc"), "Downloads is emptied");
+    }
+
+    /// <summary>Choose the folder... and Choose the zip...: the same answers as a drop.</summary>
+    [Test]
+    public static async Task TheFolderPickerAnswersAsADrop()
+    {
+        var (h, ui, cli) = Make(Capability.LogsFolder);
+        var rs = ReSaverFolder();
+        ui.FolderAnswer = rs;
+        async Task<JsonObject> Pick(string target) => Json.Parse(await h.HandleAsync(Json.Req("pickFolder", new JsonObject { ["target"] = target })));
+        var r = await Pick("settool:resaver");
+        Assert.True(Json.Ok(r), Json.Text(r));
+        await Used(h, (JsonObject)r["data"]!);
+        Assert.Equal(Path.Combine(rs, "resaverpp-cli.exe"), cli.ToolsSet.GetValueOrDefault("resaver"), "set");
+        r = await Pick("settool:housecarl");
+        Assert.Contains("found no housecarl-mcp.exe", r["data"]?["refused"]?.GetValue<string>() ?? "", "the wrong folder: said");
+        ui.FolderAnswer = null;
+        Assert.Equal(true, (await Pick("settool:resaver"))["data"]?["cancelled"]?.GetValue<bool>(), "cancelled");
+        Assert.Equal("bad-field", Json.Code(await Pick("settool:nope")), "an unknown tool");
+        h.Dispose();
+    }
+
     /// <summary>Through the host: the drop ends in `concord tools set` with the program, as Set file... does; a refusal
     /// sets nothing; several tools wait for the page's answer under a new drop id.</summary>
     [Test]
@@ -158,7 +270,7 @@ public static class ToolDropTests
     {
         var (h, ui, cli) = Make(Capability.LogsFolder);
         var rs = ReSaverFolder();
-        var r = await Route(h, ui, rs, "settool:resaver");
+        var r = await Used(h, await Route(h, ui, rs, "settool:resaver"));
         var exe = Path.Combine(rs, "resaverpp-cli.exe");
         Assert.Equal(exe, r["exe"]?.GetValue<string>(), "the answer names the program");
         Assert.Equal(exe, cli.ToolsSet.GetValueOrDefault("resaver"), "concord tools set resaver <resaverpp-cli.exe>");
@@ -175,7 +287,7 @@ public static class ToolDropTests
         r = await Route(h, ui, both, "settool:any");
         Assert.Equal(2, (r["choose"] as JsonArray)?.Count ?? 0, "two tools: the page asks");
         Assert.False(cli.ToolsSet.ContainsKey("housecarl") || cli.ToolsSet.ContainsKey("ffmpeg"), "nothing set yet");
-        var again = Json.Parse(await h.HandleAsync(Json.Req("drop.route", new JsonObject { ["dropId"] = r["dropId"]!.DeepClone(), ["target"] = "settool:housecarl" })));
+        var again = Json.Parse(await h.HandleAsync(Json.Req("drop.route", new JsonObject { ["dropId"] = r["dropId"]!.DeepClone(), ["target"] = "use:housecarl" })));
         Assert.True(Json.Ok(again), "the answer: " + Json.Text(again));
         Assert.Equal(hc, cli.ToolsSet.GetValueOrDefault("housecarl"), "houseCARL set after the answer");
         Assert.Equal(hc, h.Settings.HouseCarl, "and the window's own copy");
@@ -183,7 +295,7 @@ public static class ToolDropTests
 
         var ff = Path.Combine(both, "ffmpeg.exe");
         cli.RefuseTools.Add(ff);
-        r = await Route(h, ui, ff, "settool:ffmpeg");
+        r = await Used(h, await Route(h, ui, ff, "settool:ffmpeg"));
         Assert.Contains("no ffmpeg program", r["refused"]?.GetValue<string>() ?? "", "the CLI's refusal comes back as the reason");
 
         h.Drop([rs], 5, 5);
@@ -200,10 +312,10 @@ public static class ToolDropTests
     {
         var (h, ui, cli) = Make();
         var rs = ReSaverFolder();
-        var r = await Route(h, ui, rs, "settool:resaver");
+        var r = await Used(h, await Route(h, ui, rs, "settool:resaver"));
         Assert.True(r["exe"] != null && h.Settings.ReSaver == rs && cli.ToolsSet.Count == 0, "ReSaver++: the window's own: " + Json.Text(r));
         var ff = Touch(Path.Combine(Temp.Dir("ff"), "ffmpeg.exe"));
-        r = await Route(h, ui, ff, "settool:ffmpeg");
+        r = await Used(h, await Route(h, ui, ff, "settool:ffmpeg"));
         Assert.Contains("older than the window", r["refused"]?.GetValue<string>() ?? "", "ffmpeg: says why");
         h.Dispose();
     }
@@ -232,7 +344,7 @@ public static class ToolDropTests
         {
             var ui = new FakeUi();
             var h = new BridgeHost(new BridgeOptions { ConcordExe = concord, SettingsPath = Path.Combine(Temp.Dir("gui"), "settings.json"), StopGrace = TimeSpan.FromSeconds(1) }, ui);
-            var r = await Route(h, ui, folder, "settool:any");
+            var r = await Used(h, await Route(h, ui, folder, "settool:any"));
             var exe = Path.Combine(folder, "resaverpp-cli.exe");
             Assert.Equal(exe, r["exe"]?.GetValue<string>(), "the drop's answer: " + Json.Text(r));
             var p = Process.Start(new ProcessStartInfo(concord) { ArgumentList = { "tools", "--json" }, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true })!;

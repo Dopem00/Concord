@@ -37,12 +37,16 @@ public static class CommandLineTests
         new(["tools", "list"]), new(["tools", "--json"]), new(["tools", "install", "{zip}", "--name", "resaver", "--dry-run", "--json"]), new(["tools", "install", "{zip}", "--name", "resaver", "--json"]), new(["tools", "install", "{zip}", "--name", "resaver", "--update", "--fingerprint", "--json"]),
         new(["tools", "remove", "resaver", "--json"]), new(["tools", "set", "logs", "{logs}"]), new(["tools", "forget", "resaver"]),
         new(["tools", "open", "resaver", "--json"], "opens a folder window on this PC"),
+        new(["tools", "get", "housecarl", "--dry-run", "--json"]), new(["tools", "get", "housecarl", "--json"], "downloads a program"), new(["tools", "get", "housecarl", "--json", "--update"], "downloads a program"),
         new(["decide", "show", "--json"]), new(["pin", "list"]), new(["pin", "check"]), new(["redo", "show"]), new(["redo", "check"]), new(["redo", "list"]),
         new(["devbench", "status", "--json"]), new(["devbench", "run", "a-test", "--json", "--set", "a=1"], Game),
         new(["perf", "status", "--json"]), new(["perf", "explain"]), new(["perf", "on", "--until-exit", "--elevated"], Game), new(["perf", "off"], Game), new(["perf", "ab", "--log", "x.csv", "--arm", "A", "--note", "n"], Game),
         new(["test", "plan"]), new(["test", "export"]),
         new(["patches", "local"]), new(["patches", "pool"]), new(["patches", "fomod"]), new(["patches", "facts", "--out", "facts-1.json"]),
         new(["patches", "age", "--facts", "{ws}\\state\\facts-1.json", "--master", "A.esp", "--out", "age-1.json"]), new(["patches", "compare", "--current", "s.json"]),
+        new(["patches", "search", "--pair", "A.esp=12=Mod A", "--pair", "B.esp=34=Mod B"]), new(["patches", "candidates", "build"]),
+        new(["patches", "candidates", "mark", "candidates.json", "--pair", "A.esp", "B.esp", "--file", "P.esp", "--status", "verified", "--by", "you (Concord Desktop)", "--what", "a test", "--evidence", "https://www.nexusmods.com/skyrimspecialedition/mods/12"]),
+        new(["test", "record", "no-such-test", "passed"]),
         new(["patches", "capture", "--patch", "A.esp"]), new(["patches", "track", "--patch", "A.esp"]), 
         new(["patches", "review", "--snapshot", "s.json", "--decision", "checked", "--scope", "records", "--basis", "user-preference", "--reason", "a test", "--by", "user", "--id", "r1", "--reviews", "{ws}\\decisions\\patch-tracking\\reviews.json"]),
         new(["catalog", "status", "--format", "json"]), new(["catalog", "where"]), new(["catalog", "history", "9200", "--format", "json"]), new(["catalog", "search", "Armour", "--format", "json"]),
@@ -58,15 +62,17 @@ public static class CommandLineTests
         new(["ledger", "repair", "--notes", "{notes}", "--dry-run"]), new(["ledger", "repair", "--notes", "{notes}"]),
         new(["eslifier", "slots", "--json"]), new(["eslifier", "slots", "--json", "--no-save", "--no-dlls"]), new(["eslifier", "slots", "--save", "Save 212"]),
         new(["eslifier", "find", "--json"]), new(["eslifier", "check", "--json"]), new(["eslifier", "open", "--launch"], "starts ESLifier"),
+        new(["symptom", "list", "--json"]), new(["symptom", "npc-no-attack", "--json"]),
         new(["itm", "status", "--json"]), new(["itm", "check", "--json"]), new(["itm", "plan", "A.esp", "--json"]), new(["itm", "undo", "A.esp"]), new(["itm", "apply", "A.esp"], "starts xEdit"),
         new(["darkface", "status", "--json"]), new(["darkface", "status", "--json", "--all"]), new(["darkface", "explain", "A.esp|000800", "--json"]), new(["darkface", "plan", "--json", "--mod", "Some Mod"]),
         new(["darkface", "apply"]), new(["darkface", "apply", "--mod", "Some Mod"]), new(["darkface", "undo"]),
         new(["crash", "loop", "status", "--json"]), new(["crash", "loop", "plan", "--json"]), new(["crash", "loop", "verify", "--json", "--sessions", "3"]), new(["crash", "loop", "checkin", "--json", "--note", "a test"]),
-        new(["bisect", "cell", "status", "--json"]),
-        new(["fixit"]), new(["fixit", "links", "--json"]), new(["fixit", "links", "--apply"]), new(["fixit", "changes", "--json"]), new(["fixit", "undo", "20261222-120000-a1b2"]), new(["fixit", "undo", "20261222-120000-a1b2", "--apply"]),
-        new(["mo2", "status"]), new(["mo2", "check"]), new(["mo2", "list", "--json"]), new(["mo2", "changes", "--json"]), new(["mo2", "set", "--mod", "Some Mod", "--on"]), new(["mo2", "set", "--mod", "Some Mod", "--off", "--apply"]),
+        new(["bisect", "cell", "status", "--json"]), new(["bisect", "cell", "init", "--cell", "Tamriel:5,-1", "--candidates", "A.esp;B.esp"]), new(["bisect", "cell", "record", "--verdict", "clean"]), new(["bisect", "cell", "abort"]),
+        new(["crash", "loop", "track", "--crash-log", "crash-2026-12-22-21-04-11.log", "--fix", "a test"]),
+        new(["fixit"]), new(["fixit", "files"]), new(["fixit", "files", "--refresh"]), new(["fixit", "links", "--json"]), new(["fixit", "links", "--apply"]), new(["fixit", "changes", "--json"]), new(["fixit", "undo", "20261222-120000-a1b2"]), new(["fixit", "undo", "20261222-120000-a1b2", "--apply"]),
+        new(["mo2", "status"]), new(["mo2", "check"]), new(["mo2", "changes", "--json"]), new(["mo2", "list", "--json"]), new(["mo2", "set", "--mod", "Some Mod", "--off", "--with-plugins", "--json"]), new(["mo2", "set", "--mod", "Some Mod", "--on"]), new(["mo2", "set", "--mod", "Some Mod", "--off", "--apply"]),
         new(["mo2", "set", "--plugin", "A.esp", "--before", "B.esp"]), new(["mo2", "set", "--plugin", "A.esp", "--after", "B.esp"]), new(["mo2", "undo", "20261222-120000-a1b2"]), new(["mo2", "undo", "20261222-120000-a1b2", "--apply"]),
-        new(["redo", "apply", "--dry-run", "--json"]), new(["redo", "apply", "--yes"]), new(["redo", "undo"]), new(["redo", "undo", "20261222-120000-a1b2", "--yes"]),
+        new(["redo", "add", "--mod", "Some Mod", "--file", "a.ini", "--change", "a test", "--set", "fShake=0.0", "--why", "a reason"]), new(["redo", "apply", "--dry-run", "--json"]), new(["redo", "apply", "--yes"]), new(["redo", "undo"]), new(["redo", "undo", "20261222-120000-a1b2", "--yes"]),
         new(["navmesh", "check"]), new(["navmesh", "show"]), new(["navmesh", "list"]), new(["navmesh", "why", "0001A26F"]), new(["navmesh", "diff", "A.esp", "B.esp"]), new(["navmesh", "preflight", "0001A26F"]),
         new(["navmesh", "cells"]), new(["navmesh", "status"]), new(["navmesh", "plan", "nvpp"]), new(["navmesh", "nvpp", "check", "--plugins", "A.esp"]), new(["navmesh", "nvpp", "verify", "--patch", "{new}"]),
         new(["xfix", "assets", "--json"]), new(["xfix", "stacked", "--json", "--plan"]), new(["xfix", "keywords", "--json", "--plan"]), new(["xfix", "gear", "--json", "--plan"]), new(["xfix", "zrange", "--json", "--plan"]),
@@ -74,10 +80,13 @@ public static class CommandLineTests
         new(["xfix", "changes", "--json"]), new(["xfix", "undo", "20261222-120000-a1b2"]), new(["xfix", "undo", "20261222-120000-a1b2", "--apply"]), new(["xfix", "undo", "20261222-120000-a1b2", "--all"]), new(["xfix", "undo", "20261222-120000-a1b2", "--all", "--apply"]),
         new(["hotkeys"]), new(["hotkeys", "set", "config:skse/plugins/a.ini#Keys.iShow", "--code", "65", "--json"]), new(["hotkeys", "set", "config:skse/plugins/a.ini#Keys.iShow", "--code", "65", "--apply", "--json"]), new(["hotkeys", "changes", "--json"]),
         new(["hotkeys", "undo", "20261222-120000-a1b2"]), new(["hotkeys", "undo", "20261222-120000-a1b2", "--apply"]), new(["hotkeys", "reapply", "--json"]), new(["hotkeys", "reapply", "--json", "--apply"]),
-        new(["clashes", "read", "--mod", "A Mod;B Mod", "--force", "--json"]), new(["clashes", "mods", "--json"]), new(["clashes", "status", "--json"]),
-        new(["clashes", "decide", "fine", "--mod", "A Mod", "--card", "loses|look|Skyrim.esm|NPC_"]), new(["clashes", "decide", "later", "--mod", "A Mod", "--record", "000007:Skyrim.esm"]), new(["clashes", "decide", "clear", "--mod", "A Mod"]),
-        new(["clashes", "fix", "--mod", "A Mod", "--card", "loses|look|Skyrim.esm|NPC_", "--dry-run", "--json"]), new(["clashes", "fix", "--mod", "A Mod", "--record", "000007:Skyrim.esm", "--yes", "--allow-overwrite", "--json"]),
-        new(["clashes", "fix", "--mod", "A Mod", "--record", "000007:Skyrim.esm", "--drop", "--yes", "--json"]),
+        new(["clashes", "read", "--mod", "A", "--force", "--json"]), new(["clashes", "mods", "--json"]), new(["clashes", "status", "--json"]), new(["clashes", "decide", "fine", "--mod", "A", "--record", "0A93B4:Skyrim.esm"]),
+        new(["clashes", "decide", "later", "--mod", "A", "--card", "loses|look|Plugin.esp|REFR"]), new(["clashes", "fix", "--mod", "A", "--record", "0A93B4:Skyrim.esm", "--dry-run", "--json"]), new(["clashes", "fix", "--mod", "A", "--record", "0A93B4:Skyrim.esm", "--yes", "--json"]),
+        new(["clashes", "fix", "--mod", "A", "--card", "loses|look|Plugin.esp|REFR", "--allow-overwrite", "--yes", "--json"]),
+        new(["clashes", "fix", "--drop", "--mod", "A", "--record", "0A93B4:Skyrim.esm", "--yes", "--json"]),
+        new(["settings", "page", "--json"]), new(["settings", "change", "config:skse/plugins/a.ini#Main.fRain", "--value", "2", "--json"]), new(["settings", "change", "config:skse/plugins/a.ini#Main.fRain", "--value", "2", "--apply", "--json"]),
+        new(["settings", "changes", "--json"]), new(["settings", "undo", "20261222-120000-a1b2"]), new(["settings", "undo", "20261222-120000-a1b2", "--apply"]), new(["settings", "reapply", "--json"]), new(["settings", "reapply", "--apply", "--json"]),
+        new(["settings", "export", "--json"]), new(["settings", "compare", "--file", "{recipes}", "--json"]),
         new(["recipe", "plan", "--file", "{recipes}", "--json"]), new(["recipe", "apply", "--json"]), new(["recipe", "list", "--json"]), new(["recipe", "undo", "20261222-120000-123"]), new(["recipe", "undo", "20261222-120000-123", "--apply"]),
         new(["plugin", "update", "A.esp", "{new}", "--old", "{old}", "--map", "{map}", "--json"]), new(["plugin", "write", "A.esp", "{new}", "--old", "{old}", "--map", "{map}", "--json"]),
         new(["plugin", "write", "A.esp", "{new}", "--old", "{old}", "--yes", "--json"]), new(["plugin", "changes", "--json"]), new(["plugin", "undo", "20261222-120000-a1b2", "--dry-run"]), new(["plugin", "undo", "20261222-120000-a1b2"]),
@@ -92,11 +101,12 @@ public static class CommandLineTests
         new(["recipe", "plan", "--file", "{recipes}", "--mod-folder", "A Folder", "--allow-overwrite"]),
         new(["plugin", "write", "A.esp", "{new}", "--old", "{old}", "--in-place", "--esl", "--allow-overwrite"]), new(["plugin", "diff", "{old}", "{new}", "--map", "{map}"]),
         new(["fixit", "list"]), new(["logs", "where"]), new(["logs", "keep", "--json"]), new(["health", "fix", "--id", "no-such-fix", "--dry-run", "--json"]),
-        new(["redo", "add", "--mod", "Some Mod", "--file", "a.ini", "--change", "a test"]), new(["redo", "import", "{notes}"]), new(["redo", "drop", "no-such-id"]),
+        new(["redo", "import", "{notes}"]), new(["redo", "drop", "no-such-id"]),
         new(["crash", "loop", "track", "--signature", "S", "--cause", "Test", "--fix", "x"]), new(["bisect", "cell", "init", "--cell", "0001A26F", "--candidates", "A.esp,B.esp"]), new(["bisect", "cell", "next"]), new(["bisect", "cell", "abort"]),
         new(["bisect", "objects", "0001A26F", "--start"]), new(["bisect", "objects", "0001A26F", "--status"]),
         new(["navmesh", "nvpp", "patch", "--plugins", "A.esp", "--out", "{logs}\\P.esp", "--dry-run"]),
         new(["xfix", "missing-assets"]), new(["xfix", "stacked-duplicates"]), new(["xfix", "invalid-keywords"]), new(["xfix", "npc-gear-duplicates"]), new(["xfix", "z-range"]), new(["xfix", "relevel"]),
+        new(["settings", "find", "fRain"]), new(["settings", "set", "fRain", "2"]),
     ];
 
     /// <summary>The words a command says when it does not take an option (or a command line) it was given.</summary>
@@ -248,7 +258,7 @@ public static class CommandLineTests
             foreach (Match m in Regex.Matches(text, "\\[\"([a-z-]+)\"(?:, ?\"([a-z][a-z-]*)\")?"))
             {
                 var (cmd, sub) = (m.Groups[1].Value, m.Groups[2].Success ? m.Groups[2].Value : null);
-                if (sub is not (null or "grey") && known.Contains(cmd) && !known.Contains(sub) && !Has(cmd, sub) && cmd != "which" && !(cmd == "setup" && sub == "settings") && !(cmd == "update" && sub == "hand")) missing.Add($"{cmd} {sub} ({rel})");
+                if (sub is not (null or "grey") && known.Contains(cmd) && !known.Contains(sub) && !Has(cmd, sub) && cmd != "which" && !(cmd == "setup" && sub == "settings") && !(cmd == "settings" && sub == "copy") && !(cmd == "update" && sub == "hand")) missing.Add($"{cmd} {sub} ({rel})");
             }
             foreach (Match m in Regex.Matches(text, "\"(--[a-z0-9-]+)\""))
                 if (!options.Contains(m.Groups[1].Value) && !host.Contains(m.Groups[1].Value)) missing.Add($"{m.Groups[1].Value} ({rel})");
@@ -256,7 +266,7 @@ public static class CommandLineTests
         // 0.2.1's commands as concord.exe itself lists them (Program.Subcommands): in one of the two tables
         var program = File.ReadAllText(Path.Combine(Repo()!, "src", "Concord", "Program.cs"));
         var all = pairs.Concat(OutsideTheWindow.Select(r => (Cmd: r.Args[0], Sub: (string?)r.Args[1]))).ToHashSet();
-        foreach (var cmd in new[] { "navmesh", "plugin", "mo2", "fixit", "itm", "redo", "logs", "installs", "xfix", "eslifier", "darkface", "recipe", "crash", "health", "hotkeys", "clashes" })
+        foreach (var cmd in new[] { "navmesh", "plugin", "mo2", "fixit", "itm", "redo", "logs", "installs", "xfix", "eslifier", "darkface", "recipe", "crash", "health", "hotkeys", "settings" })
         {
             var list = Regex.Match(program, $@"\[""{cmd}""\] = \[([^\]]*)\]");
             Assert.True(list.Success, $"Program.cs lists {cmd}'s subcommands");

@@ -30,11 +30,13 @@ public static class SafeMove
     {
         from = Path.TrimEndingDirectorySeparator(from);
         to = Path.TrimEndingDirectorySeparator(to);
+        var once = rename;
+        rename = (a, b) => Patient(() => once(a, b));
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(to)!);
             if (SameRoot(from, to))
-                try { rename(from, to); return null; }
+                try { rename(from, to); AtomicFile.WrittenForTest?.Invoke(); return null; }
                 catch (IOException e) when (e.HResult == NotSameDevice) { }   // a drive mounted as a folder
             // the copy gets its name only when it is whole; the original is renamed first, which Windows refuses while
             // any file in it is open, so the delete does not stop half way
@@ -53,13 +55,22 @@ public static class SafeMove
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
                 throw;
             }
-            try { delete(gone); return null; }
+            try { delete(gone); AtomicFile.WrittenForTest?.Invoke(); return null; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return gone; }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             throw new IOException($"{from} could not be moved to {to} and stays where it is ({e.Message.TrimEnd('.')}). A program may have a file in it open: close it and try again", e);
         }
+    }
+
+    /// <summary>A virus scanner or the search index opens new files for a few milliseconds, and Windows refuses to rename a
+    /// folder meanwhile (measured 23 Dec: about 7 ms): asked again for under a second, then the refusal stands.</summary>
+    private static void Patient(Action rename)
+    {
+        for (var wait = 25; ; wait *= 2)
+            try { rename(); return; }
+            catch (Exception e) when (wait <= 400 && e is IOException or UnauthorizedAccessException && e.HResult != NotSameDevice) { Thread.Sleep(wait); }
     }
 
     private static bool SameRoot(string a, string b) =>

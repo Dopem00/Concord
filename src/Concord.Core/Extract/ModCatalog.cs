@@ -23,7 +23,7 @@ public sealed class ModCatalog
 
 /// <summary>A config file the mod ships. Keys are flattened ("Section.Key" for INI/TOML, "a.b[0].c" for JSON/YAML).</summary>
 public sealed record ConfigFileInfo(string Path, string Format, long Size, bool Wins, string? WinnerIfLost, int KeyCount,
-    List<ConfigKey>? Keys, string? ParseError, string? Role = null);
+    ConfigKeys? Keys, string? ParseError, string? Role = null);
 
 /// <summary>One flattened key. Help = the comment block written directly above the key (or after it on the same line)
 /// in INI / TOML / YAML files - authors document ranges, units and code systems there.</summary>

@@ -323,6 +323,84 @@ public static class RedoApplyTests
         Assert.Contains("LOST", sb.Run("redo", "check").Text, "the record as it was");
     }
 
+    /// <summary>Review 22 Dec, C: the patch folder is on record before houseCARL writes it.</summary>
+    [Test]
+    public static void A_patch_stopped_at_any_point_is_known_and_undone()
+    {
+        using var sb = new Sandbox(new Dictionary<string, string> { ["mods/Glob Mod/readme.txt"] = "x" });
+        var esp = Path.Combine(sb.Root, "mods", "Glob Mod", "GlobMod.esp");
+        var stock = esp + ".stock";
+        File.WriteAllBytes(stock, GlobPlugin(("GMSpawnRate", 0x01000801, 1f)));
+        File.WriteAllBytes(esp, GlobPlugin(("GMSpawnRate", 0x01000801, 5f)));
+        Assert.Equal(0, sb.Run("redo", "add", "--mod", "Glob Mod", "--file", "GlobMod.esp", "--change", "spawn rate up", "--set", "GMSpawnRate=5", "--stock", stock).Code, "added");
+        File.Copy(stock, esp, true);
+        var folder = Path.Combine(sb.Root, "mods", "houseCARL - Concord Redo");
+        var state = Path.Combine(sb.Ws, "state");
+        var keep = Concord.Cli.Program.RedoHouseCarl;
+        try
+        {
+            Concord.Cli.Program.RedoHouseCarl = (patch, ops, dry) =>
+            {
+                if (dry) return "{\"dry_run\":true}";
+                Concord.Core.Util.AtomicFile.Write(Path.Combine(folder, patch + ".esp"), fs => fs.Write(GlobPlugin(("GMSpawnRate", 0x01000801, 5f))));
+                return "{}";
+            };
+            var said = 0;
+            WithRunning(() =>
+            {
+                Assert.Equal(0, sb.Run("redo", "apply").Code, "preview");
+                Stops.Each(sb.Root, () => { var (c, t) = sb.Run("redo", "apply", "--yes"); Assert.Equal(0, c, "written: " + t); }, i =>
+                {
+                    if (!Directory.Exists(folder))
+                    {
+                        var (again, how) = sb.Run("redo", "apply", "--yes");
+                        Assert.Equal(0, again, $"made again after stop {i}: {how}");
+                        Assert.True(RedoApply.Changes(state).All(x => RedoApply.HalfDone(x) == null), $"made again after stop {i}: nothing is half done");
+                        return;
+                    }
+                    var s = RedoApply.Changes(state).SingleOrDefault();
+                    Assert.True(s != null, $"stop {i}: the patch folder is on record");
+                    if (RedoApply.HalfDone(s!) != null) said++;
+                    var (code, text) = sb.Run("redo", "undo", s!.Id, "--yes");
+                    Assert.Equal(0, code, $"stop {i}: {text}");
+                    Assert.False(Directory.Exists(folder), $"stop {i}: undo took it out");
+                });
+                return 0;
+            });
+            Assert.True(said >= 1, "said as half done");
+        }
+        finally { Concord.Cli.Program.RedoHouseCarl = keep; }
+    }
+
+    /// <summary>Review 24 Dec: the same for a settings file: stopped before it was written, then done again.</summary>
+    [Test]
+    public static void A_redo_done_again_after_an_early_stop_is_not_half_done()
+    {
+        using var sb = new Sandbox(new Dictionary<string, string> { ["mods/Ini Mod/SKSE/Plugins/Ini.ini"] = "[Main]\nfRate=5\n" });
+        var ini = Path.Combine(sb.Root, "mods", "Ini Mod", "SKSE", "Plugins", "Ini.ini");
+        var stock = Path.Combine(sb.Root, "Ini.stock");
+        File.WriteAllText(stock, "[Main]\nfRate=1\n");
+        Assert.Equal(0, sb.Run("redo", "add", "--mod", "Ini Mod", "--file", "SKSE/Plugins/Ini.ini", "--change", "rate up", "--set", "Main.fRate=5", "--stock", stock).Code, "added");
+        File.Copy(stock, ini, true);
+        var state = Path.Combine(sb.Ws, "state");
+        var tried = 0;
+        WithRunning(() =>
+        {
+            Assert.Equal(0, sb.Run("redo", "apply").Code, "preview");
+            Stops.Each(sb.Root, () => { var (c, t) = sb.Run("redo", "apply", "--yes"); Assert.Equal(0, c, "written: " + t); }, i =>
+            {
+                if (File.ReadAllText(ini).Contains('5')) return;
+                var (again, how) = sb.Run("redo", "apply", "--yes");
+                Assert.Equal(0, again, $"made again after stop {i}: {how}");
+                tried++;
+                Assert.Contains("fRate=5", File.ReadAllText(ini), $"stop {i}: the edit is in place");
+                Assert.True(RedoApply.Changes(state).All(x => RedoApply.HalfDone(x) == null), $"made again after stop {i}: nothing is half done");
+            });
+            return 0;
+        });
+        Assert.True(tried > 0, "a stop before the file was written");
+    }
+
     private static string UndoId(string text) => System.Text.RegularExpressions.Regex.Match(text, @"redo undo (\S+) --yes").Groups[1].Value;
 
     /// <summary>Review 22 Dec, M4: a file in an old Windows code page keeps its letters, byte for byte.</summary>

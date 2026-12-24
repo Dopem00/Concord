@@ -24,6 +24,7 @@ public static partial class Program
     {
         const string usage = "usage: concord settings find NAME [--source gameini|config|mcmhelper|skyui|storageutil|gmst|glob] [--exact] [--all-json] " +
                              "| set NAME VALUE [--source S] [--file PATH] [--mod MOD] [--into FOLDER]";
+        if (a.Count > 0 && SettingsPageVerbs.Contains(a[0])) return RunSettingsPage(ws, a, o);
         if (a.Count < 2 || a[0] is not ("find" or "set") || a[0] == "set" && a.Count < 3) return Fail(usage);
         var inst = new Instance(ws.Config.Instance);
         var source = o.GetValueOrDefault("source");

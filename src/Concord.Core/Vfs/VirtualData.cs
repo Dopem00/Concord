@@ -23,6 +23,8 @@ public sealed class VirtualData
     /// <summary>Archives that are loaded, in load order, with the layer that provides each.</summary>
     public List<(string Layer, string Path)> LoadedArchives { get; } = [];
     public List<string> Warnings { get; } = [];
+    /// <summary>The baked face files hidden in MO2 (….mohidden), layer by layer; no other hidden file is kept.</summary>
+    public List<(string Rel, Provider File)> HiddenFaces { get; } = [];
 
     /// <summary>The workspace cache folder that keeps the archive indexes (<see cref="ArchiveIndexCache"/>); set when a
     /// workspace opens. Null: every archive's index is read from the archive.</summary>
@@ -46,6 +48,7 @@ public sealed class VirtualData
         //    providers keep their precedence order
         var archivesByName = new Dictionary<string, (string Layer, string Path)>(StringComparer.OrdinalIgnoreCase);
         var listed = new List<(string Key, string Full)>?[layers.Count];
+        var hidden = new List<(string Key, string Full)>?[layers.Count];
         var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 };
         using (var meter = RunLog.Counting(log, "listing the mod folders", layers.Count, "folders"))
         Parallel.For(0, layers.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount) }, i =>
@@ -57,7 +60,11 @@ public sealed class VirtualData
             {
                 var key = Paths.Norm(Path.GetRelativePath(dir, full));
                 if (name != GameLayer && key is "meta.ini") continue;
-                if (key.EndsWith(".mohidden")) continue; // hidden in MO2: not part of the virtual Data folder
+                if (key.EndsWith(".mohidden")) // hidden in MO2: not part of the virtual Data folder
+                {
+                    if (key.Contains("/facegendata/", StringComparison.Ordinal)) (hidden[i] ??= []).Add((key, full));
+                    continue;
+                }
                 files.Add((key, full));
             }
             listed[i] = files;
@@ -72,6 +79,7 @@ public sealed class VirtualData
                 if (name != OverwriteLayer) v.Warnings.Add($"layer folder missing: {name} ({dir})");
                 continue;
             }
+            foreach (var (key, full) in hidden[i] ?? []) v.HiddenFaces.Add((key, new Provider(name, true, full, null)));
             foreach (var (key, full) in files)
             {
                 if (!v.Files.TryGetValue(key, out var list)) v.Files[key] = list = [];

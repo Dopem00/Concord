@@ -35,7 +35,7 @@ public static class RecycleBin
     private static extern bool GetVolumeNameForVolumeMountPointW(string mountPoint, [Out] char[] volumeName, int length);
 
     /// <summary>Why Windows would delete path for good instead of keeping it in a Recycle Bin (a USB stick, a network
-    /// share, the bin turned off, a folder larger than the bin); null = it goes to the bin. FOF_ALLOWUNDO does not say so
+    /// share, the bin turned off, a folder larger than the bin, a path in it that is too long); null = it goes to the bin. FOF_ALLOWUNDO does not say so
     /// by itself: the shell deletes and reports success. Anything that cannot be told counts as no bin.</summary>
     public static string? WhyNone(string path)
     {
@@ -47,6 +47,7 @@ public static class RecycleBin
             var buf = new char[1024];
             if (!GetVolumePathNameW(full, buf, buf.Length)) return "Windows does not say which drive it is on";
             var root = Text(buf);
+            if (TooLong(full) is { } deep) return $"a path in it is too long for the Recycle Bin ({deep})";
             var type = new DriveInfo(root).DriveType;
             if (type != DriveType.Fixed) return $"{root} has no Recycle Bin ({(type == DriveType.Network ? "a network drive" : type == DriveType.Removable ? "a removable drive" : "not a fixed drive")})";
             var name = new char[64];
@@ -76,6 +77,14 @@ public static class RecycleBin
     private const string BinKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\";
 
     private static string Text(char[] buf) => new(buf, 0, Math.Max(0, Array.IndexOf(buf, '\0')));
+
+    /// <summary>The first path the bin does not keep: with a file of 260 characters or more in it the shell deletes the whole
+    /// folder for good and reports success (measured on Windows 11, 24 Dec 2026).</summary>
+    private static string? TooLong(string path) => path.Length > LongestPath ? path
+        : !Directory.Exists(path) ? null
+        : Directory.EnumerateFileSystemEntries(path, "*", SearchOption.AllDirectories).FirstOrDefault(p => p.Length > LongestPath);
+
+    private const int LongestPath = 259;
 
     private static long Size(string path) => File.Exists(path) ? new FileInfo(path).Length
         : !Directory.Exists(path) ? 0

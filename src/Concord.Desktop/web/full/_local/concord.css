@@ -240,3 +240,19 @@ details.tips li { margin: 4px 0; }
 ul.checks { list-style: none; margin: 8px 0; padding: 0; }
 ul.checks li { margin: 5px 0; }
 td .mono { overflow-wrap: anywhere; }
+
+:root {
+  --gold-06: #1a1205; --gold-10: #221c10; --gold-11: #2a2210; --gold-15: #3b2e10; --gold-28: #6b5222;
+  --gold-63-a08: rgba(242,185,80,0.08); --gold-63-a25: rgba(242,185,80,.25); --gold-70: #ffc964;
+  --navy-04-a72: rgba(3,7,15,.72); --navy-06: #070d1a; --navy-06-a72: rgba(7,13,26,.72); --navy-08: #091021;
+  --navy-08-a78: rgba(9,16,33,.78); --navy-08b: #0a1121; --navy-09-a92: rgba(11,18,34,.92); --navy-10: #0c1427;
+  --navy-11: #0d1a2c; --navy-12: #111a2e; --navy-13: #111c33; --navy-15: #121f3c; --navy-15b: #132039;
+  --navy-16: #16223d; --navy-18: #1c2742; --navy-19: #1b2744; --navy-19b: #1a2846; --navy-21: #1a2c52;
+  --navy-21b: #1d2c4f; --navy-21c: #1f2d4c; --navy-24: #22335a; --navy-27: #2a3b5f; --navy-28: #284066;
+  --navy-31: #33446b; --navy-38: #3b5288; --navy-42: #4a5f8e; --navy-62: #8796b3; --navy-75: #7fa7ff;
+  --navy-80: #b9c6dd; --navy-82: #c3cde0; --navy-86: #b8d0ff; --navy-90: #dbe3f2; --navy-92: #dfe7f5;
+  --rose-10: #241019; --rose-12: #2a121a; --rose-16-a45: rgba(58,22,32,.45); --rose-30: #6d2b37; --rose-34: #7a3440;
+  --rose-87: #ffc2bb; --rose-90: #ffd0cb; --shadow-a45: rgba(0,0,0,.45); --shadow-a50: rgba(0,0,0,.5);
+  --shadow-a60: rgba(0,0,0,.6); --teal-26: #1f6560; --teal-27: #1f6b62; --teal-66: #6fe3d6; --teal-75: #8ef0e3;
+  --teal-75b: #8ff0e4; --white: #fff;
+}

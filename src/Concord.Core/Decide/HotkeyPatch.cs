@@ -14,7 +14,7 @@ public static class HotkeyPatch
     private const StringComparison Oic = StringComparison.OrdinalIgnoreCase;
     private static readonly JsonReaderOptions Loose = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
 
-    private sealed record Leaf(string Path, string Text, int Start, int Length);
+    internal sealed record Leaf(string Path, string Text, int Start, int Length);
 
     /// <summary>The value as the file holds it, or null (no such key, or a file Concord cannot read).</summary>
     public static string? Read(string rel, byte[] bytes, string key)
@@ -34,7 +34,7 @@ public static class HotkeyPatch
         var (name, ini) = (Path.GetFileName(rel), Path.GetExtension(rel).Equals(".ini", Oic));
         if (bytes == null) return ini ? Insert([], key, code) : throw new InvalidOperationException($"{name} is not there");
         if (IsJson(rel)) return SetJson(rel, bytes, key, code);
-        if (Read(rel, bytes, key) is not { } old) return ini ? Insert(bytes, key, code) : throw new InvalidOperationException($"{name} has no key {key} any more");
+        if (Read(rel, bytes, key) is not { } old) return ini ? Insert(bytes, key, code) : InsertBeside(rel, bytes, key, code) ?? throw new InvalidOperationException($"{name} has no place for the key {key}");
         var (text, encode) = Open(bytes);
         var r = ConfigPatcher.Patch(Path.GetExtension(rel), text, new Dictionary<string, string> { [key] = Styled(old, code) });
         if (r.Problems.Count > 0) throw new InvalidOperationException($"{name}: {r.Problems[0]}");
@@ -60,11 +60,11 @@ public static class HotkeyPatch
         return dot > 0 && o[(dot + 1)..].All(c => c == '0') ? n + o[dot..] : n;
     }
 
-    private static bool IsJson(string rel) => Path.GetExtension(rel).Equals(".json", Oic);
+    internal static bool IsJson(string rel) => Path.GetExtension(rel).Equals(".json", Oic);
 
     /// <summary>The text and the way back to the very same bytes: UTF-16 and UTF-8 with their marks, plain UTF-8, else one
     /// byte per character (an old code page: its letters pass through untouched).</summary>
-    private static (string Text, Func<string, byte[]> Encode) Open(byte[] b)
+    internal static (string Text, Func<string, byte[]> Encode) Open(byte[] b)
     {
         if (b.Length >= 2 && b[0] == 0xFF && b[1] == 0xFE) return (Encoding.Unicode.GetString(b, 2, b.Length - 2), t => [0xFF, 0xFE, .. Encoding.Unicode.GetBytes(t)]);
         if (b.Length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) return (Encoding.UTF8.GetString(b, 3, b.Length - 3), t => [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(t)]);
@@ -72,7 +72,7 @@ public static class HotkeyPatch
         catch (DecoderFallbackException) { return (Encoding.Latin1.GetString(b), t => Encoding.Latin1.GetBytes(t)); }
     }
 
-    private static List<(string Text, string End)> Lines(string t)
+    internal static List<(string Text, string End)> Lines(string t)
     {
         var l = new List<(string, string)>();
         var from = 0;
@@ -89,7 +89,9 @@ public static class HotkeyPatch
     }
 
     /// <summary>Adds a key the ini does not hold: after its section's last key, or in a new section at the end.</summary>
-    private static byte[] Insert(byte[] bytes, string key, int code)
+    private static byte[] Insert(byte[] bytes, string key, int code) => Checked("x.ini", bytes, Added(bytes, key, code.ToString(CultureInfo.InvariantCulture)), key, code);
+
+    internal static byte[] Added(byte[] bytes, string key, string value)
     {
         var (text, encode) = Open(bytes);
         var dot = key.LastIndexOf('.');
@@ -98,7 +100,7 @@ public static class HotkeyPatch
         var end = lines.Where(l => l.End.Length > 0).GroupBy(l => l.End).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key ?? "\r\n";
         var parsed = lines.Select(l => IniLine.Parse(l.Text)).ToList();
         var keys = lines.Where((_, i) => parsed[i].Kind == IniLineKind.Key).ToList();
-        var line = name + (keys.Count > 0 && keys.Count(k => k.Text.Contains(" =")) * 2 < keys.Count ? "=" : " = ") + code.ToString(CultureInfo.InvariantCulture);
+        var line = name + (keys.Count > 0 && keys.Count(k => k.Text.Contains(" =")) * 2 < keys.Count ? "=" : " = ") + value;
         if (lines.Count > 0 && lines[^1].End.Length == 0) lines[^1] = (lines[^1].Text, end);
         var at = section.Length == 0 ? 0 : parsed.FindIndex(p => p.Kind == IniLineKind.Section && p.Section.Equals(section, Oic)) + 1;
         if (section.Length > 0 && at == 0)
@@ -113,7 +115,34 @@ public static class HotkeyPatch
             for (var i = at; i < parsed.Count && parsed[i].Kind != IniLineKind.Section; i++) if (parsed[i].Kind == IniLineKind.Key) to = i + 1;
             lines.Insert(to, (line, end));
         }
-        return Checked("x.ini", bytes, encode(string.Concat(lines.Select(l => l.Text + l.End))), key, code);
+        return encode(string.Concat(lines.Select(l => l.Text + l.End)));
+    }
+
+    /// <summary>Adds a key a YAML file does not hold yet: one more line behind a key of the same group. null = the file has
+    /// no such group.</summary>
+    public static byte[]? InsertBeside(string rel, byte[] bytes, string key, int code)
+    {
+        if (Path.GetExtension(rel).ToLowerInvariant() is not (".yaml" or ".yml")) return null;
+        var (text, encode) = Open(bytes);
+        var (group, name) = (key[..(key.LastIndexOf('.') + 1)], key[(key.LastIndexOf('.') + 1)..]);
+        var beside = ConfigExtractor.Keys(Path.GetExtension(rel), text, lists: false).Select(k => k.Key)
+            .Where(k => k.StartsWith(group, Oic) && k.IndexOf('.', group.Length) < 0).Select(k => k[group.Length..]).Reverse().ToList();
+        var lines = Lines(text);
+        var end = lines.FirstOrDefault(l => l.End.Length > 0).End ?? "\n";
+        foreach (var b in beside)
+            for (var i = lines.Count - 1; i >= 0; i--)
+            {
+                var t = lines[i].Text;
+                var indent = t[..(t.Length - t.TrimStart(' ').Length)];
+                if (!t[indent.Length..].StartsWith(b + ":", StringComparison.Ordinal)) continue;
+                var now = lines.ToList();
+                now[i] = (t, end);
+                now.Insert(i + 1, ($"{indent}{name}: {code.ToString(CultureInfo.InvariantCulture)}", lines[i].End));
+                // a line of that name in another group, or a text over several lines: the check says no, and the next one is tried
+                try { return Checked(rel, bytes, encode(string.Concat(now.Select(l => l.Text + l.End))), key, code); }
+                catch (InvalidOperationException) { }
+            }
+        return null;
     }
 
     private static byte[] SetJson(string rel, byte[] bytes, string key, int code)
@@ -122,12 +151,36 @@ public static class HotkeyPatch
         List<Leaf> hits;
         try { hits = JsonPath(bytes, key) is { } path ? Leaves(bytes).Where(l => l.Path.Equals(path, Oic)).ToList() : []; }
         catch (Exception e) when (e is JsonException or InvalidOperationException) { throw new InvalidOperationException($"{name} cannot be read as JSON: {e.Message}"); }
+        if (hits.Count == 0 && key.StartsWith("keybinds:", Oic)) return AddKeybind(rel, bytes, key, code);
         if (hits.Count == 0) throw new InvalidOperationException($"{name} has no key {key} any more");
         if (hits.Count > 1) throw new InvalidOperationException($"{name} has the key {key} {hits.Count} times");
         var h = hits[0];
         var value = Styled(h.Text, code);
         if (bytes[h.Start] == '"') value = $"\"{value}\"";
         return Checked(rel, bytes, [.. bytes[..h.Start], .. Encoding.ASCII.GetBytes(value), .. bytes[(h.Start + h.Length)..]], key, code);
+    }
+
+    /// <summary>A key MCM Helper has not saved yet: one more entry at the end of the "keybinds" list, the way MCM Helper
+    /// writes them.</summary>
+    private static byte[] AddKeybind(string rel, byte[] bytes, string key, int code)
+    {
+        var bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+        var r = new Utf8JsonReader(bytes.AsSpan(bom), Loose);
+        var (after, found) = (-1, false);   // after = behind the last entry, or behind the [
+        while (!found && r.Read())
+        {
+            if (r.TokenType != JsonTokenType.PropertyName || r.CurrentDepth != 1 || r.GetString() != "keybinds" || !r.Read() || r.TokenType != JsonTokenType.StartArray) continue;
+            after = (int)r.BytesConsumed + bom;
+            while (r.Read() && !(r.TokenType == JsonTokenType.EndArray && r.CurrentDepth == 1)) after = (int)r.BytesConsumed + bom;
+            found = true;
+        }
+        if (!found) throw new InvalidOperationException($"{Path.GetFileName(rel)} has no list of keys");
+        var first = !Leaves(bytes).Any(l => l.Path.StartsWith("keybinds[", Oic));
+        var bar = key.IndexOf('|');
+        var line = bytes.AsSpan().IndexOf((byte)'\r') >= 0 ? "\r\n" : "\n";
+        string[] entry = [first ? "" : ",", "    {", $"      \"keycode\": {code.ToString(CultureInfo.InvariantCulture)},", $"      \"modName\": {JsonSerializer.Serialize(key[9..bar])},",
+            $"      \"id\": {JsonSerializer.Serialize(key[(bar + 1)..])}", "    }"];
+        return Checked(rel, bytes, [.. bytes[..after], .. Encoding.UTF8.GetBytes(string.Join(line, entry)), .. first ? Encoding.UTF8.GetBytes(line + "  ") : [], .. bytes[after..]], key, code);
     }
 
     /// <summary>"keybinds:MOD|ID" as the place of that entry's number in keybinds.json; any other key as it is.</summary>
@@ -142,7 +195,7 @@ public static class HotkeyPatch
     }
 
     /// <summary>Every value of a JSON file with its path as extraction writes it ("a.b[0].c") and its own bytes.</summary>
-    private static List<Leaf> Leaves(byte[] bytes)
+    internal static List<Leaf> Leaves(byte[] bytes)
     {
         var bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
         var r = new Utf8JsonReader(bytes.AsSpan(bom), Loose);
@@ -177,7 +230,9 @@ public static class HotkeyPatch
         {
             var own = IsJson(rel) ? JsonPath(b, key) : key;
             var all = IsJson(rel) ? Leaves(b).Select(l => (l.Path, l.Text)) : ConfigExtractor.Keys(Path.GetExtension(rel), Open(b).Text, lists: false).Select(k => (k.Key, k.Value));
-            return all.Where(k => !k.Item1.Equals(own, Oic)).ToList();
+            // a keybinds.json entry that was not there before comes with its own names
+            var added = own != null && key.StartsWith("keybinds:", Oic) && JsonPath(before, key) == null ? own[..(own.IndexOf(']') + 1)] + "." : null;
+            return all.Where(k => !k.Item1.Equals(own, Oic) && (added == null || !k.Item1.StartsWith(added, Oic))).ToList();
         }
         if (!Others(before).SequenceEqual(Others(after))) throw new InvalidOperationException($"{Path.GetFileName(rel)}: the change would touch another setting");
         if (Read(rel, after, key) is not { } got || Hotkeys.ParseCode(got.Trim('\'')) != code)

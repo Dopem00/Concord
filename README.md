@@ -1,16 +1,25 @@
 # Concord
 
-![Concord, new in 0.2.1: it can do many fixes, with a preview and Undo. A window app, no AI needed](docs/images/concord-banner.png)
+![Concord, new in 0.2.2: all mod settings on one page, and a button in Mod Organizer. A window app, no AI needed](docs/images/concord-banner.png)
 
 **The whole picture of your Skyrim modlist, in plain words.**
 
 **Download:** [Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/204041) · [GitHub releases](https://github.com/Dopem00/Concord/releases)
 
-## New in 0.2.1: Concord can do the fix for you
+## New in 0.2.2: a button in Mod Organizer, and all your mod settings on one page
 
-**In 0.2.0 the window found what is wrong and told you what to do. Now it can do many of those fixes too, when you say
-yes.** You see the change in plain words first. A fix to a plugin goes into its own new mod folder, your original files
-stay as they are, and Undo takes it back. [What Fix it can do](#fix-it-what-concord-can-change-for-you)
+- **Open Concord from Mod Organizer.** Tools > Concord opens the window for the list you have open there. Concord adds the
+  button with one click, and Remove takes it out again.
+- **All settings on one page.** The settings in your mods' menus, their files and the game's INI files, with a search. Many
+  can be changed right there. For the others it says where.
+- **Mods on or off.** A mod goes off together with its plugins, and Concord tells you first when another plugin needs it.
+- **A shorter second check, and far less memory** on big lists.
+- **Fixes with a preview and an Undo.** Concord can do many of the fixes itself, when you say yes.
+  [What it can change for you](#fix-it-what-concord-can-change-for-you)
+
+**Not tried yet:** nobody has pressed the button in a running Mod Organizer (it passed our tests with Mod Organizer's own
+files). Changed settings are read back from the file, not yet looked at in the game. The new parts of Concord Companion have
+not run in the game.
 
 **Concord is a window app and works fully without AI.** Set it up, run the checks, read what was found, fix it, all by
 clicking. No AI app, no account, no command line. If you do use Claude Code or Codex, Concord still works with them too.
@@ -31,7 +40,8 @@ of your list, most urgent first: plugins, SKSE plugins, saves, conflicts, update
 folder: unzip it and drag that folder wherever you like, e.g. `C:\Tools\Concord`. It is not an MO2 mod: do not install it through MO2.
 Do not start it from inside the zip: nothing happens then. Keep it outside your Mod Organizer 2 folder: your notes go into a `Concord` folder there.
 
-**Nothing to install first.** .NET is inside the download (about 50 MB, 130 MB unpacked). The window also uses Microsoft's
+**Nothing to install first.** .NET is inside the download (about 53 MB, 130 MB unpacked). The two programs and the texts are
+at the top of the folder. The program's own files are in its `app` folder, which you never need to open. The window also uses Microsoft's
 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/), which is part of Windows 11. On Windows 10 it is
 usually there already; if not, the window says so and links the download.
 
@@ -53,6 +63,8 @@ says what it found, why it matters and what to do. No AI app, no account.
    time and finish it later.
 2. Open a card on Home and do what it says.
 3. After you change your list, press **Check again**. It re-checks what is out of date.
+4. If you like, add a button to Mod Organizer: Settings > Your list > Add a button. Then close Mod Organizer and start it
+   again, because it looks for new plugins only when it starts.
 
 ![The Crashes card: known fixes first](docs/images/desktop-21-crashes-known-fix.png)
 
@@ -95,8 +107,8 @@ the window and ask your AI about it.
 
 ## What it checks and fixes
 
-- **Crashes:** your crash logs grouped into separate crashes, with the known fix named first. Mark one fixed, and
-  Concord tells you if it comes back.
+- **Crashes:** your crash logs grouped into separate crashes, with the known fix named first. Each names the
+  nearest object and its plugin, when the log has them. Mark one fixed, and Concord tells you if it comes back.
 - **Plugins:** missing masters and LOOT's notes; with houseCARL, every plugin checked: broken references, dark faces
   and more.
 - **SKSE plugins:** will each one load on your game version.
@@ -104,7 +116,8 @@ the window and ask your AI about it.
 - **Conflicts:** which mod wins any file, and which copies really differ.
 - **Updates:** newer versions on Nexus, and files their authors removed. The window asks before it looks. You download
   and install them yourself.
-- **Hotkeys:** keys bound by more than one mod, and the free ones.
+- **Settings:** the settings of your mods on one page, with a search, and where each one can be changed.
+- **Hotkeys:** keys bound by more than one mod, the free ones, and how each key can be changed.
 - **Patches:** patches you already have but did not install, and patches older than the mod they patch.
 - **Ask Nexus:** which downloads hold a file of a given name, and which mods need a given mod.
 - **History:** what changed in your list and when.
@@ -115,17 +128,24 @@ the window and ask your AI about it.
 changes Mod Organizer, the game or other running programs asks first in the window and through an AI app; on the
 command line the command itself is your yes. The only thing Concord ever sends is a Nexus lookup (your mods' Nexus
 numbers and, for some mods, the numbers of their installed files; or the file name, mod number or checksum you ask
-about; no account, no key). The window asks first. Through an AI app or the command line a check makes that lookup by itself, unless Internet is set to Never in the
+about; no account, no key). The window asks first. Concord downloads one thing, and only when you press "Install it for me": houseCARL, from its author's
+GitHub page. Through an AI app or the command line a check makes that lookup by itself, unless Internet is set to Never in the
 window's Settings, or you pass `--offline` or set `CONCORD_OFFLINE=1`.
 
 ## Fix it: what Concord can change for you
 
 Every fix works the same way: a preview in plain words first, then your yes. A fix to a plugin goes into its own new mod
 folder and your original files stay as they are. Where Concord has to change a file that is already there (a setting an
-update undid), it keeps a backup first. Undo takes a fix back, and each one is written down in History.
+update undid, a game INI, SkyrimNet's own settings), it keeps a backup first. Undo takes a fix back, and each one is written down in History.
 
 - **Fix it from the window:** a patch for broken links, and a mod or plugin turned on, off or moved. Each with a preview
   and Undo.
+- **Mods on or off:** a mod together with its plugins, as one change.
+- **All settings:** change a setting where a file is known to be read. The new value goes into a copy of the file in the mod
+  `Concord - Settings`, or into the game's INI with a backup. SkyrimNet's settings are changed in its own files. On our list
+  that is about 8,000 of 60,000 settings. For the others Concord names the menu or the file.
+- **The exact file:** for SKSE, a plugin that does not fit your game version and a crash with a known fix, Concord finds the
+  file on the Nexus page. You download it yourself.
 - **xEdit checks that write their own patch:** objects placed twice, broken keywords, two pieces of gear in one slot,
   objects placed far above or below the world. Missing meshes are listed for you, without a patch. Rebuilt from
   nicktheduke's Sloppy xEdit Utility Package, as its page allows, with credit. No xEdit needed.
@@ -142,7 +162,7 @@ update undid), it keeps a backup first. Undo takes a fix back, and each one is w
 - **Record clashes:** pick a mod and see which of its records another plugin changes, and what your game uses in the
   end. For the clashes you choose, Concord can write a small patch.
 - **Change a key:** a new key for a mod's hotkey, where the mod's settings file is known to be read. For the others it
-  names the mod's own menu page.
+  says how the key can be changed, or that the mod fixes it.
 - **Your own copy of a plugin after its mod updates:** what changed, and a patch with what your copy now needs.
 
 ### When something breaks
@@ -165,11 +185,8 @@ there, and can write a patch that sends the game's long NPC routes around broken
 
 ## What's next
 
-- **A crash that comes back:** Concord already tells you when a crash you had marked as solved happens again. Next, it
-  also says what both logs have in common.
-- **The object behind a crash:** its name, its place and the mod it comes from, when the log holds them.
-- **Less memory** on very big lists, so the heavy checks can run next to the game.
-- **One settings page** for all your mods, with a search.
+- **A first real try of what is new:** the button in a running Mod Organizer, and the new parts of the in-game helper.
+- **The navmesh generator** below.
 
 ### In development: a navmesh generator
 
@@ -198,21 +215,19 @@ read your plugins' records through it.
 
 ### houseCARL without an AI
 
-houseCARL is optional and needs no AI. Concord starts it by itself to check your plugins.
+houseCARL is a separate program. It is optional and needs no AI. Concord starts it by itself to check your plugins.
 
 **Do:**
 
-- Install Microsoft's [.NET Runtime 10 (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) first. houseCARL needs
-  it: the .NET inside Concord only works for Concord.
-- In Concord, open "Install a tool", drop the houseCARL zip there just as you downloaded it, and press Install.
-- Then go to Settings, "Open the checklist", Next, and start the Full check.
+- In Concord, open Settings and press "Install it for me" next to houseCARL. Or download the zip from the [houseCARL page](https://www.nexusmods.com/skyrimspecialedition/mods/181738) and drop it anywhere on the Concord window.
+- When Concord says that houseCARL is installed, press "Check again".
 
 **Don't:**
 
-- Don't run `houseCARL-Setup.exe`. It is only for AI apps.
-- Don't unzip it yourself. Concord 0.2.1 may not find it then.
+- Don't run `houseCARL-Setup.exe`. It is only for AI apps, and it puts a second copy into your user folder. If you did run it, start it again and pick [4] Uninstall.
+- Don't install houseCARL as a mod in Mod Organizer. It is a program, not a mod.
 
-**No houseCARL?** Pick "Quick look" instead of "Full check". It checks crashes, saves, SKSE plugins and which mod wins.
+**No houseCARL?** Press "Go on without it". The full check then leaves out only what needs houseCARL. Crashes, saves, SKSE plugins, updates and Record clashes work without it.
 
 ## Works next to
 
@@ -276,14 +291,15 @@ When Concord finds a problem that a fix mod is made for, it names that fix **bef
 
 ![concord crashes on 31 crash logs: four known fixes named first with their Nexus links, then the crashes grouped by address](docs/images/shot1_crashes.png)
 
-What the list covers: the signatures of **56 known crashes and problems**, and the 10 fix mods made for them, each with its author, its page and where the signature comes from (the fix's own page, its write-up or its ini). An offset given for one game build only matches a crash log from that build.
+What the list covers: the signatures of **67 known crashes and problems**, and the 20 fix mods made for them, each with its author, its page and where the signature comes from (the fix's own page, its write-up or its ini). An offset given for one game build only matches a crash log from that build.
 
 - [Crash Fix Compendium](https://www.nexusmods.com/skyrimspecialedition/mods/198155) by Yuof: 26 crashes, from its own write-ups.
 - [Chicken Soup](https://www.nexusmods.com/skyrimspecialedition/mods/198862) by Asciim0v: 22 crashes, the address per game version from its page and its ini.
 - [Havok Solver Crash Fix](https://www.nexusmods.com/skyrimspecialedition/mods/194392) by Zzyxzz, [Water Collision Crash Fix NG](https://www.nexusmods.com/skyrimspecialedition/mods/190886) by Monitor221hz, [BGSWaterCollision - CrashFix](https://www.nexusmods.com/skyrimspecialedition/mods/181562) by Tesfantom (the two water fixes: use one, not both), [Keyboard Offset Crash Fix](https://www.nexusmods.com/skyrimspecialedition/mods/187246) by Ormcloakstay, and [Address Library for SKSE Plugins](https://www.nexusmods.com/skyrimspecialedition/mods/32444) by meh321 (named when a plugin needs it and the file for your game build is missing).
+- New in 0.2.2: [Racemenu(SKEE) cosave Load Crash Fix](https://www.nexusmods.com/skyrimspecialedition/mods/173617) by Acro, [Broken Armor and Mesh Crash Fix - NiTriShape Data (SKSE)](https://www.nexusmods.com/skyrimspecialedition/mods/191619) by Nyrquel, [OStim Node Diet](https://www.nexusmods.com/skyrimspecialedition/mods/195354) by htdshadow, [Shape Buffer Release Null Fix 1.6.1170 (AE)](https://www.nexusmods.com/skyrimspecialedition/mods/203192) by kozkdnqkd, [Fix - crush on change equip](https://www.nexusmods.com/skyrimspecialedition/mods/201287) by EvilCreator, [JContainers Save Wipe Fix](https://www.nexusmods.com/skyrimspecialedition/mods/198366) by Yuof, [Biped Root UAF CTD Fix](https://www.nexusmods.com/skyrimspecialedition/mods/204295) by RandyLua, [Keyboard Buffer Crash fix](https://www.nexusmods.com/skyrimspecialedition/mods/203356) by kezc, [Combat Pathing Revolution NG](https://www.nexusmods.com/skyrimspecialedition/mods/196650) by cidalex and [Maximum Carnage Null Guard](https://www.nexusmods.com/skyrimspecialedition/mods/183610) by tonycubed2.
 - Three by Concord's author, and the answer says so plainly: [Door Path Null Cell Fix](https://www.nexusmods.com/skyrimspecialedition/mods/203747) (crashes at SkyrimSE.exe+01B4D9F with TeleportDoorSearch on the stack), [Papyrus Long String Fix](https://www.nexusmods.com/skyrimspecialedition/mods/203904) (crashes at SkyrimSE.exe+14AA7ED, and saves holding a Papyrus string of 4096+ bytes) and [FaceMorphLock Fix](https://www.nexusmods.com/skyrimspecialedition/mods/203632) (a face-morph freeze writes no crash log, so it is listed but not matched automatically).
 
-Crash triage, the session report, the save report and the SKSE plugin check name a matching fix first. The list is a plain file (rules\knownfixes.json): a mod author can add their own fix's signature in a private rules pack, or send it to us for the shipped list. Beyond that list, Concord passes on LOOT's own masterlist messages (requirements, incompatibilities, dirty edits) and names retired Nexus files and missing requirements.
+Crash triage, the session report, the save report and the SKSE plugin check name a matching fix first. The list is a plain file (rules\knownfixes.json): a mod author can add their own fix's signature in a private rules pack, or send it to us for the shipped list. Beyond that list, Concord passes on LOOT's own masterlist messages (requirements, incompatibilities, dirty edits) and names retired Nexus files and missing requirements. A second block in that file names causes that have no fix mod yet, as something to check: at the moment one, a marker crash seen with two mods together.
 
 ## Before and after
 
@@ -302,6 +318,19 @@ Crash triage, the session report, the save report and the SKSE plugin check name
 **"Ask in plain words."** In Claude Code: "My game crashed a few times this week, check the logs with Concord." Claude calls Concord's tool, reads the answer, and tells you which fix to install.
 
 ![Claude Code asks Concord about 31 crash logs and answers: 14 different crashes, 4 of them with a fix you can install](docs/images/shot4_claude_code.png)
+
+## The new commands in 0.2.2
+
+A command that writes needs your list named: `--workspace "<folder>"`, or `CONCORD_WORKSPACE` once per shell. `concord init` prints the folder. Commands that only read still use the last list.
+
+- **The button**: `concord connect mo2 --part button` shows the files it would put into Mod Organizer's `plugins` folder; `--yes` puts them there and `--undo` takes them out.
+- **All settings**: `concord settings page` lists every setting it finds, with where it is kept and how it can be changed. `settings change ID --value V` previews, `--apply` writes. `settings changes | undo ID | reapply` look after the changes, `settings export | compare --file FILE` save and compare.
+- **Mods on or off**: `concord mo2 list`, and `mo2 set --mod NAME --on|--off --with-plugins [--apply]`: a mod together with its plugins.
+- **What do you see in the game?** `concord symptom npc-no-attack` (or the button "NPCs don't attack" on the page Fix it): the likely reasons in the files of your list: found, possible, fine, and what no file can show. `symptom list` names what Concord has rules for.
+- **Start again, or clear Concord's data**: `concord workspace fresh` forgets one list, `concord workspace remove-data` clears Concord's data for all lists on this PC. Both show first what goes and what stays; `--yes` moves it to the Recycle Bin.
+- **The exact file**: `concord fixit files [--refresh]`: the file on the Nexus page for each step and your game version. It downloads nothing.
+- **Hotkeys**: `concord hotkeys --verdict here|companion|in-game|fixed|unsure`, `--find MOD or KEY`, `--free`.
+- **Concord Companion** (new and not tried in the game yet): `concord live keys | key | page | stop | diff`, an undo file for every write, and `--own` to work without MCM Bridge.
 
 ## The new commands in 0.2.1
 
@@ -325,7 +354,7 @@ The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Everything it does
 
-Every name in bold is a real command in 0.2.1. On the command line it is **concord NAME**; in Claude Code it is part of one of eleven grouped MCP tools.
+Every name in bold is a real command in 0.2.2. On the command line it is **concord NAME**; in Claude Code it is part of one of eleven grouped MCP tools.
 
 ![Everything Concord does, in groups](docs/images/shot0_features.png)
 
@@ -336,7 +365,7 @@ Every name in bold is a real command in 0.2.1. On the command line it is **conco
 - **which**: who wins any file, with the whole chain. **which --conflicts**: only the copies that really differ (identical copies are no conflict).
 - **settings find**: one setting everywhere it lives, with the winner. **keys**: one config file's keys and comments. **deadkeys**: settings keys nothing reads.
 - **refs**: who references a script, mod event, settings key, plugin or form. **pex**: compiled scripts read back. **strings**: the menu labels inside a mod's SKSE DLLs.
-- **hotkeys**: every key binding the menus and configs show, the clash candidates and the free keys (on our list: 109 bindings on 73 keys, 22 keys bound by more than one mod). `hotkeys set SETTING --key F7` previews a new key; `--apply` writes it into the mod `Concord - Hotkeys`, with `hotkeys changes` and `hotkeys undo ID` (the window's Change key). Only keys whose file is proven to be read; the others name their MCM page.
+- **hotkeys**: every key binding the menus and configs show, the clash candidates and the free keys (on our list: 109 bindings on 73 keys, 22 keys bound by more than one mod). `hotkeys set SETTING --key F7` previews a new key; `--apply` writes it into the mod `Concord - Hotkeys`, with `hotkeys changes` and `hotkeys undo ID` (the window's Change key). Only keys whose file is proven to be read are written; the others name the menu, or what is missing.
 - **dlls**: will each SKSE plugin load on your game and SKSE build, judged by SKSE's own rules (on ours: 478 plugins, 477 fine). **hooks**: which DLLs patch the same Address Library id.
 - **patches local, pool, fomod**: the patch you already have. A plugin that masters both mods, active, installed but switched off, or in another MO2 list on your PC; a download you never installed whose plugin would install now; an installer option the FOMOD itself recommends for your active plugins that you did not take. Every hit is a candidate, not a fix, and what was not searched is listed. (from SkySteward by Piranha91)
 - **patches search, candidates**: a patch for two mods on the Nexus pages Concord holds (each mod's page and the patch collections you name), with every call and answer kept, every archive listing or page it could not read listed, and whether "no patch" may be said at all. One record per pair joins those finds with the ones already on your PC; each stays a candidate, not a fix, until a named check verifies or rejects it. (from SkySteward by Piranha91)
@@ -394,7 +423,7 @@ Every name in bold is a real command in 0.2.1. On the command line it is **conco
 
 **In the game**
 
-- **live** with the optional Concord Companion: read every MCM menu in the running game, and set toggles, sliders and menus from a file (a dry run unless you say --write).
+- **live** with the optional Concord Companion: read every MCM menu in the running game, and set toggles, sliders and menus from a file (a dry run unless you say --write; every write leaves an undo file). **live diff** compares two such readings with the game closed.
 - **test**: in-game test plans, exported as DevBench scenarios for the DevBench Companion skills.
 
 **For Claude Code**
@@ -433,7 +462,7 @@ Since 0.1.1 it also draws designed cards: a mark drawn by code with its nodes na
 
 ## Built for big lists
 
-Measured on our list when it had 4,222 mods (3,688 plugins), first run: extract about 4.5 minutes, records about 1.5, the plugin check 7 to 10 minutes, menus about 2. After that, an unchanged list is read again in under a minute and its plugin check takes 40 to 90 seconds, crash triage takes 9 to 15, and lookups like which, pex and strings take seconds. Every code step costs no AI. A full AI pass over a list this size, for mapping, rankings and settings, is estimated at 1.2 to 2.9 million tokens, and Concord shows the estimate before the expensive steps.
+Measured on our list when it had 4,222 mods (3,688 plugins), first run: extract about 4.5 minutes, records about 1.5, the plugin check 7 to 10 minutes, menus about 2. After that, an unchanged list is read again in under a minute and its plugin check takes under 20 seconds, crash triage takes 9 to 15, and lookups like which, pex and strings take seconds. Since 0.2.2 every command we measured on a list of this size stayed under 4 GB of memory (before, the worst took 12 GB); the first plugin check can use almost 6 GB for a short time, together with houseCARL. Every code step costs no AI. A full AI pass over a list this size, for mapping, rankings and settings, is estimated at 1.2 to 2.9 million tokens, and Concord shows the estimate before the expensive steps.
 
 ## Works with
 
@@ -461,7 +490,7 @@ Measured on our list when it had 4,222 mods (3,688 plugins), first run: extract 
 
 - [SkyrimNet](https://www.nexusmods.com/skyrimspecialedition/mods/198346): Concord audits its layers and prompts, and builds bridges and a Chronicle for it.
 - [MCM Memory](https://www.nexusmods.com/skyrimspecialedition/mods/189722) and [MCM Recorder](https://www.nexusmods.com/skyrimspecialedition/mods/61719): your live MCM values in, Concord's settings out.
-- [MCM Bridge](https://github.com/Wuerfelhusten/MCM-Bridge) by Wuerfel, with Concord Companion (the optional file below): live MCM reading and setting. Its Nexus page is hidden at the moment (December 2026), so for now this is only for people who already have MCM Bridge.
+- [MCM Bridge](https://github.com/Wuerfelhusten/MCM-Bridge) by Wuerfel, with Concord Companion (the optional file below): live MCM reading and setting. Its Nexus page is hidden at the moment (December 2026).
 - [BlackBox](https://www.nexusmods.com/skyrimspecialedition/mods/201449), [The Watcher](https://www.nexusmods.com/skyrimspecialedition/mods/193387) and [Lean Crash Helper NG](https://www.nexusmods.com/skyrimspecialedition/mods/203613): freezes, stalls, slow loading screens and a plain explanation of each crash; Concord reads their reports, one row per event.
 - [LOOT](https://loot.github.io/): its masterlist warnings, read without starting LOOT.
 - The Papyrus compiler (Creation Kit): compiles the bridges and the Chronicle.
@@ -483,12 +512,12 @@ Measured on our list when it had 4,222 mods (3,688 plugins), first run: extract 
 - **Game versions:** Skyrim Special Edition and Anniversary Edition 1.5.97, 1.6.x and 1.7.x, read by the same rules (each build's Address Library file, SKSE's loading rules, known-fix offsets per build). Built and tested on 1.7.104 with SKSE 2.3.1; the others are less tested. Skyrim VR is not tested.
 - **houseCARL** reads only the profile MO2 has selected: select yours before records and menus.
 - **SkyrimNet:** the audits, bridges and the Chronicle only matter if you run SkyrimNet; everything else works without it.
-- **Concord Companion** (optional): what it needs, and that it does not go together with MCM Unlocked, is under Concord Companion below. It has run on 1.7.104 only.
+- **Concord Companion** (optional): what it needs, and that it does not go together with MCM Unlocked, is under Concord Companion below. It has run on 1.7.104 only, and what is new in 0.2.2 has not run in the game yet.
 
 ## How it is tested
 
 - Two months of development, since October 2026; the changelog lists every version.
-- 1,552 automated tests on the 0.2.1 build (1,423 for Concord, 129 for the window), plus the window's page tests and end-to-end runs of the real window. Before the first release, harnesses drove the MCP server end to end: 60 tools and 52 calls with 0 problems, 261 grouped-tool checks with 0 problems, and every MCP form the skills use, called for real.
+- 1,883 automated tests on the 0.2.2 build (1,718 for Concord, 165 for the window), plus the window's page tests and end-to-end runs of the real window. Before the first release, harnesses drove the MCP server end to end: 60 tools and 52 calls with 0 problems, 261 grouped-tool checks with 0 problems, and every MCP form the skills use, called for real.
 - Built against our real list of over 4,200 mods, not a sample. Its own crash logs, plugins and saves found the bugs that became our three fixes.
 - The first release zip was installed fresh, as a new user would, and run end to end before upload.
 
@@ -496,21 +525,23 @@ Measured on our list when it had 4,222 mods (3,688 plugins), first run: extract 
 
 Needs: Windows 10/11 x64, MO2 with SKSE. houseCARL is recommended, not required (for
 records, menus and `hccheck`; tested with 2.2.3). Claude Code, or any other AI app, is optional: without one, skip steps 3 and 4, and
-unzip houseCARL (and ReSaver++, if you want save checks), each into its own folder inside Concord's `tools` folder
-(step 2b). No Windows settings.
+drop the houseCARL zip (and ReSaver++, if you want save checks) on Concord's window (step 2b). No Windows settings.
 
 1. Unzip `Concord-<version>.zip` and drag the `Concord` folder inside wherever you like, e.g. `C:\Tools\Concord`. It is not an MO2 mod.
    Do not start it from inside the zip: nothing happens then. Keep it outside your Mod Organizer 2 folder.
 2. Check it runs: `C:\Tools\Concord\concord.exe help`
-   - 2b. Without an AI app: download [houseCARL](https://www.nexusmods.com/skyrimspecialedition/mods/181738) and unzip
-     it into its own folder inside `C:\Tools\Concord\tools\`, e.g. `tools\houseCARL\`; the same for
-     [ReSaver++](https://www.nexusmods.com/skyrimspecialedition/mods/196293) into `tools\ReSaver++\`. One folder per
-     tool, so their files never overwrite each other. `concord tools` shows what was found.
+   - 2b. Without an AI app: download [houseCARL](https://www.nexusmods.com/skyrimspecialedition/mods/181738) and drop
+     the zip on Concord's window (`ConcordDesktop.exe`). Concord puts it into its `tools` folder and starts it once to
+     see that it answers. A folder you unpacked already can be dropped too. The same for
+     [ReSaver++](https://www.nexusmods.com/skyrimspecialedition/mods/196293). Do not run houseCARL-Setup.exe. It is only for AI apps.
+     Without the window: `concord tools install "houseCARL-2.2.3.zip"`. `concord tools` shows what was found.
 3. AI users only: register the MCP server: `claude mcp add concord -- C:\Tools\Concord\concord.exe mcp`
 4. AI users only: add the Claude Code plugin from `plugin\` (the code-only skills: `concord`, `concord-diagnose`, `concord-inspect`,
    `concord-update` and three mod-work skills; manifest `plugin\.claude-plugin\plugin.json`, name `concord`). The MCP
    server must be registered as `concord`. See Claude Code's own documentation for adding a local plugin.
 5. Point it at the profile you play: `concord init --instance "<folder with ModOrganizer.ini>" --profile "<profile>"`
+   It prints the workspace folder. Name that folder in the commands below that write: `--workspace "<folder>"` on each,
+   or once per shell with `CONCORD_WORKSPACE`.
 6. `concord setup` lists what is installed and what is missing (`init` runs it once too).
 7. `concord extract`; then select the same profile in MO2 and run `concord records` and `concord hccheck` (houseCARL
    reads the profile MO2 has selected).
@@ -518,6 +549,7 @@ unzip houseCARL (and ReSaver++, if you want save checks), each into its own fold
    It is its own download, `ConcordCompanion-<version>.zip`, on every site: an asset of the GitHub release, the
    optional file "Concord Companion" on Nexus and Dwemer. (See the README.md inside that archive: SKSE, Address
    Library, MCM Bridge with FLICK or SKSE Menu Framework, MCM Helper; never with MCM Unlocked, never on a save made without MCM Bridge), load a save, then `concord live status`.
+   Without MCM Bridge: `concord live status --own`, new and not tried in the game yet (same README, "Without MCM Bridge").
 
 In Claude Code the same commands are MCP tools (`concord_workspace`, `concord_scan`, `concord_map`, ...), each with
 `action=` as the command line writes it. Just ask.
@@ -525,8 +557,8 @@ In Claude Code the same commands are MCP tools (`concord_workspace`, `concord_sc
 ## Requirements
 
 - Windows 10 or 11, x64.
-- .NET: nothing to install, Concord brings its own copy and uses only that one. (houseCARL is a separate program: it
-  needs the .NET that its own page names.)
+- .NET: nothing to install, Concord brings its own copy. When Concord starts houseCARL, it lends it the same .NET. (An AI app
+  that starts houseCARL itself needs the .NET that houseCARL's own page names.)
 - Mod Organizer 2 with Skyrim Special Edition / Anniversary Edition and SKSE (tested: MO2 2.5.2, game 1.7.104,
   SKSE 2.3.1).
 - **houseCARL**, recommended, not required (tested with 2.2.3; `concord setup` warns on another release). Concord starts `housecarl-mcp.exe`
@@ -538,13 +570,17 @@ In Claude Code the same commands are MCP tools (`concord_workspace`, `concord_sc
   `CLAUDE_CONFIG_DIR` too) or its skill / plugin install; Codex's `config.toml` (`[mcp_servers.housecarl]`, read only)
   or houseCARL's Codex install. `concord setup` and `concord tools` say where it was found. When Concord starts
   houseCARL it gives it the workspace's MO2 instance, so a houseCARL that was never set up by an AI app reads the
-  right list; one that has its own MO2 setting keeps it, and `concord setup` warns when that is another instance.
+  right list; one that is set to another Mod Organizer is started with settings of Concord's own, so it reads this list
+  too, and your setting stays as it is.
   - **Without Claude Code or any AI app:** download houseCARL from its
-    [Nexus page](https://www.nexusmods.com/skyrimspecialedition/mods/181738) and unzip it into its own folder
-    inside Concord's `tools` folder: `C:\Tools\Concord\tools\houseCARL\`. That is all: no Windows settings. If you keep it somewhere
-    else, tell Concord once: `concord tools set housecarl "D:\Games\houseCARL"` (the folder or `housecarl-mcp.exe`).
-    Or let Concord unpack the download for you: `concord tools install "houseCARL-2.2.3.zip"` (zip, 7z or rar; it
-    only unpacks, checks that `housecarl-mcp.exe` is inside and that nothing lands outside `tools\houseCARL\`).
+    [Nexus page](https://www.nexusmods.com/skyrimspecialedition/mods/181738) and drop the zip on
+    Concord's window. That is all: no Windows settings. Do not run houseCARL-Setup.exe. It is only for AI apps.
+    If you keep houseCARL somewhere else, drop its folder on the window, or tell Concord once: `concord tools set housecarl "D:\Games\houseCARL"` (the folder or `housecarl-mcp.exe`).
+    Or let Concord get it: press "Install it for me" in the window, or type `concord tools get housecarl` (from its
+    author's GitHub page; `--dry-run` shows what comes first).
+    The same without the window: `concord tools install "houseCARL-2.2.3.zip"` (zip, 7z, rar or an unpacked folder; it
+    checks that `housecarl-mcp.exe` is inside and that nothing lands outside `tools\houseCARL\`, then starts it once).
+    Unzipping it yourself into `tools\houseCARL\` works too.
   - Fallback only (scripts, or comparing two houseCARL releases): the environment variable `CONCORD_HOUSECARL` (the
     full path of `housecarl-mcp.exe`) still works and, while set, wins over every place above.
 
@@ -561,8 +597,8 @@ In Claude Code the same commands are MCP tools (`concord_workspace`, `concord_sc
 - Optional (each enables more, `concord setup` lists them): SkyrimNet, the Papyrus compiler and sources, Creation Kit,
   MCM Memory, MCM Recorder, MCM Bridge + Concord Companion, DevBench, LOOT (its masterlist), Crash Logger, ffmpeg.
   Standalone tools among them (ReSaver++ for `concord saves`, ffmpeg, Papyrus Pitfalls) are found the same way as
-  houseCARL: unzip each into its own folder inside Concord's `tools` folder (`tools\ReSaver++\`, `tools\ffmpeg\`),
-  or `concord tools set <name> <path>`. Mods you install through
+  houseCARL: drop the download on Concord's window, unzip it into its own folder inside Concord's `tools` folder
+  (`tools\ReSaver++\`, `tools\ffmpeg\`), or `concord tools set <name> <path>`. Mods you install through
   MO2 (DevBench, SkyLink, Concord Companion, the MCM tools) stay in MO2: Concord finds them through your profile.
 
 ## Installation
@@ -570,8 +606,9 @@ In Claude Code the same commands are MCP tools (`concord_workspace`, `concord_sc
 1. Unzip the release (`Concord-<version>.zip`, the one download) and drag the `Concord` folder inside wherever you like, e.g. `C:\Tools\Concord`.
    Do not start it from inside the zip: nothing happens then. Keep it outside your Mod Organizer 2 folder.
    It holds everything: `concord.exe` (the command line and the MCP server), `plugin\` (the Claude Code plugin and
-   skills), `ConcordDesktop.exe` (the optional window, see `README-Desktop.txt`). The optional Concord Companion is a
-   separate download (see Concord Companion below).
+   skills), `ConcordDesktop.exe` (the optional window, see `README-Desktop.txt`) and the button the window can add to Mod
+   Organizer. The two programs are at the top, their own files are in `app`. The optional Concord Companion is a separate download
+   (see Concord Companion below).
 2. Check it runs: `C:\Tools\Concord\concord.exe help`, or start `ConcordDesktop.exe`: its setup adds Concord to Claude Code
    with one click (other AI apps get the lines to copy); steps 3 and 4 below are the same by hand.
 3. AI users only: register the MCP server in Claude Code:
@@ -592,24 +629,36 @@ To build from source instead: `dotnet build Concord.sln -c Release`, then `.\pub
 the .NET 10 of your PC. Tests: `dotnet run --project tests\Concord.Tests`.
 
 Updating: close the window and your AI app first (its MCP server runs `concord.exe`). In your old Concord folder delete
-`plugin\` and, if it is there, `companion\` (0.1.x kept helpers there that newer versions no longer have). Then open the new zip's
-`Concord` folder and copy everything in it into your old folder, replacing the files; `concord.exe` must stay where it
-was, because your AI app starts it from there.
+`plugin\` and, if it is there, `companion\`. Then open the new zip's `Concord` folder and copy everything in it into your old
+folder, replacing the files; `concord.exe` must stay where it was, because your AI app starts it from there. The program
+files are in `app` now: the old .dll and .json files at the top are not used any more, and you can delete them.
 Your workspaces and the tools you unzipped into `tools\` stay. Update the Companion through MO2 to the same version.
 
-Uninstalling: `concord connect claude-code --undo --yes` and `concord connect claude-code --part plugin --undo --yes`
-(and `concord connect codex --undo --yes` if you added Codex), or by hand `claude mcp remove concord` and remove the
-plugin in Claude Code; then delete the folder, and remove the
-Companion in MO2 like any mod. What Concord wrote outside its folder stays until you delete it: each workspace (by
-default in your MO2 instance folder, under `Concord\<profile>`: the index, the ledger and your decisions),
-`%LOCALAPPDATA%\Concord` (the last workspace used, the tool paths you set and the last error), and whatever you had
-it make on your yes (a copy of your profile, patch mods, cleaned save copies).
+Uninstalling, three steps (also in `REMOVE.txt` in the zip):
+
+1. Close Mod Organizer and your AI app. In the window: Settings > Concord's data > **Remove Concord's data**. Or on the
+   command line: `concord workspace remove-data` shows what goes and what stays, `--yes` does it. Do this while Concord
+   still works: only Concord can take its own lines out of your AI apps again.
+2. Delete the Concord folder you unzipped.
+3. If you installed Concord Companion, remove it in MO2 like any mod.
+
+Concord does not keep everything in its own folder. Its notes about a list are in your MO2 instance folder, under
+`Concord\<profile>` (the index, the history, your decisions, the undo list), and its settings are in
+`%LOCALAPPDATA%\Concord`. If you delete only the program, a new Concord finds those notes and goes on with them. Step 1
+moves them to the Recycle Bin. It never touches your mods, profiles and saves, and it leaves what you had Concord
+make (patch mods, a copy of a profile, cleaned save copies) and lists it.
+
+Starting again with one list: Settings > Concord's data > **Start fresh**, or `concord workspace fresh`. Concord forgets
+what it knows about that list. Your settings and tool paths stay, and so do your own answers and decisions
+(`--decisions` clears them too). While a change can still be undone, both keep the undo list, unless you untick it
+(`--drop-undo`).
 
 ## First run
 
-Every command takes `--workspace DIR`; without it Concord uses the `CONCORD_WORKSPACE` environment variable, else the
-workspace of the last `init`, and says which (one default per Windows user; the MCP server keeps the one it started
-with). `concord help CMD` or `CMD --help` shows one command's usage.
+Every command takes `--workspace DIR`; without it Concord uses the `CONCORD_WORKSPACE` environment variable. With neither,
+a command that only reads uses the workspace of the last `init` and says which, and a command that writes stops and shows
+the line to run: it never writes into a workspace you did not name. For the MCP server, `init` or the first call with
+`workspace=` names it. `concord help CMD` or `CMD --help` shows one command's usage.
 
 The MO2 instance folder is the one that holds `ModOrganizer.ini`: a portable MO2's own folder, otherwise
 `%LOCALAPPDATA%\ModOrganizer\<game>`. `concord init` without `--instance` lists the instances it finds and their
@@ -669,10 +718,12 @@ before the expensive steps
   - your mod and plugin lists: `mo2 set`, `mo2 queue` (it installs archives you downloaded, through MO2's own installer).
   - around an AI session: `mo2 begin / end / rollback` (a lock file in the instance; rollback puts the played profile's
     three list files back as `begin` saved them).
-  - a new mod folder of its own, your mods stay as they are: `hotkeys set`, `xfix write`, `darkface apply`, `itm apply`,
+  - a new mod folder of its own, your mods stay as they are: `hotkeys set`, `settings change`, `xfix write`, `darkface apply`, `itm apply`,
     `fixit links`, `plugin write`, `recipe apply`, `clashes fix`.
-  - a file that is already there: `redo apply` sets your lost values again in the mod's own settings file, and
+  - a file that is already there, with a backup: `settings change` for the game's INI files and for SkyrimNet's own settings,
+    `redo apply` sets your lost values again in the mod's own settings file, and
     `plugin write --in-place` rewrites your own patch plugin.
+  - Mod Organizer's `plugins` folder: `connect mo2 --part button`, Concord's button and nothing else.
   - Concord's own parts and settings: `deliver install`, `bridge install`, `chronicle install`, `chronicle compact put`
     and `live apply --write` (`live status / dump` only talk to the running game through the Companion), and `perf on`
     (process priority while the game runs). The installs and rollback refuse while MO2 or the game runs, and back up first.
@@ -695,7 +746,8 @@ before the expensive steps
 - Concord's checks run on this PC. The only thing it sends is the Nexus lookups, keyless: your mods' Nexus
   numbers (for a mod with a very long file list, also the numbers of the files you installed), the numbers of saved
   pages and their files, the file name or mod number you ask about, and a tool download's MD5 (Compare with Nexus, when
-  you install a tool). No user name, path or profile is sent. The window asks first (Settings > Internet). On the command
+  you install a tool). "Install it for me" (`concord tools get housecarl`) downloads houseCARL from its author's GitHub page,
+  only when you ask for it. No user name, path or profile is sent. The window asks first (Settings > Internet). On the command
   line and through an AI app they run with `extract`, `nexus`, `updates plan`, `upstream check`,
   `patches search` and `catalog add / refresh` unless Internet is Never in the window, or you pass `--offline` or set
   `CONCORD_OFFLINE=1`. They go through houseCARL's keyless lookups (or, without
@@ -716,13 +768,19 @@ an asset of the GitHub release, and the optional file "Concord Companion" on the
 MCM options in the running game through MCM Bridge. It needs SKSE, Address Library, MCM Bridge (1.1.0 or 1.2.0) as the
 MCM host with FLICK or SKSE Menu Framework and MCM Helper, and Concord of the same version. Not together with MCM
 Unlocked. MCM Bridge replaces SkyUI's menu scripts, so use the Companion where MCM Bridge already hosts your MCMs and
-never load a save made without MCM Bridge. MCM Bridge's Nexus page is hidden at the moment (December 2026): without a
-copy you already have, skip the Companion. Details: the README.md inside the Companion archive.
+never load a save made without MCM Bridge. MCM Bridge's Nexus page is hidden at the moment (December 2026).
+
+**New in 0.2.2: it can work without MCM Bridge** (`concord live ... --own`), through SkyUI's own menu script. It is off unless
+you ask for it. This and everything else that is new in it (undo files, stop, compare, changing a key while the game runs)
+has only been tested outside the game: use a test profile, or wait. If you do not need it, leave it out.
+ Details: the README.md inside the Companion archive.
 
 ## Known limitations
 
 - Tested on two modlists (about 600 and 4,200 mods) on one machine. Game versions, Windows, MO2 and houseCARL: see
   Compatibility.
+- Not tried yet: the button in a running Mod Organizer, a look in the running game at settings Concord changed, and the new
+  parts of Concord Companion.
 - Plugin records, MCM menu decompiling and `hccheck` need houseCARL (see Compatibility).
 - Delivery (`deliver install`), the generated bridges and the Chronicle have been built and checked offline but not yet
   played in a game by anyone but the author.

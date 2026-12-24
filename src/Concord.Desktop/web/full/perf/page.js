@@ -9,6 +9,16 @@ window.Concord = window.Concord || {};
 (function (C) {
   const F = (C.full = C.full || { pages: [], homeCards: [], dialogs: {} });
   const { esc, badge, cmd, day, $, $$ } = C.util;
+  // the processors a program may use, as Concord writes them ("0xFFFF0000") -> "cores 16-31"; other words stay as they are
+  function coresSaid(m, count) {
+    if (!/^0x[0-9a-f]+$/i.test(m || "")) return m || "unknown cores";
+    const on = [...BigInt(m).toString(2)].reverse().map((x, i) => x === "1" ? i : -1).filter((i) => i >= 0), runs = [];
+    if (!on.length) return "no cores";
+    if (count && on.length >= count) return "all cores";
+    for (const i of on) { const r = runs[runs.length - 1]; if (r && r[1] === i - 1) r[1] = i; else runs.push([i, i]); }
+    return `cores ${runs.map(([x, y]) => x === y ? x : `${x}-${y}`).join(", ")}`;
+  }
+  F.coresSaid = coresSaid;
 
   async function status(a) {
     const r = await a.call(["perf", "status", "--json"]);
@@ -44,14 +54,14 @@ window.Concord = window.Concord || {};
     const watcher = s.watcher ? `on since ${esc(day(s.watcher.since))}${s.watcher.until_exit ? ", ends with the game" : ""}${s.watcher.elevated ? ", also moves programs that run as a service" : ""}` : "";
     // the cores already split by another tool (Process Lasso ...): Performance mode would change nothing, so no Turn on
     const arranged = s.state === "off" && s.arranged;
-    const game = s.game ? `${esc(s.game.name)} is running: cores ${esc(s.game.cores)}, priority ${esc(s.game.priority)}` : "The game is not running.";
+    const game = s.game ? `${esc(s.game.name)} is running on ${esc(coresSaid(s.game.cores, s.logical_processors))}, priority ${esc(s.game.priority)}` : "The game is not running.";
     const body = !s.active
       ? `<div class="panel" role="status">${badge("grey", "Does nothing here")} ${esc(s.why)}. <span class="muted">${esc(s.cpu)}, ${esc(s.logical_processors)} logical processors.</span></div>`
       : `<div class="summary"><div class="stat"><div class="n">${badge(...st)}</div><div class="l">performance mode</div></div>
           <div class="stat"><div class="n mono">${esc(s.fast)}</div><div class="l">fast cores (for the game)</div></div>
           <div class="stat"><div class="n mono">${esc(s.slow)}</div><div class="l">slow cores (for the helpers)</div></div>
           <div class="stat"><div class="n">${esc(s.helpers)}</div><div class="l">helper programs in the list</div></div></div>
-        <div class="panel"><p><b>${esc(s.cpu)}</b>, ${esc(s.logical_processors)} logical processors. ${esc(s.why)}.</p>
+        <div class="panel"><p><b>${esc(s.cpu)}</b>, ${esc(s.logical_processors)} logical processors. ${esc(String(s.why).replace(/: (affinity masks|default CPU sets.*)$/, ""))}.</p>
           <p>${s.state === "on" ? `The watcher is ${watcher}.` : s.state === "leftover" ? `A watcher that was stopped by force left ${s.changed ? `${s.changed.game ? "the game and " : ""}${esc(s.changed.helpers)} helper programs` : "programs"} on their changed cores. Turn it off to put them back.` : "Off: nothing is changed."} ${game}</p>
           ${arranged ? `<div class="panel" role="status">${badge("grey", "Nothing to do now")} ${esc(cap(s.arranged.text))}.</div>` : ""}
           <div class="row">${s.state === "on" || s.state === "leftover" ? `<button class="btn" data-perf="off"${job ? " disabled" : ""}>${s.state === "leftover" ? "Put them back" : "Turn off"}</button>` : arranged ? "" : `<button class="btn primary" data-perf="on"${job ? " disabled" : ""}>Turn on&hellip;</button>`}

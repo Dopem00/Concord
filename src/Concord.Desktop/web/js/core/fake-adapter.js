@@ -21,7 +21,7 @@ window.Concord = window.Concord || {};
       for (const k of Object.keys(f)) if (k.startsWith("state\\") && k !== "state\\setup.json") delete f[k];
     } else if (scenario === "greyed") {
       // the row as Preflight writes it since 0.2.0 (houseCARL recommended, not required): "info" + "not found", not "missing"
-      Object.assign(row("housecarl"), { status: "info", detail: "not found", fix: "houseCARL not found. Download houseCARL from its Nexus page (https://www.nexusmods.com/skyrimspecialedition/mods/181738) and unzip it into Concord's tools folder, or point Concord at it with concord tools set housecarl <path>" });
+      Object.assign(row("housecarl"), { status: "info", detail: "not found", fix: "houseCARL not found. Download houseCARL from its Nexus page (https://www.nexusmods.com/skyrimspecialedition/mods/181738) and drop the zip on Concord's window, or point Concord at it with concord tools set housecarl <path>" });
       Object.assign(row("crash_logger"), { status: "info", detail: "no crash logger found in this profile" });
       Object.assign(row("skse"), { status: "missing", detail: "no skse64_loader.exe in the game folder" });
       delete f["state\\hccheck.json"];
@@ -144,7 +144,7 @@ window.Concord = window.Concord || {};
       if (args[0] === "updates") return bare[0] !== "plan";
       // as the host's CommandPolicy: connect writes unless it only shows (--dry-run / --print); tools set / forget write
       if (args[0] === "connect") return !args.some((a) => a === "--dry-run" || a === "--print");
-      if (args[0] === "tools") return bare.length > 0 && bare[0] !== "list";
+      if (args[0] === "tools") return bare.length > 0 && bare[0] !== "list" && !args.includes("--dry-run");
       return (subs[args[0]] || []).some((w) => bare.includes(w));
     }
 
@@ -193,6 +193,7 @@ window.Concord = window.Concord || {};
               `  the original ${name}.ess was not changed (sha256 checked); log clean.log`);
           }
           if (s.args[0] === "crashes" && s.args[1] === "verdict") this.applyVerdict(s.args[2], s.args[3]);
+          if (s.args[0] === "tools" && /^(install|get)$/.test(s.args[1] || "") && C.SAMPLE_B) job.stdout.push(C.SAMPLE_B.installed(s.args));
           this.emit("changed", { paths: ["state\\"] });
         }
         this.emit("job", { job: this.view(job) });
@@ -204,7 +205,7 @@ window.Concord = window.Concord || {};
     applyVerdict(num, v) {
       const c = this.files["state\\crashes.json"];
       const g = c && c.groups.find((x) => String(x.number) === String(num));
-      if (g) { g.verdict = v === "open" ? undefined : v; g.reopened = false; }
+      if (g) { g.verdict = v === "open" ? undefined : v; g.reopened = false; delete g.came_back_say; }
     }
 
     finish(job, state) {

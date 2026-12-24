@@ -14,6 +14,7 @@ internal sealed class ClashLab : IClashSource
     private readonly Dictionary<ulong, List<ClashLink>> _chains = [];
     private readonly Dictionary<(int, ulong), EspRecord> _records = [];
     public Dictionary<(int, uint), string> Texts { get; } = [];
+    public Dictionary<ulong, string> Names { get; } = [];
     public List<ClashProblem> Problems { get; } = [];
 
     public IReadOnlyList<ClashPlugin> Plugins => _plugins;
@@ -59,6 +60,7 @@ internal sealed class ClashLab : IClashSource
         return maker < 0 ? XfixLoadOrder.None : XfixLoadOrder.Key(maker, raw);
     }
 
+    public string? Name(ulong key) => Names.GetValueOrDefault(key);
     public string Id(ulong key) => $"{key & 0xFFFFFF:X6}:{_plugins[(int)(key >> 32)].Name}";
     public string FormId(ulong key) => $"{key >> 32:X2}{key & 0xFFFFFF:X6}";
     public EspRecord? Read(ClashLink link) => _records.GetValueOrDefault((link.Plugin, Resolve(link.Plugin, link.Head.FormId)));
@@ -354,6 +356,56 @@ public static class ClashFieldsTests
         Assert.Equal("x 10, y 20.5, z -3, turned 0 / 0 / 90", new ClashFields(lab).Show(v, "DATA"), "a place in words");
         Assert.Equal("switched off", ClashFields.ShowState(EspRecord.FlagInitiallyDisabled), "a switched off object");
     }
+
+    private static string Shown(ClashLab lab, string type, string field, params byte[][] subs) => new ClashFields(lab).Show(Version(lab, A, type, subs), field);
+
+    [Test]
+    public static void ValuesAreShownInWords()
+    {
+        var lab = Lab();
+        lab.Names[XfixLoadOrder.Key(0, 0x13BA0)] = "Belethor";
+        uint npc = lab.Fid(A, 0, 0x13BA0);
+        string Hours(uint first, uint minutes) => Shown(lab, "PACK", "PSDT", ClashLab.Num("PSDT", first, 0, minutes));
+        Assert.Equal("any time", Hours(4278255615, 0), "a schedule that always runs");
+        Assert.Equal("07:00 to 03:00", Hours(117506047, 1200), "a schedule over midnight");
+        Assert.Equal("Belethor (013BA0:Skyrim.esm)", Shown(lab, "REFR", "NAME", ClashLab.Num("NAME", npc)), "a record by its name");
+        Assert.Equal("Belethor", new ClashFields(lab).PlacedName(Version(lab, A, "ACHR", [ClashLab.Num("NAME", npc)])), "a placed person has the name of the person");
+        Assert.Equal("the player (000014:Skyrim.esm)", Shown(lab, "REFR", "NAME", ClashLab.Num("NAME", lab.Fid(A, 0, 0x14))), "the player, who is in no plugin");
+        Assert.Equal("x 0, y 0, z 0, turned 0 / 0 / 0", Shown(lab, "REFR", "DATA", ClashLab.Num("DATA", 0, 0, 0, 0, 0x80000000, 0)), "no minus zero");
+        Assert.Equal("Belethor (013BA0:Skyrim.esm), ×3", Shown(lab, "CONT", "CNTO", ClashLab.Num("CNTO", npc, 3)), "how many of it");
+        Assert.Equal("value 40, weight 2.5", Shown(lab, "ARMO", "DATA", ClashLab.Sub("DATA", [40, 0, 0, 0, .. BitConverter.GetBytes(2.5f)])), "value and weight");
+        Assert.Contains("a start spell of the player", Shown(lab, "SPEL", "SPIT", ClashLab.Num("SPIT", 0, 0x20000, 0, 0, 0, 0, 0, 0, 0)), "a spell's setting");
+        Assert.Contains("ignores resistance", Shown(lab, "SPEL", "SPIT", ClashLab.Num("SPIT", 0, 0x100000, 0, 0, 0, 0, 0, 0, 0)), "another one");
+        Assert.Contains("off by default", Shown(lab, "LIGH", "DATA", ClashLab.Num("DATA", 0, 0, 0, 0x20, 0, 0, 0, 0, 0, 0, 0, 0)), "a light's setting");
+        Assert.Equal("light armor", Shown(lab, "ARMO", "BOD2", ClashLab.Num("BOD2", 4, 0)).Split(", ")[1], "kind of armor");
+        Assert.Equal("is Belethor (013BA0:Skyrim.esm)", Shown(lab, "PACK", "CTDA", ClashLab.Num("CTDA", 0, 0x3F800000, 72, npc, 0, 0, 0, uint.MaxValue)), "a condition in words");
+        // the flags and the comparison, the number asked for, the function, its two values, run on whom, whose number
+        string If(uint flags, float limit, uint function, uint first = 0, uint second = 0, uint on = 0, uint role = uint.MaxValue) =>
+            Shown(lab, "PACK", "CTDA", ClashLab.Num("CTDA", flags, BitConverter.SingleToUInt32Bits(limit), function, first, second, on, 0, role));
+        const uint not = 0x20;
+        Assert.Equal("level is 1", If(0, 1, 80), "a number asked for is shown");
+        Assert.Equal("level is not 0", If(not, 0, 80), "and is not the same as any number");
+        Assert.True(If(0, 1, 47, npc) != If(not, 0, 47, npc), "carries exactly one, or carries it at all");
+        Assert.Equal("not: sleeps", If(0, 0, 49), "none is still said in words");
+        Assert.Equal(If(0, 1, 46), If(not, 0, 46), "a yes or no asked in two ways is the same");
+        Assert.True(If(0, 1, 46, on: 5, role: 1) != If(0, 1, 46, on: 5, role: 2), "two quest roles");
+        Assert.True(If(0, 1, 46, on: 6) != If(0, 1, 46, on: 7), "from the schedule, or from the event");
+        Assert.True(If(0, 5, 597, 0) != If(0, 5, 597, 1), "what the left or the right hand holds");
+        Assert.True(If(0x10, 1, 45, npc) != If(0, 1, 45, npc), "asked the other way round");
+        Assert.Equal("20 × 30 × 40 units", Shown(lab, "MISC", "OBND", ClashLab.Sub("OBND", 0xF6, 0xFF, 0xF1, 0xFF, 0, 0, 10, 0, 15, 0, 40, 0)), "a size");
+        Assert.False(Shown(lab, "REFR", "ZZZZ", ClashLab.Sub("ZZZZ", 1, 2, 3, 4, 5, 6, 7, 8, 9)).Contains("0102"), "no bytes in hex");
+        Assert.True(Shown(lab, "REFR", "ZZZZ", ClashLab.Sub("ZZZZ", 1, 2, 3, 4, 5, 6)) != Shown(lab, "REFR", "ZZZZ", ClashLab.Sub("ZZZZ", 1, 2, 3, 4, 5, 7)), "but two values still look different");
+    }
+
+    [Test]
+    public static void WordsNeverEnterTheFingerprintOfADecision()
+    {
+        var lab = Lab();
+        var v = Version(lab, A, "REFR", [ClashLab.Num("NAME", lab.Fid(A, 0, 0x13BA0))]);
+        var before = new ClashFields(lab).ShowWord(v, "NAME", 0);
+        lab.Names[XfixLoadOrder.Key(0, 0x13BA0)] = "Belethor";
+        Assert.Equal(before, new ClashFields(lab).ShowWord(v, "NAME", 0), "a renamed object does not ask the player again");
+    }
 }
 
 /// <summary>Record clashes: one test per rule of the table, and one per mistake the prototype made on a real list. Skyrim.esm made
@@ -420,7 +472,7 @@ public static class ClashRulesTests
         lab.Put(Mine, Maker, 0x100, "MISC", 0, Worth(2));
         lab.Put(After, Maker, 0x100, "MISC", 0, Worth(3));
         var row = Rows(lab).Single();
-        Is(1, ClashVerdict.Wanted, "A tool rebuilt it from your version", row);
+        Is(1, ClashVerdict.Wanted, "A tool wrote this record again after your version", row);
         Assert.Equal(ClashRules.Everything, row.Fields[0].Field, "the whole record");
         Assert.Equal(Tool, row.Fields[0].By, "by the tool");
     }
@@ -581,7 +633,7 @@ public static class ClashRulesTests
         var row = Row("MISC", [Worth(1)], [Worth(2)], [Worth(3)]);
         Is(13, ClashVerdict.Wanted, "Both mods changed it", row);
         Assert.Equal(ClashWanted.Both, row!.Wanted, "counted with those both changed");
-        Assert.Equal("1 2 3", $"{row.Fields[0].Before} {row.Fields[0].Mine} {row.Fields[0].Now}", "the three values");
+        Assert.Equal("value 1 value 2 value 3", $"{row.Fields[0].Before} {row.Fields[0].Mine} {row.Fields[0].Now}", "the three values");
     }
 
     [Test]
@@ -659,7 +711,7 @@ public static class ClashRulesTests
     {
         byte[] Stats(uint level, uint health) => ClashLab.Num("ACBS", 0, 0, level, 0, health, 0);
         var row = Row(Lab("Fourth.esp"), "NPC_", [Stats(1, 50)], [Stats(9, 60)], [Stats(5, 50)], [Stats(5, 70)]);
-        Assert.Equal("Late.esp 5, Fourth.esp 70", string.Join(", ", row!.Fields.Select(f => $"{f.By} {f.Now}")), "two plugins, one word each");
+        Assert.Equal("Late.esp level 5, lowest level 0, Fourth.esp liked 70", string.Join(", ", row!.Fields.Select(f => $"{f.By} {f.Now}")), "two plugins, one word each");
     }
 
     [Test]
@@ -810,6 +862,8 @@ public static class ClashReportTests
         Assert.False(mod.Cards.Any(c => c.Small), "five cards need no folding");
         Assert.Equal(5, ClashReport.FirstView(mod, ClashSide.Loses).Places, "all of them are open");
         Assert.Equal("Daily routines", mod.Cards[0].Kind, "the kind in words");
+        (_, _, mod) = Undone(("A.esp", "SPEL", 5), ("B.esp", "MISC", 1));
+        Assert.Equal("B.esp MISC 1, A.esp SPEL 5", Cards(mod.Cards), "what Concord can put back comes first");
     }
 
     [Test]

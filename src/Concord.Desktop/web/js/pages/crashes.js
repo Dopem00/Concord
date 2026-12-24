@@ -44,6 +44,9 @@
   // a known fix already in the list (the CLI finds it by its DLL or plugin under any folder name: installed_in), and
   // whether this crash happened again after it went in (crashed_since); test_noai finding 3, test_ai finding 3
   const installed = (f) => !!(f && f.installed_in);
+  // causes that are known but have no fix mod (0.2.2, rules\knownfixes.json "causes"): the mods to check for, not a verdict
+  const causesOf = (g) => g.known_causes || [];
+  const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
   const missingFix = (g) => fixesOf(g).find((f) => !installed(f));
 
   // the logging check (0.2.1, concord logs check): state\logging.json, shown on this card's page; null = not checked yet
@@ -65,13 +68,15 @@
     const unsure = !logger;
     if (!r.data) return noLogger ? { state: "gone", level: "gone", noLogger } : { state: "empty", level: "empty" };
     const c = r.data;
-    // newest first, also in notes an older Concord wrote (they stood by how often it happened)
-    const groups = (c.groups || []).slice().sort((p, q) => String(q.last || "").localeCompare(String(p.last || "")));
+    // the newest crash first: last night's, not the one seen most often two years ago. The numbers stay the report's own
+    const groups = (c.groups || []).slice().sort((p, q) => String(q.last || "").localeCompare(String(p.last || "")) || p.number - q.number);
     // logs there, none of them readable (a crash at 0x0 has no location): not "No crash logs yet, good news" (polish020)
     if (!groups.length && (c.unparsed || []).length) return { state: "unread", level: "look", c, groups, open: [], withFix: [] };
     if (!groups.length && noLogger) return { state: "gone", level: "gone", noLogger, c };
     const open = groups.filter((g) => g.reopened || (g.counts && !g.verdict));
-    const level = open.length ? "needs" : groups.length ? "look" : "ok";
+    // a crash whose fix went in after it needs no more from the player than a tick: "Worth a look", not "Needs you"
+    const handled = (g) => !g.reopened && fixesOf(g).some((f) => installed(f) && !f.crashed_since);
+    const level = open.some((g) => !handled(g)) ? "needs" : groups.length ? "look" : "ok";
     return { state: "ok", level, c, groups, open, unsure, withFix: groups.filter((g) => fixesOf(g).length) };
   }
 
@@ -79,7 +84,7 @@
   function tile(m) {
     const base = { id: "crashes", icon: "&#x26A1;", title: "Crashes", href: "#card/crashes", level: m.level, cmd: "crashes" };
     if (m.state === "error") return Object.assign(base, { big: "Concord's crash notes could not be read.", small: "Open the card for what happened and Try again." });
-    if (m.state === "empty") return Object.assign(base, { big: "Not checked yet.", small: "Check again reads the crash logs Crash Logger and Trainwreck wrote.", go: "Open" });
+    if (m.state === "empty") return Object.assign(base, { big: "Not checked yet.", small: "Check now reads the crash logs Crash Logger and Trainwreck wrote.", go: "Open" });
     if (m.state === "gone") return Object.assign(base, { badgeText: "Needs Crash Logger", big: "Needs a crash logger to write crash logs.",
       small: `No crash logs, and no Crash Logger in this profile. Install Crash Logger SSE AE VR through Mod Organizer; the next crash then gets a log.`, foot: "Crash Logger: a mod", go: "Open what works" });
     if (m.state === "unread") return Object.assign(base, { badgeText: "Could not read", big: `${plural(m.c.unparsed.length, "crash log")} Concord could not read.`, small: "Open the card for their names; open them in a text editor to see what crashed.", foot: `Looked in ${esc(m.c.folder || "the SKSE log folder")}` });
@@ -90,13 +95,15 @@
     const inFirst = !needs && m.withFix.find((g) => !g.verdict);
     const inFix = inFirst && fixesOf(inFirst)[0];
     const reopened = m.groups.filter((g) => g.reopened);
+    const back = m.groups.find((g) => g.came_back_say && g.verdict !== "harmless");
+    const caused = !needs && !inFix && m.groups.find((g) => causesOf(g).length);
     const last = m.groups.map((g) => g.last).filter(Boolean).sort().pop();
     return Object.assign(base, {
       big: `${plural(m.groups.length, "different crash", "different crashes")} in ${plural(m.c.logs, "crash log")}. ${m.withFix.length ? `${n(m.withFix.length)} ${m.withFix.length === 1 ? "has" : "have"} a known fix.` : "None has a known fix yet."}`,
       fix: needs ? `install <b>${esc(missingFix(needs).name)}</b>. It is made for crash ${needs.number}, which happened ${plural(needs.files.length, "time")}.`
-        : inFix ? `<b>${esc(inFix.name)}</b> is installed${inFix.installed_in !== inFix.name ? ` (mod ${esc(inFix.installed_in)})` : ""}. ${inFix.order_known === false ? `Mark crash ${inFirst.number} fixed when it does not come back.` : inFix.crashed_since ? `Crash ${inFirst.number} happened again after it went in: worth a look.` : `Crash ${inFirst.number} is older than the fix: mark it fixed.`}` : "",
-      fixLabel: needs ? "Fix first" : "Known fix installed",
-      small: reopened.length ? `${reopened.length === 1 ? "One crash" : n(reopened.length) + " crashes"} you marked fixed came back${reopened[0].mod ? ` (${esc(reopened[0].mod)})` : ""}.` : "",
+        : inFix ? `<b>${esc(inFix.name)}</b> is installed${inFix.installed_in !== inFix.name ? ` (mod ${esc(inFix.installed_in)})` : ""}. ${inFix.order_known === false ? `Mark crash ${inFirst.number} fixed when it does not come back.` : inFix.crashed_since ? `Crash ${inFirst.number} happened again after it went in: worth a look.` : `Crash ${inFirst.number} is older than the fix: mark it fixed.`}` : caused ? `crash ${caused.number}: ${esc(causesOf(caused)[0].head.replace("known cause, ", ""))}. ${esc(causesOf(caused)[0].have)}.` : "",
+      fixLabel: needs ? "Fix first" : caused ? "Known cause" : "Known fix installed",
+      small: reopened.length ? `${reopened.length === 1 ? "One crash" : n(reopened.length) + " crashes"} you marked fixed came back${reopened[0].mod ? ` (${esc(reopened[0].mod)})` : ""}.` : back ? `Crash ${back.number} ${esc(back.came_back_say)}.` : "",
       foot: last ? `Last crash ${when(last, C.app.now())}` : ""
     });
   }
@@ -107,9 +114,26 @@
           ${[["fixed", "&#x2714; I fixed it"], ["harmless", "Ignore it"], ["open", "Not solved yet"]].filter(([v]) => v !== (now || "open")).map(([v, label]) => `<button class="btn" data-action="verdict" data-n="${g.number}" data-v="${v}">${label}</button>`).join("")}`; };
   function verdictBadge(g) {
     if (g.reopened) return badge("red", "Came back after you marked it fixed");
+    if (g.came_back_say && g.verdict !== "harmless") return badge("amber", "Came back after your note");
     if (g.verdict) return badge("green", VERDICT_WORD[g.verdict] || g.verdict);
     // counts false = Concord could not put it on a mod, not "seen once" (a 9x crash said Seen once; test_noai finding 15)
     return g.counts ? badge("amber", "Open") : g.files.length === 1 ? badge("grey", "Seen once") : badge("grey", "Cause not known");
+  }
+
+  // a known cause: what happens, which of its mods this list has, what to try, and where the finding comes from
+  function causeBlock(c) {
+    return `<div class="panel mt10" data-part="known-cause"><p>${badge("gold", cap(c.head))} <b>${esc(c.title)}</b></p><p>${esc(c.say)}</p>
+      <ul>${c.mods.map((d) => `<li>${ext(d.url, d.name)}${d.version ? ` <span class="small muted">(found with ${esc(d.version)})</span>` : ""}: ${d.in ? `in your list${d.in !== d.name ? ` (mod ${esc(d.in)})` : ""}` : "not in this list"}</li>`).join("")}</ul>
+      <p>${esc(c.do)}</p><p class="small muted">Source: ${esc(c.source)}. The same crash can also have another cause.</p></div>`;
+  }
+
+  // the object by name (0.2.2): what stood nearest, what every log of this crash has, what is another one each time
+  function nearRows(g) {
+    const near = g.near || [], list = (a) => a.map((x) => esc(cap(x))).join("<br>");
+    return `${near.length ? `<dt>Nearest object</dt><dd data-part="near">${esc(near[0].say)}${near[0].inferred ? `<br><span class="small muted">The log names the reference and the base record apart. Concord put them together by plugin, kind, place and order.</span>` : ""}</dd>` : ""}
+        ${near.length > 1 ? `<dt>Also near</dt><dd>${list(near.slice(1).map((o) => o.say))}</dd>` : ""}
+        ${(g.shared || []).length ? `<dt>Same in all ${n(g.files.length)} logs</dt><dd data-part="shared">${list(g.shared)}</dd>` : ""}
+        ${(g.differs || []).length ? `<dt>Different each time</dt><dd>${list(g.differs)}</dd>` : ""}`;
   }
 
   // Your logs: what the logging check found, worst first; the Papyrus step opens the file and the lines to set (Concord
@@ -129,7 +153,7 @@
   function page(m, ctx) {
     const frame = (body, what) => ui.detailFrame(Object.assign({ title: "Crashes", plan: "crashes", report: "state\\crashes.md", cmd: "crashes", body: body + loggingPanel(m.logging) }, what || {}));
     if (m.state === "error") return frame(ui.errorPanel(C.errors.explain(m.error), { card: "crashes" }));
-    if (m.state === "empty") return frame(ui.emptyState({ title: "Not checked yet", body: "Concord has not read your crash logs for this list yet. Check again reads them: it takes a few seconds and changes nothing.", action: { label: "Check now", action: "check", card: "crashes" }, cmd: "crashes" }));
+    if (m.state === "empty") return frame(ui.emptyState({ title: "Not checked yet", body: "Concord has not read your crash logs for this list yet. Check now reads them: it takes a few seconds and changes nothing.", action: { label: "Check now", action: "check", card: "crashes" }, cmd: "crashes" }));
     const WWD = {
       what: `<p>Each crash the game wrote down (Crash Logger, Trainwreck), grouped by where it happened.${m.c ? ` ${plural(m.c.logs, "log")} became ${plural((m.groups || []).length, "different crash", "different crashes")}.` : ""}</p>`,
       why: "<p>The same crash comes back until its cause is gone. Most crashes have one cause: a mod, a damaged file, or a known game bug that a fix mod handles.</p>",
@@ -145,7 +169,8 @@
     if (m.state === "gone" || !m.groups.length) {
       return frame(`<div class="panel" data-part="empty"><h3>No crash logs yet</h3><p class="muted">Concord found no crash logs in <span class="mono small">${esc((m.c && m.c.folder) || "My Games\\Skyrim Special Edition\\SKSE")}</span>. ${m.noLogger ? "Crash Logger is not in this profile, so a crash leaves no log. Install it through Mod Organizer, like your other mods." : m.unsure ? NEED_LOGGER : "That is good news."}</p>${ui.logsHint(null)}${ext(CRASH_LOGGER, "Crash Logger SSE AE VR")}</div>`, WWD);
     }
-    const fixes = m.groups.flatMap((g) => fixesOf(g).map((fix) => ({ fix, forText: `Crash ${g.number} (${g.files.length}x)`, crash: g.number, verdict: g.verdict })));
+    const fixes = m.groups.flatMap((g) => fixesOf(g).map((fix) => ({ fix, forText: `Crash ${g.number} (${g.files.length}x)`, crash: g.number, verdict: g.verdict })))
+      .sort((p, q) => installed(p.fix) - installed(q.fix));
     // every fix is in and every crash it is for is settled: the newest crash comes first, the fixes stand below
     const settled = fixes.length && fixes.every((f) => installed(f.fix) && !f.fix.crashed_since && f.verdict);
     const doubled = m.groups.filter((g) => fixesOf(g).length > 1).map((g) => g.number);
@@ -153,14 +178,17 @@
         doubled.length ? `Crash ${doubled.join(", ")} matches two fixes made for the same thing. Use one of them, not both.` : "", settled ? "Fixes you already have" : "");
     const body = (settled ? "" : fixPanel)
       + `<h2 class="mt20">All crashes, newest first</h2>`
-      + m.groups.map((g, k) => `<details class="item" data-crash="${g.number}"${k === 0 || g.reopened ? " open" : ""}><summary><span class="badge b-grey">${g.number}</span><span class="t">${esc(place(g))}</span>${otherGame(g, ctx) ? badge("grey", "Older game version") : ""}${fixesOf(g).length ? badge("gold", "Known fix") : ""}${verdictBadge(g)}<span class="muted small">${g.files.length}x &middot; last ${day(g.last)}</span></summary>
+      + m.groups.map((g, k) => `<details class="item" data-crash="${g.number}"${k === 0 || g.reopened || causesOf(g).length ? " open" : ""}><summary><span class="badge b-grey">${g.number}</span><span class="t">${esc(place(g))}</span>${otherGame(g, ctx) ? badge("grey", "Older game version") : ""}${fixesOf(g).length ? badge("gold", "Known fix") : ""}${causesOf(g).length ? badge("gold", "Known cause to check") : ""}${verdictBadge(g)}<span class="muted small">${g.files.length}x &middot; last ${day(g.last)}</span></summary>
         <div class="body">${sentence(g) ? `<p class="mt10">${esc(sentence(g))}</p>` : ""}
+        ${g.came_back_say ? `<p class="mt10" data-part="came-back"><b>${esc(cap(g.came_back_say))}.</b>${g.verdict_note ? ` Your note: ${esc(g.verdict_note)}` : ""}</p>` : ""}
+        ${causesOf(g).map(causeBlock).join("")}
         ${otherGame(g, ctx) ? `<p class="mt10">This is an old crash from another game version. ${g.verdict ? "Nothing to do." : "You can ignore it. You need to press nothing."}</p>`
-          : !g.verdict && !fixesOf(g).length && !g.counts ? `<p class="mt10">Concord cannot say which mod did it, and knows no fix for it. ${g.files.length > 1 ? `It happened ${plural(g.files.length, "time")}: press Copy for help and ask on Reddit or Discord.` : "If it happens again, press Copy for help and ask on Reddit or Discord."}</p>` : ""}
+          : !g.verdict && !fixesOf(g).length && !causesOf(g).length && !g.counts ? `<p class="mt10">Concord cannot say which mod did it, and knows no fix for it. ${g.files.length > 1 ? `It happened ${plural(g.files.length, "time")}: press Copy for help and ask on Reddit or Discord.` : "If it happens again, press Copy for help and ask on Reddit or Discord."}</p>` : ""}
         <dl class="kv"><dt>Seen</dt><dd>${g.files.length === 1 ? `once, ${day(g.last)}` : `${plural(g.files.length, "time")}, ${day(g.first)} to ${day(g.last)}`}</dd>
         ${cameBack(g, ctx) ? `<dt>Did it come back</dt><dd data-part="sessions">${esc(cameBack(g, ctx))}</dd>` : ""}
         ${otherProfile(g) ? `<dt>Where you played</dt><dd>With another profile: ${esc(otherProfile(g))}. You have not had it with the profile you have open now.</dd>` : ""}
         ${g.shortest_uptime ? `<dt>Time in game before it</dt><dd>${esc(played(g))}</dd>` : ""}
+        ${nearRows(g)}
         </dl><details class="item" data-part="authors"><summary><span class="t">Details for mod authors</span></summary><div class="body"><dl class="kv">
         <dt>Address</dt><dd class="mono">${esc(g.location)}${g.family_label ? ` &middot; ${esc(g.family_label)}` : ""}</dd>
         ${changed(g) ? `<dt>Changed just before</dt><dd>${esc(changed(g))}</dd>` : ""}
@@ -189,7 +217,9 @@
     if (m.state !== "ok") return "Crashes: not checked yet.";
     const lines = [`Crashes: ${m.groups.length} different crashes in ${m.c.logs} crash logs.`];
     for (const g of m.groups) {
-      lines.push(`- Crash ${g.number}: ${g.where} (${g.location}), ${g.files.length}x, last ${day(g.last)}${g.reopened ? ", came back after marked fixed" : ""}`);
+      lines.push(`- Crash ${g.number}: ${g.where} (${g.location}), ${g.files.length}x, last ${day(g.last)}${g.reopened ? ", came back after marked fixed" : g.came_back_say ? `, ${g.came_back_say}` : ""}`);
+      if ((g.near || []).length) lines.push(`  Nearest object: ${g.near[0].say}`);
+      for (const c of causesOf(g)) lines.push(`  ${cap(c.head)}: ${c.title}. ${c.have}.`);
       for (const f of fixesOf(g)) lines.push(`  Known fix: ${f.name} - ${f.line} (${f.url})`);
     }
     return lines.join("\n");

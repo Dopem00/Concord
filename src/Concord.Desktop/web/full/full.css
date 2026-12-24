@@ -22,14 +22,67 @@
 [data-fs="width-220px"] { width:220px; }
 [data-fs="ws-pre"] { white-space:pre; }
 [data-fs="ws-pre-wrap"] { white-space:pre-wrap; }
-[data-fs="hr-line"] { border-color:#1f2d4c; }
+[data-fs="hr-line"] { border-color:var(--navy-21c); }
 /* lane w021-winwrite: the ledger line a write's result dialog links to (#history/entry/<id>) */
-.timeline .ev.on { background: rgba(242,185,80,0.08); box-shadow: inset 3px 0 0 var(--gold); }
+.timeline .ev > * { min-width: 0; overflow-wrap: anywhere; }
+.timeline .ev.on { background: var(--gold-63-a08); box-shadow: inset 3px 0 0 var(--gold); }
 /* lane w022-hotkeychange: the area of the Change key dialog that takes the next key press, and the free keys under it */
-.keypress { display: block; width: 100%; padding: 18px; background: #0a1121; border: 1px dashed var(--line); border-radius: var(--radius); color: var(--text); font: inherit; cursor: pointer; }
+.keypress { display: block; width: 100%; padding: 18px; background: var(--navy-08b); border: 1px dashed var(--line); border-radius: var(--radius); color: var(--text); font: inherit; cursor: pointer; }
 .keypress:focus { border: 1px solid var(--gold); outline: none; }
 .keychips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .keychips .btn { padding: 4px 10px; font-size: 13px; }
+
+/* Mods on or off (lane fix022): long mod names wrap, the button keeps its place */
+.sw-table { width: 100%; }
+.sw-table td { vertical-align: middle; }
+.sw-table .sw-name { overflow-wrap: anywhere; width: 100%; }
+.sw-table .sw-act { text-align: right; white-space: nowrap; }
+button.tab { background: none; border-width: 0 0 2px; font: inherit; cursor: pointer; }
+/* lane keys022: every key with how it can be changed; on a narrow window the three columns stand under each other */
+.hk-table .btn { margin-top: 6px; }
+.hk-table td { vertical-align: top; overflow-wrap: anywhere; }
+.hk-table td:first-child { width: 110px; }
+.hk-table td:nth-child(2) { width: 36%; }
+[data-hk-find] { width: min(340px, 100%); }
+[data-hk-list] { margin-top: 10px; }
+@media (max-width: 720px) {
+  .hk-table thead { display: none; }
+  .hk-table tr, .hk-table td { display: block; }
+  .hk-table td:first-child, .hk-table td:nth-child(2) { width: auto; border-bottom: 0; padding-bottom: 0; }
+}
+/* lane w023-settings: the settings list (long names and paths break, a mod's name heads its rows) and its filters */
+.as-list { width: 100%; }
+.as-list td { vertical-align: top; }
+.as-list td { overflow-wrap: anywhere; }
+.as-list th { overflow-wrap: normal; }
+.as-list td:first-child { width: 42%; }
+/* a text that may break anywhere counts as one letter wide, so on a real list "How to change it" shrank to 60 pixels and
+   its words broke (window test on 4,223 mods, 24 Dec): these four columns keep their share whatever stands in them */
+.as-four { table-layout: fixed; }
+.as-four thead th:nth-child(1) { width: 40%; }
+.as-four thead th:nth-child(2) { width: 20%; }
+.as-four thead th:nth-child(3) { width: 17%; }
+.as-four thead th:nth-child(4) { width: 23%; }
+.as-four .badge, .as-four .btn { overflow-wrap: break-word; }
+.as-list .as-mod th { padding-top: 16px; font-size: 15px; color: var(--text); text-align: left; }
+[data-part^=as-] { overflow-wrap: anywhere; }
+[data-part^=as-] .badge, [data-part^=as-] .btn { white-space: normal; }
+.as-list .btn { padding: 4px 10px; font-size: 13px; }
+.as-only { display: none; }
+.as-search input[type=text] { flex: 1 1 220px; min-width: 0; }
+.as-search select { max-width: 100%; min-width: 0; }
+.as-chip { cursor: pointer; font: inherit; font-size: 13px; }
+.as-chip[aria-pressed=true] { border-color: var(--gold); color: var(--gold); }
+.as-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 900px) {
+  .as-list, .as-list tbody, .as-list tr, .as-list td, .as-list .as-mod th { display: block; width: auto; }
+  .as-list td:first-child { width: auto; }
+  .as-list thead { display: none; }
+  .as-list tr { border-bottom: 1px solid var(--line); padding: 6px 0; }
+  .as-list td { border: 0; padding: 3px 0; }
+  .as-only { display: inline; }
+}
+
 /* record clashes (#card/recordclashes): tiles, cards, one table per record; one column on a narrow window */
 #rc h2 { margin: 18px 0 4px; }
 #rc h4, #rc h5 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
@@ -37,7 +90,7 @@
 #rc button.tab { background: none; border-width: 0 0 2px; font: inherit; font-size: 14px; cursor: pointer; }
 #rc button:focus-visible, #rc input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .rc-lead { max-width: 80ch; margin-bottom: 18px; }
-.rc-patch { position: sticky; top: 0; z-index: 5; background: var(--panel); box-shadow: 0 8px 20px rgba(0, 0, 0, .35); }
+.rc-patch { position: sticky; top: 0; z-index: 5; background: var(--panel); box-shadow: 0 8px 20px var(--shadow-a45); }
 .rc-steps { margin: 10px 0 4px; padding-left: 24px; }
 .rc-steps li { padding: 3px 0; }
 .rc-result { font-size: 16px; max-width: 80ch; }
@@ -51,7 +104,7 @@
 .rc-done { opacity: .72; }
 .rc-answers { margin: 8px 0; }
 .rc-s { padding: 4px 10px; font-size: 13px; }
-.btn.rc-on { border-color: var(--teal); color: #8ef0e3; }
+.btn.rc-on { border-color: var(--teal); color: var(--teal-75); }
 .rc-records { margin-top: 10px; }
 .rc-record { border-top: 1px solid var(--line); padding: 12px 0 6px; }
 .rc-fields { margin: 6px 0; table-layout: fixed; }
@@ -78,7 +131,7 @@
 .rc-end { margin-top: 26px; border-top: 1px solid var(--line); }
 @media (max-width: 760px) {
   .app:has(#rc) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .app:has(#rc) .side { flex-direction: row; align-items: center; overflow-x: auto; padding: 6px 8px; border-right: 0; border-bottom: 1px solid #1b2744; }
+  .app:has(#rc) .side { flex-direction: row; align-items: center; overflow-x: auto; padding: 6px 8px; border-right: 0; border-bottom: 1px solid var(--navy-19); }
   .app:has(#rc) .side > * { flex: none; }
   .app:has(#rc) .side .grow, .app:has(#rc) .side .offline { display: none; }
   .app:has(#rc) .brand { padding: 0 6px; }
@@ -92,6 +145,10 @@
   .rc-fields td::before { content: attr(data-label) ": "; color: var(--muted); font-size: 12px; }
   #rc .rc-s { padding: 8px 12px; }
 }
+/* Home: the patch and page cards with nothing to say yet, in one folded line */
+.homemore { grid-column: 1 / -1; }
+.homemore > summary { cursor: pointer; padding: 10px 2px; }
+.homemore > .cards { margin-top: 8px; }
 
 /* Fix it (lane clear021b): the list to pick a mod from, and the plan's steps */
 .fx-list { list-style: none; margin: 6px 0 10px; padding: 0; max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }

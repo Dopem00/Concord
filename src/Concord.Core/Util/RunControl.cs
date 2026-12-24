@@ -11,7 +11,7 @@ public sealed class StoppedException(string message) : OperationCanceledExceptio
 /// workspace lock is released, houseCARL processes are disposed (their using / finally blocks), and the state files
 /// already written stay whole (they are written atomically). A cancel file older than this process is left from an
 /// earlier run and is ignored (the window removes it after a stopped run). The window writes the process id of the run
-/// it stops ("pid N", its first line): another concord.exe on the same workspace (one an AI app runs through the MCP
+/// it stops ("pid N", a line for each when it stops two checks at once): another concord.exe on the same workspace (one an AI app runs through the MCP
 /// server, a command line) ignores it. A file without that line stops every command of the workspace, as before (review
 /// C43).</summary>
 public static class Cancel
@@ -62,14 +62,14 @@ public static class Cancel
         }
     }
 
-    /// <summary>True when the cancel file names no process, or names this one.</summary>
+    /// <summary>True when the cancel file names no process, or this one is among those it names.</summary>
     internal static bool ForThisProcess(string file, int? pid = null)
     {
-        string first;
-        try { using var r = new StreamReader(file); first = r.ReadLine() ?? ""; }
+        string text;
+        try { text = System.IO.File.ReadAllText(file); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; } // being replaced: read again next time
-        var m = System.Text.RegularExpressions.Regex.Match(first.Trim(), @"^pid (\d+)$");
-        return !m.Success || int.TryParse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture, out var n) && n == (pid ?? Environment.ProcessId);
+        var named = System.Text.RegularExpressions.Regex.Matches(text, @"^\s*pid (\d+)\s*$", System.Text.RegularExpressions.RegexOptions.Multiline);
+        return named.Count == 0 || named.Any(m => int.TryParse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture, out var n) && n == (pid ?? Environment.ProcessId));
     }
 
     public static void Check()

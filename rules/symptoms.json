@@ -1,0 +1,182 @@
+{
+  "_about": "What a player sees in the game, and what Concord can check for it in the files of a list ('concord symptom', the window's Fix it page). A new symptom is one more entry here, no new code. 'words' are what people type into a search. 'rules' stand in the order of the steps a player takes: the easiest first. 'check' names a check Concord has (src/Concord.Core/Verify/Symptoms.cs): animation-events, ini-value, ini-command, mods, engine-patches, engine-missing, same-mod, skse-refused, record-list-lost, record-numbers-zero, game-setting, animation-files. Only a rule with 'found' may say found, and only when the file itself proves the fault; everything else is 'possible'. No text says 'this is the cause'. 'source' is where the rule is known from. 'unseen' is what no file can show.",
+  "symptoms": [
+    {
+      "id": "npc-no-attack",
+      "title": "NPCs don't attack",
+      "describe": "NPCs draw their weapons and move back and forth, but they do not strike.",
+      "words": ["npcs don't attack", "not attacking", "no attack", "never attack", "stand", "stand still", "circle", "circling", "block only", "only block", "back and forth", "don't strike", "enemies do nothing"],
+      "rules": [
+        {
+          "id": "startup-command", "check": "ini-command", "key": "sStartingConsoleCommand", "commands": ["tcai", "tai"],
+          "title": "A command that switches combat off when the game starts",
+          "found": {
+            "say": "Your game settings run a console command at every start that switches the fighting of all NPCs off.",
+            "do": "Open the file in a text editor, delete tcai or tai from that line, save, and start the game again."
+          },
+          "fine": "No start-up command switches the NPCs off.",
+          "source": "https://en.uesp.net/wiki/Skyrim:Console"
+        },
+        {
+          "id": "attackers-setting", "check": "ini-value", "file": "SKSE/Plugins/WaitYourTurn/Settings.ini", "key": "iMaxAttackers", "below": 1,
+          "title": "Number of enemies that may attack at once",
+          "possible": {
+            "say": "The number of enemies that may attack at the same time is set to 0. We could not test what 0 does in this mod.",
+            "do": "Set iMaxAttackers to 2 or more in this file, start the game again and try one fight."
+          },
+          "fine": "No setting file allows 0 attackers.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/185557 (its settings file)"
+        },
+        {
+          "id": "circling-old", "check": "mods", "mods": { "185557": "Wait Your Turn Redux" }, "below": "1.1.0",
+          "title": "An old version of Wait Your Turn Redux",
+          "possible": {
+            "say": "This version is older than 1.1.0. The change log of 1.1.0 says it repairs enemies that get stuck in circling.",
+            "do": "Update the mod to 1.1.0 or newer, then try one fight."
+          },
+          "fine": "No version of Wait Your Turn Redux with the known circling fault.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/185557 (change log)"
+        },
+        {
+          "id": "circling-two", "check": "mods", "min": 2,
+          "mods": { "65091": "Wait Your Turn", "185557": "Wait Your Turn Redux", "196872": "Enhanced Combat Behavior", "86950": "Combat Pathing Revolution" },
+          "title": "Two or more mods that decide who may attack",
+          "possible": {
+            "say": "These mods all change when an enemy waits, circles or comes closer. Together they may hold everybody back.",
+            "do": "Keep one of them. Switch the others off in Mod Organizer, not only in their own menus, and try one fight."
+          },
+          "fine": "Not more than one mod that decides who may attack.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/196872 (page), https://www.nexusmods.com/skyrimspecialedition/mods/65091 (comments)"
+        },
+        {
+          "id": "circling-one", "check": "mods", "min": 1, "max": 1,
+          "mods": { "65091": "Wait Your Turn", "185557": "Wait Your Turn Redux", "196872": "Enhanced Combat Behavior", "86950": "Combat Pathing Revolution" },
+          "title": "A mod that makes enemies wait or circle",
+          "possible": {
+            "say": "This mod lets enemies wait or circle on purpose. That the mod is there is no fault. Some players wrote that their enemies only circled with it.",
+            "do": "Fight one single enemy. If that one attacks and a group does not, switch this mod off in Mod Organizer and try the same group again."
+          },
+          "fine": "No mod known to make enemies wait or circle.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/196872, https://www.nexusmods.com/skyrimspecialedition/mods/65091, https://www.nexusmods.com/skyrimspecialedition/mods/86950 (comments)"
+        },
+        {
+          "id": "exhaustion", "check": "mods", "min": 1, "mods": { "64741": "Valhalla Combat", "172824": "SCAR NPC Stamina and Exhaustion System" },
+          "title": "A mod that makes NPCs tired",
+          "possible": {
+            "say": "With this mod an NPC without stamina stops attacking until the stamina is back. That the mod is there is no fault.",
+            "do": "Watch the first seconds of a fight. If the enemy strikes at first and then stops, switch this mod off in Mod Organizer and try again."
+          },
+          "fine": "No mod known to stop tired NPCs from attacking.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/118095 (page, about Valhalla Combat), https://www.nexusmods.com/skyrimspecialedition/mods/172824"
+        },
+        {
+          "id": "animation-data", "check": "animation-events", "file": "meshes/animationdatasinglefile.txt", "event": "HitFrame", "min": 4, "share": 0.5,
+          "title": "Attacks missing from the animation data file",
+          "found": {
+            "say": "The file your game uses has lost attack animations that the game's own file has. A body without them can walk and block, but cannot strike.",
+            "do": "Run Pandora or Nemesis again with the patches of all your combat mods ticked, and let its output win over all other mods. If Nemesis makes the same file again, try Pandora."
+          },
+          "possible": {
+            "say": "Concord could not read this file to its end. It may be broken.",
+            "do": "Run Pandora or Nemesis again and let its output win over all other mods."
+          },
+          "fine": "The animation data file still has the attacks of the game's own file.",
+          "source": "https://github.com/ShikyoKira/Project-New-Reign---Nemesis-Main/issues/369"
+        },
+        {
+          "id": "engine-missing", "check": "engine-missing", "files": ["meshes/actors/character/behaviors/0_master.hkx", "meshes/animationdatasinglefile.txt"],
+          "title": "Animation patches, but nothing made from them",
+          "possible": {
+            "say": "These mods bring patches for Pandora or Nemesis, but your list has no files made by one of them.",
+            "do": "Run Pandora or Nemesis through Mod Organizer, tick these patches, and enable the mod with its output."
+          },
+          "fine": "The files that Pandora or Nemesis makes are there, or no mod needs them.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/117052 (page)"
+        },
+        {
+          "id": "engine-patches", "check": "engine-patches", "list": "Pandora_Engine/ActiveMods.json", "names": "attack|combo|\\bmco\\b|bfco|\\bscar\\b|adxp",
+          "title": "Animation patches Pandora has not used",
+          "possible": {
+            "say": "Pandora's own list does not have these patches, or has an attack patch that is not ticked. The mod was probably added after the last run.",
+            "do": "Run Pandora again, tick these patches, and let its output win. Leave a patch out only when you know that you do not want it."
+          },
+          "fine": "Pandora knows the animation patches of your mods, and the attack patches are ticked.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/117052 (page: run it again after each update)"
+        },
+        {
+          "id": "engine-mixed", "check": "same-mod", "files": ["meshes/actors/character/behaviors/0_master.hkx", "meshes/animationdatasinglefile.txt"],
+          "title": "Core animation files from different mods",
+          "possible": {
+            "say": "Two files that Pandora or Nemesis makes together come from different mods here. They may not fit each other.",
+            "do": "Put the output of Pandora or Nemesis at the bottom of the left list in Mod Organizer, so that both files come from it."
+          },
+          "fine": "The core animation files come from one place.",
+          "source": "https://github.com/ShikyoKira/Project-New-Reign---Nemesis-Main/issues/180"
+        },
+        {
+          "id": "attack-plugin", "check": "skse-refused",
+          "mods": { "72014": "SCAR", "77285": "SCAR AE Support", "117052": "BFCO", "65091": "Wait Your Turn", "185557": "Wait Your Turn Redux", "196872": "Enhanced Combat Behavior", "86950": "Combat Pathing Revolution", "64741": "Valhalla Combat" },
+          "files": ["SCAR.dll", "WaitYourTurn.dll", "EnhancedCombatBehavior.dll", "ValhallaCombat.dll"],
+          "title": "A combat plugin your game does not load",
+          "possible": {
+            "say": "Your game refuses to load this SKSE plugin, so this part of the combat mod does not work.",
+            "do": "Install the version of the mod that is made for your Skyrim version. Without one, switch the mod off and run Pandora or Nemesis again."
+          },
+          "fine": "No known combat plugin is refused by your game.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/77285"
+        },
+        {
+          "id": "attack-animations", "check": "animation-files", "under": "meshes/actors/character/", "names": "attack|^mco_|^bfco_",
+          "title": "Attack animations your game cannot play",
+          "possible": {
+            "say": "These attack animations are empty, or made for the old Skyrim from 2011. This game cannot play them.",
+            "do": "Install the Special Edition version of the mod, or switch the mod off and try one fight."
+          },
+          "fine": "The attack animations of your mods are made for this game.",
+          "source": "Our own check of the file format. We found no report that ties it to exactly this problem."
+        },
+        {
+          "id": "race-attacks", "check": "record-list-lost", "record": "RACE", "part": "ATKD", "what": "attacks",
+          "title": "A race that lost its attacks",
+          "found": {
+            "say": "A plugin overwrites a race and leaves its list of attacks empty. NPCs of this race have nothing to attack with.",
+            "do": "Switch this mod off, look for a newer version of it, or load a mod that keeps the attacks after it."
+          },
+          "fine": "No plugin takes the attacks away from a race.",
+          "source": "Nexus forum topics 6206426 and 6790892 (NPCs without fitting attacks), and the races in the game's own Skyrim.esm"
+        },
+        {
+          "id": "combat-style", "check": "record-numbers-zero", "record": "CSTY", "part": "CSGD", "numbers": { "0": "attack", "2": "attack in a group" },
+          "title": "A combat style that never attacks",
+          "found": {
+            "say": "A plugin sets the wish to attack of a combat style to 0, alone and in a group. NPCs with this style hardly attack, or never.",
+            "do": "Switch this mod off, look for a newer version of it, or load another mod for combat styles after it."
+          },
+          "possible": {
+            "say": "A plugin sets one of the two numbers for the wish to attack to 0. NPCs with this style may hold back.",
+            "do": "If only some kinds of enemies do not attack, switch this mod off and try one of them again."
+          },
+          "fine": "No plugin sets the wish to attack of a combat style to 0.",
+          "source": "https://geck.uesp.net/wiki/CombatStyle"
+        },
+        {
+          "id": "combat-reach", "check": "game-setting", "name": "fCombatDistance", "below": 20,
+          "title": "Fighters that must stand inside each other",
+          "possible": {
+            "say": "The distance at which a fighter can hit is set to almost nothing.",
+            "do": "Switch this mod off and try one fight, or look for a newer version of it."
+          },
+          "fine": "The distance at which fighters can hit is normal.",
+          "source": "https://geck.uesp.net/wiki/FCombatDistance"
+        }
+      ],
+      "unseen": [
+        { "text": "A command typed in the game's console (tcai or tai switches the fighting off).", "do": "Close the game completely and start it again. That ends it." },
+        { "text": "Settings kept in your save, such as the menu of a combat mod.", "do": "Try a new game, or an old save from before the problem." },
+        { "text": "Scripts and spells that hold an NPC back.", "do": "Fight a plain bandit far away from any quest. If that one attacks, it is only some NPCs." },
+        { "text": "Whether it happens with one enemy or only in a group.", "do": "Fight one single enemy, then a group. Only the group: look at mods that make enemies wait." },
+        { "text": "A fault in a mod that Concord has no rule for.", "do": "Switch off half of your combat, animation and AI mods, run Pandora or Nemesis again, and try a fight. Go on with the half that brings the problem back." }
+      ]
+    }
+  ]
+}

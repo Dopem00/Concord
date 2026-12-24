@@ -5,6 +5,8 @@
   const { esc, badge, n, when, plural, ext } = C.util;
   const ui = C.ui, K = C.cards;
   const HOUSECARL = "https://www.nexusmods.com/skyrimspecialedition/mods/181738";
+  // LOOT writes its links as [words](address): shown as a link, the rest as plain text
+  const noteHtml = (t) => String(t ?? "").split(/(\[[^\]]+\]\(https?:[^)\s]+\))/).map((s) => { const l = /^\[([^\]]+)\]\((https?:[^)\s]+)\)$/.exec(s); return l ? ext(l[2], l[1]) : esc(s).replace(/\*\*(?=\S)([^*]+?)\*\*/g, "<b>$1</b>"); }).join("");
   // houseCARL's open kinds in plain words, [colour, one, many]: the same words as the CLI's HcCheck.KindWords (the report
   // carries them as words{} once the CLI writes it; these are the fallback). The four face kinds have four causes and
   // four fixes, so none of them is just "dark face" (test_noai finding 5)
@@ -13,17 +15,23 @@
     missing_master: ["red", "missing master", "missing masters"],
     missing_masters: ["red", "missing master", "missing masters"],
     unreadable: ["red", "unreadable record", "unreadable records"],
-    unbound_object: ["amber", "unfilled script property", "unfilled script properties"],
-    unbound_scalar: ["amber", "unfilled script setting", "unfilled script settings"],
-    "facegen:split_bake": ["amber", "face whose head mesh and skin tint come from different mods", "faces whose head mesh and skin tint come from different mods"],
-    "facegen:bake_absent": ["amber", "NPC with no baked face", "NPCs with no baked face"],
+    unbound_object: ["grey", "empty script link", "empty script links"],
+    unbound_scalar: ["grey", "empty script value", "empty script values"],
+    "facegen:split_bake": ["grey", "face whose head mesh and skin tint come from different mods", "faces whose head mesh and skin tint come from different mods"],
+    "facegen:bake_absent": ["grey", "NPC with no baked face", "NPCs with no baked face"],
     "facegen:mesh_absent": ["amber", "face missing its head mesh", "faces missing their head mesh"],
     "facegen:tint_absent": ["amber", "face missing its skin tint", "faces missing their skin tint"],
     "facegen:stale_bake": ["amber", "face baked for an older version of the NPC", "faces baked for an older version of the NPC"],
-    "facegen:foreign_index": ["amber", "face file for a plugin not in this list", "face files for a plugin not in this list"],
+    "facegen:foreign_index": ["grey", "face file for a plugin not in this list", "face files for a plugin not in this list"],
     face_mismatch: ["amber", "face whose bake and record disagree", "faces whose bake and record disagree"]
   };
   const RED = (k) => (KIND[k] || [])[0] === "red";
+  // who a kind is for. A big list has tens of thousands of open findings a player can do nothing with ("42,444 open
+  // problems", stranger test 23 Dec): two face kinds matter only when that face looks wrong in the game, empty script
+  // properties are for the mod's author. The headline and the first list count the rest; a kind not named here is in it
+  const FACES = new Set(["facegen:split_bake", "facegen:bake_absent"]);
+  const AUTHORS = new Set(["unbound_object", "unbound_scalar", "facegen:foreign_index"]);
+  const ACT = (k) => !FACES.has(k) && !AUTHORS.has(k);
   // [colour, "N words"] for one kind; words{} from the report wins over the list above
   const kindWords = (h, k, v) => {
     const w = (h && h.words && h.words[k]) || (KIND[k] && KIND[k].slice(1));
@@ -35,16 +43,23 @@
   // the open part of the report: only open findings count in the headline, and a plugin with nothing open (only what
   // code settled, or advisory notes) is no problem row (test_noai finding 4: 192,659 counted against 43,535 open)
   const openSum = (r) => Object.values(r.open || {}).reduce((a, v) => a + v, 0);
+  const actSum = (r) => Object.entries(r.open || {}).filter(([k]) => ACT(k)).reduce((a, [, v]) => a + v, 0);
   const redSum = (r) => Object.entries(r.open || {}).filter(([k]) => RED(k)).reduce((a, [, v]) => a + v, 0);
   function openOf(h) {
     const rows = (h.rows || []).filter((r) => openSum(r) > 0)
-      .sort((p, q) => (redSum(q) - redSum(p)) || (openSum(q) - openSum(p)) || String(p.plugin).localeCompare(String(q.plugin)));
+      .sort((p, q) => (redSum(q) - redSum(p)) || (actSum(q) - actSum(p)) || (openSum(q) - openSum(p)) || String(p.plugin).localeCompare(String(q.plugin)));
     const kinds = {};
     for (const r of rows) for (const [k, v] of Object.entries(r.open || {})) kinds[k] = (kinds[k] || 0) + v;
     const total = h.open_total != null ? h.open_total : Object.values(kinds).reduce((a, v) => a + v, 0);
-    return { rows, kinds, total, plugins: h.open_plugins != null ? h.open_plugins : rows.length, quiet: (h.rows || []).length - rows.length };
+    const act = rows.filter((r) => actSum(r) > 0), sum = (has) => Object.entries(kinds).filter(([k]) => has(k)).reduce((a, [, v]) => a + v, 0);
+    return { rows, kinds, total, act: { rows: act, total: sum(ACT) }, faces: sum((k) => FACES.has(k)), authors: sum((k) => AUTHORS.has(k)), plugins: h.open_plugins != null ? h.open_plugins : rows.length, quiet: (h.rows || []).length - rows.length };
   }
-  const kindOrder = (kinds) => Object.entries(kinds).sort((p, q) => (RED(q[0]) - RED(p[0])) || (q[1] - p[1]));
+  const kindOrder = (kinds) => Object.entries(kinds).sort((p, q) => (RED(q[0]) - RED(p[0])) || (ACT(q[0]) - ACT(p[0])) || (q[1] - p[1]));
+  // what the headline leaves out, said once: nothing is hidden, it is only not counted as the player's problem
+  const alsoNoted = (o) => {
+    const also = [o.faces ? `${plural(o.faces, "face")} to check only if one looks wrong in the game` : "", o.authors ? `${plural(o.authors, "finding")} for the mods' authors (mostly empty script properties)` : ""].filter(Boolean);
+    return also.length ? `Also noted: ${also.join(", and ")}.` : "";
+  };
   // houseCARL's group lines ("unbound_object zadequipscript.EquipConflictingDevices: 111 record(s), e.g. a, b") in words
   const eg = (x) => x ? `. <span class="muted">For example: ${esc(x)}</span>` : "";
   const recs = (k) => `${n(k)} ${k === 1 ? "record" : "records"}`;
@@ -66,7 +81,7 @@
   const lightRows = (m) => (m.light && m.light.rows) || [];
   const lightLook = (m) => (m.light && m.light.look) || 0;
   const lightPlugins = (m) => lightRows(m).filter((r) => r.items.some((i) => i.look)).length;
-  const lightWords = (m) => `${plural(lightPlugins(m), "plugin has", "plugins have")} IDs too high for a light master`;
+  const lightWords = (m) => `${plural(lightPlugins(m), "plugin has", "plugins have")} IDs too high for a light plugin`;
   // [colour, one, many] per kind, in the order they are shown
   const LIGHT = {
     replaces: ["amber", "real object hit", "real objects hit"],
@@ -81,7 +96,7 @@
 
   function lightTab(m) {
     const r = m.light;
-    if (!r) return ui.emptyState({ title: "Light IDs not checked yet", body: "Check now reads every active plugin for IDs that do not fit a light master.", action: { label: "Check now", action: "check", card: "plugins" } });
+    if (!r) return ui.emptyState({ title: "IDs in light plugins not checked yet", body: "Check now reads every active plugin for IDs that do not fit a light plugin.", action: { label: "Check now", action: "check", card: "plugins" } });
     const item = (i) => `<li>${i.look ? badge("amber", "Look at this") + " " : ""}<b>${esc(i.what)}</b> <span class="mono small muted">${esc(i.id)}</span><br>${esc(i.say)}</li>`;
     const list = (items) => `<ul class="small">${items.slice(0, LIGHT_ITEMS).map(item).join("")}</ul>${items.length > LIGHT_ITEMS ? `<p class="small muted">${n(items.length - LIGHT_ITEMS)} more in the full report.</p>` : ""}`;
     const row = (x) => {
@@ -96,7 +111,7 @@
     const skipped = [...(r.missing || []).map((x) => "Missing master, so not checked against it: " + x), ...(r.errors || [])];
     const head = lightRows(m).length
       ? `<p class="small muted" data-part="light-headline">Under a light (ESL) plugin the game keeps only the last three digits of an ID. A patch made before its master was flagged light can use a higher one, and in game that lands on a different object. ${lightLook(m) ? `${lightWords(m)}.` : "Nothing here needs you."}</p><div data-part="light-rows">${lightRows(m).map(row).join("")}</div>`
-      : `<div class="panel okbox"><h3>&#x2714; No ID is too high for a light master</h3></div>`;
+      : `<div class="panel okbox"><h3>&#x2714; No ID is too high for a light plugin</h3></div>`;
     return `${head}${skipped.length ? `<details class="small"><summary class="muted pointer">${plural(skipped.length, "thing")} not checked</summary><ul>${skipped.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></details>` : ""}
       <p class="small muted">Links are checked in the common record fields and script properties, not in conditions, INI files or Papyrus code. Concord changes no plugin.</p>`;
   }
@@ -110,52 +125,60 @@
     const masters = (health.data && health.data.missing_masters) || [];
     const lootPlugins = (loot.data && loot.data.plugins) || [];
     const base = { masters, loot: loot.data, lootPlugins, health: health.data, light: light.data };
-    if (K.houseCarlMissing(ctx)) return Object.assign(base, { state: "gone", level: masters.length ? "needs" : "gone", noHouseCarl: true, hc: hc.data });
+    if (K.houseCarlMissing(ctx)) return Object.assign(base, { state: "gone", level: masters.length ? "needs" : "gone", noHouseCarl: true, off: C.noHc.isOff(ctx.setup), hc: hc.data });
     if (!hc.data && !health.data && !loot.data && !light.data) return Object.assign(base, { state: "empty", level: "empty" });
     const h = hc.data;
-    const total = h ? openOf(h).total : 0;
+    const total = h ? openOf(h).act.total : 0;
     // houseCARL is here but its check has not run (MO2 was not open): not a green "Fine" over "has not run yet" (polish020)
-    const level = masters.length ? "needs" : !h || total || lightLook(base) || lootPlugins.some((p) => p.findings.some((f) => f.kind === "warn" || f.kind === "error")) ? "look" : "ok";
+    const level = masters.length ? "needs" : total || lightLook(base) || lootPlugins.some((p) => p.findings.some((f) => f.kind === "warn" || f.kind === "error")) ? "look" : h ? "ok" : "ref";
     return Object.assign(base, { state: "ok", level, h });
   }
 
   // loot.json read, but no masterlist on this PC (LOOT never ran): "0 notes" and a green tick would read as LOOT's all-clear (rctest1221)
   const noMasterlist = (m) => !!m.loot && !(m.loot.entries > 0);
 
+  // Concord's line says when the master is here but off: 'A.esp needs B.esm (not active: the mod "B" has it, but that mod is switched off)'
+  const masterOff = (x) => /\(not active: the mod ".+" has it, but (that mod|the plugin) is switched off\)$/.exec(String(x));
+  // the file that is missing, not the plugin that needs it: 'A.esp needs B.esm (not active)' names B.esm
+  const masterNames = (m) => { const p = [...new Set(m.masters.map((x) => String(x).replace(/^.+? needs (.+?) \(not active.*$/, "$1").split(": ")[0]))]; return `${p.slice(0, 2).map(esc).join(", ")}${p.length > 2 ? ` and ${n(p.length - 2)} more` : ""}`; };
+
   function tile(m) {
     const base = { id: "plugins", icon: "&#x2611;", title: "Plugin check", href: "#card/plugins", level: m.level, cmd: "hccheck · deps" };
     if (m.state === "error") return Object.assign(base, { big: "Concord's plugin check notes could not be read.", small: "Open the card for what happened and Try again." });
-    if (m.state === "empty") return Object.assign(base, { big: "Not checked yet.", small: "Check again checks every plugin through houseCARL, and reads LOOT's notes." });
+    if (m.state === "empty") return Object.assign(base, { big: "Not checked yet.", small: "Check now checks every plugin through houseCARL, and reads LOOT's notes." });
     // a missing master stops the game with or without houseCARL: it leads, and Home counts it (review 22 Dec, S2)
     const bad = m.state === "gone" && m.masters.length;
-    if (m.state === "gone") return Object.assign(base, { href: bad ? "#card/plugins/masters" : lightLook(m) ? "#card/plugins/lightid" : "#card/plugins/loot", badgeText: bad ? "" : "Needs houseCARL", go: bad ? "Open the list" : "Open what works",
-      big: (bad ? `${plural(m.masters.length, "missing master")}: the game crashes at the start menu until this is fixed. ` : "") + "Needs houseCARL for the full plugin check (broken references, unfilled script properties, dark faces).",
-      small: !m.loot && !m.health ? "Still here without it: LOOT's notes and missing masters. Press Check again to read them."
-        : `Still here without it: ${noMasterlist(m) ? "LOOT's notes once LOOT has run once (its masterlist is not on this PC)" : m.loot ? `LOOT's ${plural(m.lootPlugins.length, "note")}` : "LOOT's notes (not read yet)"} and ${m.health ? plural(m.masters.length, "missing master") : "missing masters (not read yet)"}.${lightLook(m) ? ` ${lightWords(m)}.` : ""}`, foot: "houseCARL: Settings &gt; Tools" });
+    if (m.state === "gone") return Object.assign(base, { href: bad ? "#card/plugins/masters" : lightLook(m) ? "#card/plugins/lightid" : "#card/plugins/loot", badgeText: bad ? "" : m.off ? "Switched off" : "Needs houseCARL", go: bad ? "Open the list" : "Open what works",
+      big: (bad ? `${plural(m.masters.length, "missing master")} (${masterNames(m)}): the game crashes at the start menu until this is fixed. ` : "") + (m.off ? "You switched houseCARL off, so the full plugin check is left out" : "Needs houseCARL for the full plugin check") + " (broken references, empty script links, faces that turn dark in the game).",
+      small: !m.loot && !m.health ? "Still here without it: LOOT's notes and missing masters. Press Check now to read them."
+        : `Still here without it: ${noMasterlist(m) ? "LOOT's notes once LOOT has run once (its list of known problems is not on this PC)" : m.loot ? `LOOT's ${plural(m.lootPlugins.length, "note")}` : "LOOT's notes (not read yet)"} and ${m.health ? plural(m.masters.length, "missing master") : "missing masters (not read yet)"}.${lightLook(m) ? ` ${lightWords(m)}.` : ""}`, foot: "houseCARL: Settings &gt; Tools" });
     const h = m.h, o = h && openOf(h);
-    const parts = o ? kindOrder(o.kinds).map(([k, v]) => kindWords(h, k, v)[1]) : [];
+    const parts = o ? kindOrder(o.kinds).filter(([k]) => ACT(k)).map(([k, v]) => kindWords(h, k, v)[1]) : [];
     return Object.assign(base, {
-      big: o ? (o.total ? `${plural(o.total, "open problem")} in ${n(o.plugins)} of ${n(h.plugins)} plugins` : `houseCARL found nothing open in ${n(h.plugins)} plugins`) + `${m.masters.length ? `, and ${plural(m.masters.length, "missing master")}` : ""}.`
-        : `${plural(m.masters.length, "missing master")}. The houseCARL check has not run yet.`,
-      small: `${lightLook(m) ? `${lightWords(m)}. ` : ""}${parts.length ? esc(parts.slice(0, 4).join(", ")) + (parts.length > 4 ? `, and ${parts.length - 4} more kinds` : "") + ". " : ""}${m.lootPlugins.length ? `LOOT adds ${plural(m.lootPlugins.length, "note")}.` : noMasterlist(m) ? "LOOT's masterlist is not on this PC yet." : ""}`,
+      badgeText: h || m.level !== "ref" ? "" : "Not all checked yet",
+      big: o ? (!o.act.total && m.masters.length ? `${plural(m.masters.length, "missing master")} (${masterNames(m)}): the game crashes at the start menu until this is fixed. The full plugin check found nothing else for you to fix.` : o.act.total ? `${plural(o.act.total, "problem")} to look at in ${n(o.act.rows.length)} of ${n(h.plugins)} plugins${m.masters.length ? `, and ${plural(m.masters.length, "missing master")} (${masterNames(m)})` : ""}.` : `Nothing for you to fix in ${n(h.plugins)} plugins.`)
+        : `The full plugin check has not run yet. ${!m.health ? "" : m.masters.length ? `${plural(m.masters.length, "missing master")} (${masterNames(m)}).` : "No master is missing."}`.trim(),
+      small: `${lightLook(m) ? `${lightWords(m)}. ` : ""}${parts.length ? esc(parts.slice(0, 4).join(", ")) + (parts.length > 4 ? `, and ${parts.length - 4} more kinds` : "") + ". " : ""}${o && alsoNoted(o) ? alsoNoted(o) + " " : ""}${m.lootPlugins.length ? `LOOT adds ${plural(m.lootPlugins.length, "note")}.` : noMasterlist(m) ? "LOOT's list of known problems is not on this PC yet." : ""}`,
       foot: h ? `Checked through houseCARL ${when(h.taken, C.app.now())}` : ""
     });
   }
 
   // the houseCARL tab: one closed row per plugin with open problems, worst first (broken references before the rest,
   // then by count); the kinds on top filter the list; 50 plugins a page (test_noai finding 17: 1,011 open boxes made one
-  // 285,000-px page). The kind and the page are in the address: #card/plugins/hc/<kind|all>/<page>
+  // 285,000-px page). The kind and the page are in the address: #card/plugins/hc/<kind|todo|all>/<page>; "todo" (what a
+  // player can act on) is the first view
   function hcList(h, ctx) {
     const o = openOf(h);
     const parts = (ctx && ctx.parts) || [];
-    const kind = parts[2] && parts[2] !== "all" && o.kinds[parts[2]] ? parts[2] : "all";
-    const rows = kind === "all" ? o.rows : o.rows.filter((r) => (r.open || {})[kind]);
+    const kind = parts[2] === "all" || o.kinds[parts[2]] ? parts[2] : o.act.total ? "todo" : "all";
+    const rows = kind === "all" ? o.rows : kind === "todo" ? o.act.rows : o.rows.filter((r) => (r.open || {})[kind]);
     const pages = Math.max(1, Math.ceil(rows.length / PAGE));
     const at = Math.min(pages, Math.max(1, parseInt(parts[3], 10) || 1));
     const shown = rows.slice((at - 1) * PAGE, at * PAGE);
     const href = (k, p) => `#card/plugins/hc/${encodeURIComponent(k)}/${p}`;
     const kinds = `<div class="pc-kinds" role="group" aria-label="Show one kind" data-part="kinds">
-      <a class="btn ghost${kind === "all" ? " on" : ""}" href="${href("all", 1)}"${kind === "all" ? ' aria-current="true"' : ""}>All kinds (${n(o.total)} in ${plural(o.plugins, "plugin")})</a>
+      ${o.act.total ? `<a class="btn ghost${kind === "todo" ? " on" : ""}" href="${href("todo", 1)}"${kind === "todo" ? ' aria-current="true"' : ""}>To look at (${n(o.act.total)} in ${plural(o.act.rows.length, "plugin")})</a>` : ""}
+      <a class="btn ghost${kind === "all" ? " on" : ""}" href="${href("all", 1)}"${kind === "all" ? ' aria-current="true"' : ""}>Everything found (${n(o.total)} in ${plural(o.plugins, "plugin")})</a>
       ${kindOrder(o.kinds).map(([k, v]) => { const w = kindWords(h, k, v); return `<a class="btn ghost${kind === k ? " on" : ""}" href="${href(k, 1)}" data-kind="${esc(k)}"${kind === k ? ' aria-current="true"' : ""}>${badge(w[0], w[1])}</a>`; }).join("")}</div>`;
     const pager = pages < 2 ? "" : `<div class="pc-pager" data-part="pager">${at > 1 ? `<a class="btn ghost" href="${href(kind, at - 1)}">&#x2190; Previous</a>` : ""}
       <span class="small muted">Plugins ${n((at - 1) * PAGE + 1)} to ${n((at - 1) * PAGE + shown.length)} of ${n(rows.length)} &middot; page ${at} of ${pages}</span>
@@ -166,7 +189,7 @@
         ${(r.findings || []).length ? `<details class="small"><summary class="muted pointer">The records (technical)</summary><table><tbody>${r.findings.map((f) => `<tr><td class="mono small">${esc(f.type || "")} ${esc(f.editor_id || f.form_id || "")}</td><td class="small">${esc(f.target || f.detail || f.property || "")}</td></tr>`).join("")}</tbody></table></details>` : ""}
         ${GENERATED.test(r.plugin) ? `<p class="small" data-part="generated">${badge("grey", "Made by a tool")} A patcher or generator wrote this plugin. Run that tool again after your list changed; do not report it to a mod author or edit it by hand.</p>`
           : `<p class="small muted">To fix a record, use houseCARL or xEdit. Concord tells you where; it does not edit plugins.</p>`}</div></details>`;
-    return `<p class="small muted" data-part="hc-headline">${plural(o.total, "open problem")} in ${n(o.plugins)} of ${n(h.plugins)} plugins, worst first. Open a plugin for what is wrong.${o.quiet ? ` ${plural(o.quiet, "more plugin has", "more plugins have")} only findings Concord settled or that need nothing from you (in the full report).` : ""}</p>
+    return `<p class="small muted" data-part="hc-headline">${o.act.total ? `${plural(o.act.total, "problem")} to look at in ${n(o.act.rows.length)} of ${n(h.plugins)} plugins, worst first. Open a plugin for what is wrong.` : `Nothing for you to fix in ${n(h.plugins)} plugins.`} ${alsoNoted(o)}${o.quiet ? ` ${plural(o.quiet, "more plugin has", "more plugins have")} only findings Concord settled or that need nothing from you (in the full report).` : ""}</p>
       ${kinds}${pager}<div data-part="plugin-rows">${shown.map(row).join("")}</div>${pager}
       ${h.total > h.listed ? `<p class="small muted">houseCARL counted ${n(h.total)} findings and listed ${n(h.listed)}; the full list is in the report.</p>` : ""}`;
   }
@@ -174,36 +197,39 @@
   function page(m, ctx, sub) {
     // the light IDs open first when they are the only thing to look at
     const first = m.state === "gone" ? (m.masters.length ? "masters" : lightLook(m) ? "lightid" : "loot")
-      : lightLook(m) && !(m.masters || []).length && !(m.h && openOf(m.h).total) ? "lightid" : "hc";
+      : lightLook(m) && !(m.masters || []).length && !(m.h && openOf(m.h).act.total) ? "lightid" : "hc";
     const tab = sub === "loot" || sub === "masters" || sub === "hc" || sub === "lightid" ? sub : first;
     const frame = (body, wwd) => ui.detailFrame(Object.assign({ title: "Plugin check", plan: "plugins", report: tab === "lightid" ? "state\\lightid.md" : "state\\hccheck.md", cmd: "hccheck · deps", body }, wwd || {}));
     if (m.state === "error") return frame(ui.errorPanel(C.errors.explain(m.error), { card: "plugins" }));
     if (m.state === "empty") return frame(ui.emptyState({ title: "Not checked yet", body: "Concord has not checked this list's plugins yet. The full check needs houseCARL (recommended, not required) and Mod Organizer open on this profile; LOOT's notes and missing masters need neither.", action: { label: "Check now", action: "check", card: "plugins" }, cmd: "hccheck · deps" }));
     const h = m.h;
     const tabs = `<div class="tabs" role="tablist">
-      <a class="tab${tab === "hc" ? " on" : ""}" role="tab" aria-selected="${tab === "hc"}" href="#card/plugins/hc">houseCARL check${m.state === "gone" ? " (needs houseCARL)" : h ? ` (${n(openOf(h).total)})` : ""}</a>
+      <a class="tab${tab === "hc" ? " on" : ""}" role="tab" aria-selected="${tab === "hc"}" href="#card/plugins/hc">houseCARL check${m.off ? " (switched off)" : m.state === "gone" ? " (needs houseCARL)" : h ? ` (${n(openOf(h).act.total)})` : ""}</a>
       <a class="tab${tab === "loot" ? " on" : ""}" role="tab" aria-selected="${tab === "loot"}" href="#card/plugins/loot">LOOT notes (${n(m.lootPlugins.length)})</a>
       <a class="tab${tab === "masters" ? " on" : ""}" role="tab" aria-selected="${tab === "masters"}" href="#card/plugins/masters">Missing masters (${n(m.masters.length)})</a>
-      <a class="tab${tab === "lightid" ? " on" : ""}" role="tab" aria-selected="${tab === "lightid"}" href="#card/plugins/lightid">Light IDs${m.light ? ` (${n(lightLook(m))})` : ""}</a></div>`;
+      <a class="tab${tab === "lightid" ? " on" : ""}" role="tab" aria-selected="${tab === "lightid"}" href="#card/plugins/lightid">IDs in light plugins${m.light ? ` (${n(lightLook(m))})` : ""}</a></div>`;
     let body;
     if (tab === "loot") {
-      body = m.loot ? (m.lootPlugins.length ? `<div class="panel"><p class="small muted">LOOT's masterlist of ${esc(m.loot.masterlist_date || "?")}, read without starting LOOT.</p><table><thead><tr><th>Plugin</th><th>LOOT says</th><th>Dirty edits</th></tr></thead><tbody>
-        ${m.lootPlugins.map((p) => `<tr><td><b>${esc(p.plugin)}</b><br><span class="small muted">${esc(p.mod)}</span></td><td class="small">${p.findings.map((f) => (f.kind === "warn" || f.kind === "error" ? badge("amber", "Warning") : badge("grey", "Note")) + " " + esc(f.text)).join("<br>")}</td><td class="small">${n(p.itm)} identical to master, ${n(p.udr)} deleted references</td></tr>`).join("")}</tbody></table></div>`
-        : noMasterlist(m) ? `<div class="panel">${badge("grey", "LOOT not run yet")} <p>LOOT's masterlist is not on this PC, so there are no LOOT notes to show. Run LOOT once (it downloads its masterlist), then press Check again. Concord reads the masterlist; it never starts LOOT.</p></div>`
+      body = m.loot ? (m.lootPlugins.length ? `<div class="panel"><p class="small muted">LOOT's list of known problems (its masterlist) of ${esc(m.loot.masterlist_date || "?")}, read without starting LOOT.</p><table><thead><tr><th>Plugin</th><th>LOOT says</th><th>Dirty edits</th></tr></thead><tbody>
+        ${m.lootPlugins.map((p) => `<tr><td><b>${esc(p.plugin)}</b><br><span class="small muted">${esc(p.mod)}</span></td><td class="small">${p.findings.map((f) => (f.kind === "warn" || f.kind === "error" ? badge("amber", "Warning") : badge("grey", "Note")) + " " + noteHtml(f.text)).join("<br>")}</td><td class="small">${n(p.itm)} identical to master, ${n(p.udr)} deleted references</td></tr>`).join("")}</tbody></table></div>`
+        : noMasterlist(m) ? `<div class="panel">${badge("grey", "LOOT not run yet")} <p>LOOT's list of known problems (its masterlist) is not on this PC, so there are no LOOT notes to show. Run LOOT once (it downloads the list), then press Check again. Concord reads the list; it never starts LOOT.</p></div>`
         : `<div class="panel okbox"><h3>&#x2714; LOOT has nothing to say about your plugins</h3></div>`)
-        : ui.emptyState({ title: "LOOT's notes not read yet", body: "Check again reads LOOT's masterlist (LOOT itself is never started).", action: { label: "Check now", action: "check", card: "plugins" } });
+        : ui.emptyState({ title: "LOOT's notes not read yet", body: "Check now reads LOOT's list of known problems (LOOT itself is never started).", action: { label: "Check now", action: "check", card: "plugins" } });
     } else if (tab === "lightid") {
       body = lightTab(m);
     } else if (tab === "masters") {
       // health.json not written yet (no deps run): not "No missing masters" over a list nothing read (polish020)
-      body = !m.health && !m.masters.length ? ui.emptyState({ title: "Missing masters not checked yet", body: "Check again reads every active plugin's masters.", action: { label: "Check now", action: "check", card: "plugins" } })
-        : m.masters.length ? m.masters.map((x) => `<div class="err" data-part="master"><h3>&#x2716; ${esc(x)}</h3><p>The game crashes at the start menu when a plugin's master is missing. Install the master, or disable the plugin that needs it.</p><p class="small muted">Known fix for this crash at startup: Chicken Soup names the missing master instead of crashing. ${ext("https://www.nexusmods.com/skyrimspecialedition/mods/198862", "Page")}</p></div>`).join("")
+      body = !m.health && !m.masters.length ? ui.emptyState({ title: "Missing masters not checked yet", body: "Check now reads every active plugin's masters.", action: { label: "Check now", action: "check", card: "plugins" } })
+        : m.masters.length ? m.masters.map((x) => `<div class="err" data-part="master"><h3>&#x2716; ${esc(x)}</h3><p>The game crashes at the start menu when a plugin's master is missing. ${masterOff(x) ? `You already have this one. Turn it on, or turn off the plugin that needs it: <a href="#full/switch">Mods on or off</a>.` : "Install the master, or turn off the plugin that needs it."}</p><p class="small muted">Known fix for this crash at startup: Chicken Soup names the missing master instead of crashing. ${ext("https://www.nexusmods.com/skyrimspecialedition/mods/198862", "Page")}</p></div>`).join("")
         : `<div class="panel okbox"><h3>&#x2714; No missing masters</h3><p>Every active plugin's masters are in your list.</p></div>`;
+    } else if (m.state === "gone" && m.off) {
+      body = `<div class="panel" data-part="gone"><h3>${badge("grey", "Switched off")} The full plugin check is left out</h3><p>You switched houseCARL off. Broken references, empty script links and faces that turn dark in the game are read through it. LOOT's notes and missing masters work without it: see the other two tabs.</p>
+        <div class="row">${C.noHc.useAgain()}<a class="btn ghost" href="#settings">Settings</a></div></div>`;
     } else if (m.state === "gone") {
-      body = `<div class="panel" data-part="gone"><h3>${badge("grey", "Needs houseCARL")} The full plugin check needs houseCARL</h3><p>Broken references, unfilled script properties and dark faces are read through houseCARL, which Concord could not find. LOOT's notes and missing masters work without it: see the other two tabs.</p>
-        <div class="row">${ext(HOUSECARL, "Get houseCARL")}<a class="btn ghost" href="#settings">Add it&hellip;</a></div></div>`;
+      body = `<div class="panel" data-part="gone"><h3>${badge("grey", "Needs houseCARL")} The full plugin check needs houseCARL</h3><p>Broken references, empty script links and faces that turn dark in the game are read through houseCARL, which Concord could not find. LOOT's notes and missing masters work without it: see the other two tabs.</p>
+        <div class="row">${ext(HOUSECARL, "Get houseCARL")}${C.noHc.goWithout()}<a class="btn ghost" href="#settings">Add it&hellip;</a></div></div>`;
     } else if (!h) {
-      body = ui.emptyState({ title: "The houseCARL check has not run yet", body: "It needs Mod Organizer open on this profile.", action: { label: "Check now", action: "check", card: "plugins" } });
+      body = ui.emptyState({ title: "The full plugin check has not run yet", body: "It looks for broken links, empty script links and faces that turn dark in the game. houseCARL does the reading, so houseCARL has to be set to this Mod Organizer list, and Mod Organizer has to be open on this profile.", action: { label: "Check now", action: "check", card: "plugins" } });
     } else if (!openOf(h).rows.length) {
       const q = openOf(h).quiet;
       body = `<div class="panel okbox"><h3>&#x2714; houseCARL found nothing open in ${n(h.plugins)} plugins</h3>${q ? `<p class="small muted">${plural(q, "plugin has", "plugins have")} only findings Concord settled or that need nothing from you; they are in the full report.</p>` : ""}</div>`;
@@ -211,19 +237,19 @@
       body = hcList(h, ctx);
     }
     return frame(tabs + body, {
-      what: "<p>Every plugin checked through houseCARL: broken references, missing masters, unreadable records, script properties nothing fills, faces whose bake and record disagree. Plus LOOT's own notes, and IDs too high for a light master (read by Concord itself).</p>",
-      why: "<p>A broken reference can crash the game when its cell loads. An unfilled property makes a mod's script fail quietly. Dark faces look wrong in game.</p>",
-      todo: "<p>Report a broken reference to the mod's author, or check for a newer version or a patch. For a patch a tool made (a generator's output), run that tool again instead. A missing master always needs fixing before you play.</p>"
+      what: "<p>Every plugin checked through houseCARL: broken references, missing masters, unreadable records, links in scripts that lead nowhere because they were left empty (unfilled script properties), faces whose bake and record disagree. Plus LOOT's own notes, and IDs too high for a light plugin that others build on (a light master; read by Concord itself).</p>",
+      why: "<p>A broken reference can crash the game when its cell loads. A face baked for another version of the person turns dark in the game.</p>",
+      todo: "<p>Report a broken reference to the mod's author, or check for a newer version or a patch. For a patch a tool made (a generator's output), run that tool again instead. A missing master always needs fixing before you play. The grey kinds need nothing from you: look at a face only if it is wrong in the game; empty script links are for the mod's author.</p>"
     });
   }
 
   function text(m) {
     if (m.state === "empty" || m.state === "error") return "Plugin check: not checked yet.";
     const lines = [];
-    if (m.h) { const o = openOf(m.h); lines.push(`Plugin check (houseCARL ${m.h.house_carl}): ${o.total} open problems in ${o.plugins} of ${m.h.plugins} plugins.`); for (const r of o.rows) lines.push(`- ${r.plugin}: ${kindOrder(r.open || {}).map(([k, v]) => kindWords(m.h, k, v)[1]).join(", ")}`); }
+    if (m.h) { const o = openOf(m.h); lines.push(`Plugin check (houseCARL ${m.h.house_carl}): ${o.act.total} problems to look at in ${o.act.rows.length} of ${m.h.plugins} plugins. ${alsoNoted(o)}`.trim()); for (const r of o.act.rows) lines.push(`- ${r.plugin}: ${kindOrder(r.open || {}).filter(([k]) => ACT(k)).map(([k, v]) => kindWords(m.h, k, v)[1]).join(", ")}`); }
     else lines.push("Plugin check: the houseCARL check did not run.");
     for (const x of m.masters) lines.push(`Missing master: ${x}`);
-    for (const r of lightRows(m)) for (const i of r.items.filter((i) => i.look)) lines.push(`Light ID, ${r.plugin}: ${i.what} (${i.id}). ${i.say}`);
+    for (const r of lightRows(m)) for (const i of r.items.filter((i) => i.look)) lines.push(`ID in a light plugin, ${r.plugin}: ${i.what} (${i.id}). ${i.say}`);
     for (const p of m.lootPlugins) for (const f of p.findings) lines.push(`LOOT, ${p.plugin}: ${f.text}`);
     return lines.join("\n");
   }
@@ -235,5 +261,5 @@
     return { title: "Plugin check", steps };
   }
 
-  K.register({ id: "plugins", title: "Plugin check", icon: "&#x2611;", order: 4, load, tile, page, text, plan, openOf, groupLine, kindWords });
+  K.register({ id: "plugins", title: "Plugin check", icon: "&#x2611;", order: 4, load, tile, page, text, plan, openOf, groupLine, kindWords, noteHtml });
 })(window.Concord);

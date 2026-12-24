@@ -29,6 +29,7 @@ public static class ProgressMeterTests
         RunLog.Meter.JsonlEvery = TimeSpan.FromMilliseconds(100);
         try
         {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             var lines = Jsonl(() =>
             {
                 using var m = new RunLog { Quiet = true }.Part("fingerprinting mods", 4225, "mods");
@@ -36,11 +37,13 @@ public static class ProgressMeterTests
                 Parallel.For(0, 4225, new ParallelOptions { MaxDegreeOfParallelism = 4 }, _ => { Thread.SpinWait(20_000); m.Tick(); });
                 Thread.Sleep(450);
             });
+            // the bound follows the time it really took: on a busy PC the same items took 4 s and 44 lines (23 Dec)
+            var most = clock.ElapsedMilliseconds / 100 + 6;
             var counted = lines.Where(o => Part(o) == "fingerprinting mods").ToList();
             Assert.Equal(0L, Done(counted[0]), "the part's first line comes at once, at 0");
             Assert.Equal(4225L, Done(counted[^1]), "its last line is its total");
             Assert.Equal(4225L, counted[^1]["total"]!.GetValue<long>(), "with the total");
-            Assert.True(counted.Count is >= 3 and <= 40, $"lines by time, not per item: {counted.Count}");
+            Assert.True(counted.Count >= 3 && counted.Count <= most, $"lines by time, not per item: {counted.Count}, at most {most}");
             Assert.True(counted.Select(Done).SequenceEqual(counted.Select(Done).Order()), "the count never goes back");
             Assert.Equal("fingerprinting mods: 4,225 of 4,225 mods", counted[^1]["line"]!.GetValue<string>(), "one format: part: done of total unit");
         }

@@ -83,7 +83,7 @@ public static partial class HealthFixes
 
     public static string FileFor(Work.Workspace ws) => Path.Combine(ws.StateDir, "health-plan.json");
 
-    [GeneratedRegex(@"^(?<p>.+?) needs (?<m>.+?) \(not active\)$")]
+    [GeneratedRegex(@"^(?<p>.+?) needs (?<m>.+?) \(not active(: the mod "".+"" has it, but (that (?<mod>mod)|the plugin) is switched off)?\)$")]
     private static partial Regex NeedsMaster();
 
     [GeneratedRegex(@"^## (?<p>.+?) - (?<s>.+)$")]
@@ -244,15 +244,17 @@ public static partial class HealthFixes
         if (health?["missing_masters"] is System.Text.Json.Nodes.JsonArray mm)
             foreach (var line in mm.Select(x => x?.ToString()).OfType<string>())
             {
-                var p = NeedsMaster().Match(line) is { Success: true } hit ? hit.Groups["p"].Value : line.Split(':')[0];
+                var hit = NeedsMaster().Match(line);
+                var p = hit.Success ? hit.Groups["p"].Value : line.Split(':')[0];
+                var get = !hit.Success || !line.Contains("is switched off)") ? "install the master" : hit.Groups["mod"].Success ? "turn that mod on" : $"turn {hit.Groups["m"].Value} on";
                 if (!masterSteps.Any(x => x.Plugin.Equals(p, StringComparison.OrdinalIgnoreCase)))
-                    masterSteps.Add((p, $"{line}: install the master, or turn {p} off (concord mo2 set --plugin \"{p}\" --off --apply)"));
+                    masterSteps.Add((p, $"{line}: {get}, or turn {p} off (concord mo2 set --plugin \"{p}\" --off --apply)"));
             }
         if (masterSteps.Count > 0)
             actions.Add(new HealthAction
             {
                 Id = "fixit-masters", Severity = HealthSeverity.Critical, Source = links?.MissingMasters.Count > 0 ? "broken-links" : "masters", Tier = HealthTier.PreviewRequired,
-                Title = $"{Count(masterSteps.Count, "plugin needs a master", "plugins need masters")} your list does not have",
+                Title = $"{Count(masterSteps.Count, "plugin needs a master", "plugins need masters")} that your list does not load",
                 Why = "The game does not start while an active plugin's master is missing.",
                 Command = $"concord mo2 set --plugin \"{masterSteps[0].Plugin}\" --off",
                 Runs = masterSteps.Select(x => new[] { "mo2", "set", "--plugin", x.Plugin, "--off" }).ToList(),

@@ -106,6 +106,10 @@ The DevBench Companion skills (devbench-*, skyrim-*) may carry a "Local override
 
 ## Steps
 
+A call that writes needs its workspace named: `workspace="<folder>"` once per MCP server (or `action=init`), `--workspace DIR`
+or `CONCORD_WORKSPACE` on the command line. "which workspace?" means nothing was written: ask the user whose list it is
+unless they already said, then repeat the call with it.
+
 | # | Tool (MCP) | CLI | What you do | Done when |
 |---|---|---|---|---|
 | 1 | `concord_workspace action=init instance="<MO2 instance folder>" [profile="<profile>"]` | `concord init --instance DIR [--profile NAME]` | Once per profile. It ends with the setup check. | it prints `workspace:` |

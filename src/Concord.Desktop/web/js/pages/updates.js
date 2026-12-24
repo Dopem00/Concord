@@ -8,7 +8,7 @@
   // the plan's tier codes (UpdatePlan.Tier, the CLI's updates-plan.md: "1 safe, 2 safe + config redo, 3 update + redo
   // step, H held, Q check by hand, ! page gone"), in words (updates020: the page showed the codes, "• H", "• -")
   const TIER = {
-    "1": ["green", "Safe to update"], "2": ["amber", "Update, then redo a setting"], "3": ["amber", "Update, then redo a step"],
+    "1": ["green", "Safe to update"], "2": ["amber", "Read the notes, then update"], "3": ["amber", "Update, then redo a step"],
     H: ["grey", "Held back"], Q: ["grey", "Check by hand"], "!": ["red", "Page gone"], "-": ["grey", "Nothing to do"]
   };
   // every row in exactly one group, in the order the page lists them (rows that need you first, up to date last)
@@ -16,7 +16,7 @@
     ["update", "Newer version", "an update to install"], ["held", "Held back", "a pre-release or a hold of yours"],
     ["hand", "Check by hand", "Concord can't tell if it is an update"], ["filegone", "File removed", "the author removed your file"],
     ["pagegone", "Page gone", "the Nexus page is hidden or deleted"], ["noid", "No file id", "Concord can't tell which file you have"],
-    ["notasked", "Not asked", "Nexus was not asked (offline)"], ["current", "Up to date", ""]
+    ["notasked", "Not asked", "Concord has no answer from Nexus"], ["current", "Up to date", ""]
   ];
   const ORDER = Object.fromEntries(GROUPS.map(([k], i) => [k, i]));
   const TIER_ORDER = { "1": 0, "2": 1, "3": 2 };
@@ -62,7 +62,7 @@
     // no_answer: Nexus was asked and stayed silent (no network, an outage): not_asked mods have no answer either
     const askedAt = u.offline || u.no_answer ? u.nexus_taken || "" : u.taken;
     const look = newer || counts.held || counts.hand || counts.filegone || counts.pagegone || notAsked;
-    return { state: "ok", level: look ? "look" : "ok", u, v, rows, counts, newer, latest, care, redo, internet, notAsked, askedAt, offline: !!u.offline, noAnswer: !!u.no_answer };
+    return { state: "ok", level: look ? "look" : u.linked ? "ok" : "ref", u, v, rows, counts, newer, latest, care, redo, internet, notAsked, askedAt, offline: !!u.offline, noAnswer: !!u.no_answer };
   }
 
   function onlineNote(m) {
@@ -74,11 +74,16 @@
     return `${badge("grey", "Asks Nexus first")} This card asks Nexus directly for version numbers and changelogs (api.nexusmods.com, mod ids only, no account, no key). Internet is set to "Ask me each time" in <a href="#settings">Settings</a>, so <b>Check again</b> asks you first. ${asked} With "Never", the card shows the last answers it has and their date.`;
   }
 
+  const NO_LINK = ["None of your mods is linked to its Nexus page.", "Concord compares versions through that link. MO2 sets it for a mod you download through it; for another mod, set the mod's Nexus ID in MO2."];
+  const noLink = (m) => !m.u.linked && !m.rows.length;
+
   function tile(m) {
     const base = { id: "updates", icon: "&#x21BB;", title: "Updates", href: "#card/updates", level: m.level, cmd: "updates plan" };
     if (m.state === "error") return Object.assign(base, { big: "Concord's update notes could not be read.", small: "Open the card for what happened and Try again." });
     if (m.state === "empty") return Object.assign(base, { big: "Not checked yet.", small: "Open this card and press Check now: it asks Nexus for newer versions of your mods." });
     if (m.state === "gone") return Object.assign(base, { badgeText: "Internet: Never", big: "The update check asks Nexus, and Internet is set to Never.", small: "Concord has no update answers from before. Allow it once in Settings, or keep it off: every other card works offline.", foot: "Settings &gt; Internet", go: "Open" });
+    // no mod knows its Nexus page: nothing was compared, so nothing is "up to date"
+    if (noLink(m)) return Object.assign(base, { badgeText: "Nothing to compare", big: NO_LINK[0], small: NO_LINK[1], foot: "" });
     const c = m.counts;
     const all = m.notAsked && m.notAsked >= (m.u.linked || 0);
     const notKnown = m.notAsked && !all ? `${plural(m.notAsked, "mod was", "mods were")} not looked up (Nexus ${m.noAnswer ? "did not answer" : "not asked"}), so ${m.notAsked === 1 ? "its" : "their"} newest version is not known. ` : "";
@@ -143,6 +148,7 @@
     if (m.state === "error") return frame(ui.errorPanel(C.errors.explain(m.error), { card: "updates" }));
     if (m.state === "empty") return frame(`<div class="panel small" data-part="online">${onlineNote(m)}</div>` + ui.emptyState({ title: "Not checked yet", body: `Concord has not asked Nexus about your mods' versions yet. Check now ${m.internet === "allow" ? "asks Nexus" : "asks you first, then asks Nexus"} for newer versions, with your mods' ids only.`, action: { label: "Check now", action: "check", card: "updates" }, cmd: "updates plan" }), WWD);
     if (m.state === "gone") return frame(`<div class="panel small" data-part="online">${onlineNote(m)}</div>` + ui.emptyState({ title: "No update answers yet", body: "With Internet set to Never, Concord does not ask Nexus, and it has no answers from before. Change it in Settings if you want this card; everything else works offline." }), WWD);
+    if (noLink(m)) return frame(ui.emptyState({ title: "Nothing to compare", body: NO_LINK.join(" ") }), WWD);
     // every row is counted in one box; a box opens its rows (Not asked only when there are any)
     const stats = GROUPS.filter(([k]) => k !== "notasked" || m.counts.notasked).map(([k, l, hint]) =>
       `<a class="stat" href="#card/updates/${k}/1" data-stat="${k}"><div class="n">${n(m.counts[k])}</div><div class="l">${esc(l)}</div>${hint ? `<div class="l small muted">${esc(hint)}</div>` : ""}</a>`).join("");

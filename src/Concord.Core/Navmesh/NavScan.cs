@@ -1,3 +1,4 @@
+using Concord.Core.Formats;
 using System.Buffers.Binary;
 using System.Text;
 
@@ -48,13 +49,14 @@ public sealed class PluginNav
     {
         var p = new PluginNav { Name = name };
         if (b.Length < 24 || BinaryPrimitives.ReadUInt32LittleEndian(b) != 0x34534554) { p.Errors.Add("not a TES4 plugin"); return p; }
-        var hsize = (int)BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(4));
+        var hsize = EspRecords.Size(b.AsSpan(4));
         p.Flags = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(8));
         var masters = new List<string>();
-        var h = b.AsSpan(24, hsize);
+        var h = b.AsSpan(24, Math.Min(hsize, b.Length - 24));
         for (var i = 0; i + 6 <= h.Length;)
         {
             int len = BinaryPrimitives.ReadUInt16LittleEndian(h[(i + 4)..]);
+            if (i + 6 + len > h.Length) break;
             if (h[i] == 'M' && h[i + 1] == 'A' && h[i + 2] == 'S' && h[i + 3] == 'T')
                 masters.Add(Encoding.Latin1.GetString(h.Slice(i + 6, len)).TrimEnd('\0'));
             i += 6 + len;
@@ -63,7 +65,7 @@ public sealed class PluginNav
         var pos = 24 + hsize;
         while (pos + 24 <= b.Length)
         {
-            var gsize = (int)BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(pos + 4));
+            var gsize = EspRecords.Size(b.AsSpan(pos + 4));
             var label = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(pos + 8));
             if (BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(pos)) != Rec.Grup || gsize < 24 || pos + gsize > b.Length)
             {
@@ -85,7 +87,7 @@ public sealed class PluginNav
         while (pos + 24 <= end)
         {
             var sig = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(pos));
-            var size = (int)BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(pos + 4));
+            var size = EspRecords.Size(b.AsSpan(pos + 4));
             if (sig == Rec.Grup)
             {
                 if (size < 24 || pos + size > end) { Errors.Add($"bad group at {pos}"); return; }

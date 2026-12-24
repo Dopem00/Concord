@@ -62,13 +62,35 @@ public static class DocsTextTests
             Assert.False(text.Contains(old), "no longer true: " + old);
     }
 
+    /// <summary>A Nexus user, 24 Dec: after a reinstall Concord still knew everything, and only one line of the README said
+    /// where its notes are. The zip has REMOVE.txt, and each text names the buttons.</summary>
+    [Test]
+    public static void The_texts_say_how_to_remove_everything()
+    {
+        var root = Repo();
+        var desktop = Path.Combine(root, "src", "Concord.Desktop");
+        string Flat(string path) => Regex.Replace(File.ReadAllText(path), @"\s+", " ");
+        var remove = Flat(Path.Combine(desktop, "REMOVE.txt"));
+        foreach (var text in new[] { remove, Flat(Path.Combine(root, "README.md")), Flat(Path.Combine(desktop, "README-Desktop.txt")) })
+        {
+            Assert.Contains("Remove Concord's data", text, "the button");
+            Assert.Contains("Start fresh", text, "the other button");
+        }
+        Assert.Contains(@"%LOCALAPPDATA%\Concord", remove, "one place");
+        Assert.Contains("workspace.json", remove, "the other, told by its file");
+        Assert.Contains("concord workspace remove-data", remove, "without the window");
+        Assert.Contains("concord workspace fresh", Flat(Path.Combine(root, "README.md")), "the command line");
+        var publish = File.ReadAllText(Path.Combine(root, "publish.ps1"));
+        Assert.True(Regex.Matches(publish, @"REMOVE\.txt").Count >= 2, "publish.ps1 copies REMOVE.txt and keeps it at the top");
+    }
+
     /// <summary>C24 and C35: the shipped notices and changelog hold no control characters, and the CHANGELOG no lane or
     /// reviewer names in its headings.</summary>
     [Test]
     public static void Shipped_texts_hold_no_control_characters_or_lane_names()
     {
         var root = Repo();
-        foreach (var rel in new[] { "THIRD-PARTY-NOTICES.md", "NOTICE", "CHANGELOG.md", Path.Combine("src", "Concord.Desktop", "README-Desktop.txt") })
+        foreach (var rel in new[] { "THIRD-PARTY-NOTICES.md", "NOTICE", "CHANGELOG.md", Path.Combine("src", "Concord.Desktop", "README-Desktop.txt"), Path.Combine("src", "Concord.Desktop", "REMOVE.txt") })
         {
             var text = File.ReadAllText(Path.Combine(root, rel));
             Assert.False(text.Any(c => c < ' ' && c is not '\n' and not '\r' and not '\t'), $"{rel}: a control character");

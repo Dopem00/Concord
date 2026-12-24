@@ -104,6 +104,26 @@ public static class Later021Tests
         Assert.Contains("network", Assert.NotNull(RecycleBin.WhyNone(@"\\no-such-pc.invalid\share\tools\x"), "a share"), "a network share has none");
     }
 
+    // Windows says "done" for a folder with a path of 260 characters or more in it, and deletes it for good
+    [Test]
+    public static void A_folder_with_a_path_too_long_for_the_Recycle_Bin_stays()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var home = Directory.CreateTempSubdirectory("concord-later-").FullName;
+        try
+        {
+            var top = Path.Combine(home, "data");
+            var deep = Path.Combine(top, new string('a', 90), new string('b', 90), new string('c', 90));
+            Directory.CreateDirectory(deep);
+            File.WriteAllText(Path.Combine(deep, "copy.nif"), "the only copy");
+            Assert.Contains("too long", Assert.NotNull(RecycleBin.WhyNone(top), "no bin for it"), "the reason");
+            try { RecycleBin.Send(top); Assert.True(false, "Send took it"); }
+            catch (IOException e) { Assert.Contains("too long", e.Message, "said"); }
+            Assert.True(File.Exists(Path.Combine(deep, "copy.nif")), "nothing is deleted for good");
+        }
+        finally { Directory.Delete(home, true); }
+    }
+
     // ---------------------------------------------------------------- 2: a damaged tools.json
 
     private static void WithSettings(Action<string> body)

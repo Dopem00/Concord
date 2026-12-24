@@ -18,7 +18,7 @@ window.Concord = window.Concord || {};
   // the Codex row of setup --json (found, found_by, config_file, guide) plus, per part, whether Concord's lines are there
   // now: a dry run that answers "already" (server, housecarl) or the row's guide flag
   async function codexState(a) {
-    const r = await F.cachedCall(a, ["setup", "--json", "--mode", "ai"], () => { if (/^#full\/codex/.test(location.hash) && F.ctx && F.ctx.rerender) F.ctx.rerender(); });
+    const r = await F.cachedCall(a, ["setup", "--json", "--mode", "ai"], () => { if (/^#full\/codex/.test(location.hash) && F.ctx && F.ctx.rerender) F.ctx.rerender(); }, true);
     let row = null;
     try { row = (JSON.parse(r.stdout).ai_apps || []).find((x) => x.id === "codex") || null; } catch { row = null; }
     if (!row) return null;

@@ -16,6 +16,10 @@ public sealed class SetupReport
     /// <summary>Setup questions (stage S0) this list raises that have no answer yet.</summary>
     public List<string> OpenQuestions { get; set; } = [];
 
+    /// <summary>The mod folders' listings this check read, for the checklist built from it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal Preflight.ModFiles? Files { get; set; }
+
     public bool Blocked => Checks.Any(c => c.Group == "required" && c.Status == "missing");
 }
 
@@ -61,7 +65,7 @@ public static class Preflight
         Say($"read the mod list: {enabled.Count} mods enabled, {disabled.Count} disabled");
         // each mod folder's listing read once for every file asked about (21 Dec: ~45,000 single lookups over 4,225 mods
         // took 11 of init's 13 s)
-        var files = new ModFiles(inst.ModsDir);
+        var files = r.Files = new ModFiles(inst.ModsDir);
         // enabled mods that ship a file (highest priority first: the one that wins)
         List<string> With(string rel) => enabled.AsEnumerable().Reverse().AsParallel().AsOrdered().Where(m => files.Has(m, rel)).ToList();
         List<string> Disabled(string rel) => disabled.AsParallel().AsOrdered().Where(m => files.Has(m, rel)).ToList();
@@ -131,11 +135,19 @@ public static class Preflight
         // plugins, saves, logs and the Nexus facts run without it
         var found = HouseCarl.HouseCarlClient.Locate();
         var passed = string.Concat(found.Notes.Select(n => $"; {n}"));
-        if (found.Path is not { } hc)
+        if (found.Where == HouseCarl.HouseCarlClient.SwitchedOff)
+            Add("housecarl", "stages", "houseCARL (recommended, not required)", "off", HouseCarl.HouseCarlClient.OffDetail(),
+                "the plugin check (records, every plugin checked), script decompiling, BSA reading, record writes");
+        else if (found.Path is not { } hc)
             Add("housecarl", "stages", "houseCARL (recommended, not required)", "info", $"not found{passed}",
                 "the plugin check (records, every plugin checked), script decompiling, BSA reading, record writes",
                 $"{ToolFinder.Missing("housecarl")} (AI app users: or add it to your AI app) - until then everything else runs: " +
                 "crashes, SKSE plugins, saves, logs, which mod wins, updates and the Nexus facts (README: 'Before records has run')");
+        else if (ToolStarted.Check(ToolFinder.Get("housecarl"), hc) is { Ok: false } bad)
+            // there, but it cannot be used: not Found, so the full check leaves its steps out (tooldrop_1224)
+            Add("housecarl", "stages", "houseCARL (recommended, not required)", "info", $"found in {found.Where}, but it does not start: {bad.Line} ({hc}){passed}",
+                "the plugin check (records, every plugin checked), script decompiling, BSA reading, record writes",
+                DotNet.For("houseCARL", hc) is { State: "missing" } net ? net.Text : "install it again: drop houseCARL's zip on Concord's window, or concord tools install <zip>");
         else
         {
             var hv = FileVersionInfo.GetVersionInfo(hc).ProductVersion?.Split('+')[0] ?? "?";
@@ -143,13 +155,11 @@ public static class Preflight
             // houseCARL reads the instance from its own houseCARL.user.json, else from the variable Concord gives it
             var own = HouseCarlOwnInstance(hc);
             var otherInstance = own != null && !SamePath(own, inst.Path);
-            Add("housecarl", "stages", "houseCARL (recommended, not required)", same && !otherInstance && found.Notes.Count == 0 ? "ok" : "warn",
+            Add("housecarl", "stages", "houseCARL (recommended, not required)", same && found.Notes.Count == 0 ? "ok" : "warn",
                 $"{hv} (tested with {TestedHouseCarl}), found in {found.Where}: {hc}; MO2 instance: " +
-                (own != null ? $"houseCARL's own setting, {own}" : $"this workspace's, given by Concord when it starts houseCARL") + passed,
+                (otherInstance ? $"this workspace's (houseCARL's own setting is {own}; Concord starts it with this one and leaves yours as it is)" : own != null ? $"houseCARL's own setting, {own}" : $"this workspace's, given by Concord when it starts houseCARL") + passed,
                 "records, script decompiling, BSA reading, record writes; Nexus lookups without a browser",
-                otherInstance ? $"houseCARL is set to another MO2 instance than this workspace's ({inst.Path}): records refuse until " +
-                                "they match - change it in houseCARL (its houseCARL.user.json, Mo2InstanceDir) or use a workspace of that instance"
-                : !same ? "a different houseCARL release: run `concord records` and check its output before relying on it"
+                !same ? "a different houseCARL release: run `concord records` and check its output before relying on it"
                 : found.Notes.Count > 0 ? "concord tools set housecarl <path> for the new place, or concord tools forget housecarl" : null);
         }
 
@@ -244,15 +254,17 @@ public static class Preflight
             serverOn ? "switch \"enabled\" off in its config.json (game closed) outside test sessions" : null);
 
         var resaver = Verify.ReSaver.Find(null, inst.Path);
-        Add("resaver", "testing", "ReSaver++ (offline save tool)", resaver != null ? "ok" : "info",
-            resaver != null ? $"{resaver}{(Verify.ReSaver.Version(resaver) is { } rv ? $" (version {rv})" : "")}" : "not found (looked in the file you set, Concord's tools folder, a ReSaver++ or ReSaverPP folder next to Concord's, CONCORD_RESAVER, MO2's list of programs and PATH)",
+        var rsBad = resaver != null && ToolStarted.Check(ToolFinder.Get("resaver"), resaver) is { Ok: false } rb ? rb.Line : null;
+        Add("resaver", "testing", "ReSaver++ (offline save tool)", resaver != null && rsBad == null ? "ok" : "info",
+            rsBad != null ? $"{resaver} is there, but it does not start: {rsBad}" : resaver != null ? $"{resaver}{(Verify.ReSaver.Version(resaver) is { } rv ? $" (version {rv})" : "")}" : "not found (looked in the file you set, Concord's tools folder, a ReSaver++ or ReSaverPP folder next to Concord's, CONCORD_RESAVER, MO2's list of programs and PATH)",
             "`concord saves`: its Papyrus report of a COPY of a save (threads, suspended stacks, unattached / undefined instances, floods) beside " +
             "Concord's own checks; `concord saves clean`: a cleaned COPY after your yes",
-            resaver == null ? Verify.ReSaver.Where : null);
+            resaver == null ? Verify.ReSaver.Where : rsBad != null ? "install it again: drop its zip on Concord's window" : null);
 
         var ffmpeg = FindFfmpeg();
-        Add("ffmpeg", "testing", "ffmpeg", ffmpeg.Path != null ? "ok" : "info",
-            (ffmpeg.Path != null ? $"{ffmpeg.Path} (found in {ffmpeg.Where})" : "not found (Concord's tools folder, concord tools set, PATH)") +
+        var ffBad = ffmpeg.Path != null && ToolStarted.Check(ToolFinder.Get("ffmpeg"), ffmpeg.Path) is { Ok: false } fb ? fb.Line : null;
+        Add("ffmpeg", "testing", "ffmpeg", ffmpeg.Path != null && ffBad == null ? "ok" : "info",
+            (ffBad != null ? $"{ffmpeg.Path} is there, but it does not start: {ffBad}" : ffmpeg.Path != null ? $"{ffmpeg.Path} (found in {ffmpeg.Where})" : "not found (Concord's tools folder, concord tools set, PATH)") +
             string.Concat(ffmpeg.Notes.Select(n => $"; {n}")),
             "frames from DevBench recordings (S11 video checks)",
             ffmpeg.Path == null ? $"{ToolFinder.Missing("ffmpeg")}, or winget install Gyan.FFmpeg" : null);
@@ -272,7 +284,7 @@ public static class Preflight
         Add("loot", "stages", "LOOT masterlist", !File.Exists(loot) ? "info" : Util.Ages.WholeDays(lootDate) > 30 ? "warn" : "ok",
             File.Exists(loot) ? $"{loot} ({lootDate:yyyy-MM-dd}, {Util.Ages.Old(lootDate)})" : "no LOOT data for Skyrim Special Edition",
             "S1 health / S4 facts: LOOT's known problems per plugin (dirty edits, incompatibilities, requirements) - `concord loot`",
-            File.Exists(loot) ? "run LOOT once to refresh it (Concord only reads LOOT's copy)" : "run LOOT once so it downloads its masterlist");
+            File.Exists(loot) ? "run LOOT once to refresh it (Concord only reads LOOT's copy)" : "run LOOT once so it downloads its list of known problems (the masterlist)");
 
         // Nexus facts: houseCARL's keyless Nexus tools (no API key); only how old the last read is, setup asks no website
         var nexus = ws == null ? null : Util.Json.Read<Deps.NexusReport>(Path.Combine(ws.StateDir, "nexus.json"));
@@ -319,7 +331,6 @@ public static class Preflight
         {
             var parts = rel.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
             var at = Path.Combine(modsDir, mod);
-            var full = Path.Combine([at, .. parts]);
             for (var i = 0; i < parts.Length; i++)
             {
                 // a folder that cannot be listed (Grok p361): ask the disk for the path itself, as before the listing
@@ -327,6 +338,7 @@ public static class Preflight
                 if (!names.Contains(parts[i])) return false;
                 at = Path.Combine(at, parts[i]);
             }
+            var full = Path.Combine([modsDir, mod, .. parts]);
             return _asked.GetOrAdd((dir ? "dir|" : "file|") + full, _ => dir ? Directory.Exists(full) : File.Exists(full));
         }
 
@@ -384,7 +396,7 @@ public static class Preflight
     /// <summary>ffmpeg.exe: the path set with `concord tools set ffmpeg`, Concord's tools folder, PATH.</summary>
     public static ToolFinder.Found FindFfmpeg() => ToolFinder.Find("ffmpeg", ("PATH", () => OnPath("ffmpeg.exe")));
 
-    private static bool SamePath(string a, string b) =>
+    internal static bool SamePath(string a, string b) =>
         string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
 
     private static string? OnPath(string exe) =>

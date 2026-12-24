@@ -250,7 +250,7 @@ public static class CompanionPackage
     /// no" while the zip sat in companion\).</summary>
     internal static string? ShippedZip(string concord, string? appDir = null)
     {
-        var dir = appDir ?? AppContext.BaseDirectory;
+        var dir = appDir ?? Setup.ToolFinder.ConcordDir;
         foreach (var rel in new[] { Path.Combine("companion", FileName(concord)), FileName(concord) })
             if (File.Exists(Path.Combine(dir, rel))) return rel;
         return null;

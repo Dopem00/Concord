@@ -7,6 +7,7 @@ nothing the slim release needs. Each screen lives in its own folder:
 |---|---|---|
 | `whichwins/` | Which mod wins: Home card + detail (lookup, override chain, pairs, counts, filterable list) | `#card/conflicts[/<file>[/<filter>]]` |
 | `hotkeys/` | Hotkeys: Home card (normal, greyed without houseCARL) + detail (Concord's verdict per shared key, free keys) | `#card/hotkeys` |
+| `allsettings/` | All settings: every setting of every mod, searchable; where it lives, how it can be changed; change, undo, compare | `#full/allsettings` |
 | `changes/` | What changed: Home card + detail (changes since the accepted list, lost hand edits, Accept the list) | `#card/changes[/accept]` |
 | `history/` | History: Changes (ledger, write down a change, import from MO2 backups), Decisions, Hand edits; bisect | `#history`, `#history/decisions`, `#history/edits`, `#history/record`, `#history/import`, `#history/bisect` |
 | `tips/` | Tool tips (Needs / Works better with / Concord pairs these), folded under a tool row; review page | `#full/tips[/open]` |

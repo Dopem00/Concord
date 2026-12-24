@@ -42,6 +42,9 @@ public static class Program
             .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static).Where(m => m.GetCustomAttribute<TestAttribute>() != null))
             .Where(m => filter == null || $"{m.DeclaringType!.Name}.{m.Name}".Contains(filter, StringComparison.OrdinalIgnoreCase))
             .OrderBy(m => m.DeclaringType!.Name).ThenBy(m => m.Name).ToList();
+        // a second word "2/4" runs only the second of four parts, so parts can run side by side
+        if (args.Length > 1 && args[1].Split('/') is [var part, var of])
+            tests = tests.Where((_, i) => i % int.Parse(of) == int.Parse(part) - 1).ToList();
         int passed = 0, failed = 0;
         foreach (var m in tests)
         {

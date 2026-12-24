@@ -35,7 +35,7 @@ public static class EspGameForms
             if (BinaryPrimitives.ReadUInt32LittleEndian(head) != Grup) break; // a top level holds only groups
             var size = BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(4));
             var label = BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(8));
-            if (size < 24) break;
+            if (size < 24 || pos + size > fs.Length) break;
             if (label is Gmst or Glob)
             {
                 var body = new byte[size - 24];
@@ -53,7 +53,7 @@ public static class EspGameForms
         while (i + 24 <= g.Length)
         {
             var type = BinaryPrimitives.ReadUInt32LittleEndian(g.AsSpan(i));
-            var size = (int)BinaryPrimitives.ReadUInt32LittleEndian(g.AsSpan(i + 4));
+            var size = EspRecords.Size(g.AsSpan(i + 4));
             if (type == Grup) { i += Math.Max(24, size); continue; }
             var flags = BinaryPrimitives.ReadUInt32LittleEndian(g.AsSpan(i + 8));
             var id = BinaryPrimitives.ReadUInt32LittleEndian(g.AsSpan(i + 12));

@@ -51,6 +51,8 @@ window.Concord = window.Concord || {};
     result: finished ? { kind: "single", culprits: ["Roadside Inns.esp"], say: "Roadside Inns.esp crashes Riverwood on its own (confirmed)." } : undefined,
     progress: finished ? "Isolated: Roadside Inns.esp crashes Riverwood on its own (confirmed)." : "round 4: 2 of 6 plugins touching Riverwood (Tamriel 5,-1)",
     rounds_left: finished ? 0 : 3, say: finished ? "Roadside Inns.esp crashes Riverwood on its own (confirmed)." : "round 4: 2 of 6 plugins touching Riverwood (Tamriel 5,-1)" });
+  S.writes.push({ write: true, match: (a) => a[0] === "bisect" && a[1] === "cell" && a[2] !== "status", apply: () => ({ exit_code: 0, stdout: ["round recorded"] }) });
+  S.writes.push({ write: true, match: (a) => a[0] === "test" && a[1] === "record", apply: (a) => ({ exit_code: 0, stdout: [`${a[2]}: ${a[3]}`] }) });
   S.calls.push({ match: (a) => a[0] === "bisect" && a[1] === "cell" && a[2] === "status", answer: (a, f) => f.scenario === "empty"
     ? { exit_code: 1, stdout: "", stderr: "error: no cell bisect in C:\\Users\\you\\Games\\Frostfall Odyssey\\Concord\\Main playthrough\\state\\bisect\\cell.json: start one with concord bisect cell init --cell ID --candidates P1,P2,..." }
     : { exit_code: 0, stderr: "", stdout: JSON.stringify(bisect(f.scenario === "nohc"), null, 2) } });

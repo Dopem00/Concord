@@ -17,7 +17,7 @@ import unittest
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent / "concord_capture" / "engine"   # Concord: the vendored engine
+ROOT = HERE.parent / "concord" / "concord_capture" / "engine"   # Concord: the vendored engine
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(HERE))
 from skysteward import records, ricimport as R

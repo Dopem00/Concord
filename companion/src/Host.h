@@ -1,6 +1,10 @@
 #pragma once
 
+#include <atomic>
+#include <chrono>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include "MCMBridge/API/MCMBridgeHost.h"
 
@@ -26,6 +30,8 @@ namespace Companion
 		std::int32_t             menuIndex{ -1 };
 		std::int32_t             menuDefault{ -1 };
 		std::vector<std::string> menuItems;
+		bool                     itemsUnknown{};  // the dialog was requested, its list of items cannot be read (own host)
+		bool                     canUnmap{};      // a keymap whose mod lets the player remove the key (OPTION_FLAG_WITH_UNMAP)
 	};
 
 	struct Page
@@ -65,37 +71,54 @@ namespace Companion
 	{
 		MCMHostResult result{ MCM_HOST_UNAVAILABLE };
 		bool          declined{};  // the mod asked for a confirmation; the host declined it for us
+		bool          neverRan{};  // the game took no task for kGameWait and the call was withdrawn: it will not run later
 		double        ms{};
 	};
 
 	const char* ResultName(MCMHostResult a_result);
 	const char* TypeName(std::uint32_t a_type);
 
-	// MCM Bridge's host API (MCMBridge_GetHost). Every call blocks the worker thread and runs on the game's task queue,
-	// as the API requires - never call these from the game thread.
+	// How long the worker waits for the game thread to run a queued task (loading screens hold the queue).
+	inline constexpr auto kGameWait = std::chrono::seconds(60);
+
+	// What runs the mod menus for a job: MCM Bridge (Host.cpp), or the companion itself through SkyUI's own menu script
+	// (OwnHost.cpp), when the request asks for it. Every call blocks the worker thread and runs on the game's task
+	// queue - never call these from the game thread.
 	class Host
 	{
 	public:
-		static Host& Get();
+		virtual ~Host() = default;
 
-		bool Load();
-		bool Loaded() const { return api != nullptr; }
+		// The host the running job uses: MCM Bridge until Use names the other one. Only the worker thread switches it.
+		static Host& Get() { return *active; }
+		static void  Use(Host& a_host) { active = &a_host; }
+		static Host& Bridge();
+		static Host& Own();
+
+		// Counts the saves loaded and games started (SKSE's messages, game thread). A job that sees another count than it
+		// began with stops: its menus and values belong to the game that is gone.
+		static void          NoteLoad() { ++loads; }
+		static std::uint64_t Loads() { return loads; }
+
+		virtual const char* Name() const = 0;  // "bridge" / "own", as the request and the result name it
+		virtual bool        Load() = 0;
+		virtual bool        Loaded() const = 0;
 		// MCMBridge.dll's file version ("1.2.0"), "unknown" when it has none, "" when it is not loaded.
-		const std::string& BridgeVersion() const { return bridgeVersion; }
+		virtual const std::string& BridgeVersion() const = 0;
 
-		// is_ready on the game thread; nullopt when the game did not run the task in time (a loading screen).
-		std::optional<bool> Ready();
-		MCMHostResult Begin(const std::string& a_owner, bool a_restore, MCMHostContext& a_context);
-		MCMHostResult End(MCMHostContext a_context, bool a_cancel);
+		// Can menus be called now? nullopt when the game did not run the task in time (a loading screen).
+		virtual std::optional<bool> Ready() = 0;
+		virtual MCMHostResult Begin(const std::string& a_owner, bool a_restore, MCMHostContext& a_context) = 0;
+		virtual MCMHostResult End(MCMHostContext a_context, bool a_cancel) = 0;
 		// One classic call (OpenConfig, SetPage, SelectOption ...). Confirmation boxes are always declined.
-		CallResult Call(MCMHostContext a_context, const std::string& a_mcmID, const char* a_function,
-			std::vector<MCMHostArgument> a_args, std::uint32_t a_timeoutMs);
-		// acquire_data: context 0 = the registry; an owned context adds its open menu's navigation and current page.
-		MCMHostResult Read(MCMHostContext a_context, Snapshot& a_out);
+		virtual CallResult Call(MCMHostContext a_context, const std::string& a_mcmID, const char* a_function,
+			std::vector<MCMHostArgument> a_args, std::uint32_t a_timeoutMs) = 0;
+		// Context 0 = the registry; an owned context adds its open menu's navigation and current page.
+		virtual MCMHostResult Read(MCMHostContext a_context, Snapshot& a_out) = 0;
 
 	private:
-		const MCMBridgeHost* api{};
-		std::string          bridgeVersion;
+		static Host*                       active;
+		static inline std::atomic_uint64_t loads{};
 	};
 
 	MCMHostArgument Int(std::int32_t a_value);

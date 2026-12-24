@@ -7,7 +7,7 @@ using Concord.Core.Work;
 
 namespace Concord.Cli;
 
-/// <summary>concord fixit [list] | links | changes | undo ID: the write side's "Fix it" (ROADMAP 2.2 - 2.5). list: what to
+/// <summary>concord fixit [list] | files | links | changes | undo ID: the write side's "Fix it" (ROADMAP 2.2 - 2.5). list: what to
 /// install, the cleaned save copy and the broken-link patch as steps; links: the broken-link patch (preview, --apply
 /// writes it through houseCARL into a new mod folder); changes / undo: the link patches written and their undo.</summary>
 public static partial class Program
@@ -16,10 +16,11 @@ public static partial class Program
         (a.Count > 0 ? a[0] : "list") switch
         {
             "list" => RunFixIt(ws, o),
+            "files" => RunFixItFiles(ws, o, DateTime.Now),
             "links" => RunFixItLinks(ws, o),
             "changes" => RunFixItChanges(ws, o),
             "undo" => RunFixItUndo(ws, a, o),
-            _ => Fail("usage: concord fixit [list] [--json] | links [--plugin \"A.esp;B.esp\"] [--repoint \"OLD=NEW;...\"] [--max N] [--apply] [--json] | changes [--json] | undo ID [--apply]"),
+            _ => Fail("usage: concord fixit [list] [--json] | files [--refresh] [--json] | links [--plugin \"A.esp;B.esp\"] [--repoint \"OLD=NEW;...\"] [--max N] [--apply] [--json] | changes [--json] | undo ID [--apply]"),
         };
 
     /// <summary>The newest save ReSaver++ read (state\saves\list.json, newest first, the first with a .resaver.json).</summary>
@@ -188,7 +189,6 @@ public static partial class Program
 
     private static int RunFixItChanges(Workspace ws, Dictionary<string, string> o)
     {
-        SayDamaged<LinkFixSession>(LinkFix.SessionsDir(ws.StateDir));
         var rows = LinkFix.Changes(ws.StateDir).Select(s => (S: s, U: LinkFix.Undoable(s, ws.StateDir))).ToList();
         if (o.ContainsKey("json"))
         {
@@ -208,7 +208,6 @@ public static partial class Program
         if (a.Count < 2) return Fail("usage: concord fixit undo ID [--apply]  ('concord fixit changes' lists the ids)");
         var id = a[1];
         var s = LinkFix.Changes(ws.StateDir).FirstOrDefault(x => x.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
-        if (s == null) SayDamaged<LinkFixSession>(LinkFix.SessionsDir(ws.StateDir));
         if (s == null) return Fail($"no link fix {id} in this workspace ('concord fixit changes' lists them)");
         var (ok, why) = LinkFix.Undoable(s, ws.StateDir);
         var profileDir = Mo2ProfileDir(ws, o);

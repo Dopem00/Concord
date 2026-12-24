@@ -12,7 +12,15 @@ namespace Concord.Core.Setup;
 /// Recommended: a suggested row Concord recommends above the others (houseCARL: recommended, not required; the user 21 Dec).</summary>
 public sealed record ChecklistRow(string Id, string Need, string Section, List<string> Modes, string Name, string Status, string Detail, string Adds,
     string? App = null, string? Fix = null, string? Link = null, string? Without = null, string? Action = null, string? FoundIn = null, string? Part = null,
-    bool Recommended = false);
+    bool Recommended = false)
+{
+    /// <summary>The .NET the program needs, and whose it runs on (null: none); tooldrop_1224.</summary>
+    public DotNet.Runtime? Runtime { get; init; }
+    /// <summary>The tool's archive lying in Concord's tools folder, not unpacked, while its program is not found.</summary>
+    public string? ZipHere { get; init; }
+    /// <summary>"Install it for me": what concord tools get would download (null: the tool is there, or Concord has no download for it).</summary>
+    public ToolGet.Offer? Get { get; init; }
+}
 
 /// <summary>A row this mode does not show, and why.</summary>
 public sealed record HiddenRow(string Id, string Name, string Why);
@@ -76,9 +84,10 @@ public sealed class Checklist
         return with.Count > 0 ? ("ai", $"an AI app already has Concord: {string.Join(", ", with)}") : ("solo", "no AI app has Concord yet");
     }
 
+    /// <param name="mo2Button">Mo2Button.Row, or null: no such row</param>
     /// <param name="concordExe">this concord.exe: an app's "concord" server that starts another one is "warn", not done</param>
     public static Checklist Build(SetupReport pre, Instance inst, string? mode, IReadOnlyList<AiApp> apps, IReadOnlyCollection<string>? pickedApps = null,
-        string? concordExe = null)
+        string? concordExe = null, ChecklistRow? mo2Button = null)
     {
         var (m, source) = ResolveMode(mode, apps);
         var c = new Checklist { Taken = pre.Taken, Profile = pre.Profile, Mode = m, ModeSource = source, AiApps = apps.ToList(), Checks = pre.Checks, OpenQuestions = pre.OpenQuestions };
@@ -120,6 +129,7 @@ public sealed class Checklist
                 throw new ArgumentException($"--apps {id}: not an AI app Concord knows ({string.Join(", ", apps.Select(a => a.Id))})");
         c.Apps = picked;
         var hc = HouseCarl.HouseCarlClient.Locate();
+        var hcOff = hc.Where == HouseCarl.HouseCarlClient.SwitchedOff;
         foreach (var app in apps.Where(a => picked.Contains(a.Id)))
         {
             var key = app.Id.Replace('-', '_');
@@ -143,7 +153,8 @@ public sealed class Checklist
                         App: app.Id, Fix: app.Guide == true ? null : "Add Concord's skills to Codex", Action: "connect codex --part guide", Part: "guide"));
                 // the user's own houseCARL entry: there and working, but not "added" by Concord and no Remove (no action)
                 var ownHc = app.HouseCarl == true && !app.HouseCarlByConcord;
-                Row(new($"housecarl_in_{key}", "suggested", "ai_app", aiOnly, $"houseCARL in {app.Name}", app.HouseCarl == true ? "ok" : "todo",
+                // switched off: nobody is asked to get it or add it
+                if (!hcOff || app.HouseCarl == true) Row(new($"housecarl_in_{key}", "suggested", "ai_app", aiOnly, $"houseCARL in {app.Name}", app.HouseCarl == true ? "ok" : "todo",
                     ownHc ? $"in {app.Name} already, your own entry{(app.HouseCarlAt is { } hcAt ? $" ({hcAt})" : "")}: Concord did not add it and leaves it alone"
                         : app.HouseCarl == true ? "added by Concord" : hc.Path != null ? "not added yet" : "houseCARL is not installed yet (see houseCARL below)",
                     "so your AI can use houseCARL directly: make patch plugins, fix records, look things up", App: app.Id,
@@ -161,33 +172,37 @@ public sealed class Checklist
 
         // ---------- for Concord, both modes ----------
         var hcPre = Pre("housecarl");
-        Row(new("housecarl", "suggested", "concord", both, "houseCARL", hc.Path == null ? "missing" : St(hcPre),
-            hc.Path == null ? "Concord could not find housecarl-mcp.exe" : hcPre?.Detail ?? hc.Path,
-            "the plugin check: your plugins' records read and every plugin checked (broken references, missing masters, dark faces); " +
+        Row(new("housecarl", "suggested", "concord", both, "houseCARL", hcOff ? "off" : hc.Path == null ? "missing" : St(hcPre),
+            hcOff ? HouseCarl.HouseCarlClient.OffDetail() : hc.Path == null ? "Concord could not find housecarl-mcp.exe" : hcPre?.Detail ?? hc.Path,
+            "houseCARL is a program of its own that Concord starts to check your plugins. No AI is needed for it. You gain the plugin check: your plugins' records read and every plugin checked (broken references, missing masters, faces that turn dark in the game); " +
             "your MCM menus' hotkeys; Nexus pages with very long file lists checked file by file",
-            Fix: hc.Path == null ? "Download houseCARL, unzip it into its own folder inside Concord's tools folder (tools\\houseCARL), or Set file... and pick housecarl-mcp.exe in its server folder" : hcPre?.Fix,
+            Fix: hcOff ? null : hc.Path == null ? "Download houseCARL and drop the zip on Concord's window. Do not run houseCARL-Setup.exe. It is only for AI apps. You have it already: Set file... and pick housecarl-mcp.exe in its server folder" : hcPre?.Fix,
             Link: "https://www.nexusmods.com/skyrimspecialedition/mods/181738",
             Without: "Recommended, not required. Crashes, saves, SKSE plugins, logs, which mod wins, updates and the daily Nexus facts work; " +
                      "the plugin check and your MCM menus' hotkeys are off",
-            Action: hc.Path == null ? "tools set housecarl <path>" : null, FoundIn: hc.Path != null ? hc.Where : null, Recommended: true));
+            Action: hcOff ? "tools on housecarl" : hc.Path == null ? "tools set housecarl <path>" : null, FoundIn: hc.Path != null ? hc.Where : null, Recommended: true)
+            { Runtime = hcOff ? null : DotNet.For("houseCARL", hc.Path, DotNet.HouseCarlNeeds), ZipHere = !hcOff && hc.Path == null ? ToolFinder.ZipHere("housecarl") : null,
+              Get = ToolGet.OfferFor("housecarl", !hcOff && hc.Path == null ? "missing" : "ok") });
         var al = Pre("address_library");
         Row(new("address_library", "suggested", "concord", both, "Address Library for SKSE Plugins", St(al), al?.Detail ?? "the game version is unknown",
             "most SKSE plugins need it; the SKSE plugins card names it first when one does", Fix: al?.Status == "ok" ? null : "a mod: install it through Mod Organizer (the file for your game version)",
             Link: "https://www.nexusmods.com/skyrimspecialedition/mods/32444"));
         var rs = Pre("resaver");
         Row(new("resaver", "suggested", "concord", both, "ReSaver++", St(rs), rs?.Detail ?? "", "the Saves card's Papyrus report and \"Make a cleaned copy\"",
-            Fix: rs?.Status == "ok" ? null : "Download ReSaver++, unzip it into its own folder inside Concord's tools folder (tools\\ReSaver++), or Set file... and pick resaverpp-cli.exe",
+            Fix: rs?.Status == "ok" ? null : "Download ReSaver++ and drop the zip on Concord's window. You have it already: Set file... and pick resaverpp-cli.exe",
             Link: "https://www.nexusmods.com/skyrimspecialedition/mods/196293", Without: "Concord's own save checks still run; only the cleaned copy is off",
             Action: rs?.Status == "ok" ? null : "tools set resaver <path>",
             // where it was found ("the path you set": the window's Set by you, also after a drop; tooldrop020)
-            FoundIn: rs?.Status == "ok" && Verify.ReSaver.Locate(inst.Path) is { Path: not null } rsAt ? rsAt.Where : null));
+            FoundIn: rs?.Status == "ok" && Verify.ReSaver.Locate(inst.Path) is { Path: not null } rsAt ? rsAt.Where : null)
+            { ZipHere = rs?.Status == "ok" ? null : ToolFinder.ZipHere("resaver") });
         var loot = Pre("loot");
-        Row(new("loot", "suggested", "concord", both, "LOOT's masterlist", St(loot), loot?.Detail ?? "", "LOOT's notes per plugin on the Plugin check card",
+        Row(new("loot", "suggested", "concord", both, "LOOT's list of known problems", St(loot), loot?.Detail ?? "", "LOOT's notes per plugin on the Plugin check card",
             Fix: loot?.Status == "ok" ? null : loot?.Fix, Link: "https://loot.github.io"));
         var cl = Pre("crash_logger");
         Row(new("crash_logger", "suggested", "concord", both, "Crash Logger", St(cl), cl?.Detail ?? "", "the Crashes card: which DLL, script or record each crash points at",
             Fix: St(cl) == "ok" ? null : "a mod: install it through Mod Organizer", Link: "https://www.nexusmods.com/skyrimspecialedition/mods/59818"));
-        var recorders = FreezeRecorders(inst, pre.Profile);
+        if (mo2Button != null) Row(mo2Button);
+        var recorders = FreezeRecorders(inst, pre.Profile, pre.Files);
         Row(new("freeze_recorder", "suggested", "concord", both, "A freeze recorder (BlackBox, The Watcher, SkyrimDiag, Lean Crash Helper NG)",
             recorders.Count > 0 ? "ok" : "missing", recorders.Count > 0 ? string.Join(", ", recorders) : "none enabled",
             "hangs and freezes on the Crashes card, beside the crash logs", Fix: recorders.Count > 0 ? null : "a mod: install one through Mod Organizer"));
@@ -195,10 +210,14 @@ public sealed class Checklist
         Row(new("papyrus_compiler", "suggested", "concord", both, "Papyrus compiler and script sources", St(pc), pc?.Detail ?? "",
             "compiling scripts (bridges, Chronicle) and reading script sources", Fix: pc?.Fix));
         var pit = Papyrus.PapyrusLint.FindPitfalls(Util.PrivatePack.Setting("pitfalls"));
-        Row(new("pitfalls", "suggested", "concord", both, "Papyrus Pitfalls", pit != null ? "ok" : "missing", pit?.Label ?? "not found",
+        // its own program, not a copy run with Python: does it start
+        string? pitBad = null;
+        if (pit is { Prefix.Count: 0 } own && ToolStarted.Check(ToolFinder.Get("pitfalls"), own.Exe) is { Ok: false } bad)
+            (pit, pitBad) = (null, $"{own.Exe} is there, but it does not start: {bad.Line}");
+        Row(new("pitfalls", "suggested", "concord", both, "Papyrus Pitfalls", pit != null ? "ok" : "missing", pit?.Label ?? pitBad ?? "not found",
             "a check of your mods' scripts for patterns known to break saves or stall the game", Fix: pit != null ? null : ToolFinder.Missing("pitfalls"),
             Without: "the script check still runs Concord's own speed checks; only the Pitfalls patterns are left out (it has no public download yet)",
-            Action: pit != null ? null : "tools set pitfalls <path>"));
+            Action: pit != null ? null : "tools set pitfalls <path>") { ZipHere = pit != null ? null : ToolFinder.ZipHere("pitfalls") });
         var ck = Pre("creation_kit");
         Row(new("creation_kit", "suggested", "concord", both, "Creation Kit", St(ck), ck?.Detail ?? "",
             "only brings the Papyrus compiler and sources; Concord never starts it", Fix: St(ck) == "ok" ? null : "install the Creation Kit from Steam"));
@@ -213,7 +232,7 @@ public sealed class Checklist
             Fix: db?.Fix ?? (St(db) == "missing" ? "a mod: install it through Mod Organizer" : null)));
         var ff = Pre("ffmpeg");
         Row(new("ffmpeg", "suggested", "concord", aiOnly, "ffmpeg", St(ff), ff?.Detail ?? "", "frames from DevBench recordings", Fix: ff?.Fix,
-            Action: St(ff) == "ok" ? null : "tools set ffmpeg <path>"));
+            Action: St(ff) == "ok" ? null : "tools set ffmpeg <path>") { ZipHere = St(ff) == "ok" ? null : ToolFinder.ZipHere("ffmpeg") });
         if (m == "solo")
             c.Hidden.AddRange([
                 new("devbench", "DevBench", "only an AI app uses it"),
@@ -229,15 +248,17 @@ public sealed class Checklist
     }
 
     /// <summary>The freeze / crash recorders enabled in the profile (their SKSE plugins), and SkyrimDiag when its output
-    /// folder is set.</summary>
-    public static List<string> FreezeRecorders(Instance inst, string profile)
+    /// folder is set. The mod folders were listed by the setup check already: asked again one by one, 4,000 mods took 0.9 s
+    /// of its 2.</summary>
+    internal static List<string> FreezeRecorders(Instance inst, string profile, Preflight.ModFiles? files = null)
     {
+        files ??= new Preflight.ModFiles(inst.ModsDir);
         var found = new List<string>();
         List<string> enabled;
         try { enabled = inst.Profile(profile).ModList().Where(x => x.Enabled && !x.Separator).Select(x => x.Name).ToList(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { return found; }
         foreach (var (label, dll) in new[] { ("BlackBox", "BlackBox.dll"), ("The Watcher", "TheWatcher.dll"), ("Lean Crash Helper NG", "LeanCrashHelperNG.dll"), ("SkyrimDiag", "SkyrimDiag.dll") })
-            if (enabled.Any(mod => File.Exists(System.IO.Path.Combine(inst.ModsDir, mod, "SKSE", "Plugins", dll)))) found.Add(label);
+            if (enabled.Any(mod => files.Has(mod, "SKSE/Plugins/" + dll))) found.Add(label);
         if (!found.Contains("SkyrimDiag") && Verify.SkyrimDiag.DefaultDir is { Length: > 0 } d && Directory.Exists(d)) found.Add("SkyrimDiag");
         return found;
     }

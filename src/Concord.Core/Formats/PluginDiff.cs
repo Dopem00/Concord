@@ -36,7 +36,7 @@ public static class PluginDiff
     {
         var data = File.ReadAllBytes(path);
         if (data.Length < 24 || BinaryPrimitives.ReadUInt32LittleEndian(data) != Tes4) return null;
-        var headerSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4));
+        var headerSize = EspRecords.Size(data.AsSpan(4));
         if (24L + headerSize > data.Length) return null;
         var masters = Fields(data.AsSpan(24, headerSize)).Where(f => f.Field.StartsWith("MAST", StringComparison.Ordinal))
             .Select(f => Text(f.Data)).ToList();

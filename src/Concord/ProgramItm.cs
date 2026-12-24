@@ -93,7 +93,7 @@ public static partial class Program
                 try { to = ItmClean.Undo(inst, a[1], Path.Combine(ws.BackupsDir, "itm"), DateTime.Now); }
                 catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { return Fail(e.Message); }
                 Console.WriteLine($"took the cleaned copy of {a[1]} away: its folder is kept in {to}");
-                Console.WriteLine("  the original was never touched; MO2 drops the folder's line on its next refresh (F5)");
+                Console.WriteLine("  the original was never touched; MO2 drops the folder's line when it starts (or press F5, if it is open)");
                 var entry = Ledger.Make("revert", $"undo the ITM cleaned copy of {a[1]}: its mod folder moved out of MO2's mods into {to}", DateTime.Now, [], [],
                     "undo of a Concord ITM cleaned copy", "user", to);
                 Ledger.Append(Ledger.FileFor(ws.Root), [entry]);

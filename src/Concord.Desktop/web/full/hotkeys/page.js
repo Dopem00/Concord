@@ -92,15 +92,18 @@ window.Concord = window.Concord || {};
 
   // the kinds of keys one setting takes
   const takes = (b) => b.codes === "mouse" ? [["Mouse", MOUSE]] : [["Keyboard", KEYS]].concat(b.mouse_and_pad || b.code >= 256 ? [["Mouse", MOUSE.concat(WHEEL)], ["Controller", PAD]] : []);
-  const usersOf = (s, code, b) => (s.all || []).filter((x) => x.setting !== b.setting && (x.pending ? x.pending === nameOf(code) : x.code === code));
+  // the keys in use, then the ones that are not set or whose number no file says (keys.js)
+  const rowsOf = (s) => (s.all || []).concat(s.more || []);
+  const usersOf = (s, code, b) => rowsOf(s).filter((x) => x.kind !== "game" && x.setting !== b.setting && (x.pending ? x.pending === nameOf(code) : x.code === code));
+  const where = (b) => esc(b.where).replace(/`([^`]+)`/g, '<span class="mono">$1</span>');   // a file stands in backticks
   const nowOn = (b) => b.pending || b.key_name;
 
   // what a picked key means before any preview: free, used by whom, or the one it is on
   function pickNote(s, b, code) {
     if (!code) return `<span class="muted">No key picked yet.</span>`;
-    const name = nameOf(code), users = usersOf(s, code, b), free = (s.free || []).find((k) => k.code === code);
+    const name = nameOf(code), users = [...new Set(usersOf(s, code, b).map((x) => `${x.mod} (${x.label})`))], free = (s.free || []).find((k) => k.code === code);
     if (name === nowOn(b)) return `<b class="mono">${esc(name)}</b> is the key it has now.`;
-    if (users.length) return `<b class="mono">${esc(name)}</b> ${badge("amber", "In use")} by ${users.slice(0, 4).map((x) => `${esc(x.mod)} (${esc(x.label)})`).join(", ")}${users.length > 4 ? ` and ${n(users.length - 4)} more` : ""}.`;
+    if (users.length) return `<b class="mono">${esc(name)}</b> ${badge("amber", "In use")} by ${users.slice(0, 4).map(esc).join(", ")}${users.length > 4 ? ` and ${n(users.length - 4)} more` : ""}.`;
     return `<b class="mono">${esc(name)}</b> ${badge("green", "Free")} No mod in your list uses it.${free && free.game ? ` Skyrim uses it for ${esc(free.game)} by default.` : ""}`;
   }
 
@@ -111,7 +114,7 @@ window.Concord = window.Concord || {};
     const free = (s.free || []).filter((k) => allowed.has(k.code)).sort((x, y) => (x.game ? 1 : 0) - (y.game ? 1 : 0));
     const mouse = allowed.has(256);
     const ok = await ctx.openModal(`<h2 id="modal-title">Change the key for ${esc(b.label)}</h2>
-      <p class="small">${esc(b.mod)}. It is on <b class="mono">${esc(nowOn(b))}</b> now.</p>
+      <p class="small">${esc(b.mod)}. ${b.code || b.pending ? `It is on <b class="mono">${esc(nowOn(b))}</b> now.` : "It has no key now."}</p>
       <button type="button" class="keypress" data-keypress data-autofocus>${b.codes === "mouse" ? "Click here, then press the mouse button you want" : `Press the key you want${mouse ? ", or a mouse button" : ""}`}</button>
       <p class="small" data-picked role="status">${pickNote(s, b, null)}</p>
       ${free.length ? `<h4>Free keys</h4><div class="keychips">${free.slice(0, 40).map((k) => `<button type="button" class="btn ghost" data-key="${k.code}"${k.game ? ` title="Skyrim uses it for ${esc(k.game)} by default"` : ""}>${esc(k.key_name)}${k.game ? "*" : ""}</button>`).join("")}</div>
@@ -151,7 +154,7 @@ window.Concord = window.Concord || {};
   // Pick a key, then `hotkeys set SETTING --code N --json` (the preview), then on the user's yes the same line with
   // --apply and the host's token. A key someone took in between is refused by Concord itself. Resolves the ended job, or null.
   async function changeKey(ctx, setting, code) {
-    const s = await load(ctx.adapter), b = s && (s.all || []).find((x) => x.setting === setting);
+    const s = await load(ctx.adapter), b = s && rowsOf(s).find((x) => x.setting === setting);
     if (!b || !b.can_change || !canSet()) return null;
     const to = code || await pickKey(ctx, s, b);
     if (!to) return null;
@@ -170,11 +173,12 @@ window.Concord = window.Concord || {};
           <tr><td>Setting</td><td class="mono">${esc(p.key)}</td></tr>
           <tr><td>Old value</td><td><span class="mono">${esc(p.old_value == null ? "not set" : p.old_value)}</span> (${esc(p.from_name)})</td></tr>
           <tr><td>New value</td><td><span class="mono">${esc(p.new_value)}</span> (${esc(p.to_name)})</td></tr></tbody></table>
-        <ul class="small"><li>Concord writes a copy of this file with only this value changed, into its own mod <b>${esc(p.target_mod)}</b>${p.base && p.base !== p.target_mod ? `. The copy comes from ${esc(p.base)}` : ""}.</li>
+        <ul class="small">${p.in_overwrite ? `<li>Concord changes this one value in the file itself, in ${esc(p.target_mod)}. It keeps a copy of the file first.</li>
+          <li>The new key works from the next game start.</li>` : `<li>Concord writes a copy of this file with only this value changed, into its own mod <b>${esc(p.target_mod)}</b>${p.base && p.base !== p.target_mod ? `. The copy comes from ${esc(p.base)}` : ""}.</li>
           <li>${esc(p.mod)}'s own files stay as they are.</li>
-          <li>${p.mod_on ? "The new key works from the next game start." : `${esc(p.target_mod)} is not on in MO2 yet. The new key works after you turn it on.`}</li>
+          <li>${p.mod_on ? "The new key works from the next game start." : `${esc(p.target_mod)} is not on in MO2 yet. The new key works after you turn it on.`}</li>`}
           ${(p.notes || []).map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
-        <p class="small muted">MO2 and the game must be closed.</p>`}
+        <p class="small muted">${closed(p)}</p>`}
       <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn ghost" id="no" data-close>${p.refusal ? "Close" : "Cancel"}</button>${p.refusal ? "" : `<button class="btn primary" data-close="ok">${(p.in_use || []).length ? "Change it anyway" : "Change the key"}</button>`}</div>
       ${cmd(`hotkeys set "${setting}" --code ${to} --json` + (p.refusal ? "" : " · then --apply"))}`);
     if (ok !== "ok" || p.refusal) return null;
@@ -185,24 +189,27 @@ window.Concord = window.Concord || {};
     await F.result(ctx, title, j, {
       lines: c ? [`${c.mod}: ${c.label} is on ${c.to_name}, was ${c.from_name}.`].concat((w.read_back || []).map((l) => "read back: " + l)) : undefined,
       ledger: c && c.ledger_id,
-      next: w.mod_on ? "The new key works from the next game start." : `One step is left: in MO2, press F5 and turn on <b>${esc(w.mod || p.target_mod)}</b>. The new key works from the next game start after that. Press Check again on this page once the mod is on.`,
+      next: w.mod_on ? "The new key works from the next game start." : `One step is left. ${F.MO2_SHOW} and turn on <b>${esc(w.mod || p.target_mod)}</b>. The new key works from the next game start after that. Press Check again on this page once the mod is on.`,
       undo: "Keys you changed, on this page: Undo puts the old key back." });
     return j;
   }
 
+  // SkyrimNet's files in MO2's Overwrite folder: MO2 may stay open for them
+  const closed = (x) => x.in_overwrite ? "The game must be closed. MO2 may stay open." : "MO2 and the game must be closed.";
+
   // Undo one change: its own preview (`hotkeys undo ID`, a read), then --apply with the token
-  async function undoKey(ctx, id, label) {
+  async function undoKey(ctx, id, label, inOverwrite) {
     const r = await ctx.adapter.call(["hotkeys", "undo", id]).catch((e) => ({ exit_code: 1, stderr: (e && e.message) || "" }));
     const said = String(r.stdout || "").split(/\r?\n/).filter((l) => l.trim() && !/^\s+run it:/.test(l)), can = r.exit_code === 0;
     const ok = await ctx.openModal(`<h2 id="modal-title">Undo the change of ${esc(label)}?</h2>
       ${can ? `<ul class="small">${said.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : `<div class="err" role="alert"><p class="small">${F.lineHtml(F.firstLine(r) || "Concord cannot undo this change.")}</p></div>`}
-      <p class="small muted">Nothing is deleted. MO2 and the game must be closed.</p>
+      <p class="small muted">Nothing is deleted. ${closed({ in_overwrite: inOverwrite })}</p>
       <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn ghost" id="no" data-close>${can ? "Cancel" : "Close"}</button>${can ? `<button class="btn primary" data-close="ok">Undo it</button>` : ""}</div>
       ${cmd(`hotkeys undo ${id}` + (can ? " · then --apply" : ""))}`);
     if (ok !== "ok" || !can) return null;
     const j = await F.write(ctx, `Undo: ${label}`, ["hotkeys", "undo", id, "--apply"], { id: "hotkeys-set" });
     if (F.ctx && F.ctx.rerender) F.ctx.rerender();
-    await F.result(ctx, `Undo: ${label}`, j, { next: "Refresh MO2 (F5). The old key works from the next game start.", undo: "Change the key again on this page." });
+    await F.result(ctx, `Undo: ${label}`, j, { next: "The old key works from the next game start.", undo: "Change the key again on this page." });
     return j;
   }
 
@@ -225,17 +232,26 @@ window.Concord = window.Concord || {};
     return j;
   }
 
-  // the changes made so far; asked only while the hotkey mod is there (reading them starts concord.exe)
+  // the changes made so far; asked only while there is one or the hotkey mod is there (reading them starts concord.exe)
   async function changesOf(a, s) {
-    if (!canSet() || !s.mod || !s.mod.there) return null;
+    if (!canSet() || !s.mod || !s.mod.there && !s.mod.changes) return null;
     const r = await a.call(["hotkeys", "changes", "--json"]).catch(() => null);
     return r && r.exit_code === 0 ? F.lastJson(r.stdout) : null;
   }
 
+  // for a row with a verdict: the wait note, then Change key or the text to copy
+  function button(b, mod) {
+    if (!canSet()) return "";
+    const wait = b.pending ? `<div class="small">${badge("amber", "Waiting")} It moves to <b class="mono">${esc(b.pending)}</b> once ${esc(mod || "Concord - Hotkeys")} is on in MO2.</div>` : "";
+    return wait + (b.verdict === "here" ? `<button class="btn" data-hk-change="${esc(b.setting)}">${b.code || b.pending ? "Change key" : "Set a key"}&hellip;</button>`
+      : `<button class="btn ghost" data-act="copy" data-text="${esc(`${b.mod}, ${b.label}: ${b.verdict_do}`)}">&#x2398; Copy</button>`);
+  }
+
   // under a binding: the button, or how to change it in the game
   function act(s, b0) {
-    const b = b0.can_change === undefined ? (s.all || []).find((x) => x.setting && x.setting === b0.setting && x.label === b0.label) : b0;
+    const b = b0.can_change === undefined ? rowsOf(s).find((x) => x.setting && x.setting === b0.setting && x.label === b0.label) : b0;
     if (!b || !canSet()) return "";
+    if (b.verdict) return (b.verdict === "here" ? "" : `<div class="small">${badge("grey", b.verdict_name)} ${esc(b.verdict_do)}</div>`) + button(b, (s.mod || {}).name);
     const wait = b.pending ? `<div class="small">${badge("amber", "Waiting")} It moves to <b class="mono">${esc(b.pending)}</b> once ${esc((s.mod || {}).name || "Concord - Hotkeys")} is on in MO2.</div>` : "";
     if (b.can_change && !b.blocked) return `${wait}<button class="btn" data-hk-change="${esc(b.setting)}">Change key&hellip;</button>`;
     return `<div class="small">${esc(b.blocked || b.how)}</div><button class="btn ghost" data-act="copy" data-text="${esc(b.blocked || `${b.mod}, ${b.label}: ${b.how}`)}">&#x2398; Copy</button>
@@ -249,49 +265,52 @@ window.Concord = window.Concord || {};
         <ul class="small">${stale.map((x) => `<li><b>${esc(x.mod)}</b> (<span class="mono">${esc(x.file)}</span>, ${(x.keys || []).map(esc).join(", ")}): ${esc(x.why)}</li>`).join("")}</ul>
         ${can ? `<button class="btn primary" data-hk-reapply>Bring up to date&hellip;</button>` : ""}</div>` : ""}
       ${on.length ? `<div class="panel" data-part="hk-changes"><h3>Keys you changed</h3>
-        ${ch.mod_on ? "" : `<p class="small">${badge("amber", "Not on yet")} Turn on <b>${esc(ch.mod)}</b> in MO2 (F5 shows it). Until then the old keys stay.</p>`}
+        ${ch.mod_on || on.every((x) => x.in_overwrite) ? "" : `<p class="small">${badge("amber", "Not on yet")} Turn on <b>${esc(ch.mod)}</b> in MO2. Until then the old keys stay.</p>`}
         <table><tbody>${on.map((x) => `<tr><td>${esc(x.mod)}: ${esc(x.label)}<div class="small muted mono">${esc(x.file)}</div></td><td class="mono">${esc(x.from_name)} &#x2192; ${esc(x.to_name)}</td>
           <td>${x.ledger_id ? `<a class="small" href="#history/entry/${encodeURIComponent(x.ledger_id)}" data-ledger-link="${esc(x.ledger_id)}">In History</a>` : ""}</td>
-          <td>${x.can_undo ? `<button class="btn ghost" data-hk-undo="${esc(x.id)}" data-label="${esc(x.label)}">Undo&hellip;</button>` : `<span class="small muted">No undo: ${esc(x.why)}</span>`}</td></tr>`).join("")}</tbody></table>${cmd("hotkeys changes · hotkeys undo ID")}</div>` : ""}`;
+          <td>${x.can_undo ? `<button class="btn ghost" data-hk-undo="${esc(x.id)}"${x.in_overwrite ? " data-overwrite" : ""} data-label="${esc(x.label)}">Undo&hellip;</button>` : `<span class="small muted">No undo: ${esc(x.why)}</span>`}</td></tr>`).join("")}</tbody></table>${cmd("hotkeys changes · hotkeys undo ID")}</div>` : ""}`;
   }
 
   // every binding, not only the shared keys
   const allPanel = (s) => !s.all || !s.all.length ? "" : `<details class="item" data-part="hk-all"><summary><span class="t">All ${plural(s.all.length, "key binding")}</span></summary><div class="body"><table>
       <thead><tr><th>Key</th><th>Used by</th>${canSet() ? "<th>Change it</th>" : ""}</tr></thead><tbody>${s.all.map((b) => `<tr><td><b class="mono">${esc(b.key_name)}</b></td>
-        <td>${esc(b.mod)}: ${esc(b.label)}<div class="small muted">${esc(b.where)}</div></td>${canSet() ? `<td>${act(s, b)}</td>` : ""}</tr>`).join("")}</tbody></table></div></details>`;
+        <td>${esc(b.mod)}: ${esc(b.label)}<div class="small muted">${where(b)}</div></td>${canSet() ? `<td>${act(s, b)}</td>` : ""}</tr>`).join("")}</tbody></table></div></details>`;
 
   async function view(ctx) {
     const s = await load(ctx.adapter);
     const what = `<p>Every key binding your MCM menus and config files show, including what the game itself uses.</p>`;
     const why = `<p>Two mods on one key means one of them never gets the press, or both fire at once.</p>`;
     if (!s) return F.detail({ title: "Hotkeys", steps: STEPS, what, why, todo: "<p>Press Check again. Concord reads your mods' settings, then the keys from your MCM menus and config files.</p>",
-      body: `<div class="panel"><h3>Not read yet</h3>${notDone()}<p class="muted">Concord has not read your hotkeys for this list yet.</p></div>` });
+      body: `<div class="panel"><h3>Not read yet</h3>${notDone()}<p class="muted">Concord has not read your hotkeys for this list yet.</p>${F.steward ? F.steward.runButton("Hotkeys", STEPS, "Read them now", { primary: true }) : ""}</div>` });
     const set = canSet() && !!s.all, ch = await changesOf(ctx.adapter, s);
     const r = real(s), apart = s.clashes.filter((c) => c.state === "apart");
     const whyOf = (c) => c.bindings.map((b) => b.why).filter(Boolean)[0];
     const noMcm = s.sources && s.sources.mcm_menus === false;
     const row = (c) => `<tr><td><b class="mono">${esc(c.key_name)}</b></td><td>${badge(STATE[c.state][0], c.probably ? "Probably no clash" : STATE[c.state][1])}<div class="small muted">${whyOf(c) ? esc(whyOf(c)) : STATE[c.state][2]}</div></td>
-      <td>${c.bindings.map((b) => `${esc(b.mod)}: ${esc(b.label)}${b.context ? ` <span class="small muted">(${esc(CONTEXT[b.context] || b.context)}${b.proven ? ", from its script" : ""})</span>` : ""}${b.user_set ? ` ${badge("grey", "set by you")}` : ""}<br><span class="small muted">${esc(b.where)}</span>${act(s, b) ? `<div data-fs="mt-6px">${act(s, b)}</div>` : ""}`).join(set ? `<hr data-fs="hr-line">` : "<br>")}</td></tr>`;
+      <td>${c.bindings.map((b) => `${esc(b.mod)}: ${esc(b.label)}${b.context ? ` <span class="small muted">(${esc(CONTEXT[b.context] || b.context)}${b.proven ? ", from its script" : ""})</span>` : ""}${b.user_set ? ` ${badge("grey", "set by you")}` : ""}<br><span class="small muted">${where(b)}</span>${act(s, b) ? `<div data-fs="mt-6px">${act(s, b)}</div>` : ""}`).join(set ? `<hr data-fs="hr-line">` : "<br>")}</td></tr>`;
     const copy = `Hotkeys (Concord): ${s.bindings} bindings on ${s.keys} keys.\n` + r.map((c) => `- ${c.key_name}: ${c.bindings.map((b) => b.mod + " (" + b.label + ")").join(" / ")} [${STATE[c.state][1]}]`).join("\n");
     return F.detail({ title: "Hotkeys", steps: STEPS, report: "state\\hotkeys.md", copy, what, why,
       todo: set ? `<p>Press Change key next to one of them and pick a free key. Some keys can only be changed in the game: the page says where.</p>` : `<p>Change one of them in its MCM menu. The free keys below show what is left.</p>`,
-      body: `${notDone()}${noMcm ? `<div class="panel small" role="status">${badge("amber", "houseCARL not installed")} Only the keys from config files are here. The keys set in MCM menus need houseCARL to read the menus. ${F.needsHouseCarl()}</div>` : ""}
+      body: `${notDone()}${noMcm ? `<div class="panel small" role="status">${F.noHcBadge()} Only the keys from config files are here. The keys set in MCM menus need houseCARL to read the menus. ${F.needsHouseCarl()}</div>` : ""}
       ${changesPanel(s, ch)}
       <div class="panel"><h3>${r.length ? plural(r.length, "key used by two mods", "keys used by two mods") : "No clashes"}</h3>
         ${r.length ? `<table><thead><tr><th>Key</th><th>Concord's verdict</th><th>Used by</th></tr></thead><tbody>${r.map(row).join("")}</tbody></table>` : `<p class="muted">No key is used by two mods at the same moment.</p>`}
         ${s.counted_here ? `<p class="small muted" data-fs="mt-8px">This Concord writes no verdicts yet, so every shared key shows as Maybe. The full report has Concord's reading of each one.</p>` : ""}</div>
       ${apart.length ? `<details class="item"><summary><span class="t">${plural(apart.length, "shared key that is no clash", "shared keys that are no clash")}</span></summary><div class="body"><table><tbody>${apart.map(row).join("")}</tbody></table></div></details>` : ""}
-      ${allPanel(s)}
-      <div class="panel small">${s.free ? `<b>Free keys:</b> ${s.free.slice(0, 40).map((k) => esc(k.key_name)).join(", ")}${s.free.length > 40 ? " &hellip;" : ""}` : `<span class="muted">The free keys are listed in the full report.</span>`}</div>` });
+      ${F.hotkeys.has(s) ? F.hotkeys.panel(s) + F.hotkeys.freePanel(s) : `${allPanel(s)}
+      <div class="panel small">${s.free ? `<b>Free keys:</b> ${s.free.slice(0, 40).map((k) => esc(k.key_name)).join(", ")}${s.free.length > 40 ? " &hellip;" : ""}` : `<span class="muted">The free keys are listed in the full report.</span>`}</div>`}` });
   }
+
+  const busy = (fn) => async (b) => { if (b.disabled) return; b.disabled = true; try { await fn(); } finally { if (b.isConnected) b.disabled = false; } };
+  const wireChange = (root, ctx) => root.querySelectorAll("[data-hk-change]").forEach((b) => b.addEventListener("click", () => busy(() => changeKey(ctx, b.dataset.hkChange))(b)));
 
   F.pages.push({ route: /^card\/hotkeys(\/|$)/, render: view,
     bind(root, ctx) {
-      const busy = (fn) => async (b) => { if (b.disabled) return; b.disabled = true; try { await fn(); } finally { if (b.isConnected) b.disabled = false; } };
-      root.querySelectorAll("[data-hk-change]").forEach((b) => b.addEventListener("click", () => busy(() => changeKey(ctx, b.dataset.hkChange))(b)));
-      root.querySelectorAll("[data-hk-undo]").forEach((b) => b.addEventListener("click", () => busy(() => undoKey(ctx, b.dataset.hkUndo, b.dataset.label))(b)));
+      wireChange(root, ctx);
+      F.hotkeys.bindKeys(root, ctx);
+      root.querySelectorAll("[data-hk-undo]").forEach((b) => b.addEventListener("click", () => busy(() => undoKey(ctx, b.dataset.hkUndo, b.dataset.label, b.hasAttribute("data-overwrite")))(b)));
       root.querySelectorAll("[data-hk-reapply]").forEach((b) => b.addEventListener("click", () => busy(() => bringUp(ctx))(b)));
     }
   });
-  F.hotkeys = { fromList, load, changeKey, undoKey, bringUp, KEYS, keyOf, nameOf, takes, pickNote };
+  F.hotkeys = { fromList, load, changeKey, undoKey, bringUp, KEYS, keyOf, nameOf, where, takes, pickNote, rowsOf, button, wireChange, NAMED: KEYS.concat(MOUSE, WHEEL, PAD) };
 })(window.Concord);

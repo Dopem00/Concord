@@ -2,6 +2,7 @@ using System.Globalization;
 using Concord.Core.Decide;
 using Concord.Core.Extract;
 using Concord.Core.Mo2;
+using Concord.Core.Settings;
 using Concord.Core.Util;
 using Concord.Core.Verify;
 using Concord.Core.Vfs;
@@ -9,18 +10,18 @@ using Concord.Core.Work;
 
 namespace Concord.Cli;
 
-/// <summary>concord hotkeys [set SETTING --key NAME | --code N [--apply] | changes | undo ID [--apply] | reapply [--apply]]:
+/// <summary>concord hotkeys [--verdict V] [--find MOD or KEY] [--free] [--json] | [set SETTING --key NAME | --code N [--apply] | changes | undo ID [--apply] | reapply [--apply]]:
 /// the hotkey table, and one key changed outside the game (lane w022-hotkeychange). Only a key whose file the game provably
 /// reads again is changed (HotkeyHomes); the changed copy goes into Concord's own mod (HotkeyChanges). SETTING is the id
 /// state\hotkeys-summary.json names; --code is an SKSE key code, whatever the file itself holds. Without --apply each one
-/// only previews. For the window and the command line, not the MCP server (its tool list is near its size cap).</summary>
+/// only previews. Plain "hotkeys" is the whole table; its options look keys up in it (HotkeyFind). For the window and the command line, not the MCP server (its tool list is near its size cap).</summary>
 public static partial class Program
 {
-    private const string HotkeysUsage = "usage: concord hotkeys | hotkeys set SETTING --key NAME | --code N [--apply] [--json] | hotkeys changes [--json] | hotkeys undo ID [--apply] | hotkeys reapply [--apply] [--json]";
+    private const string HotkeysUsage = "usage: concord hotkeys [--verdict here|companion|in-game|fixed|unsure] [--find MOD or KEY] [--free] [--json] | hotkeys set SETTING --key NAME | --code N [--apply] [--json] | hotkeys changes [--json] | hotkeys undo ID [--apply] | hotkeys reapply [--apply] [--json]";
 
     private static int RunHotkeys(Workspace ws, List<string> a, Dictionary<string, string> o) => (a.Count > 0 ? a[0] : "") switch
     {
-        "" => o.ContainsKey("apply") ? Fail(HotkeysUsage) : RunHotkeyTable(ws),
+        "" => o.ContainsKey("apply") ? Fail(HotkeysUsage) : RunHotkeyTable(ws, o),
         "set" => RunHotkeySet(ws, a, o),
         "changes" => RunHotkeyChanges(ws, o),
         "undo" => RunHotkeyUndo(ws, a, o),
@@ -29,11 +30,36 @@ public static partial class Program
     };
 
     /// <summary>The hotkey table (rule B13) from the sheets - every bound key, clash candidates, free keys.</summary>
-    private static int RunHotkeyTable(Workspace ws)
+    private static int RunHotkeyTable(Workspace ws, Dictionary<string, string> o)
     {
+        var verdict = o.TryGetValue("verdict", out var said) ? HotkeyVerdict.Parse(said) : null;
+        if (said != null && verdict == null) return Fail($"no verdict is called '{said}' ({string.Join(", ", HotkeyVerdict.All)})");
         if (!HasSheets(ws)) return Fail("no sheets - run 'concord sheet' first");
         var text = WriteHotkeys(ws);
+        var find = o.GetValueOrDefault("find");
+        if (verdict != null || find != null || o.ContainsKey("free") || o.ContainsKey("json")) return PrintHotkeys(ws, verdict, find, o.ContainsKey("free"), o.ContainsKey("json"));
         Console.WriteLine(text.Split('\n').TakeWhile(l => !l.StartsWith("## Every binding")).Aggregate("", (s, l) => s + l + "\n"));
+        return 0;
+    }
+
+    /// <summary>--verdict / --find / --free / --json: the keys that fit, each with how it can be changed.</summary>
+    private static int PrintHotkeys(Workspace ws, string? verdict, string? find, bool free, bool json)
+    {
+        var s = Json.Read<System.Text.Json.Nodes.JsonObject>(Path.Combine(ws.StateDir, "hotkeys-summary.json"))!;
+        var rows = free && verdict == null && find == null ? [] : HotkeyFind.Rows(s, verdict, find);
+        if (json)
+        {
+            PrintJson(new { bindings = s["bindings"], verdicts = s["verdicts"], not_known = s["not_known"], count = rows.Count, keys = rows, free_keys = free ? s["free_keys"] : null });
+            return 0;
+        }
+        if (free)
+        {
+            Console.WriteLine("Free keys (no mod Concord can read uses them):");
+            foreach (var k in s["free_keys"]!.AsArray()) Console.WriteLine($"  {k!["name"]} ({k["code"]}){(k["game"] is { } g ? $"  the game itself: {g}" : "")}");
+            if ((int?)s["not_known"] is > 0 and var n) Console.WriteLine($"  {n} keys are on numbers Concord cannot read. One of these may be taken: look in the game before you rely on it.");
+        }
+        foreach (var r in rows) Console.WriteLine(HotkeyFind.Line(r));
+        if (!free || rows.Count > 0) Console.WriteLine(rows.Count == 0 && verdict == null && find != null && HotkeyFind.Free(s, find) is { } nobody ? nobody : $"{(rows.Count == 1 ? "1 key" : $"{rows.Count} keys")}{(verdict != null ? $" with the verdict \"{HotkeyVerdict.NameOf(verdict)}\"" : "")}{(find != null ? $" for \"{find}\"" : "")}");
         return 0;
     }
 
@@ -42,14 +68,22 @@ public static partial class Program
     /// <summary>Writes state\hotkeys.md, state\hotkeys.json and state\hotkeys-summary.json; the text of the first.</summary>
     private static string WriteHotkeys(Workspace ws)
     {
-        var (rows, changes) = ReadHotkeys(ws, contexts: true);
+        var (rows, more, changes) = ReadHotkeys(ws, contexts: true);
         var all = rows.Select(r => r.B).ToList();
         Json.Write(Path.Combine(ws.StateDir, "hotkeys.json"), all);
         // the Hotkeys card: clash verdicts, free keys, where each key lives (hotkeys.json stays the plain list)
-        Json.Write(Path.Combine(ws.StateDir, "hotkeys-summary.json"), Hotkeys.Summary(all, rows, changes));
-        var text = Hotkeys.Render(all);
+        var summary = Hotkeys.Summary(all, rows, changes, more);
+        Json.Write(Path.Combine(ws.StateDir, "hotkeys-summary.json"), summary);
+        var text = Hotkeys.Render(all, more.Where(r => r.Home.Kind != HotkeyHomes.GameKind).Select(r => r.B.Code)).Replace("## Every binding", HotkeyFind.Counts(summary) + "\n## Every binding");
         AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "hotkeys.md"), text);
         return text;
+    }
+
+    /// <summary>The list after a change. The change is made by then: a list that is in use is a note, no failure.</summary>
+    private static void RenewHotkeys(Workspace ws)
+    {
+        try { WriteHotkeys(ws); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"NOTE: the list of keys could not be renewed and shows the old key: run 'concord hotkeys' ({e.Message})"); }
     }
 
     private static HotkeyChanges ChangesOf(Workspace ws, Instance inst, Profile profile, HotkeyHomes homes)
@@ -60,15 +94,22 @@ public static partial class Program
     }
 
     /// <summary>Every binding with its home, from the sheets and the files as they are now, and the changes made so far.</summary>
-    private static (List<HotkeyRow> Rows, HotkeyChanges Changes) ReadHotkeys(Workspace ws, bool contexts)
+    private static (List<HotkeyRow> Rows, List<HotkeyRow> More, HotkeyChanges Changes) ReadHotkeys(Workspace ws, bool contexts)
     {
         var inst = new Instance(ws.Config.Instance);
         var profile = ws.OpenProfile(inst);
         var v = VirtualData.Build(profile, new RunLog { Quiet = true });
         var store = new ScriptStore(v);
-        var homes = new HotkeyHomes(v, store);
+        var homes = new HotkeyHomes(v, store) { ScriptCache = Path.Combine(ws.StateDir, "hotkey-scripts.json") };
         var changes = ChangesOf(ws, inst, profile, homes);
         var sheets = Directory.GetFiles(Path.Combine(ws.StateDir, "sheets"), "*.json").Select(Json.Read<SheetFile>).OfType<SheetFile>().ToList();
+        var (rows, more) = JudgeKeys(v, store, homes, changes, sheets, inst.GamePath, contexts);
+        return (rows, more, changes);
+    }
+
+    /// <summary>Every key of these sheets with its verdict: the one answer of the Hotkeys page and of the settings page.</summary>
+    private static (List<HotkeyRow> Rows, List<HotkeyRow> More) JudgeKeys(VirtualData v, ScriptStore store, HotkeyHomes homes, HotkeyChanges changes, List<SheetFile> sheets, string gamePath, bool contexts)
+    {
         var all = Hotkeys.Collect(sheets);
         // SkyrimNet's native hotkeys: its config folder belongs to the SkyrimNet stage, so the sheets leave it out
         if (v.Winner(HotkeyHomes.SkyrimNetHotkeys) is { Loose: true } w)
@@ -76,10 +117,13 @@ public static partial class Program
             var snMod = v.Winner("skse/plugins/skyrimnet.dll")?.Layer ?? "SkyrimNet";
             all.AddRange(Hotkeys.FromSkyrimNetHotkeys(ExtractContext.ReadText(w.FullPath), HotkeyHomes.SkyrimNetHotkeys, snMod));
         }
-        var rows = homes.Read(all);
+        var (rest, open) = (Hotkeys.CollectRest(sheets), new List<HotkeyRow>());
+        var rows = homes.Read(all.Concat(rest.Where(b => b.System != "name")), open);
+        var more = homes.More(rest, rows, open, gamePath);
         // the clash candidates' contexts from their mods' OnKeyDown handlers (G3): Claude judges only what code cannot
         if (contexts) rows = rows.Zip(Hotkeys.WithCode(rows.Select(r => r.B).ToList(), KeyHandlers.ScriptsOf(v, store)), (r, b) => r with { B = b }).ToList();
-        return (rows.Select(r => r with { Pending = changes.Pending(r) }).ToList(), changes);
+        var judged = homes.Judge(rows.Concat(more).Select(r => r with { Pending = changes.Pending(r) }).ToList());
+        return (judged[..rows.Count], judged[rows.Count..]);
     }
 
     /// <summary>The changes and the files they are about, without reading the sheets.</summary>
@@ -102,12 +146,13 @@ public static partial class Program
         if (to == null) return Fail(c != null ? $"--code takes a key's number, not '{c}'" : $"no key is called '{o["key"]}' (F7, Num 8, Left Shift, Mouse 4 ...)");
         if (!HasSheets(ws)) return Fail("no sheets - run 'concord sheet' first");
         var (apply, json) = (o.ContainsKey("apply"), o.ContainsKey("json"));
-        if (apply && BusyWriting("written") is { } busy) return Fail(busy);
-        var (rows, changes) = ReadHotkeys(ws, contexts: false);
+        var (bound, more, changes) = ReadHotkeys(ws, contexts: false);
+        var rows = bound.Concat(more).ToList();
         if (rows.FirstOrDefault(r => r.B.Setting.Equals(a[1], StringComparison.OrdinalIgnoreCase)) is not { } row)
             return Fail($"no key setting '{a[1]}' in this list (state\\hotkeys-summary.json names each one; after a mod changed, run 'concord sheet' and 'concord hotkeys' first)");
         var now = DateTime.Now;
         var (p, bytes) = changes.Preview(row, to.Value, rows, now);
+        if (apply && SettingChanges.Busy(RunningNow().Contains, "written", p.InOverwrite) is { } busy) return Fail(busy);
         var file = changes.PreviewFile(row.B.Setting);
         var line = $"concord hotkeys set \"{row.B.Setting}\" --code {to}";
         if (!apply)
@@ -117,7 +162,7 @@ public static partial class Program
             if (json) { PrintJson(new { applied = false, preview = p }); return 0; }
             Console.WriteLine("Preview: nothing has changed yet.");
             foreach (var l in HotkeyChanges.Lines(p)) Console.WriteLine(l);
-            if (p.Refusal == null) Console.WriteLine($"  write it: {line} --apply  (MO2 and the game closed)");
+            if (p.Refusal == null) Console.WriteLine($"  write it: {line} --apply  ({(p.InOverwrite ? "the game closed" : "MO2 and the game closed")})");
             return p.Refusal == null ? 0 : 2;
         }
         // the change written is the one previewed: same file, same key, same mods on it
@@ -133,11 +178,11 @@ public static partial class Program
             }
             var (s, back) = changes.Apply(p, saved.Sha, bytes, row, RunningNow(), o.GetValueOrDefault("source") ?? "user", now);
             File.Delete(file);
-            WriteHotkeys(ws);
-            if (json) { PrintJson(new { applied = true, id = s.Id, change = s, read_back = back, mod = HotkeyChanges.ModName, mod_on = changes.ModOn }); return 0; }
+            RenewHotkeys(ws);
+            if (json) { PrintJson(new { applied = true, id = s.Id, change = s, read_back = back, mod = p.TargetMod, mod_on = p.ModOn }); return 0; }
             Console.WriteLine($"Done (hotkey change {s.Id}): {s.Mod}: {s.Label} is on {s.ToName} now, was {s.FromName}.");
             foreach (var l in back) Console.WriteLine("  read back: " + l);
-            Console.WriteLine(changes.ModOn ? "  the new key works from the next game start" : $"  it does NOT count yet: turn the mod '{HotkeyChanges.ModName}' on in MO2 (press F5 there first)");
+            Console.WriteLine(p.ModOn ? "  the new key works from the next game start" : $"  it does NOT count yet: turn the mod '{HotkeyChanges.ModName}' on in MO2 (if MO2 is open, press F5 in it first)");
             Console.WriteLine($"  ledger entry {s.LedgerId}; undo: concord hotkeys undo {s.Id} --apply");
             return 0;
         }
@@ -155,7 +200,7 @@ public static partial class Program
             PrintJson(new
             {
                 mod = HotkeyChanges.ModName, mod_on = changes.ModOn, stale, overridden = overridden.Select(x => new { file = x.File, why = x.Why }),
-                changes = rows.Select(r => new { r.S.Id, r.S.When, r.S.Setting, r.S.Mod, r.S.Label, r.S.File, r.S.Key, r.S.OldValue, r.S.NewValue, r.S.FromName, r.S.ToName, r.S.Outcome, r.S.LedgerId, can_undo = r.U.Ok, why = r.U.Why }),
+                changes = rows.Select(r => new { r.S.Id, r.S.When, r.S.Setting, r.S.Mod, r.S.Label, r.S.File, r.S.Key, r.S.OldValue, r.S.NewValue, r.S.FromName, r.S.ToName, r.S.Outcome, r.S.LedgerId, in_overwrite = r.S.Target != null, can_undo = r.U.Ok, why = r.U.Why }),
             });
             return 0;
         }
@@ -164,7 +209,7 @@ public static partial class Program
             Console.WriteLine($"  {s.Id}  {s.When}  {s.Mod}: {s.Label}  {s.FromName} -> {s.ToName}  {s.Outcome ?? "in place"}  - {(ok ? $"undo: concord hotkeys undo {s.Id} --apply" : "no undo: " + why)}");
         foreach (var s in stale.Where(s => overridden.All(x => x.File != s.File))) Console.WriteLine($"  STALE {s.File} ({s.Mod}): {s.Why}{(s.CanReapply ? " Run: concord hotkeys reapply" : "")}");
         foreach (var (file, why) in overridden) Console.WriteLine($"  DOES NOT COUNT {file}: {why}");
-        if (!changes.ModOn && rows.Any(r => r.S.Outcome == null)) Console.WriteLine($"  the mod '{HotkeyChanges.ModName}' is not on in MO2: the changes do not count yet");
+        if (!changes.ModOn && rows.Any(r => r.S.Outcome == null && r.S.Target == null)) Console.WriteLine($"  the mod '{HotkeyChanges.ModName}' is not on in MO2: the changes do not count yet");
         return 0;
     }
 
@@ -185,11 +230,11 @@ public static partial class Program
             Console.WriteLine($"Preview: nothing has changed yet. Undo {s.Id}: " + (ok
                 ? $"{s.Mod}: {s.Label} goes back from {s.ToName} to {s.FromName}." + (last ? $" It is the last change in the mod '{mod}', so {(off ? "the mod is turned off in MO2's lists and " : "")}its folder moves into Concord's backups (nothing is deleted)." : "")
                 : $"not possible - {why}."));
-            if (ok) Console.WriteLine($"  run it: concord hotkeys undo {s.Id} --apply  (MO2 and the game closed)");
+            if (ok) Console.WriteLine($"  run it: concord hotkeys undo {s.Id} --apply  ({(s.Target != null ? "the game closed" : "MO2 and the game closed")})");
             return ok ? 0 : 2;
         }
         if (!ok) return Fail($"hotkey change {s.Id} cannot be undone: {why}");
-        if (BusyWriting("undone") is { } busy) return Fail(busy);
+        if (SettingChanges.Busy(RunningNow().Contains, "undone", s.Target != null) is { } busy) return Fail(busy);
         var (running, now, source) = (RunningNow(), DateTime.Now, o.GetValueOrDefault("source") ?? "user");
         try
         {
@@ -198,7 +243,7 @@ public static partial class Program
             Console.WriteLine($"Undone {s.Id}: {u.Mod}: {u.Label} is back on {u.FromName}. What was there is kept in {u.Kept}.");
             if (Ledger.Read(Ledger.FileFor(ws.Root)).LastOrDefault() is { } e) Console.WriteLine($"  ledger entry {e.Id}");
             modOff?.Invoke();
-            if (HasSheets(ws)) WriteHotkeys(ws);
+            if (HasSheets(ws)) RenewHotkeys(ws);
             return 0;
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { return Fail(e.Message); }
@@ -228,7 +273,7 @@ public static partial class Program
         try
         {
             var (files, ledger) = changes.Reapply(RunningNow(), o.GetValueOrDefault("source") ?? "user", DateTime.Now);
-            if (HasSheets(ws)) WriteHotkeys(ws);
+            if (HasSheets(ws)) RenewHotkeys(ws);
             var left = changes.Stale();
             if (json) { PrintJson(new { applied = true, files, ledger_id = ledger, stale = left }); return 0; }
             foreach (var f in files) Console.WriteLine($"Made again from the mod's new version, with your keys: {f}");

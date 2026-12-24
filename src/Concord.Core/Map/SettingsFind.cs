@@ -5,6 +5,7 @@ using Concord.Core.Deps;
 using Concord.Core.Extract;
 using Concord.Core.Formats;
 using Concord.Core.Mo2;
+using Concord.Core.SkyrimNet;
 using Concord.Core.Util;
 using Concord.Core.Vfs;
 using Concord.Core.Work;
@@ -86,6 +87,8 @@ public static class SettingsFind
                 if (!p.Loose) return null;
                 var fi = new FileInfo(p.FullPath);
                 if (!fi.Exists || fi.Length > MaxJson) return null;
+                // a file of SkyrimNet that holds a password or a key: no value of it is shown
+                if (p.FullPath.Replace('\\', '/').Contains("/skse/plugins/skyrimnet/", StringComparison.OrdinalIgnoreCase) && SnFiles.HasSecret(p.FullPath)) return null;
                 return ConfigExtractor.Keys(ext, ExtractContext.ReadText(p.FullPath));
             }
             catch (Exception) { return null; }
@@ -125,7 +128,8 @@ public static class SettingsFind
                     nameof(ModCatalog.Configs), nameof(ModCatalog.McmMenus));
                 if (cat == null) { Interlocked.Increment(ref noCatalog); return; }
                 if (Want("config"))
-                    foreach (var c in cat.Configs.Where(c => c.Keys != null && !c.Path.StartsWith("mcm/") && !c.Path.Contains("/storageutildata/")))
+                    foreach (var c in cat.Configs.Where(c => c.Keys != null && !c.Path.StartsWith("mcm/") && !c.Path.Contains("/storageutildata/") &&
+                                 !(SnFiles.Under(c.Path) && SnFiles.FileProblem(c.Path, v.Winner(Paths.Norm(c.Path))) != null)))
                         foreach (var k in c.Keys!)
                         {
                             var sc = Score(k.Key, query, exact);

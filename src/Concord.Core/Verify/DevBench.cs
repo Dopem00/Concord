@@ -47,6 +47,7 @@ public sealed class DevBenchClient : IDisposable
 
     private DevBenchReply Send(HttpMethod method, string path, JsonObject? body, TimeSpan timeout)
     {
+        if (!Listening(Port)) return new DevBenchReply(0, null, $"nothing listens on port {Port}");
         using var cts = new CancellationTokenSource(timeout);
         try
         {
@@ -66,6 +67,14 @@ public sealed class DevBenchClient : IDisposable
         {
             return new DevBenchReply(0, null, e is OperationCanceledException ? $"no answer within {timeout.TotalSeconds:0} s" : e.Message);
         }
+    }
+
+    /// <summary>Whether a program on this PC listens on the port. Windows tries a closed port again for 2 s before it says no,
+    /// which held the page up whenever the game was not running. Unknown counts as yes: the request then finds out.</summary>
+    private static bool Listening(int port)
+    {
+        try { return System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(e => e.Port == port); }
+        catch (Exception e) when (e is System.Net.NetworkInformation.NetworkInformationException or PlatformNotSupportedException) { return true; }
     }
 
     /// <summary>The error text DevBench gives in a body: "error" (a string or an object with "message"), else "message".</summary>

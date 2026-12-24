@@ -458,6 +458,19 @@ public static class StewardPatchTrackTests
         f.Collect(fail: true);
     });
 
+    /// <summary>Windows stamps a file up to 16 ms behind the clock programs read: a status file written right after the plan
+    /// can look older than it, across a full second too.</summary>
+    [Test]
+    public static void StewardTrack_AFileClockBehindByMillisecondsIsNoOldStatus() => With(f =>
+    {
+        f.Prepare();
+        var second = TrackJson.WholeSeconds(TrackJson.ParseTime(S(Read(f.Plan)["createdUtc"])!));
+        File.SetLastWriteTimeUtc(f.Status, second.AddMilliseconds(-10).UtcDateTime);
+        f.Collect();
+        File.SetLastWriteTimeUtc(f.Status, second.AddMilliseconds(-200).UtcDateTime);
+        Assert.Contains("predates", f.Collect(fail: true), "a really older one is still refused");
+    });
+
     [Test]
     public static void StewardTrack_OldStatusOrInconsistentPluginHashIsRefused() => With(f =>
     {

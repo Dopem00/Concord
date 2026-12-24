@@ -37,7 +37,8 @@ window.Concord = window.Concord || {};
     installed_exists: false, holds: { plugins: 0, skse_dlls: 0, meshes: 0, textures: 0, scripts: 0, programs: [] }, looks_like_mod: false, unsafe: [],
     fingerprint: { state: "skipped" }, notes: [], exit_code: 0 }, more || {});
   const verdict = (a, f) => {
-    const file = a[2], name = a[a.indexOf("--name") + 1] || "housecarl", fp = a.includes("--fingerprint");
+    // without --name (a zip dropped anywhere) the answer names what it found
+    const file = a[2], name = a.includes("--name") ? a[a.indexOf("--name") + 1] : "housecarl", fp = a.includes("--fingerprint");
     const match = { state: "matched", mod_name: "houseCARL", mod_id: 181738, file: "houseCARL 2.2.3", version: "2.2.3" };
     if (/ffmpeg/i.test(file)) return real(f._installed ? "needs-update" : "check", "ffmpeg", file, { program: "bin/ffmpeg.exe", destination: ROOT + "\\ffmpeg", archive: { path: file, bytes: 96500000, type: "zip", files: 9, unpacked_bytes: 215000000, zone_mark: true }, page: "https://ffmpeg.org/download.html", installed_exists: !!f._installed });
     if (file === V.wrong.file) return real("wrong", name, file, { message: "This is not houseCARL: housecarl-mcp.exe is not in it", looks_like_mod: true, holds: { plugins: 1, skse_dlls: 1, meshes: 40, textures: 61, scripts: 0, programs: [] }, exit_code: 10 });
@@ -48,6 +49,8 @@ window.Concord = window.Concord || {};
     return real("wrong", name, file, { message: "Not the tool", holds: { plugins: 0, skse_dlls: 0, meshes: 0, textures: 0, scripts: 0, programs: [] }, exit_code: 10 });
   };
   S.calls.push({ match: (a) => a[0] === "tools" && a[1] === "install" && a.includes("--dry-run"), answer: (a, f) => ({ exit_code: verdict(a, f).exit_code, stderr: "", stdout: JSON.stringify(verdict(a, f), null, 2) }) });
+  S.writes.push({ write: true, match: (a) => a[0] === "tools" && a[1] === "get",
+    apply: (a, f) => { f._installed = true; return { exit_code: 0, stdout: [JSON.stringify(real("done", a[2], DL + "houseCARL-2.2.3.zip", { dry_run: false, installed: true, start: { ok: true, line: "houseCARL 2.2.3 answered" }, program_after: ROOT + "\\houseCARL\\server\\housecarl-mcp.exe" }))] }; } });
   S.calls.push({ match: (a) => a[0] === "tools" && a[1] === "open", answer: (a) => ({ exit_code: 0, stderr: "", stdout: JSON.stringify({ name: a[2], label: LABEL[a[2]], path: ROOT + "\\" + LABEL[a[2]], made: true }) }) });
   S.writes.push({ write: true, match: (a) => a[0] === "tools" && a[1] === "install",
     apply: (a, f) => { f._installed = true; const name = a[a.indexOf("--name") + 1];

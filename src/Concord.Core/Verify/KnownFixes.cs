@@ -4,13 +4,15 @@ using Concord.Core.Util;
 
 namespace Concord.Core.Verify;
 
-/// <summary>One crash location a fix is made for: a module+offset pattern, and the game runtime its offset belongs to
-/// (null: any runtime, for a DLL's own offset or a pattern that names no offset).</summary>
-public sealed record CrashAt(Regex At, string? Runtime);
+/// <summary>One crash location a fix is made for, or one frame on its call stack: a pattern, and the game runtime it belongs
+/// to (null: any runtime, for a DLL's own offset or a pattern that names no offset). Id: the pattern reads the Address
+/// Library id ("104661+0x2ED"), which stays the same when a game update moves the offset; SE and VR number their
+/// functions differently from AE, so an id always has its runtime ("ae", "1.5.97", "vr").</summary>
+public sealed record CrashAt(Regex At, string? Runtime, bool Id = false);
 
 /// <summary>One fix mod and the signatures it is made for (rules\knownfixes.json). Own: made by Concord's author.</summary>
 public sealed record KnownFix(string Id, string Name, string Author, bool Own, string Url, string Fixes, string Source,
-    IReadOnlyList<CrashAt> Crash, IReadOnlyList<Regex> Stack, IReadOnlyList<Regex> Log)
+    IReadOnlyList<CrashAt> Crash, IReadOnlyList<CrashAt> Stack, IReadOnlyList<Regex> Log)
 {
     /// <summary>What a version adds or works with ("1.1.0 adds SE 1.5.97 + VR"); empty = nothing to say.</summary>
     public string Note { get; init; } = "";
@@ -76,6 +78,33 @@ public sealed record KnownFixRef(string Id, string Name, string Url, bool Own, s
            : " - this crash is older than the fix: mark it fixed when it does not come back");
 }
 
+/// <summary>One mod of a known cause: File is what shows it in a list. In: the enabled mod that has the file, null = not in
+/// this profile (or not looked).</summary>
+public sealed record CauseMod(string Name, string? Version, string Url, string File)
+{
+    public string? In { get; init; }
+}
+
+/// <summary>A crash whose cause is known and that no fix mod covers (rules\knownfixes.json "causes"): the mods that make it
+/// together. A match says "check if you have both", never "this is it": the same code can crash for another reason.</summary>
+public sealed record KnownCause(KnownFix Match, string Say, string Do, IReadOnlyList<CauseMod> Mods);
+
+/// <summary>A known cause as crashes.json carries it, with which of its mods are in the profile.</summary>
+public sealed record KnownCauseRef(string Id, string Title, string Say, string Do, string Source, List<CauseMod> Mods)
+{
+    public static KnownCauseRef Of(KnownCause c, Vfs.VirtualData? data) => new(c.Match.Id, c.Match.Name, c.Say, c.Do, c.Match.Source,
+        c.Mods.Select(m => m with { In = data?.Winner(m.File)?.Layer }).ToList());
+
+    /// <summary>"known cause, check if you have both mods" (or "the mod", "all 3 mods").</summary>
+    public string Head => "known cause, check if you have " + Mods.Count switch { 1 => "the mod", 2 => "both mods", var n => $"all {n} mods" };
+
+    /// <summary>What the profile says about it: "Dynamic Candles NG: in your list; Dynamic Footprints: not in this list".</summary>
+    public string Have => string.Join("; ", Mods.Select(m => $"{m.Name}: " +
+        (m.In == null ? "not in this list" : m.In == m.Name ? "in your list" : $"in your list (mod \"{m.In}\")")));
+
+    public string Line => $"KNOWN CAUSE, {Head[(Head.IndexOf(", ", StringComparison.Ordinal) + 2)..]}: {Title}. {Say} {Have}. {Do}";
+}
+
 /// <summary>Fix mods an answer recommends by name when its check finds their problem: the signatures in
 /// rules\knownfixes.json, with every private pack's knownfixes.json laid over it. Answers name a matching fix before
 /// anything else. A link that is not public yet is empty (named without a link); a pack setting "&lt;id&gt;_url" (dashes
@@ -98,40 +127,78 @@ public static class KnownFixes
     /// <summary>Tests point this at their own file (null = rules\knownfixes.json beside concord.exe, plus the packs).</summary>
     public static string? FileOverride { get; set; }
 
-    /// <summary>Every known fix: the shipped file, then each private pack's entries (the same id is replaced).</summary>
-    public static List<KnownFix> Load()
+    private static JsonObject Root()
     {
         var file = FileOverride ?? Path.Combine(Map.Rules.Dir(), "knownfixes.json");
         JsonObject root;
         try { root = File.Exists(file) ? JsonNode.Parse(File.ReadAllText(file))?.AsObject() ?? new JsonObject() : new JsonObject(); }
         catch (System.Text.Json.JsonException e) { throw new InvalidDataException($"{file}: not valid JSON ({e.Message})"); }
         if (root["fixes"] is not JsonArray) root["fixes"] = new JsonArray();
+        if (root["causes"] is not JsonArray) root["causes"] = new JsonArray();
         if (FileOverride == null) PrivatePack.Overlay("knownfixes.json", root);
+        return root;
+    }
+
+    /// <summary>Every known fix: the shipped file, then each private pack's entries (the same id is replaced).</summary>
+    public static List<KnownFix> Load()
+    {
+        var root = Root();
         var byId = new Dictionary<string, KnownFix>(StringComparer.OrdinalIgnoreCase);
         foreach (var n in root["fixes"]!.AsArray().OfType<JsonObject>())
         {
             var id = n["id"]?.GetValue<string>() ?? "";
             var name = n["name"]?.GetValue<string>() ?? "";
             if (id.Length == 0 || name.Length == 0) continue;
-            List<Regex> R(string k) => (n["match"]?[k] as JsonArray ?? []).Select(x => x?.GetValue<string>()).OfType<string>()
-                .Select(p => new Regex(p, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)).ToList();
-            // "crash": a pattern (any runtime) or {"at": pattern, "runtime": "1.6.1170"} (an offset of that game build)
-            var crash = (n["match"]?["crash"] as JsonArray ?? []).Select(x => x switch
-            {
-                JsonObject c when c["at"]?.GetValue<string>() is { } at => new CrashAt(new Regex(at, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), c["runtime"]?.GetValue<string>()),
-                JsonValue v when v.GetValue<string>() is { } at => new CrashAt(new Regex(at, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), null),
-                _ => null,
-            }).OfType<CrashAt>().ToList();
+            List<Regex> R(string k) => Patterns(n, k);
             var url = Environment.GetEnvironmentVariable("CONCORD_" + Regex.Replace(id, "[^A-Za-z0-9]", "_").ToUpperInvariant() + "_URL")
                       ?? PrivatePack.Setting(id.Replace('-', '_') + "_url") ?? n["url"]?.GetValue<string>() ?? "";
             byId[id] = new KnownFix(id, name, n["author"]?.GetValue<string>() ?? "?", n["own"]?.GetValue<bool>() == true, url,
-                n["fixes"]?.GetValue<string>() ?? "", n["source"]?.GetValue<string>() ?? "", crash, R("stack"), R("log"))
+                n["fixes"]?.GetValue<string>() ?? "", n["source"]?.GetValue<string>() ?? "", Places(n, "crash"), Places(n, "stack"), R("log"))
             {
                 Note = n["note"]?.GetValue<string>() ?? "", StackAll = R("stack_all"), Dll = R("dll"), Papyrus = R("papyrus"),
                 InstalledBy = (n["installed_by"] as JsonArray ?? []).Select(x => x?.GetValue<string>()).OfType<string>().ToList(),
             };
         }
         return byId.Values.ToList();
+    }
+
+    private static List<Regex> Patterns(JsonObject n, string k) => (n["match"]?[k] as JsonArray ?? []).Select(x => x?.GetValue<string>()).OfType<string>()
+        .Select(p => new Regex(p, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)).ToList();
+
+    /// <summary>"crash" and "stack": a pattern (any runtime), {"at": pattern, "runtime": "1.6.1170"} (an offset of that game
+    /// build) or {"id": "104661+0x2ED", "runtime": "ae"} (an Address Library id, with or without the offset inside it).</summary>
+    private static List<CrashAt> Places(JsonObject n, string k) => (n["match"]?[k] as JsonArray ?? []).Select(x => x switch
+    {
+        JsonObject c when c["id"]?.GetValue<string>() is { } id => IdPlace.Match(id) is { Success: true } m && c["runtime"]?.GetValue<string>() is { } rt
+            ? new CrashAt(new Regex($@"(?<!\d){m.Groups["id"].Value}\+0x{(m.Groups["off"].Success ? $@"0*{m.Groups["off"].Value}\b" : "")}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), rt, true)
+            : null,
+        JsonObject c when c["at"]?.GetValue<string>() is { } at => new CrashAt(new Regex(at, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), c["runtime"]?.GetValue<string>()),
+        JsonValue v when v.GetValue<string>() is { } at => new CrashAt(new Regex(at, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), null),
+        _ => null,
+    }).OfType<CrashAt>().ToList();
+
+    private static readonly Regex IdPlace = new(@"^(?<id>\d+)(?:\+0x0*(?<off>[0-9A-F]+))?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Every known cause ("causes": crashes that are understood but have no fix mod), packs laid over it as in Load.</summary>
+    public static List<KnownCause> Causes()
+    {
+        var byId = new Dictionary<string, KnownCause>(StringComparer.OrdinalIgnoreCase);
+        foreach (var n in Root()["causes"]!.AsArray().OfType<JsonObject>())
+        {
+            string S(string k) => n[k]?.GetValue<string>() ?? "";
+            if (S("id").Length == 0 || S("title").Length == 0) continue;
+            var match = new KnownFix(S("id"), S("title"), "", false, "", "", S("source"), Places(n, "crash"), Places(n, "stack"), []) { StackAll = Patterns(n, "stack_all") };
+            byId[S("id")] = new KnownCause(match, S("say"), S("do"), (n["mods"] as JsonArray ?? []).OfType<JsonObject>().Select(m =>
+                new CauseMod(m["name"]?.GetValue<string>() ?? "", m["version"]?.GetValue<string>(), m["url"]?.GetValue<string>() ?? "", m["file"]?.GetValue<string>() ?? "")).ToList());
+        }
+        return byId.Values.ToList();
+    }
+
+    /// <summary>The known causes of a crash at <paramref name="location"/>, matched as <see cref="ForCrash"/> matches fixes.</summary>
+    public static List<KnownCause> CausesOf(IReadOnlyList<KnownCause> causes, string location, Func<string> logText)
+    {
+        var hit = ForCrash(causes.Select(c => c.Match).ToList(), location, logText);
+        return causes.Where(c => hit.Contains(c.Match)).ToList();
     }
 
     /// <summary>Is the fix installed in this profile: the winning copy of one of its files (a DLL name is looked up under
@@ -167,23 +234,41 @@ public static class KnownFixes
 
     private static readonly Regex RuntimeLine = new(@"^Skyrim ?(?:SSE |SE |(?<vr>VR ?))?v(?<v>\d+\.\d+\.\d+)", RegexOptions.Multiline | RegexOptions.CultureInvariant);
 
+    /// <summary>Is a log's runtime ("1.6.1170") the one an entry names: a build, or "ae" for every build of 1.6 and 1.7
+    /// (they share one set of Address Library ids).</summary>
+    private static bool IsRuntime(string? log, string wanted) => log != null &&
+        (wanted == "ae" ? log.StartsWith("1.6.", StringComparison.Ordinal) || log.StartsWith("1.7.", StringComparison.Ordinal)
+         : log == wanted || log.StartsWith(wanted + ".", StringComparison.Ordinal));
+
+    /// <summary>The Address Library id and the offset inside it that Crash Logger writes behind the frame of a crash in the
+    /// game itself ("SkyrimSE.exe+14AA7ED ... -> 104661+0x2ED"), as "104661+0x2ED"; empty when the log has none.</summary>
+    public static string AddressIdOf(string location, string logText)
+    {
+        var p = location.Split('+');
+        if (p.Length != 2 || !p[0].StartsWith("Skyrim", StringComparison.OrdinalIgnoreCase)) return "";
+        var m = Regex.Match(logText, $@"^\s*\[[^\r\n]*?\s{Regex.Escape(p[0])}\+0*{Regex.Escape(p[1].TrimStart('0'))}\b[^\r\n]*?\s->\s*(?<id>\d+\+0x[0-9A-F]+)\b",
+            RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return m.Success ? m.Groups["id"].Value : "";
+    }
+
     /// <summary>The fixes made for a crash at <paramref name="location"/> ("SkyrimSE.exe+01B4D9F"); logText (the crash
-    /// log's text, for a fix that names a call-stack frame or an offset of one game build) is read at most once. An
-    /// offset given for one runtime matches only a log written on that runtime.</summary>
+    /// log's text, for a fix that names a call-stack frame, an Address Library id or an offset of one game build) is read
+    /// at most once. An offset or id given for one runtime matches only a log written on that runtime.</summary>
     public static List<KnownFix> ForCrash(IReadOnlyList<KnownFix> fixes, string location, Func<string> logText)
     {
         string? text = null;
-        string? runtime = null;
+        string? runtime = null, id = null;
         var runtimeRead = false;
-        bool At(CrashAt c)
+        bool On(string? wanted)
         {
-            if (!c.At.IsMatch(location)) return false;
-            if (c.Runtime == null) return true;
+            if (wanted == null) return true;
             if (!runtimeRead) { runtime = Runtime(text ??= logText()); runtimeRead = true; }
-            return runtime != null && (runtime == c.Runtime || runtime.StartsWith(c.Runtime + ".", StringComparison.Ordinal));
+            return IsRuntime(runtime, wanted);
         }
+        bool At(CrashAt c) => c.At.IsMatch(c.Id ? id ??= AddressIdOf(location, text ??= logText()) : location) && On(c.Runtime);
+        bool OnStack(CrashAt c) => c.At.IsMatch(text ??= logText()) && On(c.Runtime);
         return fixes.Where(f => f.Crash.Count > 0 && f.Crash.Any(At) &&
-                                (f.Stack.Count == 0 || f.Stack.Any(r => r.IsMatch(text ??= logText()))) &&
+                                (f.Stack.Count == 0 || f.Stack.Any(OnStack)) &&
                                 f.StackAll.All(r => r.IsMatch(text ??= logText()))).ToList();
     }
 

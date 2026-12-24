@@ -434,6 +434,27 @@ public static class ClashPatchTests
         Assert.Equal(0x200u, BitConverter.ToUInt32(plan.Bytes, 8) & 0x200, "the patch takes no full slot");
     }
 
+    /// <summary>Every file says 00000014 for the player, also one whose first master is not Skyrim.esm: that id belongs to the
+    /// game itself, not to the first master. A first master that has such a record of its own keeps it.</summary>
+    [Test]
+    public static void Clash_fix_keeps_the_player_the_player()
+    {
+        foreach (var own in new[] { false, true })
+        {
+            using var t = new Bench();
+            t.Save("Skyrim.esm", [], b => b.Top("ARMO", EspBuilder.Record("ARMO", 0x812, Id("Boots"))));
+            t.Save("Extra.esm", [], b => b.Top("ARMO", own ? [EspBuilder.Record("ARMO", 0x14, Id("Low")), EspBuilder.Record("ARMO", 0x801, Id("Hat"))] : [EspBuilder.Record("ARMO", 0x801, Id("Hat"))]));
+            t.Save(Base, ["Skyrim.esm"], b => b.Top("OTFT", EspBuilder.Record("OTFT", 0x01000801, All(Id("Outfit"), Num("INAM", 0x812)))));
+            t.Save(Mine, ["Extra.esm", Base], b => b.Top("OTFT", EspBuilder.Record("OTFT", 0x01000801, All(Id("Outfit"), Num("INAM", 0x14)))));
+            t.Save(Later, ["Skyrim.esm", Base], b => b.Top("OTFT", EspBuilder.Record("OTFT", 0x01000801, All(Id("Outfit"), Num("INAM", 0x812)))));
+            t.Choose();
+            var plan = t.Good("the player");
+            var first = plan.Masters.ToList().IndexOf(own ? "Extra.esm" : "Skyrim.esm");
+            Assert.True(first >= 0, "the owner is a master: " + string.Join(",", plan.Masters));
+            Assert.Contains(Show(Num("INAM", (uint)first << 24 | 0x14)), Show(One(plan, "OTFT").Subs()), own ? "the plugin's own record" : "the player");
+        }
+    }
+
     [Test]
     public static void Clash_fix_reads_packed_records_and_very_long_fields()
     {
@@ -692,6 +713,73 @@ public static class ClashPatchTests
         Assert.False(Directory.Exists(folder), "nothing is left in MO2's mods");
         foreach (var (name, bytes) in before) Assert.True(bytes.SequenceEqual(File.ReadAllBytes(Path.Combine(t.Dir, name))), name + " is untouched");
         Assert.True(Ledger.Read(t.LedgerFile).Count >= 5, "every step is in the ledger");
+    }
+
+    [Test]
+    public static void A_clash_patch_stopped_at_any_point_can_be_taken_back()
+    {
+        var now = new DateTime(2026, 12, 23, 9, 0, 0);
+        using var t = new Bench();
+        byte[][] Two(uint value, float weight) => [EspBuilder.Record("MISC", 0x801, Misc("Thing", value, weight)), EspBuilder.Record("MISC", 0x802, Misc("Thing", value, weight))];
+        t.Save(Base, [], b => b.Top("MISC", Two(1, 1)));
+        t.Save(Mine, [Base], b => b.Top("MISC", Two(50, 1)));
+        t.Save(Later, [Base], b => b.Top("MISC", Two(1, 2)));
+        XfixWriteSession Undo(string id) => XfixWrite.Undo(t.State, t.Backups, t.LedgerFile, id, new HashSet<string>(), "user", now.AddMinutes(9));
+        List<XfixWriteSession> Half() => XfixWrite.Changes(t.State).Where(s => XfixWrite.HalfDone(s) != null).ToList();
+        string[] Mods() => Directory.GetFiles(t.Mods, "*", SearchOption.AllDirectories);
+
+        // the first patch, into an empty place
+        t.Choose(record: "000801:" + Base);
+        var plan = t.Good("first");
+        var p = t.Preview(plan, now);
+        XfixWriteSession? one = null;
+        var stops = Stops.Each(t.Dir, () => one = t.Apply(plan, p, now), i =>
+        {
+            foreach (var s in XfixWrite.Changes(t.State).Where(s => XfixWrite.Undoable(s).Ok)) Undo(s.Id);
+            Assert.Equal(0, Directory.GetDirectories(t.Mods).Length, $"first patch, stop {i}: nothing is left that undo does not know");
+            Assert.Equal(0, Half().Count, $"first patch, stop {i}: and nothing is half done");
+        });
+        Assert.True(stops >= 3, $"{stops} stops");
+        // stopped before the folder was there, then another patch of that name: the good one is not taken for a half one
+        var tried = 0;
+        Stops.Each(t.Dir, () => t.Apply(plan, p, now), i =>
+        {
+            if (Directory.GetDirectories(t.Mods).Length > 0) return;
+            tried++;
+            t.Choose(record: "000802:" + Base);
+            var other = t.Good("other");
+            var good = t.Apply(other, t.Preview(other, now.AddMinutes(1)), now.AddMinutes(1));
+            Assert.Equal(0, Half().Count, $"made again after stop {i}: nothing is half done");
+            Assert.Equal(good!.Id, XfixWrite.Changes(t.State).Single(s => XfixWrite.Undoable(s).Ok).Id, $"made again after stop {i}: only the good one can be undone");
+        });
+        Assert.True(tried > 0, "a stop before the folder was there");
+        foreach (var s in XfixWrite.Changes(t.State).Where(s => XfixWrite.Undoable(s).Ok)) Undo(s.Id);
+
+        // a second one in its place
+        Stops.Each(t.Dir, () => { t.Apply(plan, p, now); }, _ => { });
+        t.Choose(record: "000802:" + Base);
+        plan = t.Good("second");
+        p = t.Preview(plan, now.AddMinutes(1));
+        var first = File.ReadAllBytes(Mods().Single());
+        XfixWriteSession? two = null;
+        stops = Stops.Each(t.Dir, () => two = t.Apply(plan, p, now.AddMinutes(1)), i =>
+        {
+            var there = Mods();
+            var good = there.Length == 1 && (File.ReadAllBytes(there[0]).SequenceEqual(first) || File.ReadAllBytes(there[0]).SequenceEqual(plan.Bytes));
+            Assert.True(good || Half().Count > 0, $"second patch, stop {i}: a patch that is not in its place is said");
+            foreach (var s in XfixWrite.Changes(t.State).Where(s => s.Replaces != null && XfixWrite.Undoable(s).Ok)) Undo(s.Id);
+            Assert.True(Mods() is [var f] && File.ReadAllBytes(f).SequenceEqual(first), $"second patch, stop {i}: undo brings the first one back");
+            Assert.Equal(0, Half().Count, $"second patch, stop {i}: nothing is half done after it");
+            Assert.True(ClashPatch.InPlace(t.State) is { Replaces: null }, $"second patch, stop {i}: and it can be undone too");
+        });
+        Assert.True(stops >= 8, $"{stops} stops");
+
+        // the undo of that one, stopped
+        Stops.Each(t.Dir, () => Undo(ClashPatch.InPlace(t.State)!.Id), i =>
+        {
+            foreach (var s in XfixWrite.Changes(t.State).Where(s => XfixWrite.Undoable(s).Ok)) Undo(s.Id);
+            Assert.True(Mods().Length == 0 && Half().Count == 0, $"undo, stop {i}: it goes on where it was stopped");
+        });
     }
 
     [Test]

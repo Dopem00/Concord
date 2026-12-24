@@ -44,12 +44,13 @@ window.Concord = window.Concord || {};
       adds: "most SKSE plugins need it; the SKSE plugins card names it first when one of yours does", link: { url: "https://www.nexusmods.com/skyrimspecialedition/mods/32444", label: "Get Address Library" } }),
     R({ id: "housecarl", kind: "standalone", tool: "housecarl", folder: "houseCARL", exe: "housecarl-mcp.exe", name: "houseCARL", status: "ok", where: "folder", version: "2.2.3", recommended: true,
       detail: "2.2.3, in Concord's tools folder: tools\\houseCARL\\server\\housecarl-mcp.exe",
-      adds: "the plugin check: your plugins' records read and every plugin checked (broken references, missing masters, dark faces); your MCM menus' hotkeys; Nexus pages with very long file lists checked file by file",
+      adds: "the plugin check: your plugins' records read and every plugin checked (broken references, missing masters, faces that turn dark in the game); your MCM menus' hotkeys; Nexus pages with very long file lists checked file by file",
       without: "Recommended, not required. Crashes, saves, SKSE plugins, logs, which mod wins, updates and the daily Nexus facts work; the plugin check and your MCM menus' hotkeys are off",
       link: { url: "https://www.nexusmods.com/skyrimspecialedition/mods/181738", label: "Get houseCARL" } }),
     R({ id: "resaver", kind: "standalone", tool: "resaverpp", folder: "ReSaver++", exe: "resaverpp-cli.exe", name: "ReSaver++", status: "missing", where: "none", detail: "Not found",
       adds: "a deeper report on your saves (on a copy), and cleaned copies", link: { url: "https://www.nexusmods.com/skyrimspecialedition/mods/196293", label: "Get ReSaver++" } }),
-    R({ id: "loot", kind: "own", name: "LOOT's masterlist", status: "ok", detail: "from 17 Dec (LOOT itself is never started)", adds: "LOOT's known problems per plugin: dirty edits, missing requirements, clashes" }),
+    R({ id: "loot", kind: "own", name: "LOOT's list of known problems", status: "ok", detail: "from 17 Dec (LOOT itself is never started)", adds: "LOOT's known problems per plugin: dirty edits, missing requirements, clashes" }),
+    R({ id: "mo2_button", part: "button", name: "A Concord button in Mod Organizer", status: "missing", detail: "not added", adds: "Tools > Concord in Mod Organizer opens this window for the list you have open there" }),
     R({ id: "crash_logger", kind: "mod", name: "Crash Logger", status: "ok", detail: "9 crash logs, newest today 08:41", adds: "the Crashes card: what crashed, which mod is near it, the known fix" }),
     R({ id: "freeze_recorders", kind: "mod", name: "A freeze recorder (BlackBox, The Watcher, SkyrimDiag or Lean Crash Helper NG)", status: "missing", detail: "None found",
       adds: "freezes and hangs on the Crashes card, not only crashes", link: { url: "https://www.nexusmods.com/skyrimspecialedition/search/?gsearch=SkyrimDiag", label: "Find them on Nexus" } }),
@@ -63,7 +64,7 @@ window.Concord = window.Concord || {};
     R({ id: "ffmpeg", kind: "standalone", tool: "ffmpeg", folder: "ffmpeg", exe: "ffmpeg.exe", modes: ["ai"], name: "ffmpeg", status: "missing", where: "none", detail: "Not found",
       adds: "frames from DevBench test videos, for your AI app", link: { url: "https://ffmpeg.org/download.html", label: "Get ffmpeg" } }),
   ];
-  const HC_TECH = "[missing] houseCARL: houseCARL not found. Download houseCARL from its Nexus page (https://www.nexusmods.com/skyrimspecialedition/mods/181738) and unzip it into Concord's tools folder, or point Concord at it with concord tools set housecarl <path>";
+  const HC_TECH = "[missing] houseCARL: houseCARL not found. Download houseCARL from its Nexus page (https://www.nexusmods.com/skyrimspecialedition/mods/181738) and drop the zip on Concord's window, or point Concord at it with concord tools set housecarl <path>";
 
   const INSTANCES = [
     { path: GLOBAL, kind: "Global instance", title: "", profiles: ["Main playthrough", "Testing", "Vanilla+"], selected: "Main playthrough", game: "Skyrim Special Edition", found_by: ["global"], check: "ok" },
@@ -115,7 +116,7 @@ window.Concord = window.Concord || {};
     const done = r.status === "ok";
     return { id, need: r.need, section: r.need === "required" ? "required" : r.app ? "ai_app" : "concord", modes: r.modes, name: r.name, status: r.status,
       detail: r.detail, adds: r.adds, app: r.app, fix: done ? null : r.kind === "mod" ? "a mod: install it through Mod Organizer" : r.fix || null,
-      link: r.link ? r.link.url : null, without: r.without || null, action: r.tool && !done ? `tools set ${r.tool === "resaverpp" ? "resaver" : r.tool} <path>` : r.app ? `connect ${r.app} --part ${r.part}` : null,
+      link: r.link ? r.link.url : null, without: r.without || null, get: r.get || null, zip_here: r.zip_here || null, runtime: r.runtime || null, action: r.tool && !done ? `tools set ${r.tool === "resaverpp" ? "resaver" : r.tool} <path>` : r.app ? `connect ${r.app} --part ${r.part}` : r.id === "mo2_button" ? "connect mo2 --part button" : null,
       found_in: done ? FOUND_IN[r.where] || null : null, part: r.part || null };
   }
   // ToolChecks.cs's rows (group "tools", toolscheck020): git, 7-Zip, WHAM, the MO2 plugins, SkyLink AI
@@ -145,9 +146,16 @@ window.Concord = window.Concord || {};
     const rows = clone(ROWS).filter((r) => !mode || r.modes.includes(mode)).filter((r) => !r.app || appRow(r));
     for (const r of rows) {
       if (r.app && r.part === "server" && st.connected[r.app]) Object.assign(r, { status: "ok", detail: "Added" });
+      if (r.id === "mo2_button" && st.connected.mo2) Object.assign(r, { status: "ok", detail: `Tools > Concord in Mod Organizer (${MO2_PLUGINS}\\concord)` });
       if (r.app && r.part === "plugin" && st.plugin[r.app]) Object.assign(r, { status: "ok", detail: "Added" });
       if (r.id === "housecarl") {
-        if (st.tool.housecarl === "missing") Object.assign(r, { status: "missing", where: "none", detail: "Not installed: Concord could not find housecarl-mcp.exe", tech: HC_TECH, version: undefined });
+        // the fixed list's entry (concord tools get), the .NET it needs, and ?zip=here: its zip lies in the tools folder
+        const q = new URLSearchParams(location.search);
+        r.get = clone(GET.housecarl);
+        r.runtime = clone(NET[fake.net || q.get("net") || "own"]);
+        if (q.get("zip") === "here" || fake.zipHere) r.zip_here = CONCORD + "\\tools\\houseCARL\\houseCARL 181738 2.2.3.zip";
+        if (st.hcOff) Object.assign(r, { status: "off", where: "none", detail: "switched off by you; nothing was deleted", version: undefined, fix: null });
+        else if (st.tool.housecarl === "missing") Object.assign(r, { status: "missing", where: "none", detail: "Not installed: Concord could not find housecarl-mcp.exe", tech: HC_TECH, version: undefined });
         else if (st.tool.housecarl) Object.assign(r, { status: "ok", where: "picked", detail: "2.2.3, set by you: " + st.tool.housecarl });
       }
       if (r.id === "resaver" && st.tool.resaverpp) Object.assign(r, { status: "ok", where: "picked", detail: "1.4.1, set by you: " + st.tool.resaverpp });
@@ -179,12 +187,34 @@ window.Concord = window.Concord || {};
       restart: "Then restart Cursor.", undo: "delete those lines again." },
   };
 
+  const GET = { housecarl: { version: "2.2.3", size: 18475968, from: "https://github.com/Avick3110/houseCARL/releases/download/v2.2.3/houseCARL-2.2.3.zip", to: CONCORD + "\\tools\\houseCARL" } };
+  const NET_ROW = { name: ".NET Runtime 10 (x64)", tool: "houseCARL", page: "https://dotnet.microsoft.com/download/dotnet/10.0", pick: ".NET Runtime 10, Installers, x64" };
+  const NET = { own: { ...NET_ROW, state: "own", version: "10.0.14", system: "10.0.2" }, alone: { ...NET_ROW, state: "own", version: "10.0.14", system: null },
+    found: { ...NET_ROW, state: "found", version: "10.0.2", system: "10.0.2" }, missing: { ...NET_ROW, state: "missing", version: null, system: null } };
+
+  // tools install ARCHIVE [--name N] --dry-run --json for a dropped zip: by its file name; and the last line of the install job
+  const install = (state, name, path, more) => ({ format: "concord-tools-install/1", state, dry_run: true, message: "", name, label: { housecarl: "houseCARL", resaver: "ReSaver++" }[name] || null, expected: "housecarl-mcp.exe",
+    archive: { path, bytes: 18475968, type: /\.7z$/i.test(path) ? "7z" : /\.zip$/i.test(path) ? "zip" : "folder", files: 304, unpacked_bytes: 44000000, zone_mark: true }, installed_exists: false,
+    holds: { plugins: 0, skse_dlls: 0, meshes: 0, textures: 0, scripts: 0, programs: [] }, looks_like_mod: false, unsafe: [], fingerprint: { state: "skipped" }, notes: [], exit_code: 0, ...more });
+  function archiveAnswer(args) {
+    const path = args[2], name = /resaver/i.test(path) ? "resaver" : "housecarl", named = args.includes("--name") ? args[args.indexOf("--name") + 1] : null;
+    if (/housecarl|resaver/i.test(path)) return install("check", name, path, { program: name === "resaver" ? "cli/resaverpp-cli.exe" : "houseCARL/housecarl/server/housecarl-mcp.exe", destination: CONCORD + "\\tools\\" + (name === "resaver" ? "ReSaver++" : "houseCARL") });
+    return install("wrong", named, path, { message: "Not a program Concord runs", looks_like_mod: true, holds: { plugins: 1, skse_dlls: 1, meshes: 40, textures: 61, scripts: 0, programs: [] }, exit_code: 10 });
+  }
+  const installed = (args) => JSON.stringify(install("done", args[1] === "get" ? args[2] : args[args.indexOf("--name") + 1], args[2], { dry_run: false, installed: true, start: { ok: true, line: "houseCARL 2.2.3 answered" },
+    program_after: CONCORD + "\\tools\\houseCARL\\server\\housecarl-mcp.exe" }));
+
   function handles(args) {
-    return (args[0] === "setup" && args.includes("--json")) || args[0] === "instances" || args[0] === "connect";
+    return (args[0] === "tools" && (args[1] === "get" || args[1] === "install" || args[1] === "--json")) || (args[0] === "setup" && args.includes("--json")) || args[0] === "instances" || args[0] === "connect";
   }
   function call(args, fake) {
     const sc = fake.scenario;
     const opt = (name) => { const i = args.indexOf(name); return i > 0 ? args[i + 1] : null; };
+    if (args.join(" ") === "tools --json") return ok({ schema: "concord-tools/1", tools: setup(fake, "solo", []).rows.filter((r) => r.id === "housecarl")
+      .map((r) => ({ name: "housecarl", label: "houseCARL", found: r.status === "ok" || r.status === "warn", off: r.status === "off" })) });
+    if (args[0] === "tools" && args[1] === "install") return ok(archiveAnswer(args));
+    if (args[0] === "tools") return GET[args[2]] ? ok({ format: "concord-tools-install/1", state: "check", dry_run: true, name: args[2], installed_exists: state(fake).tool.housecarl !== "missing", get: GET[args[2]], exit_code: 0 })
+      : fail(`tools get: ${args[2]} is not on Concord's list`);
     if (args[0] === "setup") {
       if (args.includes("--apps-only")) return ok({ ai_apps: apps(fake) });
       const d = setup(fake, opt("--mode") || "solo", (opt("--apps") || "").split(";").filter(Boolean));
@@ -219,6 +249,8 @@ window.Concord = window.Concord || {};
         return ok({ app: args[1], part: "lines", action: "print", dry_run: false, state: "printed", message: "nothing was written", changes: [{ kind: "print", target: p.file, text: p.lines }], file: p.file, notes, exit: 0 });
       }
       const key = `${args[1]} ${part}${undo ? " undo" : ""}`;
+      if (args[1] === "mo2" && args.includes("--dry-run")) return ok({ app: "mo2", part, action: undo ? "undo" : "add", dry_run: true, state: "dry-run", message: "", exit: 0, notes: [],
+        changes: ["__init__.py", "button.py", "concord.png", "crashwatch.py", "launch.py", "concord_window.json"].map((f) => ({ kind: undo ? "delete" : "copy", target: `${MO2_PLUGINS}\\concord\\${f}`, text: "" })) });
       if (args.includes("--dry-run")) return DRY[key] ? ok({ app: args[1], part, action: undo ? "undo" : "add", dry_run: true, state: "dry-run", message: "", changes: DRY[key].map((t) => ({ kind: "run", target: "claude", text: t })), notes: [], exit: 0 })
         : fail(`connect ${args[1]}: no one-click part '${part}' in this release`);
     }
@@ -231,15 +263,43 @@ window.Concord = window.Concord || {};
     fake._bExtras = true;
     const st = state(fake), info = fake.info.bind(fake), run = fake.run.bind(fake);
     fake.info = async () => { const i = await info(); return st.fresh ? { ...i, workspace: null } : { ...i, workspace: i.workspace || st.workspace }; };
-    fake.pickFolder = async () => fake.nextPick !== undefined ? fake.nextPick : "D:\\Games\\Frostfall Odyssey";
+    fake.pickFolder = async (o) => o && /^settool:/.test(o.target || "") ? (fake.nextToolFolder === null ? null : toolDrop(o.target.slice(8), fake.nextToolFolder || "C:\\Modding\\Tools\\ReSaverPP")) : fake.nextPick !== undefined ? fake.nextPick : "D:\\Games\\Frostfall Odyssey";
     fake.pickTool = async (tool) => {
       // 7-Zip, WHAM, ffmpeg (Your tools' Set file..., toolscheck020)
       const OTHER = { "7z": "C:\\Users\\you\\Tools\\7-Zip\\7z.exe", wham: "C:\\Users\\you\\Tools\\WHAM\\nexus-api-tool.exe", ffmpeg: "C:\\Users\\you\\Tools\\ffmpeg\\bin\\ffmpeg.exe" };
       const path = OTHER[tool] || (tool === "housecarl" ? "C:\\Users\\you\\Downloads\\houseCARL\\server\\housecarl-mcp.exe" : "C:\\Users\\you\\Downloads\\ReSaver++\\resaverpp-cli.exe");
+      if (tool === "housecarl") st.hcOff = false;
       st.tool[tool] = path; return { path };
     };
+    fake.toolOff = async (tool, off) => { st.hcOff = !!off; return { ok: true }; };
     fake.clearTool = async (tool) => { st.tool[tool] = tool === "housecarl" ? "missing" : null; return { ok: true }; };
-    fake.useWorkspace = async ({ instance, profile }) => { st.fresh = false; st.workspace = { instance, profile, root: `${instance}\\Concord\\${profile}` }; return { root: st.workspace.root }; };
+    fake.useWorkspace = async ({ instance, profile }) => { st.fresh = false; st.workspace = { instance, profile, root: `${instance}\\Concord\\${profile}` }; fake.emit("workspace", { instance, profile }); return { root: st.workspace.root }; };
+    // Settings > Concord's data; ?own=blocked|refused|partly|busy and ?known=1 (an old list at the start)
+    const own = new URLSearchParams(location.search), OWN = own.get("own"), W = "D:\\Games\\MO2\\Concord\\Main", PC = "C:\\Users\\you\\AppData\\Local\\Concord";
+    const old = { instance: "D:\\Games\\MO2", profile: "Main", at: "2026-12-20T09:30:00" };
+    fake.owned = [];
+    if (own.has("known")) { const was = fake.info; let told = false; fake.info = async () => { const i = await was(); if (told || !i.workspace) return i; told = true; return { ...i, known: old }; }; }
+    fake.ownShow = async (o) => {
+      fake.owned.push(["show", o]);
+      if (OWN === "busy") throw { code: "busy", message: "a check is still running. Wait until it is done, or stop it, then try again" };
+      if (OWN === "refused") return { scope: o.scope, goes: [], stays: [], blockers: [], refused: "Concord does not touch D:\\Games\\MO2\\Concord\\Main: it has no workspace.json, so nothing says that it is Concord's." };
+      const go = (path, what, mb, files) => ({ path, what, bytes: Math.round(mb * 1048576), files }), stay = (path, what, why) => ({ path, what, why });
+      const goes = [go(W + "\\catalog", "what Concord read from your list", 212.4, 38), go(W + "\\cache", "what Concord read from your list", 96, 12), go(W + "\\ledger", "the history of your list", 3.1, 41)];
+      const stays = [stay("D:\\Games\\MO2\\mods\\Concord - Cleaned plugins", "a mod Concord made", "it is part of your list"), stay("D:\\Tools\\houseCARL", "houseCARL", "it is another program: remove it yourself if you do not want it")];
+      goes.push(go(PC + "\\housecarl-binding.json", "what Concord noted about houseCARL's setup", 0.01, 1));
+      if (o.scope === "fresh") stays.push(stay(PC + "\\tools.json", "the places of your tools", "a setting, not about this list")); else goes.push(go(PC + "\\tools.json", "the places of your tools", 0.01, 1));
+      if (!o.keepUndo) goes.push(go(W + "\\backups", "copies of files from before a change, for Undo", 14.2, 9)); else stays.unshift(stay(W + "\\backups", "copies of files from before a change, for Undo", "you keep the undo list"));
+      if (o.scope === "remove" || o.decisions) goes.push(go(W + "\\decisions", "your own answers and decisions", 0.1, 4)); else stays.unshift(stay(W + "\\decisions", "your own answers and decisions", "they are yours"));
+      if (o.scope === "remove") goes.push(go(PC + "\\gui", "this window's settings and history", 0.2, 5), go(PC + "\\WebView2", "this window's browser files", 31.5, 210), go(PC + "\\connect.json", "which AI apps Concord was added to", 0.01, 1));
+      return { scope: o.scope, workspace: W, profile: "Main", goes, stays, undoable: 3, keep_undo: o.keepUndo, decisions: o.decisions, bytes: goes.reduce((n, x) => n + x.bytes, 0), token: "T" + fake.owned.length,
+        blockers: OWN === "blocked" ? [{ what: "Mod Organizer is open", close: "close it; if you opened Concord from there, open it from its own folder next time" }] : [] };
+    };
+    fake.ownDo = async (o) => {
+      fake.owned.push(["do", o]);
+      if (OWN === "partly") return { state: "partly", message: "Most of Concord's data is in the Recycle Bin. 1 thing is still there.", gone: [], left: [{ path: PC + "\\perf", what: "Performance mode's notes", why: "another program has it open" }] };
+      return { state: "done", message: o.scope === "fresh" ? "Concord forgot this list. The old notes are in the Recycle Bin." : "Concord's data is in the Recycle Bin.", gone: [], left: [] };
+    };
+    fake.ownClose = async () => { fake.owned.push(["close"]); return { closing: true }; };
     fake.openToolsFolder = async (tool) => { const path = CONCORD + "\\tools" + (tool ? "\\" + ({ housecarl: "houseCARL", resaverpp: "ReSaver++" }[tool] || tool) : ""); fake.opened.push(["tools", path]); return { path }; };
     // connect (not --dry-run / --print) is a write in the host's CommandPolicy; until the fake's isWrite knows it,
     // the fake hands out its token here (NEEDS_FROM_WEB_A.md item 10)
@@ -276,23 +336,28 @@ window.Concord = window.Concord || {};
     fake.resetLogs = async () => { st.logs.set = null; return fake.logsWhere(); };
     // a tool dropped on a row or the tools panel (tooldrop020): the host's answer as BridgeHost.SetDroppedToolAsync gives
     // it. The sample knows: resaverpp-cli.exe / ReSaverPP.exe / a ReSaverPP folder, housecarl-mcp.exe, and D:\Tools\Both
-    // (both tools: the page asks which); anything else is refused
+    // (both tools: the page asks which); a zip, 7z or rar goes to the install dialog; a folder in Downloads is asked about
+    // (copy it, or use it there); anything else is refused
     const KNOWN = { housecarl: ["houseCARL", "housecarl-mcp.exe"], resaver: ["ReSaver++", "resaverpp-cli.exe"] };
     const kept = {};
-    const toolDrop = (which, path) => {
+    const toolDrop = (which, path, use) => {
       const leaf = path.split("\\").pop().toLowerCase(), dir = /\.exe$/i.test(path) ? path.slice(0, path.lastIndexOf("\\")) : path;
-      const hits = Object.keys(KNOWN).filter((k) => leaf === KNOWN[k][1] || (k === "resaver" && (leaf === "resaverpp.exe" || leaf === "resaverpp")) || leaf === "both")
+      const hits = Object.keys(KNOWN).filter((k) => leaf === KNOWN[k][1] || (k === "resaver" && (leaf === "resaverpp.exe" || leaf === "resaverpp")) || (k === "housecarl" && leaf === "housecarl") || leaf === "both")
         .filter((k) => which === "any" || which === k);
       const reply = { target: "settool", how: "dropped", path, tool: which === "any" ? null : which };
+      if (/\.(zip|7z|rar)$/i.test(path)) return Object.assign(reply, { archive: true });
+      if (leaf === "housecarl-setup.exe") return Object.assign(reply, { refused: "This is houseCARL's setup program, which is only for AI apps. Drop the zip instead" });
       if (!hits.length) return Object.assign(reply, { refused: which === "any" ? `Concord found no program of a tool it runs in ${path} or in the folders right inside it`
         : `${path.split("\\").pop()} is not ${KNOWN[which][0]}'s ${KNOWN[which][1]}` });
       if (hits.length > 1) { const id = "k" + Math.random().toString(36).slice(2); kept[id] = path; return Object.assign(reply, { dropId: id, choose: hits.map((k) => ({ tool: k, label: KNOWN[k][0], exe: dir + "\\" + KNOWN[k][1] })) }); }
       const k = hits[0], exe = dir + "\\" + KNOWN[k][1];
+      if (/\\Downloads\\/i.test(path) && !use) { const id = "k" + Math.random().toString(36).slice(2); kept[id] = path;
+        return Object.assign(reply, { tool: k, label: KNOWN[k][0], exe, ask: true, folder: dir, recommend: true, can_copy: true, dropId: id }); }
       st.tool[k === "resaver" ? "resaverpp" : k] = exe;
       return Object.assign(reply, { tool: k, label: KNOWN[k][0], exe });
     };
     const routeDrop = fake.routeDrop.bind(fake);
-    fake.routeDrop = async (dropId, target) => kept[dropId] && /^settool:/.test(target) ? toolDrop(target.slice(8), kept[dropId]) : routeDrop(dropId, target);
+    fake.routeDrop = async (dropId, target) => kept[dropId] && /^(settool|use):/.test(target) ? toolDrop(target.split(":")[1], kept[dropId], /^use:/.test(target)) : routeDrop(dropId, target);
     fake.simulateDrop = async (target, path) => {
       fake.emit("drag", { over: false });
       if (/^settool:/.test(target)) { fake.emit("drop", { target, path, tool: toolDrop(target.slice(8), path) }); return; }
@@ -302,5 +367,5 @@ window.Concord = window.Concord || {};
     };
   }
 
-  C.SAMPLE_B = { handles, call, adapterExtras, APPS, ROWS, INSTANCES, CHECKS };
+  C.SAMPLE_B = { handles, call, installed, adapterExtras, APPS, ROWS, INSTANCES, CHECKS };
 })(window.Concord);

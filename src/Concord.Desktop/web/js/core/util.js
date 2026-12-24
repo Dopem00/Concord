@@ -40,32 +40,44 @@ window.Concord = window.Concord || {};
   // setup's houseCARL row says houseCARL is not there: "missing" (before 0.2.0) or "info" with "not found" (Preflight since
   // 0.2.0: recommended, not required). The one test for it; Home, the Plugin check, Hotkeys, Patch tracking, Check again,
   // Settings and Get ready all ask this (Grok p369). No row = setup has not run: not known, so not missing.
-  const houseCarlGone = (row) => !!row && (row.status === "missing" || row.status === "info");
+  // "off" = the person switched it off ("Do not use houseCARL"): not used either, but a choice (C.noHc.isOff)
+  const houseCarlGone = (row) => !!row && (row.status === "missing" || row.status === "info" || row.status === "off");
   // Copy for help (0.2.1): the same text as the CLI's HelpText (crashes --share N), for a finding of a card and for a crash
   // report written before 0.2.1 (no "share" in it). No personal paths: a user folder becomes %USERPROFILE%.
   const anonymize = (t) => String(t ?? "").replace(/\b[A-Za-z]:[\\/]+Users[\\/]+(?:[^\\/"'<>|:*?\r\n]+(?=[\\/])|[^\\/\s"'<>|:*?]+)/gi, "%USERPROFILE%");
   const versionLine = (v) => [v.game, v.skse ? "SKSE " + v.skse : "", v.logger, v.concord ? "Concord " + v.concord : ""].filter(Boolean).join(", ");
+  // "Skyrim SSE v1.7.104" (a log) and "Skyrim 1.7.104.0" (the DLL check) are the same game
+  const gameOf = (t) => ((String(t || "").match(/\d+(?:\.\d+)+/) || [""])[0]).split(".").slice(0, 3).join(".");
   const ymd = (iso) => iso ? String(iso).slice(0, 10) : "?";
   const share = {
     anonymize,
     crash(g, v) {
       if (g.share) return g.share;
       const files = g.files || [];
+      const kc = (g.known_causes || [])[0];
       const cause = g.verdict === "understood" && g.mod ? `marked as caused by the mod ${g.mod}` : g.verdict === "harmless" ? "marked harmless"
+        : kc ? `${kc.head}: ${kc.title}`
         : g.mod ? `it happened in the mod ${g.mod}'s own SKSE plugin` : g.family_label || "";
       const lines = [`**Skyrim crash: ${g.exception || "a crash"} in ${g.where}**`,
         `- Where: \`${g.location}\`${g.address_id ? ` (Address Library id ${g.address_id})` : ""}`,
         `- Seen: ${files.length === 1 ? `once, ${ymd(g.last)}` : `${files.length} times, ${ymd(g.first)} to ${ymd(g.last)}`}${g.sessions_kept ? `; in ${g.sessions_with} of the last ${g.sessions_kept} game sessions` : ""}`,
         `- Named cause: ${cause || "none named yet (the lines below are what sat near the crash: leads, not a verdict)"}`];
       if (g.reopened) lines.push("- It came back after it was marked fixed.");
+      else if (g.came_back_say) lines.push(`- It ${g.came_back_say.replace("your note", "a note")}.`);
+      for (const c of g.known_causes || []) lines.push(`- Known cause to check: ${c.mods.map((m) => `${m.name}${m.version ? " " + m.version : ""} (${m.url})`).join(" and ")}. ${c.have}.`);
       for (const f of g.known_fixes || []) lines.push(`- Known fix: ${f.name}${f.url ? ` (${f.url})` : ""}: ${f.installed_in ? "installed" : "not installed"}`);
       if (!(g.known_fixes || []).length) lines.push("- Known fix: none known for this crash");
+      if ((g.near || []).length) lines.push(`- Nearest object: ${g.near[0].say}`);
+      if ((g.shared || []).length) lines.push(`- The same in all ${files.length} logs: ${g.shared.join("; ")}`);
       if ((g.dlls || []).length) lines.push(`- SKSE plugins near it: ${g.dlls.slice(0, 4).join("; ")}`);
       if ((g.plugins || []).length) lines.push(`- Plugins near it: ${g.plugins.slice(0, 5).join("; ")}`);
-      const vl = versionLine(Object.assign({}, v, { game: g.game || v.game, logger: g.logger || v.logger }));
+      // a log of another game version: today's SKSE did not run then, so it has a line of its own
+      const then = gameOf(g.game) && gameOf(v.game) && gameOf(g.game) !== gameOf(v.game);
+      const vl = versionLine(Object.assign({}, v, { game: g.game || v.game, logger: g.logger || v.logger }, then ? { skse: "" } : {}));
       if (vl) lines.push(`- Versions: ${vl}`);
+      if (then) lines.push(`- Now installed: ${versionLine({ game: v.game, skse: v.skse })} (the crash is from another game version)`);
       if (files.length) lines.push(`- Newest log: ${files[files.length - 1].split(/[\\/]/).pop()} (attach it, or paste it to a paste site)`);
-      lines.push("(Summary by Concord's crash check: the cause and fix lines are what the log matches, not a final verdict.)");
+      lines.push("- The cause and fix lines are what the log matches, not a final verdict.", "(Made with Concord: https://www.nexusmods.com/skyrimspecialedition/mods/204041)");
       return anonymize(lines.join("\n"));
     },
     finding(f, v) {
@@ -73,7 +85,7 @@ window.Concord = window.Concord || {};
       for (const d of (f.details || []).filter(Boolean).slice(0, 6)) lines.push(`- ${d}`);
       const vl = versionLine(v || {});
       if (vl) lines.push(`- Versions: ${vl}`);
-      lines.push("(Summary by Concord's check.)");
+      lines.push("(Made with Concord: https://www.nexusmods.com/skyrimspecialedition/mods/204041)");
       return anonymize(lines.join("\n"));
     },
     // the versions the status knows: game, SKSE (the DLL check), Concord

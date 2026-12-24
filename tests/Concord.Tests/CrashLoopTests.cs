@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Concord.Core.Util;
 using Concord.Core.Verify;
 
 namespace Concord.Tests;
@@ -37,7 +38,7 @@ public static class CrashLoopTests
     [
         new("t-door", "Test Door Fix", "Someone", false, "https://example.invalid/door", "a null cell in a door path", "a test",
             [new CrashAt(new Regex(@"^SkyrimSE\.exe\+0*1B4D9F$", RegexOptions.IgnoreCase), null)],
-            [new Regex("TeleportDoorSearch::", RegexOptions.IgnoreCase)], []),
+            [new CrashAt(new Regex("TeleportDoorSearch::", RegexOptions.IgnoreCase), null)], []),
     ];
 
     [Test]
@@ -268,6 +269,17 @@ public static class CrashLoopTests
             Assert.Equal("Test Door Fix", tracked["cause"]!.GetValue<string>(), "the cause from the log");
             Assert.Equal("13663", tracked["address_id"]!.GetValue<string>(), "the id from the log");
             Assert.True(File.Exists(Path.Combine(s.Ws, "decisions", "crash-loop.json")), "the workspace's store");
+
+            // a log named as the crash check names it (the window's Watch for it): found in the folder that check read
+            Json.Write(s.State("crashes.json"), new CrashReport { Folder = logs, Logs = 1 });
+            (code, text) = s.Run("crash", "loop", "track", "--store", Path.Combine(s.Root, "named.json"), "--workspace", s.Ws, "--crash-log", Path.GetFileName(baseline), "--fix", "the same by name", "--json");
+            Assert.Equal(0, code, "track by the crash list's name: " + text);
+            // the log was deleted since: the signature the crash check kept is watched
+            Json.Write(s.State("crashes.json"), new CrashReport { Folder = logs, Logs = 1, Groups = [new CrashGroup { Signature = "EXCEPTION_ACCESS_VIOLATION at Snow.dll+0012AB", Where = "mod 'Snowy Paths'", Files = ["deleted.log"] }] });
+            (code, text) = s.Run("crash", "loop", "track", "--store", Path.Combine(s.Root, "gone.json"), "--workspace", s.Ws, "--crash-log", "deleted.log", "--fix", "updated it", "--json");
+            Assert.Equal(0, code, "a deleted log of the list: " + text);
+            Assert.True(text.Contains("snow.dll", StringComparison.OrdinalIgnoreCase) && text.Contains("Snowy Paths"), "its signature and cause: " + text);
+            Assert.Equal(1, s.Run("crash", "loop", "track", "--crash-log", "not-there.log", "--fix", "x").Code, "a log that is not there");
 
             (code, text) = s.Run("crash", "loop", "track", "--signature", "nonsense", "--cause", "x", "--fix", "y");
             Assert.Equal(1, code, "a bad signature is refused");

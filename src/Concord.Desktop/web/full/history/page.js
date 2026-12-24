@@ -115,8 +115,8 @@ window.Concord = window.Concord || {};
       ${since ? sinceGoodPanel(since) : ""}
       <div class="grid2"><div class="panel timeline"><h3>Changes</h3>
         ${on && !(ledger || []).some((e) => e.id === on) ? `<p class="small" role="status">${badge("grey", "Not found")} No line ${esc(on)} in Concord's notes for this list.</p>` : ""}
-        ${ledger && ledger.length ? ledger.map((e) => `<div class="ev${e.id === on ? " on" : ""}" data-ledger-id="${esc(e.id)}"${e.id === on ? ` aria-current="true"` : ""}><span class="small muted">${e.id === on ? `${badge("gold", "This change")} ` : ""}${esc(day(e.when))}${e.approx ? " (about)" : ""}</span><span>${badge(...(F.ledger.KIND[e.kind] || ["grey", e.kind]))}</span><span>${esc(e.what)}${e.corrected ? ` ${badge("grey", "corrected")}` : ""}<br><span class="small muted">${e.why ? "Why: " + esc(e.why) : "No reason written down"}${e.backup ? " &middot; backup " + esc(e.backup) : ""} ${whose(e.source) ? " &middot; " + esc(whose(e.source)) : ""}</span></span></div>`).join("")
-          : `<p class="muted">Nothing written down yet. Concord adds a line for every change it makes; you can add your own, or bring in MO2's backups.</p>`}
+        ${ledger && ledger.length ? ledger.map((e) => `<div class="ev${e.id === on ? " on" : ""}" data-ledger-id="${esc(e.id)}"${e.id === on ? ` aria-current="true"` : ""}><span class="small muted">${e.id === on ? `${badge("gold", "This change")} ` : ""}${esc(day(e.when))}${e.approx ? " (about)" : ""}</span><span>${badge(...(F.ledger.KIND[e.kind] || ["grey", e.kind]))}</span><span>${esc(F.ledger.said(e))}${e.corrected ? ` ${badge("grey", "corrected")}` : ""}<br><span class="small muted">${e.why ? "Why: " + esc(F.ledger.why(e)) : "No reason written down"}${e.backup ? ` &middot; <span title="${esc(e.backup)}">a copy from before is kept</span>` : ""} ${whose(e.source) ? " &middot; " + esc(whose(e.source)) : ""}</span></span></div>`).join("")
+          : `<p class="muted">Concord has no change of this list in its notes yet. It writes down what it changes itself. What you change in Mod Organizer it learns from MO2's own backups: press Import from MO2 backups. You can also write down a change yourself.</p>`}
         <div class="row" data-fs="mt-10px"><button class="btn" data-record>+ Write down a change</button><button class="btn ghost" data-import>Import from MO2 backups</button></div>${cmd("ledger show")}</div>
       <div>${decisionsPanel(d)}
         <div class="panel"><h3>Something broke since last week?</h3><p class="small muted">Pick a good and a bad play session. Concord lists the changes between them, most likely cause first, and how to undo them half at a time.</p>
@@ -157,7 +157,8 @@ window.Concord = window.Concord || {};
       ${lost.length ? `<div class="err" role="alert"><h3>&#x26A0; ${plural(lost.length, "hand edit is", "hand edits are")} lost</h3><p>An update or a reinstall put the original file back. Each row below says how to do it again.</p></div>` : ""}
       ${items.length ? `<div class="panel"><table><thead><tr><th>Mod and file</th><th>What you changed</th><th>Now</th><th>How to do it again</th></tr></thead><tbody>${items.map((x) => `<tr><td class="small"><b>${esc(x.mod)}</b><br><span class="mono">${esc(x.file || "(no file named)")}</span></td><td class="small">${esc(x.value)}${x.why ? `<br><span class="muted">Why: ${esc(x.why)}</span>` : ""}</td><td>${stateBadge(x)}</td><td class="small">${esc(x.how || "")}</td></tr>`).join("")}</tbody></table>
         <div class="row" data-fs="mt-10px">${owed.length ? `<button class="btn primary" data-redo>Redo lost edits</button>` : ""}<button class="btn" data-act="check" data-title="Check hand edits" data-args='["redo","check"]'>&#x21BB; Check them now</button><button class="btn ghost" data-act="report" data-path="state\\redo.md">Full report</button></div></div>`
-        : `<div class="panel"><p class="muted">No hand edits written down. When you change a file inside someone else's mod, Concord can warn you when an update undoes it. Your AI app can write the edit down for you.</p>${cmd("redo add")}</div>`}
+        : `<div class="panel"><p class="muted">No hand edits written down. When you change a file inside someone else's mod, write it down here. Concord then warns you when an update undoes it.</p></div>`}
+      <div class="row mb16"><button class="btn" data-hand-edit>+ Write down a hand edit</button></div>
       ${cmd("redo check · redo apply --dry-run · then redo apply --yes")}`;
   }
 
@@ -185,20 +186,44 @@ window.Concord = window.Concord || {};
   }
 
   // ---------- dialogs (writes: token first) ----------
-  async function record(ctx) {
-    const v = { kind: "setting", what: "", why: "" };
+  // a hand edit (redo add): the mod's folder and the file as the user names them; "the exact values" lets Redo lost edits
+  // write them again by itself
+  // v, missing: the question again with what was typed, when a needed box was empty
+  async function handEdit(ctx, v, missing) {
+    v = v && v.mod != null ? v : { mod: "", file: "", change: "", set: "", why: "" };
+    const F_ = [["mod", "The mod", "its name in Mod Organizer"], ["file", "The file you changed", "for example: SKSE/Plugins/SomeMod.ini"], ["change", "What you changed", "for example: turned the camera shake off"],
+      ["set", "The exact values (optional)", "for example: fShake=0.0"], ["why", "Why (optional)", "for example: it made me dizzy"]];
+    const r = await ctx.openModal(`<h2 id="modal-title">Write down a hand edit</h2>
+      <p class="small">One entry goes into Concord's notes for this list. Your mods stay as they are. With the exact values written down, Concord can put them back after an update; you see the change and say yes first.</p>
+      ${F_.map(([k, t, ph]) => `<label class="small" for="edit-${k}" data-fs="block-mt-8px">${t}</label><input id="edit-${k}" type="text" data-edit="${k}" data-fs="width-100" placeholder="${ph}" value="${esc(v[k])}">`).join("")}
+      ${missing ? `<p class="small" role="alert">${missing}</p>` : ""}
+      <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn ghost" id="no" data-close>Cancel</button><button class="btn primary" data-close="ok">Write it down</button></div>
+      ${cmd('redo add --mod "<mod>" --file "<file>" --change "<what>"')}`,
+      (m) => m.querySelectorAll("[data-edit]").forEach((i) => i.addEventListener("input", () => { v[i.dataset.edit] = i.value.trim(); })));
+    if (r !== "ok") return;
+    if (!v.mod || !v.file || !v.change) return handEdit(ctx, v, "Nothing written yet: name the mod, the file and what you changed.");
+    const args = ["redo", "add", "--mod", v.mod, "--file", v.file, "--change", v.change].concat(v.set ? ["--set", v.set] : [], v.why ? ["--why", v.why] : []);
+    const j = await F.write(ctx, "Write down a hand edit", args, { id: "hand-edit" });
+    if (j && j.state === "done") { F.toast("&#x2714; Written down."); if (F.ctx && F.ctx.rerender) F.ctx.rerender(); }
+    else if (j) F.toast(`&#x2716; Not written: ${esc((j.error && j.error.first_line) || "the step did not finish")}`);
+  }
+
+  async function record(ctx, v, missing) {
+    v = v && v.what != null ? v : { kind: "setting", what: "", why: "" };
     const r = await ctx.openModal(`<h2 id="modal-title">Write down a change</h2>
       <p class="small">One line goes into Concord's notes for this list (its ledger). Nothing else changes. Lines are never edited later; a wrong line is corrected by a new one.</p>
-      <label class="small" for="rk">What kind of change</label><select id="rk">${[["deploy", "a new file or mod I put in"], ["update", "a mod update"], ["setting", "a setting I changed"], ["mo2", "a change in Mod Organizer (turned on, off, moved)"], ["revert", "I undid something"]].map(([k, t]) => `<option value="${k}"${k === "setting" ? " selected" : ""}>${t}</option>`).join("")}</select>
-      <label class="small" for="rw" data-fs="block-mt-8px">What changed</label><input id="rw" type="text" data-fs="width-100" placeholder="for example: Frost Armour Pack 2.1.0 to 2.2.0">
-      <label class="small" for="ry" data-fs="block-mt-8px">Why (optional)</label><input id="ry" type="text" data-fs="width-100" placeholder="for example: crash on equip">
+      <label class="small" for="rk">What kind of change</label><select id="rk">${[["deploy", "a new file or mod I put in"], ["update", "a mod update"], ["setting", "a setting I changed"], ["mo2", "a change in Mod Organizer (turned on, off, moved)"], ["revert", "I undid something"]].map(([k, t]) => `<option value="${k}"${k === v.kind ? " selected" : ""}>${t}</option>`).join("")}</select>
+      <label class="small" for="rw" data-fs="block-mt-8px">What changed</label><input id="rw" type="text" data-fs="width-100" placeholder="for example: Frost Armour Pack 2.1.0 to 2.2.0" value="${esc(v.what)}">
+      <label class="small" for="ry" data-fs="block-mt-8px">Why (optional)</label><input id="ry" type="text" data-fs="width-100" placeholder="for example: crash on equip" value="${esc(v.why)}">
+      ${missing ? `<p class="small" role="alert">${missing}</p>` : ""}
       <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn ghost" id="no" data-close>Cancel</button><button class="btn primary" data-close="ok">Write it down</button></div>
       ${cmd('ledger record --kind <kind> --what "<what>" --why "<why>" --source user')}`,
       (m) => { m.querySelector("#rk").addEventListener("change", (e) => { v.kind = e.target.value; }); m.querySelector("#rw").addEventListener("input", (e) => { v.what = e.target.value.trim(); }); m.querySelector("#ry").addEventListener("input", (e) => { v.why = e.target.value.trim(); }); });
-    if (r !== "ok" || !v.what) { if (r === "ok") F.toast("Nothing written: say what changed."); return; }
+    if (r !== "ok") return;
+    if (!v.what) return record(ctx, v, "Nothing written yet: say what changed.");
     const args = ["ledger", "record", "--kind", v.kind, "--what", v.what, "--source", "user"].concat(v.why ? ["--why", v.why] : []);
     const j = await F.write(ctx, "Write down a change", args, { id: "record" });
-    if (j && j.state === "done") F.toast("&#x2714; Written down.");
+    if (j && j.state === "done") { F.toast("&#x2714; Written down."); if (F.ctx && F.ctx.rerender) F.ctx.rerender(); }
     else if (j) F.toast(`&#x2716; Not written: ${esc((j.error && j.error.first_line) || "the step did not finish")}`);
   }
 
@@ -247,7 +272,7 @@ window.Concord = window.Concord || {};
       : changesView(ctx, parts[1] === "entry" && parts[2] ? decodeURIComponent(parts[2]) : null),
     bind(root, ctx, parts) {
       const on = (sel, fn) => root.querySelectorAll(sel).forEach((b) => b.addEventListener("click", () => fn(ctx)));
-      on("[data-record]", record); on("[data-import]", importMo2); on("[data-bisect]", bisect); on("[data-redo]", redoLost);
+      on("[data-record]", record); on("[data-import]", importMo2); on("[data-bisect]", bisect); on("[data-redo]", redoLost); on("[data-hand-edit]", handEdit);
       on('[data-since="mark"]', markGood);
       on('[data-since="refresh"]', () => { if (F.ctx && F.ctx.rerender) F.ctx.rerender(); });
       // review routes: #history/record, #history/import, #history/bisect open their dialog at once
@@ -257,5 +282,5 @@ window.Concord = window.Concord || {};
       if (mark && mark.scrollIntoView) mark.scrollIntoView({ block: "center" });
     }
   });
-  F.history = { changesView, decisions, record, importMo2, bisect, sinceGood, sinceGoodPanel, markGood, redoLost };
+  F.history = { changesView, decisions, record, importMo2, bisect, sinceGood, sinceGoodPanel, markGood, redoLost, handEdit };
 })(window.Concord);

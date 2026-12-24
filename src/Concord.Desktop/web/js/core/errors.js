@@ -13,7 +13,7 @@ window.Concord = window.Concord || {};
     // quick win 5: concord.exe never reached its own code (a .NET host status code) or Windows would not start it
     { id: "dotnet", test: (e) => e.error_key === "dotnet",
       title: "Concord could not start .NET",
-      body: () => `The .NET files in Concord's folder are missing or damaged. Unzip the whole Concord download into its folder again, then try again. (Only if you built Concord yourself: ${C.util.ext(DOTNET_PAGE, "get .NET 10 from Microsoft")}.) Nothing was changed.`,
+      body: () => `The .NET files in Concord's folder are missing or damaged. Unzip the whole Concord download into its folder again, then try again. (Only if you built Concord yourself: ${C.util.ext(dotnetPage(10), "get .NET 10 from Microsoft")}.) Nothing was changed.`,
       html: true, actions: ["retry", "copy"] },
     { id: "start-failed", test: (e) => e.error_key === "start-failed" || e.code === "start-failed",
       title: "Windows did not start concord.exe",
@@ -38,6 +38,8 @@ window.Concord = window.Concord || {};
     { id: "mo2-profile", test: (e) => e.error_key === "profile-not-selected" || /houseCARL reads the profile MO2 has selected/.test(e.first_line),
       title: "MO2 has another profile selected",
       body: (e) => {
+        const none = (e.first_line.match(/none selected yet.*select '([^']*)'/) || [])[1];
+        if (none) return `Mod Organizer has no profile selected yet. Open it once, select <b>${C.util.esc(none)}</b>, close it and check again.`;
         const q = e.first_line.match(/'([^']*)'[^']*'([^']*)'/) || [];
         return `The plugin check reads the profile MO2 has open, and that is <b>${C.util.esc(q[1] || "another one")}</b>, not <b>${C.util.esc(q[2] || "this one")}</b>. Concord stopped before the plugin check so the results are not mixed up. Switch MO2 to ${C.util.esc(q[2] || "this profile")} and check again.`;
       },
@@ -50,6 +52,15 @@ window.Concord = window.Concord || {};
       title: "houseCARL does not know which Mod Organizer to read",
       body: () => "A newly downloaded houseCARL asks an AI app for its Mod Organizer folder the first time, and there is none here. This window tells houseCARL the folder of your list every time it starts it, so press Check again.",
       actions: ["retry", "copy"] },
+    // no .NET on this PC (0x80008083): houseCARL's own exe never starts
+    { id: "housecarl-dotnet", test: (e) => HOUSECARL_NET.test(e.first_line),
+      title: "houseCARL needs .NET, and this PC does not have it",
+      body: (e) => `Without it the plugin check cannot run. ${C.util.ext(dotnetPage(housecarlNet(e.first_line)), `Get the .NET ${housecarlNet(e.first_line)} Runtime from Microsoft`)} (.NET Runtime, x64), install it, then check again. Everything else in Concord works without it.`,
+      html: true, actions: ["retry", "copy"] },
+    { id: "housecarl-off", test: (e) => /houseCARL is switched off/.test(e.first_line),
+      title: "houseCARL is switched off",
+      body: () => `You chose Do not use houseCARL, and this step needs it. Everything else in Concord works without it. <a href="#settings">Settings</a> has the switch.`,
+      html: true, actions: ["settings", "copy"] },
     { id: "housecarl-missing", test: (e) => e.error_key === "housecarl-missing" || HOUSECARL_MISSING.test(e.first_line),
       title: "This needs houseCARL",
       // recommended, not required (the user 21 Dec): one line with its download page, never a dead end
@@ -57,7 +68,12 @@ window.Concord = window.Concord || {};
       html: true, actions: ["settings", "copy"] },
     { id: "housecarl-other", test: (e) => e.error_key === "housecarl-other-instance" || /houseCARL's load_order_status failed|houseCARL is bound to|another MO2 instance/i.test(e.first_line),
       title: "houseCARL is set to another Mod Organizer",
-      body: () => "houseCARL is set to another MO2 setup than this list, so Concord did not trust its answers. Point houseCARL at this MO2 (its own setting) and check again.",
+      body: () => "houseCARL is set to another MO2 setup than this list, so Concord did not trust its answers. Press Check again. If it says the same, get the newest houseCARL, or switch it off in Settings: the other checks work without it.",
+      actions: ["retry", "copy"] },
+    // houseCARL's or Windows' words for "no internet" sat inside "This check stopped. houseCARL ... failed" (try021)
+    { id: "no-internet", test: (e) => /couldn['’]t reach Nexus|need an internet connection|No such host is known|\(api\.nexusmods\.com:443\)/i.test(e.first_line),
+      title: "No connection to Nexus",
+      body: () => "Nexus did not answer. Is this PC online, and does a firewall let Concord through? Nothing was changed, and the checks that only read this PC work without internet. Press Check again when you are online.",
       actions: ["retry", "copy"] },
     { id: "housecarl-down", test: (e) => /houseCARL (did not answer|not reachable|MCP)|housecarl-mcp.*(exited|timed out)/i.test(e.first_line),
       title: "houseCARL did not answer",
@@ -115,7 +131,10 @@ window.Concord = window.Concord || {};
   // houseCARL is recommended, not required (the user 21 Dec): a part that needs it says so in one line with its page
   const HOUSECARL_PAGE = "https://www.nexusmods.com/skyrimspecialedition/mods/181738";
   const HOUSECARL_MISSING = /houseCARL( server)? not found/;
-  const DOTNET_PAGE = "https://dotnet.microsoft.com/download/dotnet/10.0";
+  // said by houseCARL's failed start, or by Concord before it starts it (DotNet.cs); the number is the .NET it needs
+  const HOUSECARL_NET = /houseCARL needs the \.NET(?: (\d+))?|\.NET[^.]* Runtime (\d+) \(x64\) is missing\. houseCARL/;
+  const housecarlNet = (line) => { const m = HOUSECARL_NET.exec(String(line || "")) || []; return m[1] || m[2] || "10"; };
+  const dotnetPage = (v) => `https://dotnet.microsoft.com/download/dotnet/${v}.0`;
   const NOT_RUN = /'concord (\w+)' has not run in this workspace/;
   function needsHouseCarl() {
     return `This part needs houseCARL, which is recommended, not required: ${C.util.ext(HOUSECARL_PAGE, "get houseCARL")}.`;
@@ -134,5 +153,5 @@ window.Concord = window.Concord || {};
     return { id: rule.id, title: typeof rule.title === "function" ? rule.title(x) : rule.title, body, html: !!rule.html, actions: rule.actions, detail };
   }
 
-  C.errors = { EXIT, RULES, explain, HOUSECARL_PAGE, needsHouseCarl, lineHtml };
+  C.errors = { EXIT, RULES, explain, housecarlNet, HOUSECARL_PAGE, needsHouseCarl, lineHtml };
 })(window.Concord);

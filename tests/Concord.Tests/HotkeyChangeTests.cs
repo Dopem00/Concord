@@ -334,6 +334,18 @@ public static class HotkeyChangeTests
     });
 
     [Test]
+    public static void A_key_that_is_changed_is_never_told_as_failed_because_of_the_list() => With(sb =>
+    {
+        Preview(sb, IniId, "F7");
+        // another program has the list open at that moment
+        using var held = File.Open(sb.State("hotkeys.md"), FileMode.Open, FileAccess.Read, FileShare.Read);
+        var (code, text) = sb.Run("hotkeys", "set", IniId, "--key", "F7", "--apply");
+        Assert.True(code == 0, "changed: " + text);
+        Assert.Contains("Done", text, "says so");
+        Assert.Contains("could not be renewed", text, "and what is not up to date");
+    });
+
+    [Test]
     public static void Apply_needs_the_preview_and_closed_programs() => With(sb =>
     {
         var (code, text) = sb.Run("hotkeys", "set", IniId, "--key", "F7", "--apply");
@@ -474,6 +486,45 @@ public static class HotkeyChangeTests
         File.WriteAllText(notes, "{ broken");
         Assert.Equal(0, sb.Run("hotkeys", "undo", b, "--apply").Code, "the undo works with them damaged");
         Assert.Contains("iLanternKey = 37", File.ReadAllText(Ours(sb, "MCM/Settings/Lantern_Id.ini")), "back to the key before");
+    });
+
+    /// <summary>Review 24 Dec: as in SettingsPageTests, for keys.</summary>
+    [Test]
+    public static void A_key_change_without_its_record_keeps_its_key() => With(sb =>
+    {
+        TurnOn(sb);
+        var file = Ours(sb, "MCM/Settings/Lantern_Id.ini");
+        var a = S(Set(sb, HelperId, "K")["id"]);
+        var record = Path.Combine(sb.State("hotkey-changes"), a + ".json");
+        var whole = File.ReadAllText(record);
+        File.WriteAllText(record, "{ \"id\": \"cut");
+        var b = S(Set(sb, "mcmhelper:Lantern_Id Shown|iWickKey:Controls", "F7")["id"]);
+        var text = File.ReadAllText(file);
+        Assert.True(text.Contains("iLanternKey = 37") && text.Contains("iWickKey = 65"), "the next key leaves the first one in: " + text);
+        var (code, said, err) = sb.RunSplit("hotkeys", "undo", b, "--apply");
+        Assert.Equal(0, code, said + err);
+        Assert.Contains(a, err, "the damaged record is named");
+        Assert.True(File.Exists(file) && File.ReadAllText(file).Contains("iLanternKey = 37"), "the undo does not take the first key away");
+        File.WriteAllText(record, whole);
+        Assert.Equal(0, sb.Run("hotkeys", "undo", a, "--apply").Code, "with its record back the first one can be undone");
+    }, mods =>
+    {
+        mods["mods/Lantern/MCM/Config/Lantern_Id/config.json"] = Menu("Lantern_Id", Keymap("iLanternKey:Controls", "Lantern key", "ModSettingInt"), Keymap("iWickKey:Controls", "Wick key", "ModSettingInt"));
+        mods["mods/Lantern/MCM/Config/Lantern_Id/settings.ini"] = "[Controls]\niLanternKey=48\niWickKey=49\niOther=5\n";
+        mods["mods/Lantern/SKSE/Plugins/Lantern.dll"] = "\0Data\\MCM\\Settings\\Lantern_Id.ini\0iLanternKey\0iWickKey\0";
+    });
+
+    [Test, System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static void A_key_file_that_cannot_be_read_back_goes_away_again() => With(sb =>
+    {
+        TurnOn(sb);
+        var dir = Directory.CreateDirectory(Path.Combine(sb.Root, "mods", Mod, "SKSE", "Plugins"));
+        using var closed = NoReading.In(dir);
+        Preview(sb, IniId, "F7");
+        var (code, text) = sb.Run("hotkeys", "set", IniId, "--key", "F7", "--apply");
+        Assert.True(code != 0, text);
+        Assert.False(File.Exists(Ours(sb, "SKSE/Plugins/FarView.ini")), "no file is left that no record names: " + text);
+        Assert.Contains("nothing changed", text, "and it says so");
     });
 
     // ------------------------------------------------------------------ changed in the game, by hand, by an update

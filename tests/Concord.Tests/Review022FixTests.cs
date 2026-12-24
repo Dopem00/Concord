@@ -63,6 +63,14 @@ public static class Review022FixTests
     });
 
     [Test]
+    public static void A_change_of_another_mo2_folder_is_not_undone_here()
+    {
+        var s = new Mo2ChangeSession { ProfileDir = @"C:\A\profiles\Test" };
+        Assert.Null(Mo2Change.MadeElsewhere(s, @"c:\a\profiles\Test\"), "the same folder, written another way");
+        Assert.Contains("another MO2 folder", Mo2Change.MadeElsewhere(s, @"C:\B\profiles\Test")!, "another one");
+    }
+
+    [Test]
     public static void An_ignored_mod_keeps_the_number_sign_in_its_name()
     {
         using var sb = new Sandbox();

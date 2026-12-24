@@ -27,18 +27,24 @@ public static partial class Program
     /// <summary>The full version's additions (lanes C, D, E and the full integration): Concord Desktop shows a later screen
     /// only when the concord.exe beside it names that screen's capability.</summary>
     internal static readonly string[] FullCapabilities =
-        ["tools-install", "tools-json", "conflicts-summary", "hotkeys-summary", "decisions-json", "devbench", "perf", "perf-status-json",
+        ["tools-install", "tools-json", "tools-off", "conflicts-summary", "hotkeys-summary", "decisions-json", "devbench", "perf", "perf-status-json",
          "session-list-json", "update-status-json", "update-accept-why",
          // the SkySteward port's cards (lane guistewardcards1221): patches local/pool/fomod, catalog --format json, patch
          // search records, patches age, installs show --json, author reading, patch tracking
          "steward-patches", "steward-catalog", "steward-search", "steward-age", "installs-json", "steward-author", "steward-tracking",
          // the write side's first steps (lane concordwrite1221): fixit --json; mo2 set / changes / undo with a preview
          "fixit", "mo2-set",
-         // the Fix it page's list to pick a mod or plugin from: mo2 list --json
+         // lane fix022: mo2 list (state\mo2-list.json), mo2 set --with-plugins
          "mo2-list",
+         // lane startfresh_1224: workspace fresh / remove-data (--json, --expect)
+         "workspace-fresh",
+         // lane fix022: fixit files (state\fixit-files.json)
+         "fixit-files",
          // the Wave 1-2 cards (lane concord_desktop_wave2_ui): ledger since-good --json / mark-good, eslifier slots / check
          // (state\eslifier-*.json), darkface status / plan --json, itm status --json
          "ledger-since-good", "eslifier-slots", "darkface", "itm-json",
+         // symptom list / ID --json (the Fix it page's "What do you see in the game?")
+         "symptom",
          // the Wave 3-4 cards (lane concord_desktop_wave3_ui): the Navmesh page (navmesh check / show / preflight / plan nvpp:
          // state\navmesh\*.json), crash loop status / verify --json, health plan --json, bisect cell status --json
          "navmesh", "crash-loop-json", "health-plan-json", "bisect-cell-json",
@@ -54,6 +60,8 @@ public static partial class Program
          "recipes", "plugin-update",
          // the Hotkeys page's Change key (lane w022-hotkeychange): hotkeys set / changes / undo / reapply
          "hotkeys-set",
+         // the All settings page: settings page / change / changes / undo / reapply / export / compare
+         "settings-page",
          // the Record clashes page (lane w022-clash-page): clashes read / mods / status / decide -> state\record-clashes*,
          // decisions\record-clashes.json
          "record-clashes",
@@ -99,6 +107,8 @@ public static partial class Program
         o["lists"] = new System.Text.Json.Nodes.JsonArray(lists.Select(p => (System.Text.Json.Nodes.JsonNode?)p).ToArray());
         if (Concord.Core.Verify.Mo2Change.Open(ws.StateDir) is { } mo2)
             o["mo2_change"] = new System.Text.Json.Nodes.JsonObject { ["id"] = mo2.Id, ["started"] = mo2.Started, ["reason"] = mo2.Reason };
+        o["half_done"] = new System.Text.Json.Nodes.JsonArray([.. HalfDone.Find(ws, Concord.Core.Setup.AppEnv.Current())
+            .Select(h => new System.Text.Json.Nodes.JsonObject { ["text"] = h.Text, ["next"] = h.Next })]);
         o["runs"] = new System.Text.Json.Nodes.JsonArray(Directory.GetDirectories(ws.RunsDir).OrderByDescending(x => x).Take(10)
             .Select(d => (System.Text.Json.Nodes.JsonNode?)Path.GetFileName(d)).ToArray());
         if (Json.Read<InventorySnapshot>(Path.Combine(ws.StateDir, "inventory.json")) is { } inv)

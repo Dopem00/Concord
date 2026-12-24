@@ -298,8 +298,9 @@ public static class DecisionLibrary
                 if (Directory.Exists(Path.Combine(dir, sub)))
                     foreach (var f in Directory.EnumerateFiles(Path.Combine(dir, sub), "*.json", SearchOption.AllDirectories))
                         try { add(f); }
-                        catch (Exception ex) when (ex is System.Text.Json.JsonException or IOException) { log.Warn($"library: unreadable {f}: {ex.Message}"); }
-            foreach (var (k, v) in Json.Read<Dictionary<string, SnWorldVerdict>>(WorldFile(dir)) ?? []) lib.World.TryAdd(k, v);
+                        catch (Exception ex) when (ex is InvalidDataException or IOException) { log.Warn($"library: unreadable {f}: {ex.Message}"); }
+            try { foreach (var (k, v) in Json.Read<Dictionary<string, SnWorldVerdict>>(WorldFile(dir)) ?? []) lib.World.TryAdd(k, v); }
+            catch (InvalidDataException ex) { log.Warn($"library: {ex.Message}"); }
         }
         return lib;
     }

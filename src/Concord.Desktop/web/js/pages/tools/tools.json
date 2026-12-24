@@ -75,7 +75,7 @@
     },
     {
       "id": "loot",
-      "name": "LOOT's masterlist",
+      "name": "LOOT's list of known problems",
       "where": "window",
       "setup": [
         "loot"
@@ -338,7 +338,7 @@
       "goes": "mo2plugin",
       "page": "https://github.com/Dopem00/Concord/tree/main/companion-mo2",
       "what": "Records each install in Mod Organizer: which archive, its version, its Nexus page, your installer choices",
-      "why": "The Installs card shows what it records. It is not in this download: it comes later as its own Mod Organizer file, and its source is in Concord's companion-mo2 folder on GitHub (from SkySteward by Piranha91).",
+      "why": "The Installs card shows what it records. It is optional and not in this download. Its source is in Concord's companion-mo2 folder on GitHub (from SkySteward by Piranha91).",
       "use": "b"
     },
     {

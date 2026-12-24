@@ -1,5 +1,5 @@
 {
-  "_about": "Known fixes: crash and log signatures that a published fix mod is made for. 'concord crashes' (and the session and save reports) name the fix BEFORE anything else when a signature matches. A crash matches when one 'crash' entry matches its location (module+offset as Crash Logger or Trainwreck writes it, e.g. SkyrimSE.exe+01B4D9F; a crash at an address in no module - a bad code pointer - is located at the first call-stack frame that names a module) and, when 'stack' is given, one 'stack' pattern is in the log, and every 'stack_all' pattern is too. Both search the WHOLE log text (call stack, registers, objects, the plugin list), not only the call stack: a DLL name such as SmoothCam.dll there means 'that DLL was loaded', and a frame name can also match an object line. A 'crash' entry is a pattern (any game build) or {at, runtime}: an offset of one game build (1.6.1170, 1.6.640, 1.7.104, 1.5.97, vr), matched only in a log written on that build (Crash Logger's 'Skyrim SSE v...' or Trainwreck's 'SkyrimSE v...' line). 'dll' patterns match the SKSE plugin check's lines (concord dlls, verify): 'FILE: verdict basis: why' and 'Address Library: no versionlib-....bin'. 'papyrus' patterns match the Papyrus log's error groups ('Script: message'). LOOT's own fix suggestions (a message that links a page) are passed through by 'concord loot'. 'log' patterns match lines of a game or plugin log. Only what the fix's own page or a crash log we read proves; 'source' says which. 'own': made by Concord's author (said so plainly). A private rules pack's knownfixes.json adds entries; a pack setting '<id>_url' fills a link that is not public yet. 'installed_by': file names that prove the fix is installed (a DLL is looked up under SKSE/Plugins, a plugin in Data; the winning copy in the profile, whatever its mod folder is called, so an all-in-one bundle counts); without a match an enabled mod folder named like the fix counts. An installed fix is said as installed, with whether the crash came back after it, never as 'install'.",
+  "_about": "Known fixes: crash and log signatures that a published fix mod is made for. 'concord crashes' (and the session and save reports) name the fix BEFORE anything else when a signature matches. A crash matches when one 'crash' entry matches its location (module+offset as Crash Logger or Trainwreck writes it, e.g. SkyrimSE.exe+01B4D9F; a crash at an address in no module - a bad code pointer - is located at the first call-stack frame that names a module) and, when 'stack' is given, one 'stack' pattern is in the log, and every 'stack_all' pattern is too. Both search the WHOLE log text (call stack, registers, objects, the plugin list), not only the call stack: a DLL name such as SmoothCam.dll there means 'that DLL was loaded', and a frame name can also match an object line. A 'crash' entry is a pattern (any game build) or {at, runtime}: an offset of one game build (1.7.104, 1.6.1179, 1.6.1170, 1.6.640, 1.5.97, vr), matched only in a log written on that build (Crash Logger's 'Skyrim SSE v...' or Trainwreck's 'SkyrimSE v...' line), or {id, runtime}: the Address Library id Crash Logger writes behind the crash's frame ('-> 104661+0x2ED'), with the offset inside it or without ('12210': anywhere in that function). An id stays the same when an update moves the offset; runtime 'ae' is every build of 1.6 and 1.7, and 1.5.97 and vr have their own numbers, so an id always names its runtime. 'stack' takes the same three forms. Prefer an id and give {at, runtime} beside it for logs without ids (Trainwreck). 'dll' patterns match the SKSE plugin check's lines (concord dlls, verify): 'FILE: verdict basis: why' and 'Address Library: no versionlib-....bin'. 'papyrus' patterns match the Papyrus log's error groups ('Script: message'). LOOT's own fix suggestions (a message that links a page) are passed through by 'concord loot'. 'log' patterns match lines of a game or plugin log. Only what the fix's own page or a crash log we read proves; 'source' says which. 'own': made by Concord's author (said so plainly). A private rules pack's knownfixes.json adds entries; a pack setting '<id>_url' fills a link that is not public yet. 'installed_by': file names that prove the fix is installed (a DLL is looked up under SKSE/Plugins, a plugin in Data; the winning copy in the profile, whatever its mod folder is called, so an all-in-one bundle counts); without a match an enabled mod folder named like the fix counts. An installed fix is said as installed, with whether the crash came back after it, never as 'install'. 'causes': crashes whose cause is known but that no fix mod covers: the same 'match', 'mods' (each with the file that shows it is in the list) and 'say' / 'do' in plain words. It is said as 'known cause, check if you have both mods', never as a verdict.",
   "fixes": [
     {
       "id": "papyrus-long-string",
@@ -9,9 +9,20 @@
       "url": "https://www.nexusmods.com/skyrimspecialedition/mods/203904",
       "installed_by": ["PapyrusLongStringFix.dll", "DopemFixes.dll"],
       "note": "1.1.0 adds SE 1.5.97 and VR beside AE",
-      "fixes": "the game cannot load a Papyrus string of 4096+ bytes from a save: the load crashes (SkyrimSE.exe+14AA7ED) or the save does not load",
-      "match": { "crash": ["^SkyrimSE\\.exe\\+0*14AA7ED$"] },
-      "source": "crash logs of 17 Dec 2026 (crash-2026-12-17-17-23-03, -19-50-25: SkyrimSE.exe+14AA7ED mov byte ptr [rbx+rax*1], a save with long strings)"
+      "fixes": "the game cannot load a Papyrus string of 4096+ bytes from a save: the load crashes (SkyrimSE.exe+14AA7ED on 1.7.104) or the save does not load",
+      "match": {
+        "crash": [
+          { "id": "104661+0x2ED", "runtime": "ae" },
+          { "id": "97939+0x44", "runtime": "1.5.97" },
+          { "id": "97939+0x44", "runtime": "vr" },
+          { "at": "^SkyrimSE\\.exe\\+0*14AA7ED$", "runtime": "1.7.104" },
+          { "at": "^SkyrimSE\\.exe\\+0*143E7DD$", "runtime": "1.6.1170" },
+          { "at": "^SkyrimSE\\.exe\\+0*13789ED$", "runtime": "1.6.640" },
+          { "at": "^SkyrimSE\\.exe\\+0*12515D4$", "runtime": "1.5.97" },
+          { "at": "^SkyrimVR\\.exe\\+0*12AC034$", "runtime": "vr" }
+        ]
+      },
+      "source": "1.7.104: crash logs of 17 Dec 2026 (crash-2026-12-17-17-23-03, -19-50-25: SkyrimSE.exe+14AA7ED = 104661+0x2ED mov byte ptr [rbx+rax*1], a save with long strings). 1.6.1170, 1.5.97 and VR: the fix's own README, 'How to recognise the crash' (SkyrimSE.exe+143E7DD = 104661+0x2ED; SkyrimSE.exe+12515D4 = 97939+0x44; VR 97939+0x44, and 97939 is at 0x1412ABFF0 in the VR Address Library's addrlib.csv). 1.6.640: worked out, no log seen: 104661 is at 0x1378700 in versionlib-1-6-640-0.bin and is 960 bytes long there as on 1.7.104 and 1.6.1170"
     },
     {
       "id": "door-path-null-cell",
@@ -21,9 +32,19 @@
       "url": "https://www.nexusmods.com/skyrimspecialedition/mods/203747",
       "installed_by": ["DoorPathNullCellFix.dll", "DopemFixes.dll"],
       "note": "1.0.2 works beside Creation Engine Tweaks' door cache",
-      "fixes": "an NPC's path search through a teleport door whose other side has no loaded cell: Mutex::Lock on a null cell (SkyrimSE.exe+01B4D9F, TeleportDoorSearch on the stack)",
-      "match": { "crash": ["^SkyrimSE\\.exe\\+0*1B4D9F$"], "stack": ["TeleportDoorSearch::"] },
-      "source": "crash logs of 18 Dec 2026 (4x SkyrimSE.exe+01B4D9F Mutex::Lock with TeleportDoorSearch::ExpandNode / Step / Run on the probable call stack)"
+      "fixes": "an NPC's path search through a teleport door whose other side has no loaded cell: Mutex::Lock on a null cell (SkyrimSE.exe+01B4D9F on 1.7.104, TeleportDoorSearch on the stack)",
+      "match": {
+        "crash": [
+          { "id": "13663+0x1F", "runtime": "ae" },
+          { "id": "12210", "runtime": "1.5.97" },
+          { "id": "12210", "runtime": "vr" },
+          { "at": "^SkyrimSE\\.exe\\+0*1B4D9F$", "runtime": "1.7.104" },
+          { "at": "^SkyrimSE\\.exe\\+0*1AF7EF$", "runtime": "1.6.1170" },
+          { "at": "^SkyrimSE\\.exe\\+0*170EBF$", "runtime": "1.6.640" }
+        ],
+        "stack": ["TeleportDoorSearch::", { "id": "30933", "runtime": "ae" }, { "id": "30122", "runtime": "1.5.97" }, { "id": "30122", "runtime": "vr" }]
+      },
+      "source": "1.7.104: crash logs of 18 Dec 2026 (4x SkyrimSE.exe+01B4D9F = 13663+0x1F Mutex::Lock with TeleportDoorSearch::ExpandNode (30933) / Step / Run on the probable call stack). 1.6.1170 and 1.6.640: worked out, no log seen: 13663 is at 0x1AF7D0 / 0x170EA0 in their Address Library files and is 208 bytes long there as on 1.7.104. 1.5.97 and VR: worked out, no log seen: ExpandNode is 30122 (the fix's own README); the lock is 12210 (0x140132BD0 in version-1-5-97-0.bin, the address in Crash Logger's own name for 13663, Mutex::Lock1_140132BD0). The place inside the lock is not known there, so any crash in it counts, only with ExpandNode on the stack"
     },
     {
       "id": "facemorphlock",
@@ -45,8 +66,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch AudioFormat",
       "fixes": "a sound file whose header or encoding XAudio2 cannot play crashes the audio thread; the file is kept silent",
-      "match": {"crash": ["^XAudio2_7\\.dll\\+0*25181$", {"at": "^SkyrimSE\\.exe\\+0*CC2080$", "runtime": "1.6.1170"}], "stack": ["BSXAudio2|BSAudioManagerThread"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/AudioFormat.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": ["^XAudio2_7\\.dll\\+0*25181$", {"at": "^SkyrimSE\\.exe\\+0*CC2080$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*CDC200$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*CC3B40$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*C37900$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*BFFF60$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*C3ADE0$", "runtime": "vr"}], "stack": ["BSXAudio2|BSAudioManagerThread"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/AudioFormat.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-collision-material",
@@ -56,8 +77,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch CollisionMaterialIndex",
       "fixes": "a modded collision mesh whose triangle material index is past its table (0xFFFF) crashes when something touches it",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*EE448C$", "runtime": "1.6.1170"}]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/CollisionMaterialIndex.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*EE448C$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*10AA1FC$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*EE5F8C$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*E57BBC$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*E014EC$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*E564EC$", "runtime": "vr"}]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/CollisionMaterialIndex.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-decal-vertex",
@@ -67,8 +88,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch DecalVertexTable",
       "fixes": "a simple decal reads past its vertex table (BSTempEffectSimpleDecal::Initialize)",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*E53F5D$", "runtime": "1.6.1170"}], "stack": ["BSTempEffectSimpleDecal"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/DecalVertexTable.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*E53F5D$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*10197ED$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*E55A5D$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*DC783D$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*D78FEF$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*DCC97F$", "runtime": "vr"}], "stack": ["BSTempEffectSimpleDecal"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/DecalVertexTable.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-detection-listener",
@@ -78,8 +99,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch DetectionListener",
       "fixes": "an actor's detection-listener list grows while it is walked (ActorKnowledge::DispatchDetectionListeners) and the freed list is read",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*7AF954$", "runtime": "1.6.1170"}, {"at": "^VCRUNTIME140\\.dll\\+", "runtime": "1.6.1170"}], "stack": ["ActorKnowledge"], "stack_all": ["SkyrimSE\\.exe\\+0*7AF9(54|98)"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/DetectionListener.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*7AF998$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*7AF954$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*7C44A8$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*7C4464$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*7B1BC8$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*7B1B84$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*755A88$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*755A44$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*719422$", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*7193D4$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*743DC2$", "runtime": "vr"}, {"at": "^SkyrimVR\\.exe\\+0*743D74$", "runtime": "vr"}, "^VCRUNTIME140\\.dll\\+"], "stack": ["ActorKnowledge"], "stack_all": ["SkyrimSE\\.exe\\+0*(719422|7193D4|755A88|755A44|7AF998|7AF954|7B1BC8|7B1B84|7C44A8|7C4464)\\b|SkyrimVR\\.exe\\+0*(743DC2|743D74)\\b"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/DetectionListener.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-disabled-attacker",
@@ -89,8 +110,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch DisabledAttacker",
       "fixes": "Precision 2.0.6: an attacker disabled or unloaded between a queued hit and its run (PendingHit::Run)",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*70DB20$", "runtime": "1.6.1170"}], "stack": ["Precision\\.dll|PendingHit"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/DisabledAttacker.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*70DB20$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*720660$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*70FD50$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*6B3CF0$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*67A3E0$", "runtime": "1.5.97"}], "stack": ["Precision\\.dll|PendingHit"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/DisabledAttacker.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-foot-ik",
@@ -100,8 +121,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch FootIkRaycast",
       "fixes": "a 51st loaded actor grows the foot IK raycast table and frees it while animation jobs still read it",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*A8497F$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*5434A0$", "runtime": "1.6.1170"}], "stack": ["hkbFootIkDriver|hkaFootPlacementIkSolver"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/FootIkRaycast.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*A8497F$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*5434A0$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*A9ED4F$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*54B200$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*A8643F$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*5435E0$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*9FA21F$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*5038C0$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*9C2DCF$", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*4E8A20$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*9FD91F$", "runtime": "vr"}, {"at": "^SkyrimVR\\.exe\\+0*4F8C90$", "runtime": "vr"}], "stack": ["hkbFootIkDriver|hkaFootPlacementIkSolver"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/FootIkRaycast.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-free-camera",
@@ -111,8 +132,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch FreeCamera",
       "fixes": "in the free camera (tfc or a mod's preview) two threads update the player's combat group when a fight starts or stops nearby",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CC90CF$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*83D0CD$", "runtime": "1.6.1170"}], "stack": ["CombatGroup"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/FreeCamera.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CC90CF$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*83D0CD$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*CE325F$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*851FAD$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*CCAB8F$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*83F2FD$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*C3E93F$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*7E31BD$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*C072DF$", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*7A855A$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*C4215F$", "runtime": "vr"}, {"at": "^SkyrimVR\\.exe\\+0*7D38AA$", "runtime": "vr"}], "stack": ["CombatGroup"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/FreeCamera.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-freed-skeleton",
@@ -122,8 +143,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch FreedSkeletonLookup",
       "fixes": "an unloaded actor's weapon sheath lookup reads its already freed skeleton root (BipedAnim::RemovePart)",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*E1868D$", "runtime": "1.6.1170"}], "stack": ["LookupBoneNodeByName|RemoveAllParts|BipedAnim"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/FreedSkeletonLookup.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*E1868D$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*E18693$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*FDDB2D$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*FDDB33$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*E1A0AD$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*E1A0B3$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*D8C52D$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*D8C533$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*D419DD$", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*D419E3$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*D8A96D$", "runtime": "vr"}, {"at": "^SkyrimVR\\.exe\\+0*D8A973$", "runtime": "vr"}], "stack": ["LookupBoneNodeByName|RemoveAllParts|BipedAnim"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/FreedSkeletonLookup.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-is-hostile",
@@ -133,8 +154,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch IsHostileToActor",
       "fixes": "a script calls Actor.IsHostileToActor(None)",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*67984C$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*6797FB$", "runtime": "1.6.1170"}], "stack": ["IsHostileToActor"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/IsHostileToActor.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*67984C$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*6797FB$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*68C30C$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*68C2BB$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*67BA7C$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*67BA2B$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*61FA5C$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*61FA0B$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*5E77A9$", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*5E7757$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*5EFEC9$", "runtime": "vr"}, {"at": "^SkyrimVR\\.exe\\+0*5EFE77$", "runtime": "vr"}], "stack": ["IsHostileToActor"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/IsHostileToActor.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-is-in-combat",
@@ -144,8 +165,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch IsInCombat",
       "fixes": "the IsInCombat condition tested on a non-actor while a console command runs",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CC90CF$", "runtime": "1.6.1170"}], "stack": ["GetDisplayFullName"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/IsInCombat.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CC90CF$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*CE325F$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*CCAB8F$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*C3E93F$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*C072DF$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*C4215F$", "runtime": "vr"}], "stack": ["GetDisplayFullName"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/IsInCombat.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-nif-string",
@@ -155,8 +176,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch NifStringIndex",
       "fixes": "a malformed .nif whose block indexes past its header's string table",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CEC826$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*CEC83E$", "runtime": "1.6.1170"}], "stack": ["NiObjectNET"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/NifStringIndex.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CEC826$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*CEC83E$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*EB11E6$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*EB11FE$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*CEE246$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*CEE25E$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*C615B6$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*C615CE$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*C28E26$", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*C28E3E$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*C6DD56$", "runtime": "vr"}, {"at": "^SkyrimVR\\.exe\\+0*C6DD6E$", "runtime": "vr"}], "stack": ["NiObjectNET"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/NifStringIndex.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-pack-freed-object",
@@ -166,8 +187,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch PackFreedObject",
       "fixes": "Papyrus Extender's queued events (OnHitEx, OnProjectileHit, ...) pass a reference that was freed meanwhile into Papyrus",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*9A1DAC$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*9A1DB2$", "runtime": "1.6.1170"}], "stack": ["po3_PapyrusExtender\\.dll|PackHandle"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/PackFreedObject.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*9A1DAC$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*9A1DB2$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*9B967C$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*9B9682$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*9A387C$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*9A3882$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*9434FC$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*943502$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*9028CC$", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*9028D2$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*93D04C$", "runtime": "vr"}, {"at": "^SkyrimVR\\.exe\\+0*93D052$", "runtime": "vr"}], "stack": ["po3_PapyrusExtender\\.dll|PackHandle"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/PackFreedObject.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-path-follower-race",
@@ -177,8 +198,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch PathFollowerRace",
       "fixes": "fast travel or background actor updates read a distant actor's path while another thread clears it",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*11BCBB0$", "runtime": "1.6.1170"}], "stack": ["MovementAgentPathFollowerVirtual"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/PathFollowerRace.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*11BCBB0$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*11BE700$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*11305F0$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*10C6480$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*11231E0$", "runtime": "vr"}], "stack": ["MovementAgentPathFollowerVirtual"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/PathFollowerRace.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-path-idle",
@@ -188,8 +209,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch PathIdle",
       "fixes": "a save with an NPC waiting to play a start, stop or turn idle crashes a second or two after it loads",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CEC680$", "runtime": "1.6.1170"}], "stack": ["MovementMessagePlayIdle|PathFollowerStatePlayIdle"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/PathIdle.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CEC680$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*EB1040$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*CEE0A0$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*C61410$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*C28C80$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*C6DBB0$", "runtime": "vr"}], "stack": ["MovementMessagePlayIdle|PathFollowerStatePlayIdle"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/PathIdle.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-racemenu-overlay",
@@ -199,8 +220,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch RaceMenuOverlayRoot",
       "fixes": "RaceMenu's overlay install / revert runs while an actor's 3D is still loading (null skeleton)",
-      "match": {"crash": [{"at": "^skee64\\.dll\\+0*D9830$", "runtime": "1.6.1170"}, {"at": "^skee64\\.dll\\+0*194822$", "runtime": "1.6.1170"}, {"at": "^skee64\\.dll\\+0*D47E2$", "runtime": "1.6.1170"}, {"at": "^skee64\\.dll\\+0*18B08D$", "runtime": "1.6.1170"}], "stack": ["SKSETaskInstallOverlay|SKSETaskUpdateOverlays|SKSETaskRevertOverlay"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/RaceMenuOverlayRoot.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": ["^skee64\\.dll\\+0*18B08D$", "^skee64\\.dll\\+0*194822$", "^skee64\\.dll\\+0*85E22$", "^skee64\\.dll\\+0*890D2$", "^skee64\\.dll\\+0*89152$", "^skee64\\.dll\\+0*89800$", "^skee64\\.dll\\+0*8C622$", "^skee64\\.dll\\+0*8C642$", "^skee64\\.dll\\+0*8C722$", "^skee64\\.dll\\+0*8CA90$", "^skee64\\.dll\\+0*8CB10$", "^skee64\\.dll\\+0*90090$", "^skee64\\.dll\\+0*900B0$", "^skee64\\.dll\\+0*90190$", "^skee64\\.dll\\+0*D0D62$", "^skee64\\.dll\\+0*D47E2$", "^skee64\\.dll\\+0*D4A92$", "^skee64\\.dll\\+0*D5DB0$", "^skee64\\.dll\\+0*D9830$", "^skee64\\.dll\\+0*D9AE0$"], "stack": ["SKSETaskInstallOverlay|SKSETaskUpdateOverlays|SKSETaskRevertOverlay"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/RaceMenuOverlayRoot.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per RaceMenu version"
     },
     {
       "id": "cfc-racemenu-texture-set",
@@ -210,8 +231,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch RaceMenuTextureSet",
       "fixes": "RaceMenu 0.5.0.0-beta queues a texture set task with the wrong pointer (BGSTextureSet::ToShaderTextureSet)",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*3271A0$", "runtime": "1.6.1170"}], "stack": ["BGSTextureSet|TESTexture"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/RaceMenuTextureSet.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*3271A0$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*32D800$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*326FD0$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*2E74B0$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*2D1A80$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*2E31F0$", "runtime": "vr"}], "stack": ["BGSTextureSet|TESTexture"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/RaceMenuTextureSet.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-ragdoll-world-lock",
@@ -221,8 +242,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch RagdollWorldLock",
       "fixes": "a ragdoll joint switched on or off before it is in the physics world (hkbRagdollDriver)",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*B6AA54$", "runtime": "1.6.1170"}], "stack": ["hkbRagdollDriver"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/RagdollWorldLock.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*B6AA54$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*B87474$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*B6C514$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*AE02F4$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*AA8E84$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*AE3884$", "runtime": "vr"}], "stack": ["hkbRagdollDriver"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/RagdollWorldLock.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-sandbox-location",
@@ -232,8 +253,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch SandboxLocation",
       "fixes": "the linked marker of an active sandbox package was deleted; the random-scene check calls the freed location",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*70A2EE$", "runtime": "1.6.1170"}]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/SandboxLocation.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*70A2EE$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*71CE2E$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*70C51E$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*6B04BE$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*674969$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*67DE39$", "runtime": "vr"}]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/SandboxLocation.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-shout-empty-word",
@@ -243,8 +264,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch ShoutEmptyWord",
       "fixes": "unlocking a shout with fewer than three words in the magic menu",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*93BA03$", "runtime": "1.6.1170"}], "stack": ["MagicMenu"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/ShoutEmptyWord.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*93BA03$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*952403$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*93DA43$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*8DDDD3$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*89AE44$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*8CBC93$", "runtime": "vr"}], "stack": ["MagicMenu"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/ShoutEmptyWord.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-skinned-decal",
@@ -254,8 +275,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch SkinnedDecal",
       "fixes": "two hits give an actor or tree its first decal in the same frame (NiNode::AttachChild race)",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*D1EEFE$", "runtime": "1.6.1170"}], "stack": ["AttachChild|BGSDecal|Skinned Decal Node"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/SkinnedDecal.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*D1EEFE$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*EE38FE$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*D2091E$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*C9390E$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*C59649$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*C9EBF9$", "runtime": "vr"}], "stack": ["AttachChild|BGSDecal|Skinned Decal Node"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/SkinnedDecal.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-skse-stack-lookup",
@@ -265,8 +286,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch SkseStackLookup",
       "fixes": "saving while a script holds a ModEvent, UICallback or SpawnerTask handle (SKSE's co-save pass reads the stack with Skyrim LE's layout)",
-      "match": {"crash": ["^skse64_1_6_1170\\.dll\\+0*5D51F$", "^skse64_1_6_1170\\.dll\\+0*5D626$"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/SkseStackLookup.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": ["^skse64_1_5_97\\.dll\\+0*5CE66$", "^skse64_1_6_640\\.dll\\+0*5D466$", "^skse64_1_6_1170\\.dll\\+0*5D626$", "^skse64_1_6_1170\\.dll\\+0*5D51F$", "^skse64_1_6_1179\\.dll\\+0*5F6D6$", "^sksevr_1_4_15\\.dll\\+0*8E4C1$"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/SkseStackLookup.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per SKSE version"
     },
     {
       "id": "cfc-smoothcam-load",
@@ -276,8 +297,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch SmoothCamGameLoad; named only when SmoothCam.dll is anywhere in the log (its plugin and module lists): SmoothCam is installed, not necessarily on the stack",
       "fixes": "SmoothCam 1.2+ reads the HUD movie during the first save load while the loading screen also uses its heap; only with SmoothCam installed",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*10EA1D2$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*1162240$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*FC74FB$", "runtime": "1.6.1170"}], "stack_all": ["SmoothCam\\.dll"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/SmoothCamGameLoad.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*10EA1D2$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*1162240$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*FC74FB$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*1193AD2$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*11A6880$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*D089CB$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*10EBD22$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*1163D90$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*FC904B$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*105DC02$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*10D5C90$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*F39C8B$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*FFFCEC$", "runtime": "1.5.97"}], "stack_all": ["SmoothCam\\.dll"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/SmoothCamGameLoad.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-stale-item-rows",
@@ -287,8 +308,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch StaleItemRows",
       "fixes": "hovering a container, inventory, barter or gift menu row that holds a freed ExtraDataList",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*17933D$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*15502D$", "runtime": "1.6.1170"}], "stack": ["Inventory3DManager"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/StaleItemRows.md, both forms: +017933D in ExtraDataList::GetExtraData, and an access violation executing a heap address with +015502D (ExtraDataList_CopyInventoryExtras) next on the stack (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*17933D$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*15502D$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*17E92D$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*15A5BD$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*17916D$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*154E5D$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*13AA5D$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*11674D$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*107526$", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*1091AC$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*117B16$", "runtime": "vr"}, {"at": "^SkyrimVR\\.exe\\+0*11979C$", "runtime": "vr"}], "stack": ["Inventory3DManager"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/StaleItemRows.md, both forms: +017933D in ExtraDataList::GetExtraData, and an access violation executing a heap address with +015502D (ExtraDataList_CopyInventoryExtras) next on the stack (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-trap-body",
@@ -298,8 +319,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch TrapBodyEntry",
       "fixes": "a trap disabled or moved while it touches an actor leaves a dangling trap entry",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*3FF101$", "runtime": "1.6.1170"}], "stack": ["TrapEntry|TrapTargetEntry|bhkTrapListener"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/TrapBodyEntry.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*3FF101$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*406474$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*3FF241$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*3BF5A1$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*3A6BA2$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*3B6712$", "runtime": "vr"}], "stack": ["TrapEntry|TrapTargetEntry|bhkTrapListener"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/TrapBodyEntry.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-trespass-pursue",
@@ -309,8 +330,8 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch TrespassPursue",
       "fixes": "a trespass escort package resolves a location slot its builder left empty (BGSProcedurePursue)",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*454CEF$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*454CF3$", "runtime": "1.6.1170"}], "stack": ["BGSProcedurePursue"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/TrespassPursue.md (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*454CEF$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*454CF3$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*45C19F$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*45C1A3$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*454E2F$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*454E33$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*41535F$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*415363$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*3FA70E$", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*3FA712$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*40A25E$", "runtime": "vr"}, {"at": "^SkyrimVR\\.exe\\+0*40A262$", "runtime": "vr"}], "stack": ["BGSProcedurePursue"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/TrespassPursue.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cfc-unequip-walk",
@@ -320,8 +341,19 @@
       "installed_by": ["CrashFixCompendium.dll"],
       "note": "switch UnequipWalk",
       "fixes": "walking an actor's worn items (VisitWornItems) while they are unequipped",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*231AF8$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*231AE5$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*CC90CF$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*15F0D8$", "runtime": "1.6.1170"}], "stack": ["VisitWornItems|IsWorn|LockForRead"]},
-      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/UnequipWalk.md, all four fault offsets: +0231AF8, +0231AE5, +0CC90CF (LockForRead under IsWorn), +015F0D8 (in IsWorn) (addresses for SkyrimSE.exe 1.6.1170, its README)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*231AE5$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*231AF8$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*CC90CF$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*15F0D8$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*237345$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*237358$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*CE325F$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*164668$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*231915$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*231928$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*CCAB8F$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*15EF08$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*1F2635$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*1F2648$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*C3E93F$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*1207F8$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*1E5215$", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*1E5228$", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*C072DF$", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*1133D8$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*1F5DD5$", "runtime": "vr"}, {"at": "^SkyrimVR\\.exe\\+0*1F5DE8$", "runtime": "vr"}, {"at": "^SkyrimVR\\.exe\\+0*C4215F$", "runtime": "vr"}, {"at": "^SkyrimVR\\.exe\\+0*1239B8$", "runtime": "vr"}], "stack": ["VisitWornItems|IsWorn"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/UnequipWalk.md, all four fault offsets: +0231AF8, +0231AE5, +0CC90CF (LockForRead under IsWorn), +015F0D8 (in IsWorn) (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
+    },
+    {
+      "id": "cfc-startup-hook",
+      "name": "Crash Fix Compendium",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
+      "installed_by": ["CrashFixCompendium.dll"],
+      "note": "switch StartupHook",
+      "fixes": "a crash on the first loading screen, before the main menu: a plugin is still putting its hook in place while the game already runs through it",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CD8FC0$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*FA508F$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*CF9670$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*116AE0F$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*CDAA80$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*FA6B8F$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*C4DE20$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*F187BF$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*C15130$", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*EBF694$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*C51A66$", "runtime": "vr"}, {"at": "^SkyrimVR\\.exe\\+0*F1B8D9$", "runtime": "vr"}], "stack_all": ["EXCEPTION_BREAKPOINT\"? at 0x[0-9A-F]+\\s*[\\r\\n]"]},
+      "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/StartupHook.md (a breakpoint at an address in no DLL, right above the input poll or the loading screen's renderer) and the mod's Nexus page (1.18.0), its list of addresses per game version"
     },
     {
       "id": "cs-missing-master",
@@ -593,6 +625,119 @@
       "fixes": "SKSE plugins built on Address Library find no addresses without its database file for this game build (the file for the runtime: versionlib-*.bin on AE, version-*.bin on SE)",
       "match": {"dll": ["^Address Library: no version(lib)?-"]},
       "source": "the mod's Nexus page and SKSE's plugin loading rules (Concord's own check finds no database file for the runtime in an enabled mod)"
+    },
+    {
+      "id": "racemenu-cosave-load-crash-fix",
+      "name": "Racemenu(SKEE) cosave Load Crash Fix",
+      "author": "Acro",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/173617",
+      "note": "RaceMenu 0.4.16 on SE 1.5.97, 0.4.19.16 and 0.4.20.0 on AE 1.6.1170, 0.4.14 on VR",
+      "fixes": "a crash while a save loads: RaceMenu's part of the save holds a broken entry. The fix skips that character's RaceMenu data instead",
+      "match": {"crash": ["^skee64\\.dll\\+0*75292$"], "stack_all": ["skee64\\.dll\\+0*75292\\s+and rax"]},
+      "source": "the mod's Nexus page (1.1.1): EXCEPTION_ACCESS_VIOLATION at skee64.dll+0075292 'and rax, [...]' during save load. The page names every skee64.dll crash while loading; only the address it shows is matched"
+    },
+    {
+      "id": "nitrishape-data-crash-fix",
+      "name": "Broken Armor and Mesh Crash Fix - NiTriShape Data (SKSE)",
+      "author": "Nyrquel",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/191619",
+      "installed_by": ["NiTriShapeDataCrashFix.dll"],
+      "fixes": "a broken mesh (.nif) whose shape has no geometry data: the shape is skipped and the rest of the mesh loads",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*EDBD16$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*101B1A8$", "runtime": "1.7.104"}]},
+      "source": "the mod's Nexus page (1.1.1): both addresses on game 1.7.104 (it also supports 1.6.1170 but gives no address for it)"
+    },
+    {
+      "id": "ostim-node-diet",
+      "name": "OStim Node Diet",
+      "author": "htdshadow",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/195354",
+      "note": "a tool to run after Pandora, not a plugin; its author calls it experimental: use it only for this crash and keep its backup",
+      "fixes": "a crash with very many OStim animation packs: the behavior file holds more nodes than Havok can number",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*AF724B$", "runtime": "1.7.104"}], "stack_all": ["GlobalTransitionData", "RootBehaviorGraph"]},
+      "source": "the mod's Nexus page (1.0.1): SkyrimSE.exe+0AF724B on 1.7.104 with hkbBehaviorGraph::GlobalTransitionData and RootBehaviorGraph on the stack"
+    },
+    {
+      "id": "shape-buffer-release-null-fix",
+      "name": "Shape Buffer Release Null Fix 1.6.1170 (AE)",
+      "author": "kozkdnqkd",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/203192",
+      "installed_by": ["ShapeBufferReleaseNullFix.dll"],
+      "note": "AE 1.6.1170 only; written with an AI assistant and tested by its author in their own game, as the page says",
+      "fixes": "the game gives back the graphics buffer of a shape that has none",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*E4774A$", "runtime": "1.6.1170"}], "stack_all": ["\\bRCX\\s+0x0\\b"]},
+      "source": "the mod's Nexus page (1): SkyrimSE.exe+0E4774A (77280+0x2A) on 1.6.1170, only with RCX 0x0"
+    },
+    {
+      "id": "change-equip-crash-fix",
+      "name": "Fix - crush on change equip",
+      "author": "EvilCreator",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/201287",
+      "fixes": "changing equipment in the inventory: the item preview reads an item that is already gone",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*155024$", "runtime": "1.6.1170"}], "stack_all": ["InventoryMenu", "Inventory3DManager"]},
+      "source": "the mod's Nexus page (1.0.5): SkyrimSE.exe+0155024 on 1.6.1170 with InventoryMenu and Inventory3DManager in the log"
+    },
+    {
+      "id": "jcontainers-save-wipe-fix",
+      "name": "JContainers Save Wipe Fix",
+      "author": "Yuof",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198366",
+      "fixes": "a crash while saving: JContainers deletes an object that a script is storing at that moment. The same bug can make a save lose the JContainers data of every mod",
+      "match": {"crash": ["^JContainers64\\.dll\\+0*1911D8$"]},
+      "source": "the mod's Nexus page (1.0.0): JContainers64.dll+01911D8 on JContainers 4.3.3, while saving"
+    },
+    {
+      "id": "biped-root-uaf-fix",
+      "name": "Biped Root UAF CTD Fix",
+      "author": "RandyLua",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/204295",
+      "installed_by": ["BipedRootUAFFix.dll"],
+      "note": "SE 1.5.97 only; Crash Fix Compendium's FreedSkeletonLookup is made for the same crash",
+      "fixes": "an actor that unloads or changes equipment: its skeleton is freed before its weapon slots are cleaned up",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*D419DD$", "runtime": "1.5.97"}], "stack": ["BipedAnim|RemovePart|\\b1549[46]\\+0x"]},
+      "source": "the mod's Nexus page (1.0.0): SkyrimSE.exe+0D419DD (74481+0x6D) on 1.5.97, called from 15496 and 15494"
+    },
+    {
+      "id": "keyboard-buffer-crash-fix",
+      "name": "Keyboard Buffer Crash fix",
+      "author": "kezc",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/203356",
+      "installed_by": ["KeyboardBufferCrashFix.dll"],
+      "fixes": "clicking or Alt-Tabbing back into the game: the keyboard read fails and the game uses key presses it never got",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CDE0A2$", "runtime": "1.6.1170"}], "stack": ["BSWin32KeyboardDevice"]},
+      "source": "the author's README, github.com/kezc7/KeyboardBufferCrashFix (1.2.2): SkyrimSE.exe+0xCDE0A2 (ID 68782) with BSWin32KeyboardDevice; the address is AE 1.6.1170's (68782+0xF2 in Address Library)"
+    },
+    {
+      "id": "combat-pathing-revolution-ng",
+      "name": "Combat Pathing Revolution NG",
+      "author": "cidalex",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/196650",
+      "note": "SE 1.5.97 only; it replaces Combat Pathing Revolution 0.30's DLL",
+      "fixes": "a random crash in combat with Combat Pathing Revolution 0.30, mostly on Linux (Proton / Wine)",
+      "match": {"crash": [{"at": "^ntdll\\.dll\\+", "runtime": "1.5.97"}], "stack_all": ["movdqa", "CombatPathingRevolution\\.dll\\+0*D115B", "CombatPathingRevolution\\.dll\\+0*23852"]},
+      "source": "the mod's Nexus page (1): movdqa in ntdll.dll with CombatPathingRevolution.dll+00D115B and +0023852 on the stack, SE 1.5.97"
+    },
+    {
+      "id": "maximum-carnage-null-guard",
+      "name": "Maximum Carnage Null Guard",
+      "author": "tonycubed2",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/183610",
+      "fixes": "a crash inside Maximum Carnage: it reaches for something that is not there",
+      "match": {"crash": ["^maximum-carnage\\.dll\\+"], "stack_all": ["Tried to read memory at 0x0{6,}[0-9A-F]{1,4}\\b"]},
+      "source": "the mod's Nexus page (2): an access violation inside maximum-carnage.dll that reads a near-null address; the guard covers the whole DLL"
+    }
+  ],
+  "causes": [
+    {
+      "id": "marker-holder-count",
+      "title": "A marker whose holder count ran over",
+      "say": "The game counts how many of its parts hold an object, and that count only goes up to 1023. Dynamic Candles NG 1.3 leaves one holder behind each time a marker moves. Dynamic Footprints moves one marker at every step. After about a thousand steps the count runs over, and the game crashes on that marker.",
+      "do": "If you have both, turn one of them off and play as long as it took before. If the crash stays away, tell the author of Dynamic Candles NG.",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*9DCF89$", "runtime": "1.7.104"}], "stack_all": ["TESObjectREFR", "MarkerX\\.nif"]},
+      "mods": [
+        {"name": "Dynamic Candles NG", "version": "1.3", "url": "https://www.nexusmods.com/skyrimspecialedition/mods/197182", "file": "SKSE/Plugins/DynamicCandlesNG.dll"},
+        {"name": "Dynamic Footprints", "version": "3.0", "url": "https://www.nexusmods.com/skyrimspecialedition/mods/175254", "file": "SKSE/Plugins/NMN_DynamicFootprints.dll"}
+      ],
+      "source": "four crash logs of one list (2026-12-22, game 1.7.104) and a measurement in the running game (2026-12-23): with Dynamic Candles NG alone the holder count of a marker went from 2 to 18 in 16 moves"
     }
   ]
 }

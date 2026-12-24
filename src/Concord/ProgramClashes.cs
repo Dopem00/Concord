@@ -329,7 +329,7 @@ public static partial class Program
         if (last != null || patch != null)
         {
             var (scan, _) = ClashScan.Take(OpenProfile(ws, new Instance(ws.Config.Instance), new RunLog { Quiet = json }));
-            on = scan.OursActive;
+            on = patch != null && scan.Ours.Contains(patch.Plugin);
             if (last != null) why = LastClashScan(ws) is { } before ? scan.Since(before) : "Nothing is known about the list it was read from";
         }
         var running = new List<string>();

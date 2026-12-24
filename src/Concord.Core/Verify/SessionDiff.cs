@@ -306,19 +306,19 @@ public static partial class SinceGood
                 r.Plugins = ComparePlugins(pa, Path.Combine(now, "plugins.txt"),
                     baseline.GetValueOrDefault("loadorder.txt"), File.Exists(Path.Combine(now, "loadorder.txt")) ? Path.Combine(now, "loadorder.txt") : null);
             foreach (var f in new[] { "modlist.txt", "plugins.txt" }.Where(f => !baseline.ContainsKey(f)))
-                r.Notes.Add($"no copy of {f} from the anchor: its changes are not compared");
+                r.Notes.Add($"no copy of {f} from that day: its changes are not compared");
             return;
         }
         if (writes.Count == 0)
         {
             if (anchor.Kind != "mark" && now != null)
-                r.Notes.Add("no MO2 list write in the ledger since the anchor (a tick made by hand in MO2 is not in the ledger; a good mark keeps a copy of the lists)");
+                r.Notes.Add("Concord itself changed nothing in the lists since then. It cannot see what you ticked in Mod Organizer by hand: mark a state as good, and it keeps a copy of the lists to compare with");
             return;
         }
         r.ListSource = "ledger";
         r.Notes.Add(now == null
-            ? "no MO2 profile to compare with: the list changes come from the ledger's text"
-            : "no copy of the lists at the anchor could be read: the list changes come from the ledger's text");
+            ? "no MO2 profile to compare with: the list changes come from Concord's notes"
+            : "no copy of the lists from that day could be read: the list changes come from Concord's notes");
         var (mods, plugins, partial) = FoldText(writes);
         r.Mods = mods;
         r.Plugins = plugins;

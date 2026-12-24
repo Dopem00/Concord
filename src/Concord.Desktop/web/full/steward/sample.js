@@ -37,7 +37,7 @@ window.Concord = window.Concord || {};
     { modId: 9200, name: "Frost Armour Patch Hub", state: "fresh", age: "14.7 h", files: 6, lastAttempt: null }];
   S.calls.push({ match: (a) => a[0] === "catalog" && a[1] === "status", answer: (a, f) => f.files["_catalog_broken"] ? { exit_code: 2, stdout: "", stderr: "error: the catalogue folder is not readable" } : ({ exit_code: 0, stderr: "", stdout: JSON.stringify({ tool: "concord catalog", view: "status",
     dir: "C:\\Users\\you\\AppData\\Local\\Concord\\nexus-catalog", schemaVersion: 1, pages: f.scenario === "empty" ? 0 : 3, files: f.scenario === "empty" ? 0 : 10, pageRows: f.scenario === "empty" ? [] : pages,
-    scopeNote: "the pages the catalogue was told to hold; never a view of Nexus as a whole" }) }) });
+    scopeNote: "Only the pages you asked Concord to keep on this PC, not all of Nexus." }) }) });
   S.calls.push({ match: (a) => a[0] === "catalog" && a[1] === "search", answer: () => ({ exit_code: 0, stderr: "", stdout: JSON.stringify({ tool: "concord catalog search", total: 1, returned: 1,
     leadSentence: "A match is a lead, not a compatibility verdict: it means a file's name, description or archive contents mention your terms.",
     coverage: { searched: pages.map((p) => ({ modId: p.modId, state: p.state, age: p.age })), notSearched: [], scopeNote: "the pages this catalogue holds; Nexus as a whole was not searched" },

@@ -7,7 +7,7 @@ window.Concord = window.Concord || {};
   const F = (C.full = C.full || { pages: [], homeCards: [], dialogs: {} });
   const { esc, $, $$ } = C.util;
 
-  const NAV = [["home", "&#x2302;", "Home"], ["card/conflicts", "&#x21C4;", "Which mod wins"], ["card/recordclashes", "&#x1F500;", "Record clashes"], ["card/hotkeys", "&#x2328;", "Hotkeys"],
+  const NAV = [["home", "&#x2302;", "Home"], ["card/conflicts", "&#x21C4;", "Which mod wins"], ["card/recordclashes", "&#x1F500;", "Record clashes"], ["card/hotkeys", "&#x2328;", "Hotkeys"], ["full/allsettings", "&#x2699;", "All settings"],
     ["card/changes", "&#x2195;", "What changed"], ["history", "&#x1F4D6;", "History"], ["full/tips", "&#x1F4A1;", "Tool tips"],
     ["install", "&#x1F4E6;", "Installing a zip"], ["full/codex", "&#x1F4AC;", "Codex"]];
 
@@ -54,7 +54,7 @@ window.Concord = window.Concord || {};
     try { html = page ? await page.render(ctx, h.split("/")) : await home(ctx); }
     catch (e) { html = `<div class="err" role="alert"><h3>&#x2716; This page could not be drawn</h3><p class="mono small">${esc(e && (e.message || e.code) || e)}</p></div>`; document.body.dataset.error = String(e && (e.stack || e.message) || e); }
     $("#root").innerHTML = frame(h, html, ctx);
-    if (!keep) closeModal();
+    if (!keep && document.body.dataset.rendered !== h) closeModal();   // like the window: a redraw of the same page keeps its dialog
     if (typeof unbind === "function") unbind();
     unbind = page && page.bind ? await page.bind($("#root"), ctx, h.split("/")) : null;
     F.homeCards.forEach((c) => c.bind && c.bind($("#root"), ctx));

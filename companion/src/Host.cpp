@@ -1,38 +1,12 @@
 #include "Host.h"
+#include "GameTask.h"
 #include "OptionReader.h"
 
 namespace Companion
 {
 	namespace
 	{
-		// How long the worker waits for the game thread to run a queued task (loading screens hold the queue).
-		constexpr auto kGameWait = 60s;
-
 		std::string Text(const char* a_text) { return a_text ? a_text : ""; }
-
-		// Runs a_work on the game's task queue and waits for its result. The work owns everything it uses: when the
-		// wait gives up, the task may still run later.
-		template <class T>
-		std::optional<T> OnGame(std::function<T()> a_work)
-		{
-			auto promise = std::make_shared<std::promise<T>>();
-			auto future = promise->get_future();
-			SKSE::GetTaskInterface()->AddTask([promise, work = std::move(a_work)]() {
-				try {
-					promise->set_value(work());
-				} catch (...) {
-					promise->set_exception(std::current_exception());
-				}
-			});
-			if (future.wait_for(kGameWait) != std::future_status::ready)
-				return std::nullopt;
-			try {
-				return future.get();
-			} catch (const std::exception& e) {
-				spdlog::error("game task threw: {}", e.what());
-				return std::nullopt;
-			}
-		}
 
 		// The completion of one accepted call. The host calls it exactly once, on the game task queue; it owns the
 		// pending record from then on.
@@ -161,6 +135,10 @@ namespace Companion
 			out.labels = Strings(object->GetVariable("_textBuf"));
 			out.states = Strings(object->GetVariable("_stateOptionMap"));
 			out.values = Strings(object->GetVariable("_strValueBuf"));
+			if (const auto* flags = object->GetVariable("_optionFlagsBuf"); flags && flags->IsArray())
+				if (const auto array = flags->GetArray())
+					for (std::uint32_t i = 0; i < array->size(); ++i)
+						out.flags.push_back((*array)[i].IsInt() ? (*array)[i].GetSInt() : 0);
 			return out;
 		}
 
@@ -183,6 +161,26 @@ namespace Companion
 				}
 			}
 		}
+
+		// MCM Bridge's host API (MCMBridge_GetHost).
+		class BridgeHost final : public Host
+		{
+		public:
+			const char*         Name() const override { return "bridge"; }
+			bool                Load() override;
+			bool                Loaded() const override { return api != nullptr; }
+			const std::string&  BridgeVersion() const override { return bridgeVersion; }
+			std::optional<bool> Ready() override;
+			MCMHostResult       Begin(const std::string& a_owner, bool a_restore, MCMHostContext& a_context) override;
+			MCMHostResult       End(MCMHostContext a_context, bool a_cancel) override;
+			CallResult          Call(MCMHostContext a_context, const std::string& a_mcmID, const char* a_function,
+						 std::vector<MCMHostArgument> a_args, std::uint32_t a_timeoutMs) override;
+			MCMHostResult       Read(MCMHostContext a_context, Snapshot& a_out) override;
+
+		private:
+			const MCMBridgeHost* api{};
+			std::string          bridgeVersion;
+		};
 	}
 
 	const char* ResultName(MCMHostResult a_result)
@@ -234,13 +232,15 @@ namespace Companion
 	MCMHostArgument Float(float a_value) { return { MCM_HOST_FLOAT, 0, a_value, nullptr }; }
 	MCMHostArgument Str(const std::string& a_value) { return { MCM_HOST_STRING, 0, 0.0f, a_value.c_str() }; }
 
-	Host& Host::Get()
+	Host* Host::active{ &Host::Bridge() };
+
+	Host& Host::Bridge()
 	{
-		static Host host;
+		static BridgeHost host;
 		return host;
 	}
 
-	bool Host::Load()
+	bool BridgeHost::Load()
 	{
 		if (api)
 			return true;
@@ -257,7 +257,7 @@ namespace Companion
 		return api != nullptr;
 	}
 
-	std::optional<bool> Host::Ready()
+	std::optional<bool> BridgeHost::Ready()
 	{
 		if (!api)
 			return false;
@@ -265,7 +265,7 @@ namespace Companion
 		return OnGame<bool>([api = api] { return api->is_ready() != 0; });
 	}
 
-	MCMHostResult Host::Begin(const std::string& a_owner, bool a_restore, MCMHostContext& a_context)
+	MCMHostResult BridgeHost::Begin(const std::string& a_owner, bool a_restore, MCMHostContext& a_context)
 	{
 		a_context = 0;
 		if (!api)
@@ -307,7 +307,7 @@ namespace Companion
 		return handoff->result;
 	}
 
-	MCMHostResult Host::End(MCMHostContext a_context, bool a_cancel)
+	MCMHostResult BridgeHost::End(MCMHostContext a_context, bool a_cancel)
 	{
 		if (!api || !a_context)
 			return MCM_HOST_UNAVAILABLE;
@@ -323,12 +323,12 @@ namespace Companion
 		return r;
 	}
 
-	CallResult Host::Call(MCMHostContext a_context, const std::string& a_mcmID, const char* a_function,
+	CallResult BridgeHost::Call(MCMHostContext a_context, const std::string& a_mcmID, const char* a_function,
 		std::vector<MCMHostArgument> a_args, std::uint32_t a_timeoutMs)
 	{
 		if (!api)
 			return {};
-		// The task carries its own copies: it may run after this function gave up waiting.
+		// The task carries its own copies: it may still be running when this function gives up waiting.
 		std::vector<std::string> texts;
 		for (const auto& arg : a_args)
 			texts.emplace_back(arg.type == MCM_HOST_STRING && arg.text ? arg.text : "");
@@ -339,9 +339,16 @@ namespace Companion
 		for (int attempt = 0;; ++attempt) {
 			auto* pending = new Pending;
 			done = pending->promise.get_future();
+			// Whichever side is first decides: a call withdrawn before the game took it never runs. Without this a setter
+			// queued behind a loading screen would land minutes later, on a job that already said it timed out.
+			auto claimed = std::make_shared<std::atomic_bool>(false);
 			const auto submitted = OnGame<MCMHostResult>(
 				[api = api, a_context, id = a_mcmID, function = std::string(a_function), args = a_args, texts, a_timeoutMs,
-					pending]() mutable {
+					pending, claimed]() mutable -> MCMHostResult {
+					if (claimed->exchange(true)) {
+						delete pending;
+						return MCM_HOST_CANCELLED;
+					}
 					for (std::size_t i = 0; i < args.size(); ++i)
 						if (args[i].type == MCM_HOST_STRING)
 							args[i].text = texts[i].c_str();
@@ -353,9 +360,9 @@ namespace Companion
 					return r;
 				});
 			if (!submitted) {
-				// The game never ran the task: it may still run later on this context, so the job must reset it.
 				CallResult result;
 				result.result = MCM_HOST_TIMED_OUT;
+				result.neverRan = !claimed->exchange(true);
 				return result;
 			}
 			if (*submitted == MCM_HOST_OK)
@@ -378,7 +385,7 @@ namespace Companion
 		return done.get();
 	}
 
-	MCMHostResult Host::Read(MCMHostContext a_context, Snapshot& a_out)
+	MCMHostResult BridgeHost::Read(MCMHostContext a_context, Snapshot& a_out)
 	{
 		if (!api)
 			return MCM_HOST_UNAVAILABLE;
@@ -402,7 +409,7 @@ namespace Companion
 				return std::pair{ r, std::move(snapshot) };
 			});
 			if (!result)
-				return MCM_HOST_UNAVAILABLE;
+				return MCM_HOST_TIMED_OUT;  // the game did not run the task in time, not "unavailable"
 			if (result->first != MCM_HOST_BUSY) {
 				if (result->first == MCM_HOST_OK)
 					a_out = std::move(result->second);

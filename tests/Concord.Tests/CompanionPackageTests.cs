@@ -18,7 +18,7 @@ public static class CompanionPackageTests
 
     /// <summary>A minimal x64 PE file with one section: an export table naming <paramref name="exports"/> (all pointing at
     /// the SKSEPlugin_Version data: dataVersion, REL::Version-packed version, name) and <paramref name="text"/> after it.</summary>
-    private static byte[] FakeDll(string name, string version, string[] exports, string text = "")
+    internal static byte[] FakeDll(string name, string version, string[] exports, string text = "")
     {
         var b = new byte[0x600];
         void U16(int o, int v) => BitConverter.GetBytes((ushort)v).CopyTo(b, o);

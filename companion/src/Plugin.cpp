@@ -13,6 +13,12 @@ namespace
 		return (logs ? *logs : std::filesystem::path{ "." }) / "ConcordCompanion";
 	}
 
+	std::string Utf8(const std::filesystem::path& a_path)
+	{
+		const auto text = a_path.u8string();
+		return { reinterpret_cast<const char*>(text.data()), text.size() };
+	}
+
 	void InitLogging()
 	{
 		auto path = SKSE::log::log_directory();
@@ -22,7 +28,12 @@ namespace
 		// The log file may be locked or the folder unwritable: spdlog throws, and an exception out of the load ends the
 		// game (C20). The companion then runs without its log.
 		try {
-			auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path->string(), true);
+			// Opened by path, not by name: a Documents folder with letters outside the system code page has no
+			// std::string name (path::string() throws), and the companion then ran without a log.
+			static std::ofstream file(*path, std::ios::binary | std::ios::trunc);
+			if (!file)
+				return;
+			auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(file);
 			auto log = std::make_shared<spdlog::logger>("global", std::move(sink));
 			log->set_level(spdlog::level::info);
 			log->flush_on(spdlog::level::info);
@@ -50,15 +61,15 @@ namespace
 		if (written)
 			std::filesystem::rename(temp, a_path, ec);
 		if (!written || ec) {
-			spdlog::error("could not write {}: {}", a_path.string(), written ? ec.message() : "the temporary file failed");
+			spdlog::error("could not write {}: {}", Utf8(a_path), written ? ec.message() : "the temporary file failed");
 			std::filesystem::remove(temp, ec);
 		}
 	}
 
 	void Status(const std::string& a_state)
 	{
-		Write(Folder() / "status.json", { { "companion", kVersion }, { "source", std::string(kSource) }, { "bridge_loaded", Host::Get().Loaded() },
-											{ "bridge_version", Host::Get().BridgeVersion() },
+		Write(Folder() / "status.json", { { "companion", kVersion }, { "source", std::string(kSource) }, { "bridge_loaded", Host::Bridge().Loaded() },
+											{ "bridge_version", Host::Bridge().BridgeVersion() }, { "hosts", { "bridge", "own" } },
 											{ "state", a_state }, { "updated", Jobs::Now() } });
 	}
 
@@ -80,6 +91,19 @@ namespace
 			std::erase(id, ':');
 		}
 		return id;
+	}
+
+	// The player's stop (concord live stop): a file "stop" that names the job's id. One left over from another job
+	// stops nothing.
+	bool StopAsked(const std::filesystem::path& a_folder, const std::string& a_id)
+	{
+		std::error_code ec;
+		if (!std::filesystem::exists(a_folder / "stop", ec))
+			return false;
+		std::ifstream file(a_folder / "stop", std::ios::binary);
+		std::string   id;
+		file >> id;
+		return id == a_id;
 	}
 
 	// One request, if there is one. A request that can be neither moved nor removed is not run (it would run again
@@ -108,9 +132,18 @@ namespace
 		const auto action = TextOf(doc, "action");
 		spdlog::info("request {}: {}", id, action);
 		Status("running " + id);
-		const auto result = parseError.empty() ? Jobs::Run(doc, id, [&id](const std::string& a_where) { Status("running " + id + ": " + a_where); }) :
+		const auto  partial = a_folder / "results" / (id + ".partial.json");
+		Jobs::Hooks hooks;
+		hooks.progress = [&id](const std::string& a_where) { Status("running " + id + ": " + a_where); };
+		hooks.partial = [&partial](const json& a_sofar) { Write(partial, a_sofar); };
+		hooks.stop = [&] { return StopAsked(a_folder, id); };
+		const auto result = parseError.empty() ? Jobs::Run(doc, id, hooks) :
 		                                         json{ { "id", id }, { "error", "the request is not valid JSON: " + parseError } };
-		Write(a_folder / "results" / (id + ".json"), result);
+		const auto final = a_folder / "results" / (id + ".json");
+		Write(final, result);
+		if (std::filesystem::exists(final, ec))  // a full disk may have kept the result out: the partial one then stays
+			std::filesystem::remove(partial, ec);
+		std::filesystem::remove(a_folder / "stop", ec);
 		spdlog::info("request {} finished{}", id, result.contains("error") ? ": " + TextOf(result, "error") : "");
 		Status("idle");
 	}
@@ -138,14 +171,18 @@ namespace
 		switch (a_message->type) {
 		case SKSE::MessagingInterface::kPostLoad:
 			// Every plugin is loaded by now, MCM Bridge included when it is installed.
-			if (Host::Get().Load())
-				spdlog::info("MCM Bridge {} host API found", Host::Get().BridgeVersion());
+			if (Host::Bridge().Load())
+				spdlog::info("MCM Bridge {} host API found", Host::Bridge().BridgeVersion());
 			else
-				spdlog::warn("MCM Bridge host API not found: every request will answer with an error");
+				spdlog::warn("MCM Bridge host API not found: only requests with \"host\": \"own\" are answered");
 			break;
 		case SKSE::MessagingInterface::kDataLoaded:
 			Status("idle");
 			std::thread(Watch).detach();
+			break;
+		case SKSE::MessagingInterface::kPreLoadGame:
+		case SKSE::MessagingInterface::kNewGame:
+			Host::NoteLoad();
 			break;
 		default:
 			break;

@@ -47,7 +47,9 @@ public static class ClashReport
         }
         var cards = judged.Rows.GroupBy(r => r.Card, StringComparer.OrdinalIgnoreCase)
             .Select(g => Card(g.Key, [.. g], modOf))
-            .OrderBy(c => c.Side).ThenByDescending(c => c.Verdict).ThenBy(c => c.Tier).ThenByDescending(c => c.Records)
+            .OrderBy(c => c.Side).ThenByDescending(c => c.Verdict).ThenBy(c => c.Tier)
+            // what can be put back with one click comes before what only another tool can do
+            .ThenByDescending(c => c.Fixable > 0).ThenByDescending(c => c.Records)
             .ThenBy(c => c.Plugin, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Type, StringComparer.Ordinal).ToList();
         foreach (var side in Enum.GetValues<ClashSide>()) MarkSmall([.. LookCards(cards, side)]);
         return new ClashModSummary

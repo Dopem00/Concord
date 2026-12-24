@@ -55,7 +55,7 @@ public static partial class Bisect
         {
             foreach (var c in bad.Crashes)
             {
-                foreach (var m in c.StackModules.Where(m => !m.Equals("SkyrimSE.exe", StringComparison.OrdinalIgnoreCase)))
+                foreach (var m in c.StackModules.Where(m => !CrashLogs.IsGame(m)))
                     Add("dll", m, c.StackModules.IndexOf(m) == 0 ? 5 : 3, $"crash {c.Time[11..]} stack");
                 if (c.Signature.Split(" at ").LastOrDefault() is { } loc && loc.Contains('+')) Add("dll", loc.Split('+')[0], 5, $"crash {c.Time[11..]} location");
             }

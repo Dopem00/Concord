@@ -27,10 +27,13 @@ public static class JobScan
     /// <summary>The scan's real candidates for one job (Score &gt;= RealScore), best first.</summary>
     public static IEnumerable<JobCandidate> Real(this JobScanResult s) => s.Candidates.Where(c => c.Score >= RealScore);
 
+    [ThreadStatic] private static StringBuilder? _words;
+
     /// <summary>"fHungerRateMult" -> "f Hunger Rate Mult"; "PD_RobberyManager" -> "PD Robbery Manager".</summary>
     public static string Words(string s)
     {
-        var sb = new StringBuilder(s.Length + 8);
+        var sb = _words ??= new StringBuilder(256);
+        sb.Clear();
         for (var i = 0; i < s.Length; i++)
         {
             var c = s[i];
@@ -42,7 +45,11 @@ public static class JobScan
         return sb.ToString();
     }
 
-    private sealed record Text(string Mod, string Source, string Value, string Shown);
+    /// <summary>File: a config key's file, put before the key only when the text is shown (most of 15 million never are).</summary>
+    private sealed record Text(string Mod, string Source, string Value, string Of, string? File = null)
+    {
+        public string Shown => File == null ? Of : $"{File}: {Of}";
+    }
 
     private static IEnumerable<Text> Texts(MapContext ctx)
     {
@@ -59,7 +66,7 @@ public static class JobScan
                 }
             foreach (var c in cat.Configs.Where(c => c.Wins && !c.Path.StartsWith("slanims/")))
                 foreach (var k in c.Keys ?? [])
-                    yield return new Text(mod, "config key", Words(k.Key), $"{c.Path}: {k.Key}");
+                    yield return new Text(mod, "config key", Words(k.Key), k.Key, c.Path);
             foreach (var a in cat.SkyrimNet.Actions)
                 yield return new Text(mod, "skyrimnet action", $"{Words(a.Name ?? "")} {a.Description}", $"SkyrimNet action {a.Name}");
             // prompt files say which AI jobs a mod takes part in (dialogue_response, gamemaster_*, npc_thoughts,
@@ -84,13 +91,26 @@ public static class JobScan
                 yield return new Text(s.Layer, "script", Words(s.Name), $"script {s.Name}");
     }
 
+    /// <summary>The texts scanned at a time: a big list has 15 million config keys, and all their texts at once took 6 GB.
+    /// The array must stay under 85,000 bytes: a bigger one is only let go in a full collection and keeps its texts until then.</summary>
+    private const int Batch = 8192;
+
     public static List<JobScanResult> Run(MapContext ctx, IReadOnlyList<JobRule> jobs)
     {
-        var texts = Texts(ctx).ToList();
-        var results = new List<JobScanResult>();
-        Parallel.ForEach(jobs, job =>
+        var found = jobs.Select(_ => new Dictionary<string, (Dictionary<string, int> Hits, List<string> Ev)>(StringComparer.OrdinalIgnoreCase)).ToArray();
+        using var chunks = Texts(ctx).Chunk(Batch).GetEnumerator();
+        var next = chunks.MoveNext() ? chunks.Current : null;
+        while (next is { } texts)
         {
-            var perMod = new Dictionary<string, (Dictionary<string, int> Hits, List<string> Ev)>(StringComparer.OrdinalIgnoreCase);
+            // the next batch is made while this one is scanned; every job sees the texts in their order
+            var making = Task.Run(() => chunks.MoveNext() ? chunks.Current : null);
+            Parallel.For(0, jobs.Count, i => Scan(jobs[i], texts, found[i]));
+            next = making.GetAwaiter().GetResult();
+        }
+        return jobs.Select((job, i) => Ranked(job, found[i])).ToList();
+
+        static void Scan(JobRule job, Text[] texts, Dictionary<string, (Dictionary<string, int> Hits, List<string> Ev)> perMod)
+        {
             foreach (var t in texts)
             {
                 if (!job.Hits(t.Value)) continue;
@@ -99,6 +119,10 @@ public static class JobScan
                 // keep the strongest evidence: mod name, MCM, SkyrimNet, quests first; script names and NPC lines last
                 if (e.Ev.Count < EvidencePerMod * 3 && !e.Ev.Contains(t.Shown)) e.Ev.Add((Weights[t.Source] >= 2 ? "1" : "2") + Short(t.Shown, 140));
             }
+        }
+
+        JobScanResult Ranked(JobRule job, Dictionary<string, (Dictionary<string, int> Hits, List<string> Ev)> perMod)
+        {
             var cands = perMod.Select(kv =>
                 {
                     // diminishing returns: 1, 2, 4, 8 hits count x1, x2, x3, x4 - a settings file with 300 matching keys
@@ -109,10 +133,8 @@ public static class JobScan
                 })
                 .Where(c => c.Score >= 2)
                 .OrderByDescending(c => c.Score).ThenBy(c => c.Mod, StringComparer.OrdinalIgnoreCase).ToList(); // ties: by name, never by load order
-            lock (results) results.Add(new JobScanResult(job.Id, job.Name, job.Group, job.Exclusive, cands));
-        });
-        var order = jobs.Select(j => j.Id).ToList();
-        return results.OrderBy(r => order.IndexOf(r.Job)).ToList();
+            return new JobScanResult(job.Id, job.Name, job.Group, job.Exclusive, cands);
+        }
     }
 
     private static string Short(string s, int n)

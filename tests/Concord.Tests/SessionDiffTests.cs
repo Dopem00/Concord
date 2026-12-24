@@ -101,6 +101,16 @@ public static class SessionDiffTests
     }
 
     [Test]
+    public static void No_list_change_of_Concords_own_is_said_in_plain_words()
+    {
+        using var s = new Sandbox(new Dictionary<string, string>());
+        var r = SinceGood.Analyze(new SinceGoodInput { Sessions = [S(Day.AddHours(10), Day.AddHours(11))], ProfileDir = Profile(s.Root, "+A\n", "*A.esp\n"), Now = Day.AddHours(20) });
+        var said = string.Join(" / ", r.Notes);
+        Assert.Contains("by hand", said, "says what it cannot see");
+        Assert.True(!said.Contains("ledger") && !said.Contains("anchor"), "no inner words: " + said);
+    }
+
+    [Test]
     public static void Without_an_anchor_it_says_how_to_get_one()
     {
         var r = SinceGood.Analyze(new SinceGoodInput { Entries = [E("deploy", Day, "x.dll")], Sessions = [S(Day.AddHours(1), Day.AddHours(2))], Crashes = [C(Day.AddHours(1.5))], Now = Day.AddHours(3) });
@@ -268,7 +278,7 @@ public static class SessionDiffTests
         Assert.Contains("Mods:\n  added (1):\n    Mod New", text.Replace("\r\n", "\n"), "the mod");
         Assert.Contains("[update] Foo 1.0 -> 1.1", text, "the update");
         Assert.Contains("NEW", text, "the crash is new");
-        Assert.Contains("the list changes come from the ledger's text", text, "where the list changes come from");
+        Assert.Contains("the list changes come from Concord's notes", text, "where the list changes come from");
     }
 
     // ---------------------------------------------------------------- command line

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Concord.Core.Extract;
 using Concord.Core.Formats;
+using Concord.Core.SkyrimNet;
 using Concord.Core.Vfs;
 
 namespace Concord.Core.Decide;
@@ -13,22 +14,28 @@ namespace Concord.Core.Decide;
 ///             skse-config          a settings file the mod's own DLL reads
 ///             skyrimnet-hotkeys    SkyrimNet's Hotkey.yaml
 ///             skyrimnet-plugin     a SkyrimNet plugin's settings.yaml
+///             script-json          a JsonUtil file a script reads again at every load (HotkeyKinds.cs)
 ///             save                 the value sits in the save game
 ///             unproven             a file, but nothing proves the game takes a change over
 ///   File / Key  the Data path and the flat key ("Section.Key"; "keybinds:&lt;mod&gt;|&lt;id&gt;" in keybinds.json)
 ///   Codes     dx (SKSE / DirectInput) | vk (Windows virtual-key) | mouse (a plain button number)
 ///   MouseAndPad  the key is registered through SKSE, so mouse and gamepad codes work as well
 ///   Why       the proof, or what is missing; How = the way to change it in the game</summary>
-public sealed record HotkeyHome(string Kind, bool CanChange, string? File, string? Key, string Codes, bool MouseAndPad, string Why, string How);
+public sealed record HotkeyHome(string Kind, bool CanChange, string? File, string? Key, string Codes, bool MouseAndPad, string Why, string How)
+{
+    /// <summary>The file of defaults that counts while File does not hold the key.</summary>
+    public string? Falls { get; init; }
+}
 
 /// <summary>A binding with its home. Pending = the code Concord wrote that the game does not see yet (its mod is off);
-/// Blocked = why a proven key cannot be changed right now (a file that wins over every mod).</summary>
-public sealed record HotkeyRow(Binding B, HotkeyHome Home, int? Pending = null, string? Blocked = null);
+/// Blocked = why a proven key cannot be changed right now (a file that wins over every mod). InOverwrite = a file of
+/// SkyrimNet that Concord changes where it lies, in MO2's Overwrite.</summary>
+public sealed record HotkeyRow(Binding B, HotkeyHome Home, int? Pending = null, string? Blocked = null, HotkeyVerdict? Verdict = null, bool InOverwrite = false);
 
 /// <summary>Finds the home of every binding from the mods' own files. Nothing is assumed: a key gets CanChange only with a
 /// proof - MCM Helper's fixed files plus a DLL or script of the mod that reads the setting again at each load, or a DLL
 /// that names both the file and the key, in a code system the file or its schema states.</summary>
-public sealed class HotkeyHomes(VirtualData v, ScriptStore store)
+public sealed partial class HotkeyHomes(VirtualData v, ScriptStore store)
 {
     public const string Keybinds = "mcm/settings/keybinds.json";
     public const string SkyrimNetHotkeys = "skse/plugins/skyrimnet/config/hotkey.yaml";
@@ -49,7 +56,8 @@ public sealed class HotkeyHomes(VirtualData v, ScriptStore store)
 
     /// <summary>Every binding with its home. The key values of the files Concord can read are read again here: a settings
     /// sheet may be days old. A key a file has unset since is left out.</summary>
-    public List<HotkeyRow> Read(IEnumerable<Binding> all)
+    /// <param name="unset">takes the keys that hold no key now (Code 0)</param>
+    public List<HotkeyRow> Read(IEnumerable<Binding> all, List<HotkeyRow>? unset = null)
     {
         var rows = new List<HotkeyRow>();
         var ours = new List<HotkeyRow>();
@@ -61,9 +69,10 @@ public sealed class HotkeyHomes(VirtualData v, ScriptStore store)
             var own = b.Mod.Equals(HotkeyChanges.ModName, Oic);
             if (own && RelOf(b.Setting) is { } r0 && Under(r0) is { } real) b = b with { Mod = real.Layer };
             var home = Of(b);
-            if (home.Kind is "skse-config" or "skyrimnet-plugin" or "mcm-helper-ini" && Fresh(home) is { } raw)
+            if (home.Kind is "skse-config" or "skyrimnet-plugin" or "mcm-helper-ini" or JsonStoreKind && Fresh(home) is { } raw)
             {
-                if (Hotkeys.ParseCode(raw) is not { } stored || stored <= 0) continue;
+                if (Hotkeys.ParseCode(raw) is not { } stored) continue;
+                if (stored <= 0) { unset?.Add(new HotkeyRow(Unset(b), home)); continue; }
                 var code = home.Codes switch { "vk" => Hotkeys.FromVk(stored), "mouse" => 256 + stored, _ => stored };
                 if (code is not (>= 1 and <= 281)) continue;
                 b = b with { Code = code.Value, KeyName = Hotkeys.Name(code.Value), OriginalCode = home.Codes == "dx" ? null : stored,
@@ -72,10 +81,14 @@ public sealed class HotkeyHomes(VirtualData v, ScriptStore store)
             // no line in the file yet: the sheet has the default as the file would write it
             else if (home is { Kind: "skyrimnet-plugin", Codes: "vk" } && b.System == "SKSE" && Hotkeys.FromVk(b.Code) is { } real2)
                 b = b with { Code = real2, KeyName = Hotkeys.Name(real2), OriginalCode = b.Code, System = "VK" };
-            (own ? ours : rows).Add(new HotkeyRow(b, home));
+            if (home is { Kind: "skyrimnet-plugin", CanChange: true } && Fresh(home) == null && !HasPlace(home))
+                home = home with { CanChange = false, Why = $"{Path.GetFileName(home.File)} does not hold this key yet, and Concord finds no safe place for it in the file." };
+            if (b.Code <= 0) unset?.Add(new HotkeyRow(b, home));
+            else (own ? ours : rows).Add(new HotkeyRow(b, home));
         }
         // a settings sheet of Concord's own mod names keys the real mod's sheet has already
         rows.AddRange(ours.Where(o => !rows.Any(r => r.B.Setting.Equals(o.B.Setting, Oic))).ToList());
+        rows = OnePerKey(rows);
         // keybinds.json: every entry is a key MCM Helper registers itself
         if (Winner(Keybinds) is { Loose: true } kb)
             foreach (var (mod, id, code) in KeybindEntries(kb.FullPath))
@@ -88,15 +101,30 @@ public sealed class HotkeyHomes(VirtualData v, ScriptStore store)
                 var b = new Binding(code, Hotkeys.Name(code), ConfigLayer(mod) ?? mod, setting, label ?? id, where, "SKSE", null, true, null, ConfigLayer(mod) ?? mod, [id]);
                 rows.Add(new HotkeyRow(b, KeybindsHome(mod, id, where)));
             }
-        return rows.Select(r => r with { Blocked = r.Home.CanChange ? Block(r.Home.File!) : null }).ToList();
+        HotkeyRow Blocks(HotkeyRow r) => !r.Home.CanChange ? r with { Blocked = null } : Block(r.Home.File!, r.Home.Key) is var b ? r with { Blocked = b, InOverwrite = b == null && InPlace(r.Home.File!) != null } : r;
+        if (unset != null)
+        {
+            var left = unset.Where(u => !rows.Any(r => r.B.Setting.Equals(u.B.Setting, Oic) || u.Home.CanChange && u.Home.File == r.Home.File && u.Home.Key == r.Home.Key))
+                .DistinctBy(u => u.B.Setting, StringComparer.OrdinalIgnoreCase).Select(Blocks).ToList();
+            unset.Clear();
+            unset.AddRange(left);
+        }
+        return rows.Select(Blocks).ToList();
     }
 
     private Provider? Winner(string rel) => v.Winner(rel);
 
     /// <summary>Why no mod's file can win for this path: MO2's overwrite folder has its own copy.</summary>
-    public string? Block(string rel) => Under(rel) is { Layer: VirtualData.OverwriteLayer }
+    public string? Over(string rel) => Under(rel) is { Layer: VirtualData.OverwriteLayer }
         ? $"MO2's Overwrite folder has its own copy of {rel}. It wins over every mod, so a change would do nothing. In MO2, right-click Overwrite and choose Create Mod, then try again."
         : null;
+
+    /// <summary>The copy of a SkyrimNet file that SkyrimNet keeps in MO2's Overwrite: Concord changes that copy where it lies.</summary>
+    public Provider? InPlace(string rel) => SnFiles.Under(rel) && Under(rel) is { Loose: true, Layer: VirtualData.OverwriteLayer } p ? p : null;
+
+    /// <summary>Why Concord cannot change a key in this file, or null.</summary>
+    public string? Block(string rel, string? key = null) => !SnFiles.Under(rel) ? Over(rel)
+        : SnFiles.FileProblem(rel, Under(rel)) ?? (InPlace(rel) == null || SnFiles.Allowed(rel) && (key == null || SnFiles.AllowedKey(rel, key)) ? null : SnFiles.NotListed);
 
     private static string? RelOf(string setting)
     {
@@ -109,11 +137,18 @@ public sealed class HotkeyHomes(VirtualData v, ScriptStore store)
         if (h.File == null || h.Key == null) return null;
         string? From(string rel)
         {
-            if (Winner(rel) is not { } p) return null;
+            if (SnFiles.IsClosed(rel) || Winner(rel) is not { } p) return null;
             try { return ConfigExtractor.Keys(Path.GetExtension(rel), ExtractContext.ReadText(p), lists: false).LastOrDefault(k => k.Key.Equals(h.Key, Oic))?.Value; }
             catch (Exception) { return null; }
         }
-        return From(h.File) ?? (h.Kind == "mcm-helper-ini" ? From($"mcm/config/{Path.GetFileNameWithoutExtension(h.File)}/settings.ini") : null);
+        return From(h.File) ?? (h.Falls != null ? From(h.Falls) : null) ?? (h.Kind == "mcm-helper-ini" ? From($"mcm/config/{Path.GetFileNameWithoutExtension(h.File)}/settings.ini") : null);
+    }
+
+    /// <summary>A key the file does not hold yet can be added to it.</summary>
+    private bool HasPlace(HotkeyHome h)
+    {
+        try { return Winner(h.File!) is { } p && HotkeyPatch.InsertBeside(h.File!, Encoding.UTF8.GetBytes(ExtractContext.ReadText(p)), h.Key!, 65) != null; }
+        catch (IOException) { return false; }
     }
 
     public HotkeyHome Of(Binding b)
@@ -141,8 +176,8 @@ public sealed class HotkeyHomes(VirtualData v, ScriptStore store)
                      vo.TryGetProperty("sourceType", out var st) ? st.GetString() : null;
         if (control == null) return Unproven(b, null, null, "Concord does not find this key in the menu's config.json.");
         if (source == null)
-            return KeybindEntries().Any(e => e.Mod.Equals(menu, Oic) && e.Id.Equals(id, Oic)) ? KeybindsHome(menu, id, b.Where)
-                : Unproven(b, Keybinds, null, "MCM Helper has not saved this key yet. Set it once in the game.");
+            return KeybindEntries().Any(e => e.Mod.Equals(menu, Oic) && e.Id.Equals(id, Oic)) || Declared(menu, id) ? KeybindsHome(menu, id, b.Where)
+                : Unproven(b, Keybinds, null, "The menu's keybinds.json does not name this key, so MCM Helper would not listen to it.");
         if (!source.Equals("ModSettingInt", Oic))
             return new("save", false, null, null, "dx", true, "This menu keeps its value in your save game. A file cannot change it.", InGame(b));
         var colon = id.IndexOf(':');
@@ -158,21 +193,15 @@ public sealed class HotkeyHomes(VirtualData v, ScriptStore store)
             if (DllText(dll) is var t && Names(t, $"mcm/settings/{menu.ToLowerInvariant()}.ini", false) && Names(t, leaf.ToLowerInvariant(), true))
                 return new("mcm-helper-ini", true, file, key, "dx", false, $"{Path.GetFileName(dll)} reads this setting from MCM Helper's file.", InGame(b));
         foreach (var name in layers.SelectMany(Scripts).Distinct(StringComparer.OrdinalIgnoreCase))
-            if (store.Raw(name) is { } raw && KeyHandlers.NamesKeyHandler(raw.Bytes) && store.Get(name) is { } s && RegistersOnLoad(s, id))
+            if (store.Raw(name) is { } raw && NamesLoad(raw.Bytes) && store.Get(name) is { } s && RegistersOnLoad(s, id, store.Get))
                 return new("mcm-helper-ini", true, file, key, "dx", true, $"The script {s.Name} reads this setting again at every load and registers the key.", InGame(b));
         return Unproven(b, file, key, "The file is known, but nothing proves the mod reads the key again after you load a save.");
     }
 
     /// <summary>OnGameReload or OnPlayerLoadGame reaches RegisterForKey(GetModSettingInt(id)) with no check in the way that
-    /// Concord cannot read.</summary>
-    public static bool RegistersOnLoad(PexScript s, string id)
-    {
-        bool Reaches(PexKeyFunction f, int depth, HashSet<string> seen) => depth < 4 && seen.Add($"{f.State}.{f.Name}") &&
-            f.Steps.Any(st => !st.Unknown && st.Guards.Count == 0 && (id.Equals(st.Registers, Oic) ||
-                st.Calls is { } c && s.KeyFunctions.Where(x => x.Name.Equals(c, Oic) && x.State == null).Any(x => Reaches(x, depth + 1, seen))));
-        return s.KeyFunctions.Where(f => f.State == null && (f.Name.Equals("OnGameReload", Oic) || f.Name.Equals("OnPlayerLoadGame", Oic)))
-            .Any(f => Reaches(f, 0, new(StringComparer.OrdinalIgnoreCase)));
-    }
+    /// Concord cannot read. get = another script by its name: a load event often sits in a small script on the player that
+    /// calls the mod's own quest script.</summary>
+    public static bool RegistersOnLoad(PexScript s, string id, Func<string, PexScript?>? get = null) => LoadChain(s, id, get) != null;
 
     private static HotkeyHome KeybindsHome(string mod, string id, string where) =>
         new("mcm-helper-keybinds", true, Keybinds, $"keybinds:{mod}|{id}", "dx", true, "MCM Helper registers every key in keybinds.json again at each load.",
@@ -259,25 +288,25 @@ public sealed class HotkeyHomes(VirtualData v, ScriptStore store)
     private string? ConfigLayer(string menu) => Under($"mcm/config/{menu.ToLowerInvariant()}/config.json")?.Layer;
 
     // ------------------------------------------------------------------ the mods' own config files
-    private HotkeyHome Config(Binding b, string rel, string key)
+    private HotkeyHome ConfigFile(Binding b, string rel, string key, string? pair)
     {
         var leaf = key[(key.LastIndexOf('.') + 1)..];
         if (Under(rel) is not { Loose: true } under) return Unproven(b, rel, key, "Nothing has been saved in the file yet, so there is no line to change.");
         if (rel.StartsWith(SkyrimNetPlugins, StringComparison.Ordinal)) return SkyrimNetPlugin(b, rel, key, leaf);
-        if (!rel.StartsWith("skse/plugins/", StringComparison.Ordinal) || rel.Contains("/storageutildata/") || rel.Contains("/jcuser/"))
+        if (!rel.StartsWith("skse/plugins/", StringComparison.Ordinal) && !DllFolder(rel) || rel.Contains("/storageutildata/") || rel.Contains("/jcuser/"))
             return Unproven(b, rel, key, "A script reads this file, and nothing proves it reads the key again after you load a save.");
-        if (Default.IsMatch(rel)) return Unproven(b, rel, key, "This looks like a file of defaults or a profile. Another file may win over it.");
+        if (pair == null && Default.IsMatch(rel)) return Unproven(b, rel, key, "This looks like a file of defaults or a profile. Another file may win over it.");
         if (key.Contains('[')) return Unproven(b, rel, key, "The key sits in a list, so Concord cannot name its line safely.");
         if (leaf.Length < 4) return Unproven(b, rel, key, "The setting's name is too short to find it in the mod's DLL.");
         var layers = Layers(rel, b.Mod);
         var (file, stem, dir) = (Path.GetFileName(rel), Path.GetFileNameWithoutExtension(rel), Path.GetFileName(Path.GetDirectoryName(rel)!));
         var dll = layers.SelectMany(Dlls).FirstOrDefault(d => DllText(d) is var t && Names(t, file, false) && Names(t, leaf.ToLowerInvariant(), true) &&
-            (!GenericFile.Contains(stem) || dir != "plugins" && Names(t, dir, false)));
+            (DllFolder(rel) ? NamesFolder(t, dir) : !GenericFile.Contains(stem) || dir != "plugins" && Names(t, dir, false)) && (pair == null || Names(t, Path.GetFileName(pair), false)));
         if (dll == null) return Unproven(b, rel, key, "No DLL of the mod names both this file and this key.");
         var text = DllText(dll);
         // the same key in a second file the DLL reads: Concord cannot tell which one counts
         var folder = rel[..(rel.LastIndexOf('/') + 1)];
-        foreach (var other in v.Files.Keys.Where(f => f != rel && f.StartsWith("skse/plugins/", StringComparison.Ordinal) &&
+        foreach (var other in v.Files.Keys.Where(f => f != rel && f != pair && (f.StartsWith("skse/plugins/", StringComparison.Ordinal) || DllFolder(f)) &&
                      Path.GetExtension(f) is ".ini" or ".json" or ".toml" or ".yaml" or ".yml" &&
                      (f.StartsWith(folder, StringComparison.Ordinal) && f.IndexOf('/', folder.Length) < 0 || Layers(f, null).Intersect(layers, StringComparer.OrdinalIgnoreCase).Any()) &&
                      Names(text, Path.GetFileName(f), false) &&
@@ -290,7 +319,7 @@ public sealed class HotkeyHomes(VirtualData v, ScriptStore store)
             }
             catch (Exception) { return Unproven(b, rel, key, $"Concord cannot read {Path.GetFileName(other)}, which the same DLL reads."); }
         foreach (var name in layers.SelectMany(Scripts))
-            if (store.Raw(name) is { } raw && Token(Latin(raw.Bytes), leaf.ToLowerInvariant()))
+            if (store.Raw(name) is { } raw && Token(Latin(raw.Bytes), leaf.ToLowerInvariant()) && !(store.Get(name) is { } own && OnlyAsksItsDll(own, leaf)))
                 return Unproven(b, rel, key, $"The mod's script {name} handles this key as well, so its menu may set it back.");
         var help = b.Help ?? "";
         if (b.System == "mouse button")
@@ -298,9 +327,13 @@ public sealed class HotkeyHomes(VirtualData v, ScriptStore store)
         var (dx, vk) = (DxWords.IsMatch(help), VkWords.IsMatch(help));
         if (!dx && !vk && AllHelp(under) is { } whole) (dx, vk) = (DxWords.IsMatch(whole), VkWords.IsMatch(whole));
         if (dx && vk) return Unproven(b, rel, key, "The file names two kinds of key numbers, so Concord cannot tell which one this is.");
+        // a number no DirectX key has, in a DLL that asks Windows for its keys: a Windows key code
+        if (!dx && !vk && text.Contains("getasynckeystate", StringComparison.Ordinal) && !Hotkeys.IsKey(b.Code) && Hotkeys.FromVk(b.Code) != null) vk = true;
         if (!dx && !vk && text.Contains("getasynckeystate", StringComparison.Ordinal))
             return Unproven(b, rel, key, "The file does not say which kind of key number it wants.");
-        if (vk ? Hotkeys.FromVk(b.Code) == null : !Hotkeys.IsKey(b.Code))
+        // a key that is not set shows no number to judge by: the file itself has to say which kind it wants
+        if (b.Code <= 0 && !dx && !vk) return Unproven(b, rel, key, "The key is not set, and the file does not say which kind of key number it wants.");
+        if (b.Code > 0 && (vk ? Hotkeys.FromVk(b.Code) == null : !Hotkeys.IsKey(b.Code)))
             return Unproven(b, rel, key, "The number in the file is no key Concord knows.");
         return new("skse-config", true, rel, key, vk ? "vk" : "dx", false, $"{Path.GetFileName(dll)} reads this file when the game starts.", InGame(b));
     }

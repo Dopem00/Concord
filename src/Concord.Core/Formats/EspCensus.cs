@@ -26,7 +26,7 @@ public static class EspCensus
     public static (Dictionary<string, int> Defined, Dictionary<string, int> Touched)? Count(ReadOnlySpan<byte> data)
     {
         if (data.Length < 24 || BinaryPrimitives.ReadUInt32LittleEndian(data) != 0x34534554) return null; // "TES4"
-        var headerSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(data[4..]);
+        var headerSize = EspRecords.Size(data[4..]);
         if (24L + headerSize > data.Length) return null;
         var masters = 0;
         var h = data.Slice(24, headerSize);

@@ -619,7 +619,8 @@ public static class PatchCapture
             Require(_trees.Count > 0 || _inventories.Count > 0 || _forms.Values.Any(r => r["bodies"]!.AsObject().Count > 0),
                 "no usable houseCARL record evidence was supplied");
             var context = CheckStatus(status, _facts, Epoch);
-            Require(ParseTime(Str(context["source"]!["modifiedAt"])!) >= WholeSeconds(ParseTime(Str(PlanDoc["createdUtc"])!)),
+            // Windows stamps files up to 16 ms behind the clock the plan's time comes from
+            Require(ParseTime(Str(context["source"]!["modifiedAt"])!).AddMilliseconds(20) >= WholeSeconds(ParseTime(Str(PlanDoc["createdUtc"])!)),
                 "the status file predates this capture");
             var plugins = new JsonObject();
             foreach (var (k, v) in _plugins) plugins[k] = v.DeepClone();
