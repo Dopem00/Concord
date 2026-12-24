@@ -196,8 +196,23 @@ read your plugins' records through it.
   in mods' config files, which mod wins, updates, the daily Nexus facts on your mods (Concord asks Nexus itself),
   patches you already have, and patch age.
 
-To add it, unzip houseCARL into Concord's `tools\houseCARL\` folder. The setup's Get ready step shows where and checks
-it.
+### houseCARL without an AI
+
+houseCARL is optional and needs no AI. Concord starts it by itself to check your plugins.
+
+**Do:**
+
+- Install Microsoft's [.NET Runtime 10 (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) first. houseCARL needs
+  it: the .NET inside Concord only works for Concord.
+- In Concord, open "Install a tool", drop the houseCARL zip there just as you downloaded it, and press Install.
+- Then go to Settings, "Open the checklist", Next, and start the Full check.
+
+**Don't:**
+
+- Don't run `houseCARL-Setup.exe`. It is only for AI apps.
+- Don't unzip it yourself. Concord 0.2.1 may not find it then.
+
+**No houseCARL?** Pick "Quick look" instead of "Full check". It checks crashes, saves, SKSE plugins and which mod wins.
 
 ## Works next to
 
