@@ -54,3 +54,5 @@ Changes (besides the header on every file):
 8. The on/off setting is "capture_enabled", not "enabled": MO2 2.5.2 keeps "enabled" for its own per-plugin switch and
    moves it out of the plugin's settings at every start, so capture went off at each restart, and "Disable capture" made
    MO2 disable the whole plugin. The binding check restarts the plugin that way.
+9. Nexus identity (engine/skysteward/capture.py): a download whose .meta names no repository counts as Nexus when it has a
+   mod and file number, as in MO2 itself; Wabbajack writes such files. Two tests added.

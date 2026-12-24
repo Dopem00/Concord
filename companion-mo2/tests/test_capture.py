@@ -491,6 +491,23 @@ class VersionTests(CaptureTestCase):
         self.assertEqual("1.2", C.name_hint("Other-1234-1-2-1700000000.7z", "1234"))
         self.assertIsNone(C.name_hint("renamed by hand.7z", "1234"))
 
+    def test_a_wabbajack_download_without_a_repository_is_a_nexus_file(self):
+        """Wabbajack writes gameName, modID and fileID but no version and no repository; MO2 reads a missing repository
+        as Nexus (downloadmanager.cpp)."""
+        self.h.store_page(files=[(101, "0.1")])
+        archive, values = self.h.archive("Example-9001-0-1-1700000000.zip", version="", file_id=101)
+        oid = self.h.install(archive, dict(values, repository=""), "Example")
+        o = self.h.observation(oid)
+        self.assertEqual({"game": "skyrimspecialedition", "modId": 9001, "fileId": 101}, o["facts"]["nexus"]["value"])
+        self.assertEqual(("found", "0.1"), (o["versionLookup"]["status"], o["facts"]["version"]["value"]))
+        self.assertEqual([], o["questions"])
+
+    def test_no_ids_or_another_repository_is_not_a_nexus_file(self):
+        for change in ({"repository": "", "fileID": "0"}, {"repository": "", "modID": ""}, {"repository": "Elsewhere"}):
+            values = dict({"repository": "Nexus", "modID": "9001", "fileID": "101"}, **change)
+            fact, _ = C.resolve_nexus({"started": {"downloadMeta": {"present": True, "gameNexusName": "skyrimspecialedition", "values": values}}})
+            self.assertEqual("unknown", fact["basis"], change)
+
     def test_another_game_is_not_looked_up(self):
         lookup = C.version_lookup({"downloadMeta": {"present": True, "gameNexusName": "fallout4",
                                                     "values": {"repository": "Nexus", "modID": "1", "fileID": "2"}}}, self.h.catalogue)
