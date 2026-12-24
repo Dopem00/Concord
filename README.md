@@ -135,8 +135,9 @@ window's Settings, or you pass `--offline` or set `CONCORD_OFFLINE=1`.
 ## Fix it: what Concord can change for you
 
 Every fix works the same way: a preview in plain words first, then your yes. A fix to a plugin goes into its own new mod
-folder and your original files stay as they are. Where Concord has to change a file that is already there (a setting an
-update undid, a game INI, SkyrimNet's own settings), it keeps a backup first. Undo takes a fix back, and each one is written down in History.
+folder and your original files stay as they are. Where Concord has to change a file that is already there (Mod
+Organizer's lists when you turn a mod on or off, a setting an update undid, a game INI, SkyrimNet's own settings), it
+keeps a backup first. Undo takes a fix back, and each one is written down in History.
 
 - **Fix it from the window:** a patch for broken links, and a mod or plugin turned on, off or moved. Each with a preview
   and Undo.
@@ -634,7 +635,7 @@ folder, replacing the files; `concord.exe` must stay where it was, because your 
 files are in `app` now: the old .dll and .json files at the top are not used any more, and you can delete them.
 Your workspaces and the tools you unzipped into `tools\` stay. Update the Companion through MO2 to the same version.
 
-Uninstalling, three steps (also in `REMOVE.txt` in the zip):
+Uninstalling, three steps (also in `REMOVE.txt` in the zip). Want something back that Concord changed? Undo it first.
 
 1. Close Mod Organizer and your AI app. In the window: Settings > Concord's data > **Remove Concord's data**. Or on the
    command line: `concord workspace remove-data` shows what goes and what stays, `--yes` does it. Do this while Concord
@@ -647,6 +648,9 @@ Concord does not keep everything in its own folder. Its notes about a list are i
 `%LOCALAPPDATA%\Concord`. If you delete only the program, a new Concord finds those notes and goes on with them. Step 1
 moves them to the Recycle Bin. It never touches your mods, profiles and saves, and it leaves what you had Concord
 make (patch mods, a copy of a profile, cleaned save copies) and lists it.
+
+Already deleted the program? Close Mod Organizer and delete the two folders by hand: the folder `Concord` inside your MO2
+instance folder (only that one, not the whole folder), and `%LOCALAPPDATA%\Concord`.
 
 Starting again with one list: Settings > Concord's data > **Start fresh**, or `concord workspace fresh`. Concord forgets
 what it knows about that list. Your settings and tool paths stay, and so do your own answers and decisions

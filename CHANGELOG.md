@@ -40,6 +40,7 @@ Not tried yet:
 
 What was fixed:
 
+- On a big list a page could stay at "Loading" for ever, until Concord was closed and started again.
 - A change that was cut off by a crash or a power cut can be undone. Concord finds it and says so.
 - Changing a key never undoes an earlier one any more. That could happen when Concord's record of the earlier change was damaged.
 - The page keeps what you type. Before, it could draw itself again and empty the box.
