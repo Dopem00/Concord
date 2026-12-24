@@ -39,7 +39,7 @@ account for (installed earlier, while capture was off, or by a tool that copies 
 
 | Setting | Meaning |
 | --- | --- |
-| `enabled` | Capture on or off for this instance. Off until you enable it. |
+| `capture_enabled` | Capture on or off for this instance. Off until you enable it. |
 | `records_folder` | This instance's capture folder. |
 | `instance_folder` | The folder holding `ModOrganizer.ini`, when MO2 cannot tell (rare). |
 | `mod_installed_timeout_seconds` | How long to wait for MO2's "mod installed" notice before checking RIC (default 120). |
