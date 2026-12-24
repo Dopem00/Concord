@@ -106,7 +106,8 @@ class CaptureWindow(QDialog):
         self.header.setText("<br>".join(lines))
         self.toggle.setText("Disable capture" if enabled else "Enable capture")
 
-        rows = list(reversed(snapshot.get("observations") or []))
+        # A cancelled installation changed nothing: it stays in the journal, not in this list. A failed one is shown.
+        rows = [o for o in reversed(snapshot.get("observations") or []) if o.get("result") != "CANCELED"]
         self.rows = rows
         self.table.blockSignals(True)
         self.table.setRowCount(len(rows))

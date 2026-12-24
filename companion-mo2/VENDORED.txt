@@ -56,3 +56,4 @@ Changes (besides the header on every file):
    MO2 disable the whole plugin. The binding check restarts the plugin that way.
 9. Nexus identity (engine/skysteward/capture.py): a download whose .meta names no repository counts as Nexus when it has a
    mod and file number, as in MO2 itself; Wabbajack writes such files. Two tests added.
+10. The window leaves out installations the user cancelled (they stay in the journal).

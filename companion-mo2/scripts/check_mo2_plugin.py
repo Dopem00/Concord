@@ -279,8 +279,8 @@ def main(argv=None) -> int:
     pump(0.3)
     window.table.selectRow(0)
     pump(0.2)
-    check(window.table.rowCount() == 4 and "recorded" in window.header.text().lower() + window.table.item(0, 3).text(),
-          "the capture window lists every installation")
+    check(window.table.rowCount() == 3 and all(window.table.item(i, 3).text() == "recorded" for i in range(3)),
+          f"the capture window lists the installations and leaves out the cancelled one (got {window.table.rowCount()} rows)")
     check(ctl.status_button is not None and ctl.status_button.text().startswith("Concord Capture"), "the status-bar indicator shows capture state")
     # MO2 2.5.2 keeps "enabled" for its own per-plugin switch: at the next start it moves a saved one out of the plugin's
     # settings (PluginSettings::registerPlugin), so a plugin that stores its own state there loses it.
