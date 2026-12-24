@@ -84,7 +84,7 @@ class CaptureWindow(QDialog):
     # ------------------------------------------------------------ rendering
     def refresh(self):
         c = self.c
-        enabled = bool(c.setting("enabled"))
+        enabled = bool(c.setting("capture_enabled"))
         snapshot = c.snapshot or {}
         lines = [f"<b>{html.escape(c.headline())}</b>"]
         records = str(c.setting("records_folder") or "")
@@ -106,7 +106,8 @@ class CaptureWindow(QDialog):
         self.header.setText("<br>".join(lines))
         self.toggle.setText("Disable capture" if enabled else "Enable capture")
 
-        rows = list(reversed(snapshot.get("observations") or []))
+        # A cancelled installation changed nothing: it stays in the journal, not in this list. A failed one is shown.
+        rows = [o for o in reversed(snapshot.get("observations") or []) if o.get("result") != "CANCELED"]
         self.rows = rows
         self.table.blockSignals(True)
         self.table.setRowCount(len(rows))
@@ -232,7 +233,7 @@ class CaptureWindow(QDialog):
             self._report(self.c.act(self.c.store.dismiss, o["id"], reason.strip(), "mo2-companion"))
 
     def _toggle(self):
-        enabled = bool(self.c.setting("enabled"))
+        enabled = bool(self.c.setting("capture_enabled"))
         if not enabled and not str(self.c.setting("records_folder") or "").strip():
             if not self._choose_folder():
                 return

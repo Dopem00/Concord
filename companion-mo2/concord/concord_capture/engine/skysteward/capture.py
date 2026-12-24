@@ -707,7 +707,8 @@ def nexus_ids(meta: dict) -> tuple[str | None, int, int]:
         mod_id, file_id = int(values.get("modID") or 0), int(values.get("fileID") or 0)
     except (TypeError, ValueError):
         mod_id = file_id = 0
-    if not (meta.get("present") and str(values.get("repository") or "") == "Nexus" and records.text(meta.get("gameNexusName"))):
+    # MO2 reads a missing repository as Nexus (downloadmanager.cpp), and Wabbajack's .meta files have none.
+    if not (meta.get("present") and str(values.get("repository") or "Nexus") == "Nexus" and records.text(meta.get("gameNexusName"))):
         return None, 0, 0
     return meta["gameNexusName"], mod_id, file_id
 

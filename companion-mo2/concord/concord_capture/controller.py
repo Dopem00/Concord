@@ -2,7 +2,7 @@
 # mo2plugin/skysteward_capture/controller.py at commit c27cf8c4, with the author's permission. Co-authored by A Piranha.
 # Copyright (C) 2026 A Piranha; changes Copyright (C) 2026 Dopem.
 # Licensed under the GNU General Public License version 3 only (GPL-3.0-only); see LICENSE.
-# Changes from the original: renamed; no Nexus fetch setting; engine loaded from the plugin folder.
+# Changes from the original: renamed; no Nexus fetch setting; engine loaded from the plugin folder; an unset RIC "enabled" setting is not read as off; the on/off setting is capture_enabled.
 """The companion's state: settings, the capture store, the live session, the worker thread and the UI.
 
 MO2 calls in on its UI thread. Each callback does a few stats, reads at most one small file and appends an fsynced
@@ -112,7 +112,9 @@ class Controller(QObject):
         if not self.organizer.isPluginEnabled(RIC_PLUGIN):
             return ric_dir, {"available": False, "reason": "the Remember Installation Choices plugin is not installed or not enabled"}
         try:
-            if not bool(self.organizer.pluginSetting(RIC_PLUGIN, "enabled")):
+            # MO2 leaves an "enabled" setting that was never saved unset (PluginSettings::registerPlugin), so None is not "off".
+            saved = self.organizer.pluginSetting(RIC_PLUGIN, "enabled")
+            if saved is not None and not bool(saved):
                 return ric_dir, {"available": False, "reason": "Remember Installation Choices is switched off in its settings"}
         except Exception:
             pass
@@ -121,7 +123,7 @@ class Controller(QObject):
     def configure(self):
         """(Re)build the store and session from the settings. A problem leaves capture off with a visible reason."""
         self.error = None
-        enabled = bool(self.setting("enabled"))
+        enabled = bool(self.setting("capture_enabled"))
         try:
             if self.capture is None:
                 self.capture, self.ric = bridge.load(bridge.locate(__file__))
@@ -322,7 +324,8 @@ class Controller(QObject):
             return " ".join(str(ex).split())
 
     def set_enabled(self, on: bool):
-        self.organizer.setPluginSetting(self.name, "enabled", bool(on))
+        # Not "enabled": MO2 keeps that name for its own per-plugin switch and removes it from the settings at each start.
+        self.organizer.setPluginSetting(self.name, "capture_enabled", bool(on))
         self.configure()
 
     def set_records_folder(self, folder: str):
@@ -333,7 +336,7 @@ class Controller(QObject):
     def headline(self) -> str:
         if self.error:
             return "Concord Capture: problem"
-        if not bool(self.setting("enabled")):
+        if not bool(self.setting("capture_enabled")):
             return "Concord Capture: off"
         counts = (self.snapshot or {}).get("counts", {})
         if counts.get("failed"):

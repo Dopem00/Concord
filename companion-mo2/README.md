@@ -59,7 +59,7 @@ It is SkySteward's capture companion by Piranha91, carried inside Concord with p
    workspace for your profile. Any folder outside the plugin and the mods folder works; then pass it to Concord with
    `--records`.
 3. Install mods as usual. The status bar shows `capturing`, `recording…`, `N need details`, `N failed` or `problem`.
-   Answer open questions in the Concord Capture window.
+   Answer open questions in the Concord Capture window. Installations you cancel are not listed there.
 
 Only installs made while the plugin runs are recorded. `concord installs gaps` lists folders the history does not
 account for (installed earlier, while capture was off, or by a tool that copies files past MO2's installer).
@@ -68,7 +68,7 @@ account for (installed earlier, while capture was off, or by a tool that copies 
 
 | Setting | Meaning |
 | --- | --- |
-| `enabled` | Capture on or off for this instance. Off until you enable it. |
+| `capture_enabled` | Capture on or off for this instance. Off until you enable it. |
 | `records_folder` | This instance's capture folder. |
 | `instance_folder` | The folder holding `ModOrganizer.ini`, when MO2 cannot tell (rare). |
 | `mod_installed_timeout_seconds` | How long to wait for MO2's "mod installed" notice before checking RIC (default 120). |

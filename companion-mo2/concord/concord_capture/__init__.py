@@ -49,7 +49,7 @@ def createPlugins():
 
         def settings(self):
             return [
-                mobase.PluginSetting("enabled", "record installations into the capture folder", False),
+                mobase.PluginSetting("capture_enabled", "record installations into the capture folder", False),
                 mobase.PluginSetting("records_folder", "this instance's capture folder (outside the plugin and the mods folder; suggested: <instance>/Concord/<profile>/installs)", ""),
                 mobase.PluginSetting("instance_folder", "the folder holding this instance's ModOrganizer.ini, if not MO2's base folder", ""),
                 mobase.PluginSetting("mod_installed_timeout_seconds", "how long to wait for MO2's mod-installed notification before checking RIC", 120),

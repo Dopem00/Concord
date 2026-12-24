@@ -188,12 +188,13 @@ def main(argv=None) -> int:
     class Organizer:
         def __init__(self):
             self.values = {}
+            self.ric_enabled = None  # MO2 2.5.2 leaves a never-saved "enabled" unset, whatever its default
             self.ui, self.changed = [], []
             self.mods = ModList()
 
         def pluginSetting(self, plugin, key):
             if plugin == "Remember Installation Choices":
-                return True
+                return self.ric_enabled
             defaults = {s.key: s.default_value for s in observer.settings()}
             return self.values.get(key, defaults.get(key))
 
@@ -287,10 +288,16 @@ def main(argv=None) -> int:
     for cb in organizer.ui:
         cb(main_window)
     organizer.setPluginSetting(observer.name(), "records_folder", str(records_dir))
-    organizer.setPluginSetting(observer.name(), "enabled", True)
     ctl = organizer.mods.installed[0].__self__  # the controller behind the registered mod-installed callback
+    ctl.set_enabled(True)
     check(ctl.session is not None and ctl.error is None, "capture starts from the settings" + (f" ({ctl.error})" if ctl.error else ""))
     check(ctl.session.dialog_watch.get("status") == "active", "the dialog watch is active for MO2 2.5.2")
+    states = {}
+    for value in (None, True, False):
+        organizer.ric_enabled = value
+        states[value] = ctl.ric_state()[1]["available"]
+    organizer.ric_enabled = None
+    check(states == {None: True, True: True, False: False}, f"RIC counts as off only when its setting was saved as off (got {states})")
 
     def pump(seconds):
         end = time.monotonic() + seconds
@@ -374,11 +381,23 @@ def main(argv=None) -> int:
     pump(0.3)
     window.table.selectRow(0)
     pump(0.2)
-    check(window.table.rowCount() == 4 and "recorded" in window.header.text().lower() + window.table.item(0, 3).text(),
-          "the capture window lists every installation")
+    check(window.table.rowCount() == 3 and all(window.table.item(i, 3).text() == "recorded" for i in range(3)),
+          f"the capture window lists the installations and leaves out the cancelled one (got {window.table.rowCount()} rows)")
     check(ctl.status_button is not None and ctl.status_button.text().startswith("Concord Capture"), "the status-bar indicator shows capture state")
-    organizer.setPluginSetting(observer.name(), "enabled", False)
+    # MO2 2.5.2 keeps "enabled" for its own per-plugin switch: at the next start it moves a saved one out of the plugin's
+    # settings (PluginSettings::registerPlugin), so a plugin that stores its own state there loses it.
+    restarted = Organizer()
+    restarted.values = {k: v for k, v in organizer.values.items() if k != "enabled"}
+    ctl.set_enabled(False)
     check(ctl.session is None and ctl.headline() == "Concord Capture: off", "disabling stops capture")
+    check("enabled" not in {s.key for s in observer.settings()} | set(organizer.values), "no setting uses MO2's reserved name \"enabled\"")
+    second = concord_capture.createPlugins()[0]
+    second.init(restarted)
+    for cb in restarted.ui:
+        cb(main_window)
+    again = restarted.mods.installed[0].__self__
+    check(again.session is not None and again.error is None, "capture is still on after an MO2 restart")
+    again.set_enabled(False)
 
     check_button(button, mobase, work, instance, pump, check)
 

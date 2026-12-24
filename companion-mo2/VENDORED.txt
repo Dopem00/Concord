@@ -49,3 +49,11 @@ Changes (besides the header on every file):
 5. Suggested capture folder: <instance>\Concord\<profile>\installs (Concord's default workspace of the active profile). Concord finds it from any workspace of the same instance by its capture.json.
 6. Tests: the engine path; SkySteward's four fetch tests rewritten as "never fetches" tests, two added (a page Concord's
    catalogue stores later settles the next lookup; the catalogue folder is Concord's). 113 tests.
+7. RIC detection (controller.py): MO2 2.5.2 returns nothing for a plugin's "enabled" setting that was never saved, even
+   when it defaults to on; only a saved "off" now counts as off. The binding check covers unset, on and off.
+8. The on/off setting is "capture_enabled", not "enabled": MO2 2.5.2 keeps "enabled" for its own per-plugin switch and
+   moves it out of the plugin's settings at every start, so capture went off at each restart, and "Disable capture" made
+   MO2 disable the whole plugin. The binding check restarts the plugin that way.
+9. Nexus identity (engine/skysteward/capture.py): a download whose .meta names no repository counts as Nexus when it has a
+   mod and file number, as in MO2 itself; Wabbajack writes such files. Two tests added.
+10. The window leaves out installations the user cancelled (they stay in the journal).
