@@ -504,8 +504,18 @@ public static partial class ItmClean
         $"-D:\"{Path.Combine(r.WorkDir, "Data")}\\\" -P:\"{Path.Combine(r.WorkDir, "plugins.txt")}\" -R:\"{Path.Combine(r.WorkDir, "xedit.log")}\" " +
         $"\"{r.Plugin}\"";
 
+    /// <summary>What xEdit remembers beside the plugin list it is given (plugins.sseviewsettings). The scratch folder is new
+    /// each time, so without this file xEdit takes every run for its first one, opens "A message from the developer" and
+    /// waits for a click. A day is counted as Delphi counts it, from 30 December 1899.</summary>
+    public static string XEditSettings(DateTime today)
+    {
+        var day = (today.Date - new DateTime(1899, 12, 30)).Days;
+        return $"[DeveloperMessage]\r\nLastShownOn={day}\r\nVersion=99999999\r\n\r\n[Init]\r\nFirstStart=1\r\n\r\n[Options]\r\nShowTip=0\r\n\r\n" +
+               $"[WhatsNew]\r\nVersion=99999999\r\n\r\n[Patreon]\r\nSnoozeCounter=0\r\nSnoozeDate={day}\r\n";
+    }
+
     /// <summary>The real cleaner: copies the masters beside the scratch copy (copies, never links: xEdit must not reach
-    /// the originals), writes a plugins.txt of masters + plugin, runs xEdit with <see cref="XEditArguments"/> and returns
+    /// the originals), writes a plugins.txt of masters + plugin and <see cref="XEditSettings"/>, runs xEdit with <see cref="XEditArguments"/> and returns
     /// its log.</summary>
     public static Cleaner XEditCleaner(string exe, TimeSpan timeout) => r =>
     {
@@ -516,6 +526,7 @@ public static partial class ItmClean
             if (!File.Exists(dest)) File.Copy(path, dest);
         }
         File.WriteAllLines(Path.Combine(r.WorkDir, "plugins.txt"), r.Masters.Select(m => "*" + m.Name).Append("*" + r.Plugin));
+        File.WriteAllText(Path.Combine(r.WorkDir, "plugins.sseviewsettings"), XEditSettings(DateTime.Now));
         var psi = new ProcessStartInfo(exe, XEditArguments(r))
         {
             WorkingDirectory = Path.GetDirectoryName(exe)!, UseShellExecute = false, CreateNoWindow = true,

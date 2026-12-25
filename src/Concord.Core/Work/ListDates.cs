@@ -90,6 +90,9 @@ public sealed partial class ListDates
     {
         (_ws, _profile, _now, _look) = (ws, profile, now ?? DateTime.Now, look);
         _seen = Try(() => Json.Read<Seen>(SeenFile)) ?? new Seen();
+        // a note with empty places is read as far as it goes: it must not end the answer
+        _seen.Last ??= [];
+        _seen.Versions = (_seen.Versions ?? []).Where(v => v.Value != null).ToDictionary(v => v.Key, v => v.Value.Where(x => x?.Text != null).ToList());
         var sessions = look ? [] : Try(OwnChanges) ?? [];
         foreach (var file in new[] { Mods, Ticks, Order }) _lists[file] = Try(() => History(file, sessions)) ?? [];
         (_mods, _ticks) = ([], []);

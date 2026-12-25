@@ -10,7 +10,7 @@ window.Concord = window.Concord || {};
   const SAVES = "state\\saves\\list.json";
   const NO_SAVE = "-";
   const ROWS = 12;
-  const EMPTY = { mod: "", save: "", saves: null, savesError: "", data: null, canClean: false, error: "", looking: "" };
+  const EMPTY = { mod: "", save: "", saves: null, savesError: "", unread: [], data: null, canClean: false, error: "", looking: "" };
   const S = Object.assign({ open: {} }, EMPTY);
 
   let age = 0;   // up by one when another list is picked: an answer from before it is dropped
@@ -24,7 +24,9 @@ window.Concord = window.Concord || {};
       S.savesError = r.exit_code === 0 ? "" : F.firstLine(r) || "Concord could not list your saves.";
     }
     const d = await ctx.adapter.read(SAVES).catch(() => null);
-    if (was === age) S.saves = (d && d.saves) || [];
+    if (was !== age) return;
+    S.saves = (d && d.saves) || [];
+    S.unread = ((d && d.problems) || []).map((p) => (/^(.+?\.ess): /i.exec(p) || [, String(p)])[1]);
   }
 
   const args = () => ["takeout", S.mod, "--json"].concat(S.save === NO_SAVE ? ["--no-save"] : S.save ? ["--save", S.save] : []);
@@ -150,11 +152,12 @@ window.Concord = window.Concord || {};
     return o("", "Your newest save") + rows.map((x) => o(x.file, [x.character, x.location, x.file].filter(Boolean).join(", "))).join("") + gone + o(NO_SAVE, "No save, only the list");
   }
 
-  const noteHtml = () => S.savesError ? `<div class="err" role="alert"><p class="small">${F.lineHtml(S.savesError)}</p></div>` : "";
+  const noteHtml = () => S.savesError ? `<div class="err" role="alert"><p class="small">${F.lineHtml(S.savesError)}</p></div>`
+    : (S.unread || []).length ? `<p class="small" data-part="unread">Concord could not read ${plural(S.unread.length, "save")}: ${esc(S.unread.slice(0, 3).join(", "))}${S.unread.length > 3 ? ` and ${n(S.unread.length - 3)} more` : ""}.</p>` : "";
   const cmdHtml = () => cmd(`takeout "${S.mod || "NAME"}"${S.save === NO_SAVE ? " --no-save" : S.save ? ` --save "${S.save}"` : ""}`);
 
   function view() {
-    return F.detail({ title: "Take a mod out", crumbs: `<a href="#home">Home</a> &rsaquo; <a href="#full/fixit">Fix it</a>`,
+    return F.detail({ title: "Take a mod out",
       what: `<p>A look ahead: what in your list needs a mod, and what the mod leaves behind in a save.</p>`,
       why: `<p>A save remembers scripts, quests and items of the mods it was made with. Some mods leave nothing. Others leave a lot, or the game does not start without them.</p>`,
       todo: `<p>Type a mod's name, choose a save and press Look. Looking changes nothing. Then decide if you turn the mod off. Keep the save you have now, so you can go back.</p>`,

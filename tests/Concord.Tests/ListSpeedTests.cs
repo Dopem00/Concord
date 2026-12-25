@@ -5,7 +5,7 @@ using Concord.Core.Work;
 namespace Concord.Tests;
 
 /// <summary>Speed on a 4,000-mod list (18 Dec): extract takes a cached mod's counts from cache\extract-counts.json, menus
-/// reads only the catalogs' menus, and lookup-only commands leave hashes.json alone when nothing was hashed.</summary>
+/// reads only the catalogs' menus, and lookup-only commands leave file-hashes.json alone when nothing was hashed.</summary>
 public static class ListSpeedTests
 {
     [Test]
@@ -86,7 +86,7 @@ public static class ListSpeedTests
     {
         using var sb = new Sandbox();
         var ws = Workspace.Open(sb.Ws);
-        var file = Path.Combine(ws.CacheDir, "hashes.json");
+        var file = Path.Combine(ws.CacheDir, "file-hashes.json");
         var ini = Path.Combine(sb.Root, "mods", "Config Mod", "SKSE", "Plugins", "ConfigMod.ini");
         var h = HashCache.Load(ws);
         h.Get(ini, new FileInfo(ini).Length, File.GetLastWriteTimeUtc(ini).Ticks);

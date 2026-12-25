@@ -1,18 +1,577 @@
 {
-  "_about": "What a player sees in the game, and what Concord can check for it in the files of a list ('concord symptom', the window's Fix it page). A new symptom is one more entry here, no new code. 'words' are what people type into a search; small words, apostrophes, word endings and which kind of NPC do not matter (Symptoms.Find), so one form of each is enough. 'rules' stand in the order of the steps a player takes: the easiest first. 'check' names a check Concord has (src/Concord.Core/Verify/Symptoms.cs): animation-events, ini-value, ini-command, mods, engine-patches, engine-missing, same-mod, skse-refused, record-list-lost, record-numbers-zero, game-setting, animation-files. Only a rule with 'found' may say found, and only when the file itself proves the fault; everything else is 'possible'. No text says 'this is the cause'. 'source' is where the rule is known from. 'unseen' is what no file can show.",
+  "_about": "What a player sees in the game, and what Concord can check for it in the files of a list ('concord symptom', the window's Fix it page). A new symptom is one more entry here, no new code. 'group' is the heading it stands under. 'words' are what people type into a search; small words, apostrophes, word endings and which kind of NPC do not matter (Symptoms.Find), so one form of each is enough. 'rules' stand in the order of the steps a player takes: the easiest first. 'check' names a check Concord has (src/Concord.Core/Verify/Symptoms.cs and SymptomChecks.cs): animation-events, animation-files, archive-idle, archive-old, archive-unlisted, cannot-start, engine-missing, engine-patches, face-files, file-owner, fine, found, game-file, game-ini, game-setting, ini-archives, ini-command, ini-value, key-list, master-flag, menu-count, menu-texts, missing-files, mods, needs-file, plugin-texts, possible, record-list-lost, record-numbers-zero, same-mod, save-plugins, schema, seq-missing, skse-refused, unchecked. Only a rule with 'found' may say found, and only when the file itself proves the fault; everything else is 'possible'. No text says 'this is the cause'. 'unless' names mods or files that make a rule pointless. 'source' is where the rule is known from. 'unseen' is what no file can show.",
   "symptoms": [
     {
+      "id": "no-start",
+      "group": "Start, loading and saves",
+      "title": "The game does not start, or it crashes",
+      "describe": "The game closes by itself, at the start or while you play, or a message box stops it.",
+      "words": ["crash when fast travelling", "game crashes", "skyrim game does not open", "mods not working", "game won't start", "does not start", "doesn't launch", "won't launch", "crash at start", "crash on startup", "crashes before main menu", "ctd at launch", "crash to desktop", "closes by itself", "nothing happens when I start", "black screen then desktop", "crash", "keeps crashing", "crash while playing", "ctd", "script extender", "dll plugin failed to load", "skse not working"],
+      "rules": [
+        {
+          "id": "start-check", "check": "cannot-start",
+          "title": "What stops the game at its start",
+          "fine": "Concord's start check found nothing that stops the game.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/17230"
+        },
+        {
+          "id": "key-list-version", "check": "key-list",
+          "title": "A list of keys made for another game version",
+          "possible": {
+            "say": "This mod replaces the game's list of keys (controlmap.txt), and the list is for another version of Skyrim. The game can crash at its start with it.",
+            "do": "Install the version of the mod that is made for your Skyrim version. Without one, copy your save and switch the mod off. Your keys are then the game's own again."
+          },
+          "fine": "No list of keys is made for another game version.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/175609 , https://www.nexusmods.com/skyrimspecialedition/mods/107591"
+        }
+      ],
+      "unseen": [
+        { "text": "A crash while you play, or a crash for another reason.", "do": "If a crash logger mod is in your list, open the newest crash log on Concord's page for crashes. This check looks only at what stops the game at its start." },
+        { "text": "How you start the game.", "do": "Start it from Mod Organizer with the SKSE entry (skse64_loader), not from Steam. Without it your mods are not there." }
+      ]
+    },
+    {
+      "id": "endless-loading",
+      "group": "Start, loading and saves",
+      "title": "The loading screen never ends",
+      "describe": "The loading screen stays for ever, or it takes much longer than before.",
+      "words": ["infinite loading screen", "endless loading", "stuck on loading screen", "loads forever", "never finishes loading", "long loading", "loading takes forever", "loading too slow", "freeze when I enter", "freeze when I leave", "freezes at the door", "hangs", "ils"],
+      "rules": [
+        {
+          "id": "npcs-3d-master", "check": "master-flag", "file": "3DNPC.esp", "unless": {"mods": {"131848": "Interesting NPCs Infinite Loading Screen Freeze Fix"}},
+          "title": "Interesting NPCs marked as a master file",
+          "possible": {
+            "say": "When 3DNPC.esp is marked as a master file, the game can freeze at Snapleg Cave and Rift Watchtower. That is what the page of a repair for it says.",
+            "do": "Does it happen only there? Then install \"Interesting NPCs Infinite Loading Screen Freeze Fix\" (Nexus 131848). Elsewhere this is not the reason."
+          },
+          "fine": "Interesting NPCs is not marked as a master file, or its repair is there.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/131848"
+        },
+        {
+          "id": "load-wait", "check": "game-ini", "file": "Skyrim.ini", "section": "Papyrus", "key": "fPostLoadUpdateTimeMS", "above": 10000,
+          "title": "A long wait after each loading screen",
+          "possible": {
+            "say": "This line keeps every loading screen open longer, so that scripts can catch up. The number is in thousandths of a second. The game's own file has 500.",
+            "do": "Close the game and make a copy of the file named here. Open the file in a text editor, set the number to 500, save, and load a game again."
+          },
+          "fine": "No setting holds the loading screen for longer than 10 seconds.",
+          "source": "https://web.archive.org/web/2020/https://www.creationkit.com/index.php?title=INI_Settings_(Papyrus)"
+        }
+      ],
+      "unseen": [
+        { "text": "A freeze inside the game itself while it loads a place.", "do": "Small mods promise to repair such freezes: \"Skyrim Cell load Freeze fix NG\" (Nexus 160704) and \"Quest Alias Freeze Fix\" (Nexus 202750). They may help. Take only the file for your Skyrim version." },
+        { "text": "Whether it is one place or every place.", "do": "Load an old save far away from there. If only one door or one cave hangs, look for the mods that change this place." },
+        { "text": "How long your PC needs.", "do": "Wait five minutes once and look at the Task Manager. If the game still uses the disk, it is loading and not stuck." }
+      ]
+    },
+    {
+      "id": "save-not-loading",
+      "group": "Start, loading and saves",
+      "title": "A save does not load",
+      "describe": "The game says that the save is corrupt or that content is missing, or it closes while it loads the save.",
+      "words": ["save is corrupt", "corrupted save", "save won't load", "can't load save", "save not working", "saves broken", "save file cannot be loaded", "relies on content that is no longer present", "missing content", "crash when loading a save", "load my game"],
+      "rules": [
+        {
+          "id": "save-plugins", "check": "save-plugins",
+          "title": "Plugins your newest save was made with",
+          "possible": {
+            "say": "Your newest save was made with plugins that your list does not load now. What they put into the game is gone when you load this save.",
+            "do": "Do not save over it. Switch these mods on again, or go on with a save from before you had them. If the plugin only has a new name or was merged, ask the page of the mod."
+          },
+          "fine": "Your list loads every plugin of your newest save. Older saves were not looked at.",
+          "source": "https://web.archive.org/web/2020id_/https://www.creationkit.com/index.php?title=Save_Files_Notes_(Papyrus)"
+        },
+        {
+          "id": "files-limit", "check": "needs-file", "needs": ["skse/plugins/enginefixes.dll"], "why": "not in your list",
+          "title": "Engine Fixes is not in your list",
+          "possible": {
+            "say": "The game can only have 512 files open at once. With a very big list it can run out of them and then call a good save corrupt. Engine Fixes raises this limit.",
+            "do": "Close the game completely, start it again and load the same save. If it loads now, install Engine Fixes (Nexus 17230), both parts."
+          },
+          "fine": "Engine Fixes is in your list.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/17230"
+        },
+        {
+          "id": "files-limit-off", "check": "ini-value", "file": "SKSE/Plugins/EngineFixes.toml", "key": "bMaxStdIO", "dll": ["SKSE/Plugins/EngineFixes.dll"], "dll-from": "7", "is": ["false"],
+          "title": "Engine Fixes does not raise the number of open files",
+          "possible": {
+            "say": "Engine Fixes is there, but this line keeps the game's own limit of 512 open files. With a very big list the game can then call a good save corrupt.",
+            "do": "Close the game and make a copy of the file named here. Open the file in a text editor, set bMaxStdIO to true, save, and start the game again."
+          },
+          "fine": "Engine Fixes does not switch its higher limit off.",
+          "source": "https://github.com/aers/EngineFixesSkyrim64"
+        },
+        {
+          "id": "files-limit-old", "check": "ini-value", "file": "SKSE/Plugins/EngineFixes.toml", "key": "MaxStdio", "dll": ["SKSE/Plugins/EngineFixes.dll"], "dll-below": "7", "is": ["-1"],
+          "title": "An older Engine Fixes does not raise the number of open files",
+          "possible": {
+            "say": "This line leaves the game's own limit of 512 open files in place. With a very big list the game can then call a good save corrupt.",
+            "do": "Close the game and make a copy of the file named here. Open the file in a text editor, set MaxStdio to 2048, save, and start the game again."
+          },
+          "fine": "No older Engine Fixes leaves the limit in place.",
+          "source": "https://github.com/aers/EngineFixesSkyrim64"
+        },
+        {
+          "id": "engine-fixes-refused", "check": "skse-refused", "files": ["EngineFixes.dll"],
+          "title": "Engine Fixes your game does not load",
+          "possible": {
+            "say": "Your game refuses to load Engine Fixes, so nothing it repairs is repaired.",
+            "do": "Install the version of Engine Fixes that is made for your Skyrim version, both parts."
+          },
+          "fine": "Your game does not refuse Engine Fixes.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/17230"
+        }
+      ],
+      "unseen": [
+        { "text": "Whether the file itself is broken.", "do": "Try the save before this one. If the older one loads, go on from there." },
+        { "text": "What scripts left behind in the save.", "do": "Look at Concord's page for saves. It reads the save without changing it." }
+      ]
+    },
+    {
+      "id": "purple",
+      "group": "Looks",
+      "title": "Purple or pink things",
+      "describe": "A person, a wall or an item has a bright purple or pink colour.",
+      "words": ["purple textures", "purple", "pink", "pink textures", "purple armor", "purple armour", "purple weapon", "purple face", "purple skin", "purple walls", "missing textures", "missing texture", "neon", "violet", "blue and purple", "purple sky", "purple trees", "purple ground"],
+      "rules": [
+        {
+          "id": "textures-missing", "check": "missing-files", "textures": true, "records": "ACTI,ADDN,ALCH,AMMO,ANIO,ARMA,ARMO,ARTO,BOOK,BPTD,CONT,DOOR,EXPL,FLOR,FURN,GRAS,HAZD,HDPT,IDLM,INGR,IPCT,KEYM,LIGH,MISC,MSTT,PROJ,SCRL,SLGM,STAT,TACT,TREE,WEAP",
+          "title": "Textures that are missing",
+          "possible": {
+            "say": "These things ask for a picture file (.dds) that is nowhere in your list. The game then shows them in purple. Look for the thing you saw in this list.",
+            "do": "Look on the page of the mod that is named here. If it asks for other mods or for a texture pack, install those first. If all of them are there, install the mod itself again."
+          },
+          "fine": "Every texture with the colours that your mods ask for is there.",
+          "source": "https://stepmodifications.org/forum/topic/3047-howto-identify-missing-textures/"
+        },
+        {
+          "id": "archive-old", "check": "archive-old",
+          "title": "An archive made for the old Skyrim",
+          "possible": {
+            "say": "This archive (.bsa) is packed for the Skyrim from 2011. Your game may refuse to open it. Then everything in it is missing.",
+            "do": "Look on the page of the mod for a version for Skyrim Special Edition. If there is none, copy your save, because a mod that is switched off can leave things behind in it. Then switch the mod off. If Mod Organizer then shows a warning at another plugin, that one needs this mod and has to go off too."
+          },
+          "fine": "Every archive of your mods is made for this game.",
+          "source": "SkyrimSE.exe 1.7.104, read by us"
+        },
+        {
+          "id": "texture-archive-idle", "check": "archive-idle", "under": ["textures/"],
+          "title": "An archive with textures that the game does not open",
+          "possible": {
+            "say": "This mod has textures in an archive (.bsa), but the game only opens an archive when a plugin with the same name is switched on.",
+            "do": "Look for the plugin of this mod in the right list of Mod Organizer. If it is off, read on the page of the mod whether you need it: it can be an extra that is off on purpose, or it asks for a mod you do not have. If you need it, switch it on. If there is no such plugin, install the mod again."
+          },
+          "fine": "The game opens every archive with textures that your mods bring.",
+          "source": "https://web.archive.org/web/2020/https://www.creationkit.com/index.php?title=Archive.exe"
+        },
+        {
+          "id": "game-archive-unlisted", "check": "archive-unlisted", "names": "^skyrim - textures\\d",
+          "title": "The game's own textures are not opened",
+          "possible": {
+            "say": "Your game settings have a list of the archives the game opens at its start. This archive with textures is in your game folder, but it is not in that list.",
+            "do": "Close the game and make a copy of the file named here. Open the file in a text editor, find the line that is named here, add a comma and the name of the archive at its end, and save."
+          },
+          "fine": "Your game settings name every archive with textures of the game.",
+          "source": "The game's own Skyrim_Default.ini , SkyrimSE.exe 1.7.104, read by us"
+        }
+      ],
+      "unseen": [
+        { "text": "Which thing it is.", "do": "Open the console in the game (the key left of 1), click the purple thing, and write down the number. Its first two digits name the plugin, or its first five when it begins with FE. Press the same key to close the console." },
+        { "text": "A picture file that is broken.", "do": "Ask on the page of the mod whether others see it too. If not, your download may be broken: install that mod again." }
+      ]
+    },
+    {
+      "id": "red-mark",
+      "group": "Looks",
+      "title": "Red triangle with an exclamation mark",
+      "describe": "A red mark stands where a thing should be.",
+      "words": ["red exclamation mark", "red exclamation point", "exclamation point", "red triangle", "red diamond", "exclamation mark", "red marker", "missing mesh", "missing meshes", "missing model", "missing nif", "giant red sign"],
+      "rules": [
+        {
+          "id": "meshes-missing", "check": "missing-files", "records": "ACTI,ALCH,AMMO,BOOK,CONT,DOOR,FLOR,FURN,INGR,KEYM,LIGH,MISC,MSTT,PROJ,SCRL,SLGM,STAT,TREE,WEAP",
+          "title": "Meshes that are missing",
+          "possible": {
+            "say": "These things ask for a shape file (.nif) that is nowhere in your list. The game shows the red mark in their place. Look for the thing you saw in this list. Some of these things may never stand anywhere in the world.",
+            "do": "Look on the page of the mod that is named here. If it asks for other mods, install those first. If all of them are there, install the mod itself again."
+          },
+          "fine": "Every mesh that your mods ask for is there.",
+          "source": "SkyrimSE.exe 1.7.104, read by us"
+        },
+        {
+          "id": "archive-old", "check": "archive-old",
+          "title": "An archive made for the old Skyrim",
+          "possible": {
+            "say": "This archive (.bsa) is packed for the Skyrim from 2011. Your game may refuse to open it. Then everything in it is missing.",
+            "do": "Look on the page of the mod for a version for Skyrim Special Edition. If there is none, copy your save, because a mod that is switched off can leave things behind in it. Then switch the mod off. If Mod Organizer then shows a warning at another plugin, that one needs this mod and has to go off too."
+          },
+          "fine": "Every archive of your mods is made for this game.",
+          "source": "SkyrimSE.exe 1.7.104, read by us"
+        },
+        {
+          "id": "mesh-archive-idle", "check": "archive-idle", "under": ["meshes/"],
+          "title": "An archive with meshes that the game does not open",
+          "possible": {
+            "say": "This mod has meshes in an archive (.bsa), but the game only opens an archive when a plugin with the same name is switched on.",
+            "do": "Look for the plugin of this mod in the right list of Mod Organizer. If it is off, read on the page of the mod whether you need it: it can be an extra that is off on purpose, or it asks for a mod you do not have. If you need it, switch it on. If there is no such plugin, install the mod again."
+          },
+          "fine": "The game opens every archive with meshes that your mods bring.",
+          "source": "https://web.archive.org/web/2020/https://www.creationkit.com/index.php?title=Archive.exe"
+        },
+        {
+          "id": "game-archive-unlisted", "check": "archive-unlisted", "names": "^skyrim - meshes\\d",
+          "title": "The game's own meshes are not opened",
+          "possible": {
+            "say": "Your game settings have a list of the archives the game opens at its start. This archive with meshes is in your game folder, but it is not in that list.",
+            "do": "Close the game and make a copy of the file named here. Open the file in a text editor, find the line that is named here, add a comma and the name of the archive at its end, and save."
+          },
+          "fine": "Your game settings name every archive with meshes of the game.",
+          "source": "The game's own Skyrim_Default.ini , SkyrimSE.exe 1.7.104, read by us"
+        }
+      ],
+      "unseen": [
+        { "text": "Which thing it is.", "do": "Open the console in the game (the key left of 1), click the red mark, and write down the number. Its first two digits name the plugin, or its first five when it begins with FE. Press the same key to close the console." },
+        { "text": "A shape file that is broken, or made for the old Skyrim.", "do": "Look whether the page of the mod says Special Edition. If it does, your download may be broken: install the mod again." }
+      ]
+    },
+    {
+      "id": "invisible-parts",
+      "group": "Looks",
+      "title": "Armour, hair or body parts are invisible",
+      "describe": "You see no body under the armour, no armour at all, or a person without hair.",
+      "words": ["invisible armor", "invisible armour", "invisible body", "armor not showing", "armour not showing", "clothes invisible", "outfit invisible", "bald", "bald npcs", "no hair", "hair missing", "hair not showing", "hands missing", "feet missing", "missing hands", "floating head", "headless", "invisible weapon", "naked npcs", "npcs are naked", "naked people"],
+      "rules": [
+        {
+          "id": "armour-missing", "check": "missing-files", "records": "ARMA",
+          "title": "Armour and clothes whose shape is missing",
+          "possible": {
+            "say": "These pieces ask for a shape file (.nif) that is nowhere in your list, so there is nothing to draw.",
+            "do": "Does the mod come with files for BodySlide? Then open BodySlide through Mod Organizer, choose this outfit, and press Build. If not, look on its page for other mods it needs. If all of them are there, install the mod again."
+          },
+          "fine": "Every piece of armour your mods bring has its shape file.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/201"
+        },
+        {
+          "id": "head-parts-missing", "check": "missing-files", "records": "HDPT",
+          "title": "Hair and head parts whose shape is missing",
+          "possible": {
+            "say": "These head parts ask for a shape file (.nif) that is nowhere in your list. Players write that people with such hair are bald.",
+            "do": "Look on the page of the mod that is named here. If it asks for a hair mod, install that one first. If it is there, install the mod itself again."
+          },
+          "fine": "Every head part of your mods has its shape file.",
+          "source": "https://forums.nexusmods.com/topic/6948841 (players only)"
+        },
+        {
+          "id": "archive-old", "check": "archive-old",
+          "title": "An archive made for the old Skyrim",
+          "possible": {
+            "say": "This archive (.bsa) is packed for the Skyrim from 2011. Your game may refuse to open it. Then everything in it is missing.",
+            "do": "Look on the page of the mod for a version for Skyrim Special Edition. If there is none, copy your save, because a mod that is switched off can leave things behind in it. Then switch the mod off. If Mod Organizer then shows a warning at another plugin, that one needs this mod and has to go off too."
+          },
+          "fine": "Every archive of your mods is made for this game.",
+          "source": "SkyrimSE.exe 1.7.104, read by us"
+        },
+        {
+          "id": "mesh-archive-idle", "check": "archive-idle", "under": ["meshes/"],
+          "title": "An archive with meshes that the game does not open",
+          "possible": {
+            "say": "This mod has meshes in an archive (.bsa), but the game only opens an archive when a plugin with the same name is switched on.",
+            "do": "Look for the plugin of this mod in the right list of Mod Organizer. If it is off, read on the page of the mod whether you need it: it can be an extra that is off on purpose, or it asks for a mod you do not have. If you need it, switch it on. If there is no such plugin, install the mod again."
+          },
+          "fine": "The game opens every archive with meshes that your mods bring.",
+          "source": "https://web.archive.org/web/2020/https://www.creationkit.com/index.php?title=Archive.exe"
+        }
+      ],
+      "unseen": [
+        { "text": "A mod that hides things on purpose.", "do": "Some mods hide the helmet or the gloves with a key or a setting. Look into their menu under Mod Configuration." },
+        { "text": "Two pieces that use the same place on the body.", "do": "Take off all other pieces and put this one on alone." },
+        { "text": "A plugin that names no armour for this race.", "do": "Try the piece on a Nord. If it shows there, the mod does not support your race." }
+      ]
+    },
+    {
+      "id": "dark-face",
+      "group": "Looks",
+      "title": "Dark or grey faces",
+      "describe": "A person has a black, grey or brown face that does not fit the body.",
+      "words": ["dark face", "dark face bug", "black face", "grey face", "gray face", "face discoloration", "npc face dark", "face wrong color", "face wrong colour", "face bug", "blue face"],
+      "rules": [
+        {
+          "id": "face-files", "check": "face-files", "unless": {"mods": {"42441": "Face Discoloration Fix"}},
+          "title": "Faces that do not fit the plugin that wins",
+          "possible": {
+            "say": "The file with the face of this person does not have the hair, eyes or brows that the winning plugin gives them. The game can then build the face anew and lose its colour.",
+            "do": "The easy way is \"Face Discoloration Fix\" (Nexus 42441): it keeps the colour, but the face can still look different from what you want. The full way: copy your profile in Mod Organizer first. Decide which mod should give this person their looks, note where it stands, and move it below the others in both lists of Mod Organizer, the mods on the left and the plugins on the right. If something else looks wrong afterwards, put it back."
+          },
+          "fine": "The faces your mods bring fit the plugins that win, or Face Discoloration Fix keeps their colour.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/42441"
+        },
+        {
+          "id": "face-archive-idle", "check": "archive-idle", "under": ["meshes/actors/character/facegendata/", "textures/actors/character/facegendata/"],
+          "title": "An archive with faces that the game does not open",
+          "possible": {
+            "say": "This mod has faces in an archive (.bsa), but the game only opens an archive when a plugin with the same name is switched on.",
+            "do": "Look for the plugin of this mod in the right list of Mod Organizer. If it is off, read on the page of the mod whether you need it: it can be an extra that is off on purpose, or it asks for a mod you do not have. If you need it, switch it on. If there is no such plugin, install the mod again."
+          },
+          "fine": "The game opens every archive with faces that your mods bring.",
+          "source": "https://web.archive.org/web/2020/https://www.creationkit.com/index.php?title=Archive.exe"
+        }
+      ],
+      "unseen": [
+        { "text": "Whether it is only the light.", "do": "Take the person outside or light a torch. A dark face stays dark while the neck does not." },
+        { "text": "Your own character.", "do": "This check is about other people. For your own face, open the character menu again, or load your saved face." }
+      ]
+    },
+    {
+      "id": "neck-seam",
+      "group": "Looks",
+      "title": "A seam at the neck, or head and body do not match",
+      "describe": "You see a line or a gap at the neck, or the head has another colour than the body.",
+      "words": ["neck seam", "neck gap", "gap at the neck", "line on neck", "body and face don't match", "head and body different color", "head and body different colour", "skin color doesn't match", "skin colour does not match", "hands different color", "hands different colour", "wrist seam", "skin mismatch"],
+      "rules": [
+        {
+          "id": "skin-mixed-female", "check": "same-mod", "files": ["textures/actors/character/female/femalehead_msn.dds", "textures/actors/character/female/femalebody_1_msn.dds", "textures/actors/character/female/femalehands_1_msn.dds"],
+          "title": "Women: skin files from different mods",
+          "possible": {
+            "say": "The skin of head, body and hands comes from different mods here. That is right when the page of one mod says that it fits the other. If they do not fit, you see an edge at the neck or the wrists.",
+            "do": "Choose one skin mod for women. In the left list of Mod Organizer, put it below the others, so that head, body and hands all come from it. Take the version made for your body (CBBE or UNP)."
+          },
+          "fine": "The skin of women comes from one mod.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/198"
+        },
+        {
+          "id": "skin-mixed-male", "check": "same-mod", "files": ["textures/actors/character/male/malehead_msn.dds", "textures/actors/character/male/malebody_1_msn.dds", "textures/actors/character/male/malehands_1_msn.dds"],
+          "title": "Men: skin files from different mods",
+          "possible": {
+            "say": "The skin of head, body and hands comes from different mods here. That is right when the page of one mod says that it fits the other. If they do not fit, you see an edge at the neck or the wrists.",
+            "do": "Choose one skin mod for men. In the left list of Mod Organizer, put it below the others, so that head, body and hands all come from it."
+          },
+          "fine": "The skin of men comes from one mod.",
+          "source": "No page found that says it for men. The check looks at the same files as for women."
+        }
+      ],
+      "unseen": [
+        { "text": "People with a skin of their own.", "do": "Many mods for single people bring their own skin. If only this person has the edge, read the page of that mod: it often names the body and skin it is made for." },
+        { "text": "A body that was built for another weight.", "do": "In BodySlide, tick \"Build Morphs\" only if a mod asks for it, choose the same preset for body, hands and feet, and build them again." }
+      ]
+    },
+    {
+      "id": "t-pose",
+      "group": "Looks",
+      "title": "People stand with their arms out (T-pose)",
+      "describe": "You or others stand or glide around with both arms stretched out, and no animation plays.",
+      "words": ["walk without moving their feet", "walk without moving legs", "t-pose", "t pose", "tpose", "a-pose", "a pose", "arms out", "arms stretched out", "no animations", "animations not working", "animation missing", "gliding", "sliding without moving legs", "npcs slide", "character stuck in one pose"],
+      "rules": [
+        {
+          "id": "engine-missing", "check": "engine-missing", "files": ["meshes/actors/character/behaviors/0_master.hkx", "meshes/animationdatasinglefile.txt"],
+          "title": "Animation patches, but nothing made from them",
+          "possible": {
+            "say": "These mods bring patches for Pandora or Nemesis, but your list has no files made by one of them.",
+            "do": "Run Pandora or Nemesis through Mod Organizer, tick these patches, and enable the mod with its output."
+          },
+          "fine": "The files that Pandora or Nemesis makes are there, or no mod needs them.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/60033"
+        },
+        {
+          "id": "fnis-missing", "check": "engine-missing", "files": ["meshes/actors/character/behaviors/0_master.hkx"], "names": "^meshes/actors/character/animations/[^/]+/fnis_[^/]+_list\\.txt$",
+          "title": "New animations, but nothing made from them",
+          "possible": {
+            "say": "These mods bring a list of new animations for FNIS. Pandora and Nemesis read such lists too. Your list has no files made by one of the three.",
+            "do": "Run the one you use through Mod Organizer, and enable the mod with its output."
+          },
+          "fine": "The files for new animations are there, or no mod needs them.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/3038"
+        },
+        {
+          "id": "engine-patches", "check": "engine-patches", "list": "Pandora_Engine/ActiveMods.json", "names": "(?!)",
+          "title": "Animation patches Pandora has not used",
+          "possible": {
+            "say": "Pandora's own list does not have these patches. The mod was probably added after the last run.",
+            "do": "Run Pandora again, tick these patches, and let its output win."
+          },
+          "fine": "Pandora knows the animation patches of your mods.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/133232"
+        },
+        {
+          "id": "engine-mixed", "check": "same-mod", "files": ["meshes/actors/character/behaviors/0_master.hkx", "meshes/animationdatasinglefile.txt"],
+          "title": "Core animation files from different mods",
+          "possible": {
+            "say": "Two files that Pandora or Nemesis makes together come from different mods here. They may not fit each other.",
+            "do": "Put the output of Pandora or Nemesis at the bottom of the left list in Mod Organizer, so that both files come from it."
+          },
+          "fine": "The core animation files come from one place.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/60033"
+        },
+        {
+          "id": "old-animations", "check": "animation-files", "under": "meshes/actors/character/", "names": ".", "unless": {"mods": {"168903": "A-Pose Bug Fix"}},
+          "title": "Animations your game cannot play",
+          "possible": {
+            "say": "These animations are empty, or made for the old Skyrim from 2011. FNIS says that a person stands in the T-pose as long as such an animation runs.",
+            "do": "Install the Special Edition version of the mod. If there is none, \"A-Pose Bug Fix\" (Nexus 168903) says that it converts them while you play."
+          },
+          "fine": "The animations of your mods are made for this game.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/3038 , https://www.nexusmods.com/skyrimspecialedition/mods/168903"
+        }
+      ],
+      "unseen": [
+        { "text": "Whether you ran the program again after the last new animation mod.", "do": "Run Pandora, Nemesis or FNIS once more through Mod Organizer. It has to be done after every animation mod you add or take out." },
+        { "text": "Whether it is one kind of creature or everybody.", "do": "If only one creature does it, look for the mod that changes this creature." }
+      ]
+    },
+    {
+      "id": "weapon-place",
+      "group": "Looks",
+      "title": "Weapons hang in the wrong place",
+      "describe": "A sword, bow or shield floats beside the body, sticks at the feet, or hangs where it should not.",
+      "words": ["weapon in wrong place", "weapons float", "floating weapon", "floating sword", "sword floating", "weapon position", "sword on the ground", "shield at feet", "weapon at feet", "bow in wrong place", "dagger wrong place", "sheath wrong", "back weapon", "quiver wrong"],
+      "rules": [
+        {
+          "id": "skeleton-covered", "check": "file-owner", "mods": {"1988": "XP32 Maximum Skeleton Special Extended - XPMSSE"}, "files": ["meshes/actors/character/character assets/skeleton.nif", "meshes/actors/character/character assets female/skeleton_female.nif", "meshes/actors/character/character assets/skeletonbeast.nif", "meshes/actors/character/character assets female/skeletonbeast_female.nif"],
+          "title": "Another mod covers your XP32 skeleton",
+          "possible": {
+            "say": "XP32 (XPMSSE) gives weapons their places on the body, and its page says that nothing should cover its files. Here the file of another mod wins.",
+            "do": "Is the other mod a patch or an addition made for XP32? Then this is right. If not, put XP32 below it in the left list of Mod Organizer."
+          },
+          "fine": "No other mod covers the skeleton of XP32.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/1988"
+        },
+        {
+          "id": "sheath-skeleton", "check": "mods", "mods": {"50049": "Simple Dual Sheath"}, "unless": {"mods": {"1988": "XP32 Maximum Skeleton Special Extended - XPMSSE", "62001": "Immersive Equipment Displays"}, "from": {"62001": "1.7.2"}},
+          "title": "Simple Dual Sheath without XP32 or Immersive Equipment Displays",
+          "possible": {
+            "say": "Simple Dual Sheath needs places on the body that the game's own skeleton does not have. Your list has no XP32, and no Immersive Equipment Displays from version 1.7.2 on. Another skeleton that has these places works too.",
+            "do": "Install XP32 (XPMSSE, Nexus 1988), or Immersive Equipment Displays 1.7.2 or newer (Nexus 62001)."
+          },
+          "fine": "Simple Dual Sheath has a skeleton it can work with, or it is not in your list.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/50049"
+        }
+      ],
+      "unseen": [
+        { "text": "Places that you chose in a menu.", "do": "Look under Mod Configuration for XPMSE or for the mod that shows your gear, and set the places back." },
+        { "text": "People you met before you added the mod.", "do": "Go into a house and out again, or put the weapon away and draw it once." }
+      ]
+    },
+    {
+      "id": "smp-still",
+      "group": "Looks",
+      "title": "Hair or cloth does not move",
+      "describe": "Hair, a cape or a skirt with physics stays stiff, or hangs in the air.",
+      "words": ["body doesn't bounce", "breasts don't jiggle", "smp hair stiff", "smp not working", "hdt not working", "physics not working", "hair physics", "cape not moving", "cloak frozen", "hair doesn't move", "cloth physics", "skirt stiff", "hair floating", "hair stretched", "no hair physics"],
+      "rules": [
+        {
+          "id": "smp-missing", "check": "needs-file", "names": "^skse/plugins/hdtskinnedmeshconfigs/.+\\.xml$", "needs": ["skse/plugins/hdtsmp64.dll"], "why": "settings for moving cloth or hair",
+          "title": "The mod that moves hair and cloth is missing",
+          "possible": {
+            "say": "This mod brings settings for moving hair or cloth (HDT-SMP), but the mod that moves them is not in your list. If this piece also has a version that moves with CBPC and you chose that one, these files do no harm.",
+            "do": "Install \"Faster HDT-SMP\" (Nexus 57339) in the version for your Skyrim. Its installer asks what your processor can do. If you do not know, choose the version without AVX. It also needs Address Library, SKSE Menu Framework (Nexus 120352) from its version 4 on, and a skeleton such as XP32. Its page names them all."
+          },
+          "fine": "The mod that moves hair and cloth is there, or no mod asks for it.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/57339"
+        },
+        {
+          "id": "smp-refused", "check": "skse-refused", "files": ["hdtsmp64.dll"],
+          "title": "Your game does not load the mod that moves hair and cloth",
+          "possible": {
+            "say": "Your game refuses to load this version of HDT-SMP, so nothing moves.",
+            "do": "Install the file of \"Faster HDT-SMP\" (Nexus 57339) that is made for your Skyrim version."
+          },
+          "fine": "Your game does not refuse HDT-SMP.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/57339"
+        },
+        {
+          "id": "smp-two", "check": "mods", "mods": {"57339": "Faster HDT-SMP", "30872": "HDT-SMP (Skinned Mesh Physics)"}, "min": 2, "in-use": true,
+          "title": "Two versions of HDT-SMP",
+          "possible": {
+            "say": "Faster HDT-SMP takes the place of the older HDT-SMP. Its page says that the two must not be installed together.",
+            "do": "Copy your save first. Keep Faster HDT-SMP and switch the older one off in Mod Organizer."
+          },
+          "fine": "Not more than one version of HDT-SMP.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/57339"
+        }
+      ],
+      "unseen": [
+        { "text": "The version for your processor.", "do": "If you chose AVX2 or AVX512, install Faster HDT-SMP again without AVX and look whether the hair moves." },
+        { "text": "How many people move at the same time.", "do": "Faster HDT-SMP leaves out people who are far away, or when there are many of them. That is meant to save speed. Look at one person from close by." },
+        { "text": "Hair that has no physics at all.", "do": "Many hair mods have a separate version with physics. Read which one you have." }
+      ]
+    },
+    {
+      "id": "no-grass",
+      "group": "Looks",
+      "title": "No grass",
+      "describe": "The ground is bare, everywhere or in one land.",
+      "words": ["no grass", "grass missing", "grass not showing", "grass disappeared", "grass gone", "bare ground", "grass cache not working"],
+      "rules": [
+        {
+          "id": "grass-cache", "check": "ini-value", "dll": ["SKSE/Plugins/GrassControl.dll"], "quiet": "PrecacheGrass.txt", "but": {"Updating-Cache": "true", "Load-from-BSA": "true"}, "file": "SKSE/Plugins/GrassControl.ini", "key": "Only-load-from-cache", "is": ["true"], "with": {"Use-grass-cache": "true"}, "without": "^grass/.+\\.cgid$",
+          "title": "Grass only from prepared files, and there are none",
+          "possible": {
+            "say": "No Grass In Objects is set to take grass only from files made beforehand (.cgid). Your list has no such file. As long as that is so, no grass can appear.",
+            "do": "Make these files as the page of the mod says, and enable the mod they are in. Or close the game, make a copy of the file named here, open it in a text editor and set Only-load-from-cache to false."
+          },
+          "fine": "No setting asks for prepared grass files that are not there.",
+          "source": "https://github.com/DwemerEngineer/No-Grass-In-Objects-NG (Main.cpp, Config.h)"
+        },
+        {
+          "id": "grass-off", "check": "game-ini", "file": "Skyrim.ini", "section": "Grass", "key": "bAllowCreateGrass", "is": ["0"], "unless": {"files": ["skse/plugins/grasscontrol.dll"]},
+          "title": "Grass is switched off in the game",
+          "possible": {
+            "say": "bAllowCreateGrass is 0. The game then makes no grass.",
+            "do": "Close the game and make a copy of the file named here. Open the file in a text editor, set bAllowCreateGrass to 1, save, and start the game again."
+          },
+          "fine": "Grass is not switched off in your game settings, or No Grass In Objects decides about it.",
+          "source": "SkyrimSE.exe 1.7.104, read by us"
+        }
+      ],
+      "unseen": [
+        { "text": "One land without prepared grass files.", "do": "If grass is missing only in Solstheim or in a land of a mod, prepare the grass for this land too." },
+        { "text": "A mod that takes grass away on purpose.", "do": "Look at your landscape mods: some take the grass off roads and out of towns." }
+      ]
+    },
+    {
+      "id": "sky-water",
+      "group": "Looks",
+      "title": "Sky, weather or water look wrong",
+      "describe": "The weather does not look like in the pictures of the mod, or the water changes its colour along a straight line.",
+      "words": ["rain falls inside", "snow falls inside", "weather looks wrong", "sky looks wrong", "weather does not change", "two weather mods", "sky too bright", "water seams", "water seam", "water line", "water looks wrong", "water color changes", "water colour changes", "water different color", "line in the water", "water looks weird", "water flickers", "too dark", "nights too dark", "too bright"],
+      "rules": [
+        {
+          "id": "two-weathers", "check": "mods", "mods": {"12125": "Obsidian Weathers and Seasons", "24791": "Cathedral Weathers and Seasons", "2187": "Vivid Weathers Definitive Edition", "8398": "Rustic Weathers and Lighting", "11578": "Mythical Ages", "24439": "Wander"}, "min": 2, "in-use": true,
+          "title": "Two or more mods that change the whole weather",
+          "possible": {
+            "say": "Each of these mods changes the whole weather, and their pages say not to use them with another weather mod. They do not mix: for each kind of weather, only the lower one counts. A patch made for the two is an exception.",
+            "do": "Copy your save first, because a mod that is switched off can leave things behind in it. Then keep the weather mod you like best and switch the others off in Mod Organizer."
+          },
+          "fine": "Not more than one of the big weather mods we know.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/12125 , https://www.nexusmods.com/skyrimspecialedition/mods/24791 , https://www.nexusmods.com/skyrimspecialedition/mods/2187"
+        },
+        {
+          "id": "two-waters", "check": "mods", "mods": {"37061": "Water for ENB"}, "beside": {"22962": "Cathedral - Water Overhaul and Bug Fixes", "2182": "Realistic Water Two SE", "56520": "Simplicity of Sea"}, "in-use": true,
+          "title": "Another water mod beside Water for ENB",
+          "possible": {
+            "say": "The page of Water for ENB says that it does not fit any other water mod.",
+            "do": "If you only use pictures of the other mod on purpose, leave it. If not, copy your save first, because a mod that is switched off can leave things behind in it. Then keep one water mod and switch the other off in Mod Organizer."
+          },
+          "fine": "No other water mod we know is beside Water for ENB.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/37061"
+        }
+      ],
+      "unseen": [
+        { "text": "Mods for land or towns that change the water of a place.", "do": "Write down where the line is. In Concord, look the place up and see which mod wins there." },
+        { "text": "The colours of an ENB or of Community Shaders.", "do": "Switch it off once and look again. A preset is made for one certain weather mod, so read its page." }
+      ]
+    },
+    {
       "id": "npc-no-attack",
+      "group": "People, fights and quests",
       "title": "NPCs don't attack",
       "describe": "NPCs draw their weapons and move back and forth, but they do not strike.",
-      "words": ["npcs don't attack", "not attacking", "no attack", "never attack", "won't attack", "stop attacking", "stopped attacking", "don't fight", "not fighting", "won't fight back", "fighting", "combat", "in combat", "combat stance", "combat ai broken", "ai not working", "don't hit", "don't swing", "don't strike", "enemies do nothing", "doing nothing", "stand", "stand still", "just stand there", "stuck", "frozen", "idle", "passive", "stare", "stare at me", "look at me", "watch", "weapons drawn", "circle", "circling", "walk in circles", "block only", "only block", "back and forth"],
+      "words": ["wolves do nothing", "just walk around me", "run at me and do nothing", "npcs don't attack", "not attacking", "no attack", "never attack", "won't attack", "stop attacking", "stopped attacking", "don't fight", "not fighting", "won't fight back", "fighting", "combat", "in combat", "combat stance", "combat ai broken", "ai not working", "don't hit", "don't swing", "don't strike", "enemies do nothing", "doing nothing", "stand", "stand still", "just stand there", "npcs just stand there", "npcs ignore me", "stuck", "frozen", "idle", "passive", "stare", "stare at me", "look at me", "watch", "weapons drawn", "circle", "circling", "walk in circles", "block only", "only block", "back and forth"],
       "rules": [
         {
           "id": "startup-command", "check": "ini-command", "key": "sStartingConsoleCommand", "commands": ["tcai", "tai"],
           "title": "A command that switches combat off when the game starts",
-          "found": {
-            "say": "Your game settings run a console command at every start that switches the fighting of all NPCs off.",
-            "do": "Open the file in a text editor, delete tcai or tai from that line, save, and start the game again."
+          "possible": {
+            "say": "Your game settings have a start-up line with a console command that switches the fighting of all NPCs off. It is not proven that the game still obeys it once a save is loaded.",
+            "do": "Close the game and make a copy of the file named here. Open the file in a text editor, take the word tcai or tai out of this line, and save. Start the game and try one fight. To undo it, put your copy back."
           },
           "fine": "No start-up command switches the NPCs off.",
           "source": "https://en.uesp.net/wiki/Skyrim:Console"
@@ -22,7 +581,7 @@
           "title": "Number of enemies that may attack at once",
           "possible": {
             "say": "The number of enemies that may attack at the same time is set to 0. We could not test what 0 does in this mod.",
-            "do": "Set iMaxAttackers to 2 or more in this file, start the game again and try one fight."
+            "do": "Close the game and make a copy of the file named here. Open the file in a text editor, set iMaxAttackers to 2 or more, and save. Start the game and try one fight."
           },
           "fine": "No setting file allows 0 attackers.",
           "source": "https://www.nexusmods.com/skyrimspecialedition/mods/185557 (its settings file)"
@@ -43,7 +602,7 @@
           "title": "Two or more mods that decide who may attack",
           "possible": {
             "say": "These mods all change when an enemy waits, circles or comes closer. Together they may hold everybody back.",
-            "do": "Keep one of them. Switch the others off in Mod Organizer, not only in their own menus, and try one fight."
+            "do": "Copy your save first. Keep one of them, switch the others off in Mod Organizer, not only in their own menus, and try one fight."
           },
           "fine": "Not more than one mod that decides who may attack.",
           "source": "https://www.nexusmods.com/skyrimspecialedition/mods/196872 (page), https://www.nexusmods.com/skyrimspecialedition/mods/65091 (comments)"
@@ -54,7 +613,7 @@
           "title": "A mod that makes enemies wait or circle",
           "possible": {
             "say": "This mod lets enemies wait or circle on purpose. That the mod is there is no fault. Some players wrote that their enemies only circled with it.",
-            "do": "Fight one single enemy. If that one attacks and a group does not, switch this mod off in Mod Organizer and try the same group again."
+            "do": "Fight one single enemy. If that one attacks and a group does not, copy your save, switch this mod off in Mod Organizer and try the same group again, without saving. If nothing changed, switch the mod on again."
           },
           "fine": "No mod known to make enemies wait or circle.",
           "source": "https://www.nexusmods.com/skyrimspecialedition/mods/196872, https://www.nexusmods.com/skyrimspecialedition/mods/65091, https://www.nexusmods.com/skyrimspecialedition/mods/86950 (comments)"
@@ -64,7 +623,7 @@
           "title": "A mod that makes NPCs tired",
           "possible": {
             "say": "With this mod an NPC without stamina stops attacking until the stamina is back. That the mod is there is no fault.",
-            "do": "Watch the first seconds of a fight. If the enemy strikes at first and then stops, switch this mod off in Mod Organizer and try again."
+            "do": "Watch the first seconds of a fight. If the enemy strikes at first and then stops, copy your save, switch this mod off in Mod Organizer and try again, without saving. If nothing changed, switch the mod on again."
           },
           "fine": "No mod known to stop tired NPCs from attacking.",
           "source": "https://www.nexusmods.com/skyrimspecialedition/mods/118095 (page, about Valhalla Combat), https://www.nexusmods.com/skyrimspecialedition/mods/172824"
@@ -72,13 +631,9 @@
         {
           "id": "animation-data", "check": "animation-events", "file": "meshes/animationdatasinglefile.txt", "event": "HitFrame", "min": 4, "share": 0.5,
           "title": "Attacks missing from the animation data file",
-          "found": {
-            "say": "The file your game uses has lost attack animations that the game's own file has. A body without them can walk and block, but cannot strike.",
-            "do": "Run Pandora or Nemesis again with the patches of all your combat mods ticked, and let its output win over all other mods. If Nemesis makes the same file again, try Pandora."
-          },
           "possible": {
-            "say": "Concord could not read this file to its end. It may be broken.",
-            "do": "Run Pandora or Nemesis again and let its output win over all other mods."
+            "say": "The animation file your game uses is broken, or it has lost many attacks that the game's own file has. People with such a body may walk and block, but not strike.",
+            "do": "Run Pandora or Nemesis again with the patches of all your combat mods ticked, and let its output win over all other mods. If Nemesis makes the same file again, try Pandora."
           },
           "fine": "The animation data file still has the attacks of the game's own file.",
           "source": "https://github.com/ShikyoKira/Project-New-Reign---Nemesis-Main/issues/369"
@@ -120,7 +675,7 @@
           "title": "A combat plugin your game does not load",
           "possible": {
             "say": "Your game refuses to load this SKSE plugin, so this part of the combat mod does not work.",
-            "do": "Install the version of the mod that is made for your Skyrim version. Without one, switch the mod off and run Pandora or Nemesis again."
+            "do": "Install the version of the mod that is made for your Skyrim version. Without one, copy your save, switch the mod off and run Pandora or Nemesis again."
           },
           "fine": "No known combat plugin is refused by your game.",
           "source": "https://www.nexusmods.com/skyrimspecialedition/mods/77285"
@@ -130,7 +685,7 @@
           "title": "Attack animations your game cannot play",
           "possible": {
             "say": "These attack animations are empty, or made for the old Skyrim from 2011. This game cannot play them.",
-            "do": "Install the Special Edition version of the mod, or switch the mod off and try one fight."
+            "do": "Install the Special Edition version of the mod. If there is none, copy your save, switch the mod off and try one fight."
           },
           "fine": "The attack animations of your mods are made for this game.",
           "source": "Our own check of the file format. We found no report that ties it to exactly this problem."
@@ -138,23 +693,19 @@
         {
           "id": "race-attacks", "check": "record-list-lost", "record": "RACE", "part": "ATKD", "what": "attacks",
           "title": "A race that lost its attacks",
-          "found": {
-            "say": "A plugin overwrites a race and leaves its list of attacks empty. NPCs of this race have nothing to attack with.",
-            "do": "Switch this mod off, look for a newer version of it, or load a mod that keeps the attacks after it."
+          "possible": {
+            "say": "A plugin overwrites a race and leaves its list of attacks empty. NPCs of this race may have nothing to attack with. Some mods do this on purpose, for example to make an animal peaceful.",
+            "do": "Is it this race that does not attack? Then look on the page of the mod for a newer version or a patch. To test it, copy your save first, switch the mod off and try one fight, without saving. If nothing changed, switch the mod on again."
           },
           "fine": "No plugin takes the attacks away from a race.",
           "source": "Nexus forum topics 6206426 and 6790892 (NPCs without fitting attacks), and the races in the game's own Skyrim.esm"
         },
         {
           "id": "combat-style", "check": "record-numbers-zero", "record": "CSTY", "part": "CSGD", "numbers": { "0": "attack", "2": "attack in a group" },
-          "title": "A combat style that never attacks",
-          "found": {
-            "say": "A plugin sets the wish to attack of a combat style to 0, alone and in a group. NPCs with this style hardly attack, or never.",
-            "do": "Switch this mod off, look for a newer version of it, or load another mod for combat styles after it."
-          },
+          "title": "A combat style without the wish to attack",
           "possible": {
-            "say": "A plugin sets one of the two numbers for the wish to attack to 0. NPCs with this style may hold back.",
-            "do": "If only some kinds of enemies do not attack, switch this mod off and try one of them again."
+            "say": "A plugin sets the wish to attack of a combat style to 0, alone, in a group, or both. NPCs with this style may hold back. Some mods do this on purpose.",
+            "do": "Is it only some kinds of enemies that do not attack? Then look on the page of the mod for a newer version or a patch. To test it, copy your save first, switch the mod off and try one fight, without saving. If nothing changed, switch the mod on again."
           },
           "fine": "No plugin sets the wish to attack of a combat style to 0.",
           "source": "https://geck.uesp.net/wiki/CombatStyle"
@@ -164,7 +715,7 @@
           "title": "Fighters that must stand inside each other",
           "possible": {
             "say": "The distance at which a fighter can hit is set to almost nothing.",
-            "do": "Switch this mod off and try one fight, or look for a newer version of it."
+            "do": "Look on the page of the mod for a newer version. To test it, copy your save first, switch the mod off and try one fight, without saving. If nothing changed, switch the mod on again."
           },
           "fine": "The distance at which fighters can hit is normal.",
           "source": "https://geck.uesp.net/wiki/FCombatDistance"
@@ -172,10 +723,609 @@
       ],
       "unseen": [
         { "text": "A command typed in the game's console (tcai or tai switches the fighting off).", "do": "Close the game completely and start it again. That ends it." },
-        { "text": "Settings kept in your save, such as the menu of a combat mod.", "do": "Try a new game, or an old save from before the problem." },
+        { "text": "Settings kept in your save, such as the menu of a combat mod.", "do": "Load an old save from before the problem. No such save? Start a new game only as a test, and do not go on with it: if NPCs attack there, the save holds the setting." },
         { "text": "Scripts and spells that hold an NPC back.", "do": "Fight a plain bandit far away from any quest. If that one attacks, it is only some NPCs." },
         { "text": "Whether it happens with one enemy or only in a group.", "do": "Fight one single enemy, then a group. Only the group: look at mods that make enemies wait." },
-        { "text": "A fault in a mod that Concord has no rule for.", "do": "Switch off half of your combat, animation and AI mods, run Pandora or Nemesis again, and try a fight. Go on with the half that brings the problem back." }
+        { "text": "A fault in a mod that Concord has no rule for.", "do": "Copy your save and your profile in Mod Organizer first, and do not save while you test. Then switch off half of your combat, animation and AI mods, run Pandora or Nemesis again, and try a fight. Go on with the half that brings the problem back. At the end, switch the good mods on again and load the copy of your save." }
+      ]
+    },
+    {
+      "id": "follower-trouble",
+      "group": "People, fights and quests",
+      "title": "Followers do not follow",
+      "describe": "A follower stands there, runs away, cannot be hired, or cannot be sent home.",
+      "words": ["won't come with me", "followers don't follow me", "follower won't follow", "follower not following", "follower stays behind", "follower stuck", "can't dismiss", "can't recruit", "can't hire", "follower does not keep up", "follower walks away", "follower runs away", "follower leaves", "more followers", "two followers", "lydia won't follow me", "companion won't follow me"],
+      "rules": [
+        {
+          "id": "two-frameworks", "check": "mods", "mods": {"55653": "Nether's Follower Framework", "6656": "Amazing Follower Tweaks", "174017": "Simple Follower Framework", "7003": "Extensible Follower Framework", "10681": "Ultimate Follower Overhaul", "24167": "Multiple Followers Framework", "25745": "Underwhelming Multiple Followers", "133429": "Followers"}, "min": 2, "in-use": true,
+          "title": "Two or more mods that manage your followers",
+          "possible": {
+            "say": "These mods all change the game's own quest for followers. Their pages say to use only one of them.",
+            "do": "Read the page of the mod you want to keep first: some ask for a certain order. Then send all your followers home, save, and make a copy of this save. Switch the other mods off in Mod Organizer and hire one follower."
+          },
+          "fine": "Not more than one mod that manages followers.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/55653 , https://www.nexusmods.com/skyrimspecialedition/mods/6656 , https://www.nexusmods.com/skyrimspecialedition/mods/10681"
+        },
+        {
+          "id": "follower-scripts", "check": "file-owner", "mods": {"55653": "Nether's Follower Framework", "6656": "Amazing Follower Tweaks", "174017": "Simple Follower Framework"}, "files": ["scripts/dialoguefollowerscript.pex", "scripts/followeraliasscript.pex", "scripts/qf_dialoguefollower_000750ba.pex"],
+          "title": "Another mod replaces the scripts of your follower mod",
+          "possible": {
+            "say": "Your follower mod needs its own copy of these scripts, but the copy of another mod wins.",
+            "do": "Is the other mod a patch or a translation for your follower mod? Then this is right. If not, move your follower mod below it in the left list of Mod Organizer."
+          },
+          "fine": "No other mod replaces the scripts of your follower mod.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/55653"
+        }
+      ],
+      "unseen": [
+        { "text": "A follower with a system of their own, such as Inigo, Lucien or Recorder.", "do": "Do not add them to a follower mod. If you did, take them out in the menu of that mod." },
+        { "text": "What Nether's Follower Framework has stored in your save.", "do": "Its author names this repair: open its menu, go to System, and use \"Restart Main Quests\"." },
+        { "text": "A follower you told to wait.", "do": "Talk to them and ask them to follow you again." }
+      ]
+    },
+    {
+      "id": "mod-dialogue-missing",
+      "group": "People, fights and quests",
+      "title": "A new quest or dialogue is not there",
+      "describe": "A mod should give you a quest or new lines to say, but they do not show up.",
+      "words": ["quest does not start", "quest won't start", "quest not starting", "dialogue missing", "dialogue option missing", "no dialogue option", "dialogue does not show up", "can't talk to npc", "npcs don't talk", "npc won't talk to me", "new quest missing", "only after I save and reload", "topic missing"],
+      "rules": [
+        {
+          "id": "seq-missing", "check": "seq-missing",
+          "title": "Quests with dialogue that are not in the start list",
+          "possible": {
+            "say": "The game needs a small extra file (.seq) for quests that start by themselves and have dialogue. For this plugin it is missing, or it does not name this quest. Players then write that the dialogue is not there until they save and load once.",
+            "do": "Save the game, load this save, and talk to the person again. If that helps, tell the author of the mod that the .seq file is missing."
+          },
+          "fine": "Every quest that starts by itself and has dialogue is in its start list.",
+          "source": "https://web.archive.org/web/20211211050501/https://www.creationkit.com/index.php?title=Quest_Data_Tab"
+        }
+      ],
+      "unseen": [
+        { "text": "Whether you meet what the quest asks for, such as a level or another quest.", "do": "Read the page of the mod. It often says when and where the quest starts." },
+        { "text": "What your save already stored about this quest.", "do": "Load an old save from before you met this person or place. If it starts there, the later save holds it back." },
+        { "text": "Whether another mod changed the same person or place.", "do": "Look the mod up in Concord and see which mod wins over it." }
+      ]
+    },
+    {
+      "id": "no-sound",
+      "group": "Sound and text",
+      "title": "No sound",
+      "describe": "The game is silent, or the music, the steps or the effects are missing.",
+      "words": ["no sound", "no audio", "no music", "music missing", "music not playing", "silent", "sound not working", "sound missing", "sounds gone", "can't hear anything", "mute", "no footsteps", "no effects", "no sound when hitting", "weapons make no sound"],
+      "rules": [
+        {
+          "id": "volume-all", "check": "game-ini", "file": "SkyrimPrefs.ini", "section": "AudioMenu", "key": "fAudioMasterVolume", "below": 0.001,
+          "title": "The main volume is at 0",
+          "found": {
+            "say": "In your game settings the volume of the whole game stands at 0.",
+            "do": "Open the game's menu, go to Settings, then Audio, and move the first slider up."
+          },
+          "fine": "The main volume is not at 0.",
+          "source": "https://stepmodifications.org/wiki/SkyrimSE:SkyrimPrefs_INI/AudioMenu"
+        },
+        {
+          "id": "volume-effects", "check": "game-ini", "file": "SkyrimPrefs.ini", "section": "AudioMenu", "sound": "94881", "what": "effects", "below": 0.001,
+          "title": "The volume of effects is at 0",
+          "possible": {
+            "say": "In your game settings the volume of effects stands at 0. Steps belong to the effects too.",
+            "do": "Open the game's menu, go to Settings, then Audio, and move this slider up."
+          },
+          "fine": "The volume of effects is not at 0.",
+          "source": "https://stepmodifications.org/wiki/SkyrimSE:SkyrimPrefs_INI/AudioMenu"
+        },
+        {
+          "id": "volume-steps", "check": "game-ini", "file": "SkyrimPrefs.ini", "section": "AudioMenu", "sound": "1007612", "what": "footsteps", "below": 0.001,
+          "title": "The volume of footsteps is at 0",
+          "possible": {
+            "say": "In your game settings the volume of footsteps stands at 0.",
+            "do": "Open the game's menu, go to Settings, then Audio, and move this slider up."
+          },
+          "fine": "The volume of footsteps is not at 0.",
+          "source": "https://stepmodifications.org/wiki/SkyrimSE:SkyrimPrefs_INI/AudioMenu"
+        },
+        {
+          "id": "volume-music", "check": "game-ini", "file": "SkyrimPrefs.ini", "section": "AudioMenu", "sound": "466532", "what": "music", "below": 0.001,
+          "title": "The volume of music is at 0",
+          "possible": {
+            "say": "In your game settings the volume of music stands at 0.",
+            "do": "Open the game's menu, go to Settings, then Audio, and move this slider up."
+          },
+          "fine": "The volume of music is not at 0.",
+          "source": "https://stepmodifications.org/wiki/SkyrimSE:SkyrimPrefs_INI/AudioMenu"
+        },
+        {
+          "id": "sound-archive", "check": "ini-archives", "names": "sound",
+          "title": "The game's own archive with sounds is missing",
+          "possible": {
+            "say": "Your game settings name this archive with sounds, but it is not there.",
+            "do": "Do you keep an older version of the game on purpose? Then do not do this, because Steam brings the newest one. If not, let Steam check the game files (right click on Skyrim, Properties, Installed Files, Verify). If a mod or a tool wrote this line, make a copy of the file first and take the name out of it."
+          },
+          "fine": "Every archive with sounds that your game settings name is there.",
+          "source": "The game's own Skyrim_Default.ini"
+        },
+        {
+          "id": "sound-archive-idle", "check": "archive-idle", "under": ["sound/fx/", "music/"],
+          "title": "An archive with sounds or music that the game does not open",
+          "possible": {
+            "say": "This mod has sounds or music in an archive (.bsa), but the game only opens an archive when a plugin with the same name is switched on.",
+            "do": "Look for the plugin of this mod in the right list of Mod Organizer. If it is off, read on the page of the mod whether you need it: it can be an extra that is off on purpose, or it asks for a mod you do not have. If you need it, switch it on. If there is no such plugin, install the mod again."
+          },
+          "fine": "The game opens every archive with sounds or music that your mods bring.",
+          "source": "https://web.archive.org/web/2020/https://www.creationkit.com/index.php?title=Archive.exe"
+        }
+      ],
+      "unseen": [
+        { "text": "The volume mixer and the sound device of Windows.", "do": "Right click the speaker in the Windows bar, open the volume mixer while the game runs, and look at Skyrim." },
+        { "text": "Whether every sound is missing or only that of one mod.", "do": "Listen in the main menu before you load a save. If the music plays there, the sound works, and one mod or your save is the place to look." }
+      ]
+    },
+    {
+      "id": "no-voices",
+      "group": "Sound and text",
+      "title": "People speak without a voice",
+      "describe": "Lips move and the text is there, but you hear no voice.",
+      "words": ["hear nothing when people talk", "npcs don't talk only subtitles", "only subtitles", "no voices", "no voice", "npcs have no voice", "voices missing", "silent dialogue", "can't hear npcs talk", "no speech", "mute npcs", "voice not playing", "dialogue has no sound", "lips move but no sound"],
+      "rules": [
+        {
+          "id": "volume-voice", "check": "game-ini", "file": "SkyrimPrefs.ini", "section": "AudioMenu", "sound": "554685", "what": "voices", "below": 0.001,
+          "title": "The volume of voices is at 0",
+          "found": {
+            "say": "In your game settings the volume of voices stands at 0.",
+            "do": "Open the game's menu, go to Settings, then Audio, and move this slider up."
+          },
+          "fine": "The volume of voices is not at 0.",
+          "source": "https://stepmodifications.org/wiki/SkyrimSE:SkyrimPrefs_INI/AudioMenu"
+        },
+        {
+          "id": "volume-all", "check": "game-ini", "file": "SkyrimPrefs.ini", "section": "AudioMenu", "key": "fAudioMasterVolume", "below": 0.001,
+          "title": "The main volume is at 0",
+          "found": {
+            "say": "In your game settings the volume of the whole game stands at 0.",
+            "do": "Open the game's menu, go to Settings, then Audio, and move the first slider up."
+          },
+          "fine": "The main volume is not at 0.",
+          "source": "https://stepmodifications.org/wiki/SkyrimSE:SkyrimPrefs_INI/AudioMenu"
+        },
+        {
+          "id": "voice-archive", "check": "ini-archives", "names": "voices",
+          "title": "The game's own archive with voices is missing",
+          "possible": {
+            "say": "Your game settings name this archive with voices, but it is not there. People of the base game then have no voice.",
+            "do": "Do you keep an older version of the game on purpose? Then do not do this, because Steam brings the newest one. If not, let Steam check the game files (right click on Skyrim, Properties, Installed Files, Verify). If you play in another language, set the language in Steam and let it download."
+          },
+          "fine": "Every archive with voices that your game settings name is there.",
+          "source": "The game's own Skyrim_Default.ini"
+        },
+        {
+          "id": "voice-archive-idle", "check": "archive-idle", "under": ["sound/voice/"],
+          "title": "An archive with voices that the game does not open",
+          "possible": {
+            "say": "This mod has voices in an archive (.bsa), but the game only opens an archive when a plugin with the same name is switched on.",
+            "do": "Look for the plugin of this mod in the right list of Mod Organizer. If it is off, read on the page of the mod whether you need it: it can be an extra that is off on purpose, or it asks for a mod you do not have. If you need it, switch it on. If there is no such plugin, install the mod again."
+          },
+          "fine": "The game opens every archive with voices that your mods bring.",
+          "source": "https://web.archive.org/web/2020/https://www.creationkit.com/index.php?title=Archive.exe"
+        }
+      ],
+      "unseen": [
+        { "text": "A mod that has no recorded voices at all.", "do": "Read the page of the mod. Some mods have only text, and some offer the voices as a second download." },
+        { "text": "Whether it is everybody or only people of one mod.", "do": "Talk to a guard in Whiterun. If the guard speaks, the game's own voices work." }
+      ]
+    },
+    {
+      "id": "dialogue-too-fast",
+      "group": "Sound and text",
+      "title": "Dialogue runs past too fast",
+      "describe": "Somebody's text is gone before you can read it, and you hear no voice.",
+      "words": ["dialogue skips", "dialogue too fast", "conversation skips", "npcs skip lines", "text disappears", "text too fast", "subtitles too fast", "subtitles missing", "no subtitles", "says nothing and moves on", "can't read the text", "dialogue cuts off", "npc talks too fast", "npcs talk too fast"],
+      "rules": [
+        {
+          "id": "silent-voice", "check": "needs-file", "needs": ["skse/plugins/fuz ro d'oh.dll"], "why": "not in your list",
+          "title": "Fuz Ro D-oh is not in your list",
+          "possible": {
+            "say": "A line without a recorded voice is gone at once. The mod Fuz Ro D-oh keeps such lines on the screen long enough to read them.",
+            "do": "Install \"Fuz Ro D-oh - Silent Voice\" (Nexus 15109) in the version for your Skyrim."
+          },
+          "fine": "Fuz Ro D-oh is in your list.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/15109"
+        },
+        {
+          "id": "silent-voice-refused", "check": "skse-refused", "files": ["Fuz Ro D'oh.dll"],
+          "title": "Fuz Ro D-oh your game does not load",
+          "possible": {
+            "say": "Your game refuses to load this version of Fuz Ro D-oh, so lines without a voice run past.",
+            "do": "Install the version of the mod that is made for your Skyrim version."
+          },
+          "fine": "Your game does not refuse Fuz Ro D-oh.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/15109"
+        },
+        {
+          "id": "subtitles-off", "check": "game-ini", "file": "SkyrimPrefs.ini", "section": "Interface", "key": "bDialogueSubtitles", "is": ["0"], "unless": {"files": ["skse/plugins/fuz ro d'oh.dll"]},
+          "title": "The text of conversations is switched off",
+          "possible": {
+            "say": "In your game settings the subtitles for conversations are off. A line without a voice then shows nothing at all.",
+            "do": "Open the game's menu, go to Settings, then Display, and switch the dialogue subtitles on."
+          },
+          "fine": "The subtitles for conversations are not switched off, or Fuz Ro D-oh shows them where they are needed.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/15109"
+        }
+      ],
+      "unseen": [
+        { "text": "A mod whose voices are a second download.", "do": "Read the page of the mod and look among its files for a voice pack." },
+        { "text": "A key or button that you hold.", "do": "Let go of all keys and of the controller. A press skips the line in the game." }
+      ]
+    },
+    {
+      "id": "dollar-words",
+      "group": "Sound and text",
+      "title": "Menus show words with a $",
+      "describe": "In the menu of a mod you read things such as $Enabled instead of normal text.",
+      "words": ["dollar signs", "dollar sign in menu", "$ in menus", "words with $", "mcm shows $", "menu text broken", "mod menu text wrong", "untranslated menu", "strange words in the mod menu"],
+      "rules": [
+        {
+          "id": "menu-texts", "check": "menu-texts", "unless": {"mods": {"22603": "Scaleform Translation Plus Plus", "77359": "Scaleform Translation Plus Plus NG"}},
+          "title": "Texts of a menu that the game cannot use",
+          "possible": {
+            "say": "The texts for this menu are missing in the language of your game, or the file is stored in a way that SKSE does not read. The menu then shows the short names behind the texts.",
+            "do": "Look on the page of the mod for a file in your language. No such file? \"Scaleform Translation Plus Plus NG\" (Nexus 77359) shows the English text in its place. For a file that is stored wrong, install the mod again or tell its author."
+          },
+          "fine": "The texts for the menus of your mods are there in your language.",
+          "source": "https://github.com/ianpatt/skse64/blob/master/skse64/Translation.cpp , https://www.nexusmods.com/skyrimspecialedition/mods/77359"
+        }
+      ],
+      "unseen": [
+        { "text": "A menu that is half finished.", "do": "Look at the comments on the page of the mod. If everybody sees the $, only the author can repair it." },
+        { "text": "The text that SKSE wrote about it.", "do": "Open skse64.log in Documents, My Games, Skyrim Special Edition, SKSE, and search it for \"BOM Error\". The name of the file stands there." }
+      ]
+    },
+    {
+      "id": "lookup-failed",
+      "group": "Sound and text",
+      "title": "Names say LOOKUP FAILED",
+      "describe": "Items, places or people have the name \"LOOKUP FAILED!\" or no name.",
+      "words": ["lookup failed", "names missing", "no names", "item names missing", "items have no name", "names empty", "names wrong", "names blank", "blank names"],
+      "rules": [
+        {
+          "id": "plugin-texts", "check": "plugin-texts",
+          "title": "Texts of a plugin that are missing in your language",
+          "possible": {
+            "say": "This plugin keeps its names and texts in separate files, one for each language. The file for the language of your game is not there, so its names may show LOOKUP FAILED.",
+            "do": "Look on the page of the mod for a translation into your language. If there is none, only the author can add it."
+          },
+          "fine": "Every plugin that keeps its texts in separate files has them in your language.",
+          "source": "https://forums.nexusmods.com/topic/588329-lookup-failed-for-id-0x00012584 , and the text files in the game's own Skyrim - Interface.bsa"
+        }
+      ],
+      "unseen": [
+        { "text": "Which mod the thing with the broken name comes from.", "do": "Look the thing up in Concord by the name of the mod you think of, and see which mod wins it." }
+      ]
+    },
+    {
+      "id": "mod-menu-missing",
+      "group": "Keys and menus",
+      "title": "A mod's menu is missing",
+      "describe": "A mod should have a page under \"Mod Configuration\", but it is not in the list, or the whole entry is gone.",
+      "words": ["mcm missing", "mcm not showing", "mcm does not show up", "no mcm", "mod configuration menu missing", "mod configuration missing", "mod menu missing", "mod not in mcm", "mcm empty", "skyui not working", "no mod menu", "menu does not show up", "mod menu opens", "mcm opens", "mcm not loading", "mcm won't load"],
+      "rules": [
+        {
+          "id": "skyui", "check": "needs-file", "needs": ["SkyUI_SE.esp"], "why": "not switched on",
+          "title": "SkyUI is not switched on",
+          "possible": {
+            "say": "The entry \"Mod Configuration\" in the game's menu belongs to SkyUI. SkyUI_SE.esp is not switched on in your list.",
+            "do": "Install SkyUI (Nexus 12604) and switch SkyUI_SE.esp on in the right list of Mod Organizer."
+          },
+          "fine": "SkyUI is switched on.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/12604"
+        },
+        {
+          "id": "mcm-helper", "check": "needs-file", "names": "^mcm/config/([^/]+)/config\\.json$", "plugin": true, "needs": ["skse/plugins/mcmhelper.dll"], "why": "made for MCM Helper",
+          "title": "MCM Helper is missing",
+          "possible": {
+            "say": "The menu of this mod is made for MCM Helper, and MCM Helper is not in your list. Without it the menu does not show up.",
+            "do": "Install MCM Helper (Nexus 53000) in the version for your Skyrim."
+          },
+          "fine": "MCM Helper is there, or none of your mods needs it.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/53000 , https://github.com/Exit-9B/MCM-Helper/wiki"
+        },
+        {
+          "id": "mcm-helper-refused", "check": "skse-refused", "files": ["MCMHelper.dll"],
+          "title": "MCM Helper your game does not load",
+          "possible": {
+            "say": "Your game refuses to load this version of MCM Helper, so the menus made for it do not show up.",
+            "do": "Install the version of MCM Helper that is made for your Skyrim version."
+          },
+          "fine": "Your game does not refuse MCM Helper.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/53000"
+        },
+        {
+          "id": "menu-limit", "check": "menu-count", "script": "SKI_ConfigBase", "above": 128, "unless": {"mods": {"180186": "MCM Unlocked"}},
+          "title": "More menus than SkyUI has places for",
+          "possible": {
+            "say": "SkyUI has places for 128 menus. A mod that comes later is not in the list, and the game says nothing about it. Your list can have more than that. Concord counts every menu your plugins bring, also those that never start.",
+            "do": "Count the entries under Mod Configuration in the game. If there are 128, copy your save first. Then switch off a mod whose menu you do not need, or look at \"MCM Unlocked\" (Nexus 180186). Read its page before you install it: once it is in a save, it has to stay."
+          },
+          "fine": "Your mods bring no more menus than SkyUI has places for, or a mod gives it more.",
+          "source": "https://github.com/schlangster/skyui (SKI_ConfigManager.psc) , https://www.nexusmods.com/skyrimspecialedition/mods/180186"
+        }
+      ],
+      "unseen": [
+        { "text": "How long you waited.", "do": "New menus sign in about half a minute after you load a save, and with many mods it takes longer. Close all menus, wait two minutes, save, load, and look again." },
+        { "text": "How you started the game.", "do": "Start it from Mod Organizer with the SKSE entry (skse64_loader). SkyUI does not work without SKSE." },
+        { "text": "Whether the mod has a menu at all.", "do": "Read the page of the mod. Many mods have only a settings file." }
+      ]
+    },
+    {
+      "id": "keys-wrong",
+      "group": "Keys and menus",
+      "title": "Keys do not do what they should",
+      "describe": "A key does nothing or does the wrong thing, or a mod that changes the keys has no effect.",
+      "words": ["key for doors does nothing", "keys not working", "keybinds not working", "keybinds don't save", "controls reset", "wrong keys", "hotkey not working", "key does nothing", "controls changed", "controls not changing", "button does the wrong thing", "controlmap"],
+      "rules": [
+        {
+          "id": "own-keys", "check": "game-file", "file": "ControlMap_Custom.txt", "covers": "interface/controls/pc/controlmap.txt",
+          "title": "Your own keys cover those of a mod",
+          "possible": {
+            "say": "You once changed a key in the game's menu. The game then wrote ControlMap_Custom.txt beside SkyrimSE.exe, and this file covers the list of keys of your mod. That is normal when you changed keys yourself. It only matters if the keys of the mod do not work.",
+            "do": "Move ControlMap_Custom.txt out of the game folder and start the game. All keys you changed yourself are then back to normal and have to be set again. To undo it, put the file back."
+          },
+          "fine": "No file of yours covers the list of keys of a mod.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/106275 , https://www.nexusmods.com/skyrimspecialedition/mods/107591"
+        },
+        {
+          "id": "key-list-version", "check": "key-list",
+          "title": "A list of keys made for another game version",
+          "possible": {
+            "say": "This mod replaces the game's list of keys (controlmap.txt), and the list is for another version of Skyrim. Its keys can be wrong, and the game can crash at its start.",
+            "do": "Install the version of the mod that is made for your Skyrim version. Without one, copy your save and switch the mod off. Your keys are then the game's own again."
+          },
+          "fine": "No list of keys is made for another game version.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/175609 , https://www.nexusmods.com/skyrimspecialedition/mods/107591"
+        }
+      ],
+      "unseen": [
+        { "text": "Keys you set in the menu of a mod.", "do": "Open Mod Configuration in the game and look for two mods that use the same key." },
+        { "text": "Other programs that take the key.", "do": "Close programs that lie over the game, such as recorders and chat programs, and press the key again." }
+      ]
+    },
+    {
+      "id": "controller-dead",
+      "group": "Keys and menus",
+      "title": "The controller does not work",
+      "describe": "The game does not react to your controller.",
+      "words": ["ps4 controller", "pad not recognized", "controller not working", "controller not detected", "gamepad not working", "gamepad not detected", "xbox controller", "ps5 controller", "controller does nothing", "joystick"],
+      "rules": [
+        {
+          "id": "controller-off", "check": "game-ini", "file": "SkyrimPrefs.ini", "section": "MAIN", "key": "bGamepadEnable", "is": ["0"],
+          "title": "The controller is switched off in the game",
+          "found": {
+            "say": "Your game settings switch the controller off. The game does not react to it.",
+            "do": "Open the game's menu, go to Settings, then Gameplay, and switch the controller on."
+          },
+          "fine": "The controller is not switched off in your game settings.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/54309"
+        }
+      ],
+      "unseen": [
+        { "text": "Whether Windows and Steam see your controller.", "do": "Open Steam, go to Settings, then Controller, and press a button. If nothing moves there, the game cannot see it either." },
+        { "text": "A controller that was plugged in too late.", "do": "Plug it in first, then start the game." }
+      ]
+    },
+    {
+      "id": "mouse-dead",
+      "group": "Keys and menus",
+      "title": "Mouse and keyboard do nothing",
+      "describe": "The game runs, but it does not react to the mouse or the keyboard.",
+      "words": ["mouse not working", "mouse doesn't move", "keyboard not working", "can't move the mouse", "mouse and keyboard not working", "mouse stuck", "can't click", "no mouse in menus", "can't control", "no cursor", "cursor missing", "mouse cursor missing"],
+      "rules": [
+        {
+          "id": "controller-on", "check": "game-ini", "file": "SkyrimPrefs.ini", "section": "MAIN", "key": "bGamepadEnable", "is": ["1"], "unless": {"mods": {"54309": "Auto Input Switch", "166519": "Auto Input Switch - Some Improvements for Mouse Users"}},
+          "title": "The controller is switched on in the game",
+          "possible": {
+            "say": "Your game settings switch the controller on. When a controller is plugged in, the game then listens only to it and not to mouse and keyboard. Without a controller this is not the reason.",
+            "do": "Pull out the controller and start the game again. If the mouse works now, switch the controller off in the game's settings, or install \"Auto Input Switch\" (Nexus 54309), which lets you use both."
+          },
+          "fine": "The controller is not switched on, or a mod lets you use both.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/54309 , https://www.nexusmods.com/skyrimspecialedition/mods/42492"
+        }
+      ],
+      "unseen": [
+        { "text": "A program that looks like a controller to Windows.", "do": "Close programs that turn other devices into a controller, and start the game again." },
+        { "text": "A window that lies over the game.", "do": "Click once into the middle of the game, or switch to another window and back." }
+      ]
+    },
+    {
+      "id": "no-achievements",
+      "group": "Keys and menus",
+      "title": "No achievements",
+      "describe": "You do something that gives an achievement, but Steam does not count it.",
+      "words": ["achievements not working", "achievements disabled", "no achievements", "steam achievements", "achievements don't unlock", "achievement missing", "trophies"],
+      "rules": [
+        {
+          "id": "achievements-mod", "check": "needs-file", "needs": ["skse/plugins/enginefixes.dll", "skse/plugins/achievementsmodsenablerloader.dll"], "why": "none of them is in your list", "unless": {"mods": {"192203": "EnableAchievementsWithMods"}},
+          "title": "No mod that keeps the achievements",
+          "possible": {
+            "say": "The game switches its achievements off as soon as you use mods. A mod can bring them back, and Concord finds none in your list.",
+            "do": "Install Engine Fixes (Nexus 17230), both parts. Its setting for this is on from the start. Then load your game and save it once more."
+          },
+          "fine": "A mod that can keep the achievements is in your list.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/17230 , https://www.nexusmods.com/skyrimspecialedition/mods/245"
+        },
+        {
+          "id": "achievements-off", "check": "ini-value", "file": "SKSE/Plugins/EngineFixes.toml", "key": "bEnableAchievementsWithMods", "dll": ["SKSE/Plugins/EngineFixes.dll"], "dll-from": "7", "is": ["false"], "unless": {"mods": {"245": "Achievements Mods Enabler", "192203": "EnableAchievementsWithMods"}},
+          "title": "Engine Fixes leaves the achievements off",
+          "possible": {
+            "say": "In the settings of Engine Fixes the line for achievements is off.",
+            "do": "Close the game and make a copy of the file named here. Open the file in a text editor, set bEnableAchievementsWithMods to true, save, and start the game again."
+          },
+          "fine": "Engine Fixes does not leave the achievements off.",
+          "source": "https://github.com/aers/EngineFixesSkyrim64"
+        },
+        {
+          "id": "achievements-off-old", "check": "ini-value", "file": "SKSE/Plugins/EngineFixes.toml", "key": "EnableAchievementsWithMods", "dll": ["SKSE/Plugins/EngineFixes.dll"], "dll-below": "7", "is": ["false"], "unless": {"mods": {"245": "Achievements Mods Enabler", "192203": "EnableAchievementsWithMods"}},
+          "title": "An older Engine Fixes leaves the achievements off",
+          "possible": {
+            "say": "In the settings of Engine Fixes the line for achievements is off.",
+            "do": "Close the game and make a copy of the file named here. Open the file in a text editor, set EnableAchievementsWithMods to true, save, and start the game again."
+          },
+          "fine": "No older Engine Fixes leaves the achievements off.",
+          "source": "https://github.com/aers/EngineFixesSkyrim64"
+        },
+        {
+          "id": "engine-fixes-refused", "check": "skse-refused", "files": ["EngineFixes.dll"],
+          "title": "Engine Fixes your game does not load",
+          "possible": {
+            "say": "Your game refuses to load Engine Fixes. This mod would bring the achievements back.",
+            "do": "Install the version of Engine Fixes that is made for your Skyrim version, both parts."
+          },
+          "fine": "Your game does not refuse Engine Fixes.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/17230"
+        }
+      ],
+      "unseen": [
+        { "text": "Achievements you earned while they were off.", "do": "The game does not count them later. Most of them can be earned again in a new game." }
+      ]
+    },
+    {
+      "id": "stutter",
+      "group": "Speed",
+      "title": "The game stutters",
+      "describe": "The picture hangs for a moment again and again, or the game runs slowly.",
+      "words": ["stutter", "stuttering", "micro stutter", "lag", "laggy", "low fps", "fps drops", "slow", "game runs slow", "hitching", "jerky", "bad performance", "freezes for a second"],
+      "rules": [
+        {
+          "id": "grids", "check": "game-ini", "file": "Skyrim.ini", "section": "General", "key": "uGridsToLoad", "above": 5,
+          "title": "The game keeps more of the world loaded than normal",
+          "possible": {
+            "say": "uGridsToLoad is higher than 5, the game's own number. The PC then has much more to do outdoors, and players report broken quests and saves.",
+            "do": "Do not change it for a game you already play: players write that saves made with a higher number did not load after going back. Before you begin your next new game, close the game, make a copy of the file named here, open the file in a text editor, set uGridsToLoad to 5, and save."
+          },
+          "fine": "The game loads the normal part of the world.",
+          "source": "https://stepmodifications.org/wiki/Guide:Skyrim_INI/General (higher numbers and bugs), Nexus forum topics 6342871 and 1083979 (saves that do not load after going back)"
+        },
+        {
+          "id": "script-log", "check": "game-ini", "file": "Skyrim.ini", "section": "Papyrus", "key": "bEnableLogging", "is": ["1"],
+          "title": "The game writes a log of all scripts",
+          "possible": {
+            "say": "The log of scripts is on. Writing it costs a little speed. It is only there to look for faults, and it is not known as a reason for strong stutter.",
+            "do": "Close the game and make a copy of the file named here. Open the file in a text editor, set bEnableLogging to 0, save, and start the game again."
+          },
+          "fine": "The log of scripts is off.",
+          "source": "https://web.archive.org/web/2020/https://www.creationkit.com/index.php?title=INI_Settings_(Papyrus)"
+        },
+        {
+          "id": "script-profiling", "check": "game-ini", "file": "Skyrim.ini", "section": "Papyrus", "key": "bEnableProfiling", "is": ["1"],
+          "title": "The game measures its scripts",
+          "possible": {
+            "say": "bEnableProfiling is on. It makes scripts a little slower and is only for people who write mods.",
+            "do": "Close the game and make a copy of the file named here. Open the file in a text editor, set bEnableProfiling to 0, save, and start the game again."
+          },
+          "fine": "The game does not measure its scripts.",
+          "source": "https://web.archive.org/web/2020/https://www.creationkit.com/index.php?title=INI_Settings_(Papyrus)"
+        }
+      ],
+      "unseen": [
+        { "text": "The first start after an update of Community Shaders.", "do": "It prepares its shaders once and shows this at the top left. Wait until the message is gone." },
+        { "text": "How much your graphics card has to do.", "do": "Stand still where it stutters and set the resolution lower. If it is smooth now, look at large textures, grass, shadows and ENB." },
+        { "text": "Whether the whole picture hangs or only your walking.", "do": "Turn the camera while you stand. If that is smooth, look at your animation mods." },
+        { "text": "Scripts that pile up.", "do": "See the entry \"Scripts react late\"." }
+      ]
+    },
+    {
+      "id": "scripts-late",
+      "group": "Speed",
+      "title": "Scripts react late",
+      "describe": "Spells, menus and quests react only after many seconds.",
+      "words": ["script lag", "papyrus lag", "scripts slow", "scripts delayed", "mcm takes forever", "mcm slow", "spells react late", "quest updates late", "stack dump", "everything delayed", "delay"],
+      "rules": [
+        {
+          "id": "papyrus-two", "check": "mods", "mods": {"202134": "Open Papyrus", "77779": "Papyrus Tweaks NG"}, "min": 2, "in-use": true,
+          "title": "Open Papyrus beside the mod it replaces",
+          "possible": {
+            "say": "The page of Open Papyrus says that it takes the place of Papyrus Tweaks NG and must not be used beside it.",
+            "do": "Copy your save first. Keep Open Papyrus and switch Papyrus Tweaks NG off in Mod Organizer."
+          },
+          "fine": "Open Papyrus and Papyrus Tweaks NG are not both in your list.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/202134 , https://www.nexusmods.com/skyrimspecialedition/mods/77779"
+        },
+        {
+          "id": "papyrus-recursion", "check": "mods", "mods": {"202134": "Open Papyrus", "76867": "Recursion Monitor"}, "min": 2, "in-use": true,
+          "title": "Open Papyrus beside Recursion Monitor",
+          "possible": {
+            "say": "The page of Open Papyrus names Recursion Monitor as a mod that must not be used beside it.",
+            "do": "Copy your save first. Keep Open Papyrus and switch Recursion Monitor off in Mod Organizer."
+          },
+          "fine": "Open Papyrus and Recursion Monitor are not both in your list.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/202134"
+        },
+        {
+          "id": "script-time", "check": "game-ini", "file": "Skyrim.ini", "section": "Papyrus", "key": "fUpdateBudgetMS", "below": 1.0,
+          "title": "Scripts get less time than normal",
+          "possible": {
+            "say": "fUpdateBudgetMS is the time that scripts get in each picture. Here it is lower than the game's own 1.2. We did not test how much this slows scripts down.",
+            "do": "Close the game and make a copy of the file named here. Open the file in a text editor, set fUpdateBudgetMS to 1.2, save, and start the game again."
+          },
+          "fine": "Scripts get their normal time.",
+          "source": "https://web.archive.org/web/2020/https://www.creationkit.com/index.php?title=INI_Settings_(Papyrus)"
+        },
+        {
+          "id": "script-memory", "check": "game-ini", "file": "Skyrim.ini", "section": "Papyrus", "key": "iMaxAllocatedMemoryBytes", "above": 1536000,
+          "title": "Far more script memory than normal",
+          "possible": {
+            "say": "iMaxAllocatedMemoryBytes is more than ten times the game's own number. The page of the game's makers warns that a far too high number can bring stutter, odd behaviour and crashes.",
+            "do": "Close the game and make a copy of the file named here. Open the file in a text editor, set iMaxAllocatedMemoryBytes to 153600, save, and start the game again."
+          },
+          "fine": "The memory for scripts is not far above normal.",
+          "source": "https://web.archive.org/web/2020/https://www.creationkit.com/index.php?title=INI_Settings_(Papyrus)"
+        }
+      ],
+      "unseen": [
+        { "text": "What a removed mod left in your save.", "do": "Look at Concord's page for saves. An old save from before you removed the mod shows whether it is the reason." },
+        { "text": "How many scripts run at the same moment.", "do": "Go to an empty place such as a small house and wait a minute. If it gets better there, a mod that watches every person around you is busy." },
+        { "text": "The first minutes after a new mod.", "do": "Mods set themselves up once. Wait two minutes without opening a menu." }
+      ]
+    },
+    {
+      "id": "physics-wild",
+      "group": "Speed",
+      "title": "Things fly around, or the game is too fast",
+      "describe": "Objects jump off tables when you come in, the cart at the start flips over, or everything moves too fast.",
+      "words": ["plates and cups fly around", "things explode when I enter", "things fly around", "items fly off tables", "objects fly", "physics broken", "physics bug", "physics crazy", "physics glitch", "cart flips", "cart bug", "game too fast", "game is sped up", "144 hz", "high fps", "objects jump", "everything too fast"],
+      "rules": [
+        {
+          "id": "fps-open", "check": "game-ini", "file": "SkyrimPrefs.ini", "section": "Display", "key": "bLockFramerate", "is": ["0"], "unless": {"files": ["skse/plugins/ssedisplaytweaks.dll", "skse/plugins/havokfix64.dll"]},
+          "title": "The game's own limit of pictures per second is off, and nothing adjusts the physics",
+          "possible": {
+            "say": "The game's physics is made for 60 pictures per second. bLockFramerate is off, and you have no mod that adjusts the physics to a higher number. It is one of two limits: iVSyncPresentInterval, or a limit in the settings of your graphics card, can still hold the game at 60. Then this is not the reason.",
+            "do": "Do you want more than 60 pictures per second? Then leave the file as it is and install \"SSE Display Tweaks\" (Nexus 34705) in the version for your Skyrim. If 60 is enough, close the game and make a copy of the file named here. Open the file in a text editor, set bLockFramerate to 1, and save."
+          },
+          "fine": "The game's own limit is not switched off, or a mod adjusts the physics.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/18160 , https://www.nexusmods.com/skyrimspecialedition/mods/34705"
+        },
+        {
+          "id": "tweaks-physics-off", "check": "ini-value", "dll": ["SKSE/Plugins/SSEDisplayTweaks.dll"], "file": "SKSE/Plugins/SSEDisplayTweaks.ini", "custom": "SKSE/Plugins/SSEDisplayTweaks_Custom.ini", "section": "HAVOK", "key": "Enabled", "is": ["false", "0"], "unless": {"files": ["skse/plugins/havokfix64.dll"], "mods": {"18160": "Havok Fix"}},
+          "title": "SSE Display Tweaks does not adjust the physics",
+          "possible": {
+            "say": "SSE Display Tweaks takes away the limit of 60 pictures per second. Here its part that adjusts the physics is switched off.",
+            "do": "Close the game and make a copy of the file named here. Open the file in a text editor, find the part [HAVOK], set Enabled to true, save, and start the game again."
+          },
+          "fine": "SSE Display Tweaks adjusts the physics, or it is not in your list.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/34705 , https://github.com/SlavicPotato/SSEDisplayTweaks"
+        },
+        {
+          "id": "tweaks-refused", "check": "skse-refused", "files": ["SSEDisplayTweaks.dll", "HavokFix64.dll"],
+          "title": "SSE Display Tweaks your game does not load",
+          "possible": {
+            "say": "Your game refuses to load this version of SSE Display Tweaks, so nothing adjusts the physics.",
+            "do": "Install the version of the mod that is made for your Skyrim version."
+          },
+          "fine": "Your game does not refuse SSE Display Tweaks.",
+          "source": "https://www.nexusmods.com/skyrimspecialedition/mods/34705"
+        }
+      ],
+      "unseen": [
+        { "text": "How many pictures per second you have.", "do": "Set a limit of 60 in the settings of your graphics card and enter the same room again. If it stays calm, the speed was the reason." },
+        { "text": "How you started the game.", "do": "Start it from Mod Organizer with the SKSE entry (skse64_loader). Without it a mod such as SSE Display Tweaks is not there." }
       ]
     }
   ]

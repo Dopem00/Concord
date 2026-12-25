@@ -77,7 +77,7 @@ public sealed class PlaceReport
         int Plugins(Func<PlaceRow, bool> which) => rows.Where(which).Select(r => r.Plugin).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         int mods = Plugins(r => r.Result != PlaceRow.Same), lost = Plugins(r => r.Result is PlaceRow.Lost or PlaceRow.Partly), torn = a.Tears.Count(t => !t.InGame);
         var unread = _index.NotChecked.Select(p => p.Plugin).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-        a.Say = (mods == 0 ? unread == 0 ? "No mod changes this place. It is as the game made it."
+        a.Say = (mods == 0 ? unread == 0 ? "Concord found no mod that changes this place."
                 : $"No mod that Concord could read changes this place. {Count(unread, "plugin", "plugins")} could not be read in full." : $"{Count(mods, "plugin changes", "plugins change")} this place. " +
                 (lost == 0 ? "Nothing is lost." : $"{Count(lost, "loses", "lose")} some or all of it to a plugin loaded later.")) +
             (torn > 0 ? $" The ground does not meet the next cell on {Count(torn, "side", "sides")}." : "") +
@@ -201,8 +201,32 @@ public sealed class PlaceReport
             row.ItemCount = row.Items.Count;
         }
 
+        // a mod that deletes the ground: nothing loaded before it is drawn
+        var deleters = _land.DeletedBy(world, cell.X, cell.Y).Where(p => !_land.IsGame(p)).ToList();
+        foreach (var p in deleters)
+        {
+            var row = Row(p);
+            var ours = p > plugins[^1];
+            row.Items = [new PlaceItem("ground", null, "deleted", ours, ours ? null : _index.Plugins[plugins[^1]].Name)];
+            (row.Result, row.Say, row.ItemCount) = (ours ? PlaceRow.Used : PlaceRow.Lost, ours ? "Deletes the ground here." : $"Deletes the ground here: lost, {Who(plugins[^1])} is used.", 1);
+            kind.Rows.Insert(plugins.Count(x => x < p && !_land.IsGame(x)) + deleters.IndexOf(p), row);
+        }
+        if (deleters.Count > 0 && deleters[^1] > plugins[^1])
+        {
+            foreach (var row in kind.Rows.Where(r => r.Result is PlaceRow.Used or PlaceRow.Partly && r.Items[0].What != "deleted"))
+                (row.Result, row.Say, row.Items) = (PlaceRow.Lost, $"Lost: {Who(deleters[^1])} deletes the ground here.",
+                    [.. row.Items.Select(i => i with { Used = false, By = _index.Plugins[deleters[^1]].Name })]);
+            kind.Say = $"{Who(deleters[^1])} loads last and deletes the ground here.";
+            return;
+        }
+
         // the ground that is drawn, in words
-        if (all.LastOrDefault(g => g.Heights != null) is not { } used) { kind.Say = "No plugin has a ground shape for this cell."; return; }
+        if (PlaceLand.Drawn(all) is not { } used)
+        {
+            kind.Say = all.All(g => g.Heights == null) ? "No plugin has a ground shape for this cell."
+                : $"{Who(plugins[^1])} loads last here, and its ground has no heights in it. Concord cannot say what shape you see.";
+            return;
+        }
         var author = PlaceLand.Author(all, used);
         var losers = changes.Where(c => c.Part == 0 && !c.Used).Select(c => plugins[c.Version]).ToList();
         if (!_land.IsGame(plugins[0]) && !PlaceLand.Same(all[0].Heights, used.Heights)) losers.Insert(0, plugins[0]);
@@ -483,7 +507,7 @@ public sealed class PlaceReport
                     _index.Forget();
                 }
                 var all = _land.At(world.Key, x, y);
-                if (all.LastOrDefault(g => g.Heights != null) is not { } used) continue;
+                if (PlaceLand.Drawn(all) is not { } used) continue;
                 s.Cells++;
                 if (all.Any(g => !_land.IsGame(g.Plugin))) s.TouchedByMods++;
                 if (!_land.IsGame(PlaceLand.Author(all, used).Plugin)) s.ShapedByMods++;

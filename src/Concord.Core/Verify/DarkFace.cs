@@ -82,11 +82,16 @@ public static class DarkFace
     public const string TintDir = "textures/actors/character/facegendata/facetint/";
 
     /// <summary>The kinds houseCARL calls benign (HcFinding.FaceAdvisory).</summary>
-    public static bool IsAdvisory(string kind) => kind == TexturePass || HcFinding.FaceAdvisory.Contains(kind);
+    public static bool IsAdvisory(string kind) => kind is TexturePass or OtherHair || HcFinding.FaceAdvisory.Contains(kind);
 
     /// <summary>Concord's own kind for a split_bake row that is no dark face: past the mods that ship only skin
     /// files, for many NPCs (a texture optimiser's output, an upscale), both halves are one mod's.</summary>
     public const string TexturePass = "texture_pass";
+
+    /// <summary>Concord's own kind for a split_bake row that is no dark face either: the head that wins has the parts the
+    /// record asks for and, point for point, the face of the head the skin tint was made with. Only its hair (or beard, eyes) is
+    /// another mesh, so it is a hair mod's head and meant to win.</summary>
+    public const string OtherHair = "other_hair";
 
     /// <summary>From how many skin files on a mod without one head mesh counts as a texture mod. Below it, it is as likely a
     /// face mod with half its files missing, which is a real dark face.</summary>
@@ -155,12 +160,16 @@ public static class DarkFace
                 File.GetLastWriteTime(store).ToString("s"), true);
         if (Directory.Exists(dir) && Directory.EnumerateFiles(dir, "hc_check_*facegen*.jsonl").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault() is { } sweep)
             return (HcCheck.Parse(File.ReadLines(sweep)).Findings.Where(f => f.Family == "facegen").ToList(), sweep,
-                File.GetLastWriteTime(sweep).ToString("s"), true);
+                File.GetLastWriteTime(sweep).ToString("s"), !LeftOut(File.ReadLines(sweep)));
         var report = HcCheck.FileFor(ws);
         if (File.Exists(report) && Json.Read<HcCheckReport>(report) is { Faces: true } r)
             return (r.Rows.SelectMany(x => x.Findings).Where(f => f.Family == "facegen").ToList(), report, r.Taken, false);
         return null;
     }
+
+    /// <summary>The check's file says that houseCARL gave no answer for some of the faces (HcCheck.Skipped).</summary>
+    internal static bool LeftOut(IEnumerable<string> sweep) =>
+        sweep.Any(l => l.Contains(HcCheck.AskAgain, StringComparison.Ordinal) && System.Text.Json.Nodes.JsonNode.Parse(l)?["asked"]?.ToString().Contains("facegen") == true);
 
     /// <summary>Every facegen row worked out against the list now (Case). layerOrder: the layers lowest first (null = the
     /// order VirtualData met them); loadOrder: the active plugins in order (for spelling and whether a master loads).</summary>
@@ -175,7 +184,9 @@ public static class DarkFace
             .GroupBy(f => f.FormId!, StringComparer.OrdinalIgnoreCase).Select(g => g.First())
             .Select(f => Case(f, v, plugins, rank, overrideMod, textureMods, heads)).OfType<DarkFaceCase>().ToList();
         var notes = new List<string>();
-        if (!complete) notes.Add("state\\hccheck.json keeps ten findings per plugin: run 'concord hccheck' so the face check's whole list is kept");
+        if (!complete && source.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase))
+            notes.Add("houseCARL did not check every face in the last check: the page Plugin check says which plugins are missing here");
+        else if (!complete) notes.Add("state\\hccheck.json keeps ten findings per plugin: run 'concord hccheck' so the face check's whole list is kept");
         var changed = cases.Count(c => c.Changed);
         if (changed > 0) notes.Add($"{changed} face(s) have other winning files than when hccheck ran: run 'concord hccheck' again to confirm them");
         // the worst first: what makes a dark face, then the advisory ones; by NPC within a kind
@@ -244,9 +255,16 @@ public static class DarkFace
         var changed = f.MeshWinner != null && !Same(f.MeshWinner, mesh.Words) || f.TintWinner != null && !Same(f.TintWinner, tint.Words) ||
                       f.MeshWinner == null && mesh.WinnerMod != null && f.Class != "foreign_index" || f.TintWinner == null && tint.WinnerMod != null && f.Class != "foreign_index";
         var kind = f.Class == "split_bake" && OnlyPassOver(mesh, tint, textureMods) ? TexturePass : f.Class;
+        if (kind == "split_bake" && tint.Mods.LastOrDefault(l => !textureMods.Contains(l)) is { } skin && !skin.Equals(overrideMod, StringComparison.OrdinalIgnoreCase) &&
+            heads.Need(f.FormId!) is var need && SameFace(heads, need, v, mesh, skin)) kind = OtherHair;
         return Build(f.FormId!, f.EditorId, master, kind, false, winner, winnerMod, mesh, tint, changed, f.Fix, f.Detail,
             plugins.ContainsKey(masterRaw), v, rank, overrideMod, heads);
     }
+
+    /// <summary>Whether the head that wins fits the record and has the face of that mod's own head.</summary>
+    private static bool SameFace(FaceHeads heads, HeadNeed need, VirtualData v, FaceFile mesh, string mod) =>
+        mesh.WinnerMod is { } w && Own(v, mesh.Path, w) is { } shown && Own(v, mesh.Path, mod) is { } own &&
+        need.Fits(heads.Shapes(Copy(mesh.Path, shown))) && heads.SameFace(need, Copy(mesh.Path, shown), Copy(mesh.Path, own));
 
     /// <summary>The plugin a stale bake was made for, out of houseCARL's line; null when the line does not name it.</summary>
     private static string? BakePlugin(string? detail) =>
@@ -286,10 +304,12 @@ public static class DarkFace
             h.Need.Parts == null
                 ? ($"Concord copies nothing, because it cannot tell which head belongs to {who}: {h.Need.Why}. If the face is dark in the game: {rebake}", rebakeKind)
             : overrideMod.Equals(mesh.WinnerMod, StringComparison.OrdinalIgnoreCase) && !h.Shown
-                ? ($"The head Concord copied earlier does not fit the record in {rw}. Take it back with 'concord darkface undo'.", rebakeKind)
+                ? ($"The head Concord copied earlier does not fit the record in {rw}. Take it back with 'concord darkface undo'. That takes back the newest fix with all its faces: if {who} is not among them, run it again.", rebakeKind)
             : h.Loses is { } l
                 ? ($"Concord copies nothing: the head that fits the record in {rw} is in {ModWords(l)}, but {ModWords(mesh.WinnerMod)} wins over it, and {ModWords(l)} has no skin tint to go with it. " +
-                   (Own(v, mesh.Path, l) is { Loose: true } ? $"In MO2, move {ModWords(l)} below {ModWords(mesh.WinnerMod)} in the left list."
+                   (mesh.WinnerMod == VirtualData.OverwriteLayer ? $"In MO2, take {mesh.Path} out of Overwrite: what lies there always wins."
+                       // the game's own folder is no row in MO2's list
+                       : l != VirtualData.GameLayer && Own(v, mesh.Path, l) is { Loose: true } ? $"In MO2, move {ModWords(l)} below {ModWords(mesh.WinnerMod)} in the left list."
                        : $"In MO2, hide {mesh.Path} in {ModWords(mesh.WinnerMod)}."), "reorder")
             : h.Shown
                 ? ($"Concord copies nothing: the head that shows now already fits the record in {rw}. Look at {who} in the game. If the face is fine, there is nothing to do. If it is dark: {rebake}", "check")
@@ -301,7 +321,15 @@ public static class DarkFace
                 diagnosis = $"{head} The head mesh and the skin tint come from different mods, so the face colour does not fit the head: a dark or mismatched face.{mismatchWords}";
                 var h = Choose(heads, formId, v, mesh, tint, winnerMod, true, rank, overrideMod);
                 var from = h.Pair;
-                (fix, fixKind) = from != null
+                (fix, fixKind) = from != null && !from.Equals(mesh.WinnerMod, StringComparison.OrdinalIgnoreCase) && SameFace(heads, h.Need, v, mesh, from)
+                    // only the skin is another face's: a copy of the pair would take the hair away with it
+                    ? ($"Concord copies nothing: the head from {ModWords(mesh.WinnerMod)} has the same face as the one from {ModWords(from)}, and a copy would take its hair away. " +
+                       $"Only the skin tint is wrong, it should be the one from {ModWords(from)}. " +
+                       (Own(v, tint.Path, from) is { Loose: true } && from != VirtualData.GameLayer &&
+                        rank.GetValueOrDefault(tint.WinnerMod ?? "", int.MaxValue) < rank.GetValueOrDefault(mesh.WinnerMod ?? "", -1)
+                           ? $"In MO2, move {ModWords(from)} below {ModWords(tint.WinnerMod)} in the left list, but keep it above {ModWords(mesh.WinnerMod)}."
+                           : TintBack(v, tint, from)), "reorder")
+                    : from != null
                     ? (ByCopy(from, from.Equals(winnerMod, StringComparison.OrdinalIgnoreCase)
                         ? $"Use the record winner's own pair from {ModWords(from)}." : $"Use one source for both files: {ModWords(from)} ships both, and its head fits the record."), "override")
                     : NoCopy(h, $"re-bake it for {rw} in the Creation Kit (select the NPC, Ctrl+F4) and keep the head mesh and tint of that bake together in one mod.", "rebake");
@@ -338,6 +366,11 @@ public static class DarkFace
                 }
                 break;
             }
+            case "bake_absent" when heads.Need(formId) is { Taken: true } or { Parts.Count: 0, Either.Count: 0 }:
+                diagnosis = $"{head} No mod has this NPC's face files, and none are needed: " +
+                            (heads.Need(formId).Taken ? "the NPC takes its face from another NPC, its template." : "its race has no head parts, so there is no face to bake (a creature).");
+                (fix, fixKind) = ("Nothing to do.", "none");
+                break;
             case "bake_absent":
                 diagnosis = $"{head} No mod has this NPC's face files ({mesh.Path} / {tint.Path}), so the game draws a dark or grey face.";
                 (fix, fixKind) = ($"Install the face files (FaceGen) of the mod that adds or changes this NPC ({rw}{(winnerMod != null ? " in " + rwMod : "")}) if it has a separate download, " +
@@ -364,6 +397,11 @@ public static class DarkFace
                             "(a texture optimiser's output, an upscale): it works on other mods' faces and is meant to win.";
                 (fix, fixKind) = ("Nothing to do.", "none");
                 break;
+            case OtherHair:
+                diagnosis = $"{head} The head mesh and the skin tint come from two mods, but both mods' heads have the same face, so the skin fits. " +
+                            $"Only other parts differ, such as the hair: the head from {ModWords(mesh.WinnerMod)} is meant to win.";
+                (fix, fixKind) = ($"Nothing to do. Only if this face is dark in the game after all: hide {mesh.Path} in {ModWords(mesh.WinnerMod)} in MO2. The other hair goes with it.", "none");
+                break;
             default:
                 diagnosis = IsAdvisory(kind)
                     ? $"{head} houseCARL calls this {kind.Replace('_', ' ')} benign" + (detail != null ? $" ({detail})" : "") + "."
@@ -375,6 +413,16 @@ public static class DarkFace
             fix = $"The Concord override mod '{overrideMod}' wins both files now: run 'concord hccheck' again to confirm the face is fixed. " + fix;
         return new DarkFaceCase(formId, editorId, master, kind, IsAdvisory(kind), live, winner, winnerMod, mesh, tint, mismatch, changed,
             diagnosis, fix, fixKind, hcFix, detail, copy, copyFrom);
+    }
+
+    /// <summary>How to make one mod's skin tint win while the head stays: hide every copy that wins over it, or, when one of
+    /// them cannot be hidden (it is in an archive, or in no mod), a loose copy below all others.</summary>
+    private static string TintBack(VirtualData v, FaceFile tint, string from)
+    {
+        var above = tint.Mods.Skip(tint.Mods.FindLastIndex(m => m.Equals(from, StringComparison.OrdinalIgnoreCase)) + 1).ToList();
+        return above.All(m => m is not (VirtualData.GameLayer or VirtualData.OverwriteLayer) && Own(v, tint.Path, m) is { Loose: true })
+            ? $"In MO2, hide {tint.Path} in {string.Join(" and in ", above.Select(ModWords))}."
+            : $"Copy {tint.Path} from {ModWords(from)}{(Own(v, tint.Path, from) is { Loose: false } ? " (it is inside its archive)" : "")} into a new mod, and put that mod below all others in the left list.";
     }
 
     /// <summary>The mod a record winner's face files lose to (the mesh's winner, else the tint's).</summary>
@@ -704,6 +752,7 @@ public static class DarkFace
             "family_split" => "one product's two mods (benign)",
             "inert" => "face file that keys no NPC (benign)",
             TexturePass => "face a texture mod reworks (benign)",
+            OtherHair => n == 1 ? "face with a hair mod's head (benign)" : "faces with a hair mod's head (benign)",
             "never_baked" => "preset the Creation Kit never bakes (benign)",
             _ => kind,
         };

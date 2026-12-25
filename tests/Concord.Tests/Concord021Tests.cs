@@ -124,6 +124,18 @@ public static class Concord021Tests
 
     private const string PapyrusOn = "[Papyrus]\nbEnableLogging=1\nbEnableTrace=1\nbLoadDebugInformation=0\n";
 
+    /// <summary>Skyrim VR writes sksevr.log: a crash logger it refused is said there.</summary>
+    [Test]
+    public static void Logging_reads_the_log_of_VR()
+    {
+        using var vr = LoggingSandbox($"SKSE64 runtime: initialize (version = 2.0.12 01040F10 {DateTime.Now.AddMinutes(1).ToFileTimeUtc():X16}, os = 6.2 (9200))\nchecking plugin CrashLogger.dll\nplugin CrashLogger.dll (00000001 CrashLogger 00000001) reported as incompatible during query (handle 0)\n");
+        File.Move(Path.Combine(vr.MyGames, "SKSE", "skse64.log"), Path.Combine(vr.MyGames, "SKSE", "sksevr.log"));
+        Directory.CreateDirectory(Path.Combine(vr.Root, "game"));
+        File.Delete(Path.Combine(vr.Root, "game", "SkyrimSE.exe"));
+        File.WriteAllText(Path.Combine(vr.Root, "game", "SkyrimVR.exe"), "x");
+        Assert.Contains("incompatible", Logging(vr).Findings.SingleOrDefault(f => f.Id == "crash-logger-load")?.Say ?? "", "VR's log is read too");
+    }
+
     private static LoggingReport Logging(Sandbox sb)
     {
         var (code, text) = sb.Run("logs", "check", "--my-games", sb.MyGames);
@@ -196,11 +208,53 @@ public static class Concord021Tests
         Assert.True(cl.Level == "needs" && cl.Link == LoggingCheck.CrashLoggerPage, "no crash logger: needs, with its page");
         Assert.False(r.PapyrusLogging, "no INI: off");
 
-        using var bad = LoggingSandbox("checking plugin CrashLogger.dll\nplugin CrashLogger.dll (00000001 CrashLogger 00000001) disabled, incompatible with current runtime version\n");
+        using var bad = LoggingSandbox("SKSE64 runtime: initialize (version = 2.3.1 01070680 0, os = 6.2 (9200))\nchecking plugin CrashLogger.dll\nplugin CrashLogger.dll (00000001 CrashLogger 00000001) disabled, incompatible with current runtime version\n");
         bad.Write("mods/Crash Logger SSE/SKSE/Plugins/CrashLogger.ini", "[Debug]\nCrashlog Directory = \"D:\\Crashes\"\n");
         var rb = Logging(bad);
         Assert.Contains("incompatible", rb.Findings.Single(f => f.Id == "crash-logger-load").Say, "SKSE's own line");
         Assert.Contains(@"D:\Crashes", rb.Findings.Single(f => f.Id == "crash-log-folder").Say, "the other folder named");
+
+        // the player put the right file in since: SKSE's log speaks of the one before it
+        File.SetLastWriteTime(Path.Combine(bad.MyGames, "SKSE", "skse64.log"), DateTime.Now.AddDays(-1));
+        var since = Logging(bad);
+        Assert.False(since.Findings.Any(f => f.Id == "crash-logger-load"), "a newer file: the old start says nothing about it");
+        Assert.Contains("Start the game once", since.Findings.Single(f => f.Id == "crash-logger-new").Do ?? "", "and what comes next");
+
+        // a crash logger made for the game before 1.6: SKSE finds no version data in it and passes it by
+        using var se = LoggingSandbox($"SKSE64 runtime: initialize (version = 2.3.1 01070680 {DateTime.Now.AddMinutes(1).ToFileTimeUtc():X16}, os = 6.2 (9200))\nchecking plugin CrashLogger.dll\nplugin CrashLogger.dll (00000000  00000000) no version data 0 (handle 0)\n");
+        Assert.Contains("another game version", Logging(se).Findings.SingleOrDefault(f => f.Id == "crash-logger-load")?.Say ?? "", "not taken either: no all-clear");
+
+        // put in while the game ran: SKSE went on writing its log, but it looked at the start
+        using var during = LoggingSandbox($"SKSE64 runtime: initialize (version = 2.3.1 01070680 {DateTime.Now.AddHours(-3).ToFileTimeUtc():X16}, os = 6.2 (9200))\nchecking plugin CrashLogger.dll\nplugin CrashLogger.dll (00000001 CrashLogger 00000001) disabled, incompatible with current runtime version\n");
+        Assert.True(Logging(during).Findings.Any(f => f.Id == "crash-logger-new"), "newer than the start, not than the file");
+
+        // Trainwreck alone writes crash logs too: the setup says so like the logging check
+        using var tw = new Sandbox(new Dictionary<string, string> { ["mods/Trainwreck/SKSE/Plugins/Trainwreck.dll"] = "x" });
+        Assert.Equal("ok", Concord.Core.Setup.Preflight.Run(new Concord.Core.Mo2.Instance(tw.Root), "Test").Checks.Single(c => c.Id == "crash_logger").Status, "Trainwreck counts");
+
+        // SKSE 2.0.20 (game 1.5.97) names the whole path
+        const string dir = @"D:\SkyrimSE\Data\SKSE\Plugins\\";
+        using var paths = LoggingSandbox($"SKSE64 runtime: initialize (version = 2.0.20 01050610 {DateTime.Now.AddMinutes(1).ToFileTimeUtc():X16}, os = 6.2 (9200))\nchecking plugin {dir}CrashLogger.dll\nplugin {dir}CrashLogger.dll (00000001 CrashLogger 00000001) loaded correctly (handle 1)\n");
+        Assert.False(Logging(paths).Findings.Any(f => f.Id == "crash-logger-load"), "it loaded");
+
+        // .NET Script Framework writes the crash logs of many lists for 1.5.97
+        using var net = new Sandbox(new Dictionary<string, string> { ["mods/NET Script Framework/NetScriptFramework/NetScriptFramework.config.txt"] = "x" });
+        Assert.Equal("ok", Logging(net).Findings.Single(f => f.Id == "crash-logger").Level, "a crash logger too");
+        Assert.Equal("ok", Setup(net), "the setup says the same");
+
+        // a crash logger in Overwrite counts for the setup as it does for the logging check
+        using var over = new Sandbox(new Dictionary<string, string> { ["overwrite/SKSE/Plugins/CrashLogger.dll"] = "x" });
+        Assert.Equal("ok", Logging(over).Findings.Single(f => f.Id == "crash-logger").Level, "Overwrite");
+        Assert.Equal("ok", Setup(over), "Overwrite, the setup");
+        static string Setup(Sandbox sb) => Concord.Core.Setup.Preflight.Run(new Concord.Core.Mo2.Instance(sb.Root), "Test").Checks.Single(c => c.Id == "crash_logger").Status;
+
+        // two crash loggers, one of them loaded: a crash does leave a log
+        using var two = LoggingSandbox("SKSE64 runtime: initialize (version = 2.2.6 01064920 0, os = 6.2 (9200))\nchecking plugin CrashLogger.dll\nchecking plugin Trainwreck.dll\nplugin CrashLogger.dll (00000001 CrashLogger 00000001) disabled, incompatible with current runtime version\nplugin Trainwreck.dll (00000001 Trainwreck 00000001) loaded correctly (handle 1)\n");
+        two.Write("mods/Crash Logger SSE/SKSE/Plugins/Trainwreck.dll", "x");
+        File.SetLastWriteTime(Path.Combine(two.MyGames, "SKSE", "skse64.log"), DateTime.Now.AddMinutes(5));
+        var rt = Logging(two);
+        Assert.False(rt.Findings.Any(f => f.Id == "crash-logger-load"), "the other one writes the logs");
+        Assert.Contains("Crash Logger did not load", rt.Findings.Single(f => f.Id == "crash-logger").Say, "says which of the two");
 
         using var old = new Sandbox();
         old.Write("My Games/SKSE/skse64.log", "x\n");

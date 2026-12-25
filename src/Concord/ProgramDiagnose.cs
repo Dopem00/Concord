@@ -131,9 +131,9 @@ public static partial class Program
                 DateTime? from = null, to = null;
                 if (sub == "since")
                 {
-                    if (a.Count < 2) return Fail("usage: concord ledger since TIME|SESSION  (HH:mm, yyyy-MM-dd [HH:mm], or a session: 1 = newest, an id from 'concord session --list')");
+                    if (a.Count < 2) return Fail("usage: concord ledger since TIME|SESSION  (yesterday, HH:mm, yyyy-MM-dd [HH:mm], or a session: 1 = newest, an id from 'concord session --list')");
                     if (TimeOrSession(a[1], sessions).Time is not { } t)
-                        return Fail($"'{a[1]}' is not a time or session: use HH:mm, yyyy-MM-dd [HH:mm], or a session (1 = newest, an id from 'concord session --list')");
+                        return Fail($"'{a[1]}' is not a time or session: use yesterday, HH:mm, yyyy-MM-dd [HH:mm], or a session (1 = newest, an id from 'concord session --list')");
                     from = t;
                 }
                 else if (sub == "between")
@@ -150,6 +150,7 @@ public static partial class Program
                 var md = Path.Combine(ws.StateDir, "ledger.md");
                 Concord.Core.Util.AtomicFile.WriteAllText(md, Ledger.Render(list, sub == "show" ? "Ledger: the last 30 changes" : $"Ledger: {from:yyyy-MM-dd HH:mm} .. {(to != null ? to.Value.ToString("yyyy-MM-dd HH:mm") : "now")}"));
                 Console.WriteLine($"{list.Count} change(s){(from != null ? $" from {from:yyyy-MM-dd HH:mm}" : "")}{(to != null ? $" to {to:yyyy-MM-dd HH:mm}" : "")} of {all.Count} in the ledger");
+                if (list.Count == 0) Console.WriteLine("  The ledger has only what Concord wrote, or was told to note.");
                 foreach (var p in problems) Console.WriteLine("  NOTE: " + p);
                 foreach (var e in list.TakeLast(25)) Console.WriteLine("  " + Ledger.Short(e));
                 if (list.Count > 25) Console.WriteLine($"  ... {list.Count - 25} earlier in the file");
@@ -227,7 +228,7 @@ public static partial class Program
         var problems = new List<string>();
         var changes = Ledger.Between(Ledger.Read(Ledger.FileFor(ws.Root), problems), from, to);
         r.Notes.AddRange(problems);
-        if (!File.Exists(Ledger.FileFor(ws.Root))) r.Notes.Add("the ledger is empty: 'concord ledger import --mo2 --notes FILE' fills it from MO2's backups and change notes");
+        if (!File.Exists(Ledger.FileFor(ws.Root))) r.Notes.Add("the ledger is empty, it has only what Concord wrote: 'concord ledger import --mo2 --notes FILE' fills it from MO2's backups and change notes");
         r.Rows = Bisect.Rank(changes, terms, to);
         r.Steps = Bisect.Steps(r.Rows);
         var md = Path.Combine(ws.StateDir, "bisect.md");

@@ -298,6 +298,8 @@ public static class BuildThreeTests
         Assert.Contains("1 line(s) new, 1 gone", note, "counts");
         Assert.Contains("+ C wins", note, "the new line");
         Assert.Contains("- A wins", note, "the gone line");
+        Assert.Contains("+ C wins (0.1 s)", note, "as the answer said it, no stand-in for the time");
+        Assert.Contains("- A wins (3.4 s)", note, "the gone line too");
         Assert.Null(McpServer.SinceLast("concord_which", ["which", "b.nif", "--workspace", ws], ws, "x"), "other arguments: their own first answer");
         Assert.Null(McpServer.SinceLast("concord_mo2", ["mo2", "check"], ws, "x"), "a writing tool: no line");
         Assert.Null(McpServer.SinceLast("concord_update", ["update", "status"], ws, "x"), "update says it itself");

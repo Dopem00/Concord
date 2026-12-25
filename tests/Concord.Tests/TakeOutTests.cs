@@ -223,6 +223,24 @@ public static class TakeOutTests
     }
 
     [Test]
+    public static void Things_go_by_the_name_the_game_shows()
+    {
+        static byte[] Full(string name) => EspBuilder.Sub("FULL", EspBuilder.Z(name));
+        static byte[][] Records() => [EspBuilder.Record("WEAP", 0x01000801, [.. Edid("SF_Bow"), .. Full("Bow of the Hunt")]), EspBuilder.Record("WEAP", 0x01000802, [.. Edid("SF_BowOld"), .. Full("Bow of the Hunt")]),
+            EspBuilder.Record("WEAP", 0x01000803, [.. Edid("SF_Bell"), .. Full("Silver Bell")]), EspBuilder.Record("WEAP", 0x01000804, Edid("SF_NoName"))];
+        var ids = new uint[] { 0x01000801, 0x01000802, 0x01000803, 0x01000804 };
+        string Names(byte[] esp)
+        {
+            using var sb = List([("Silver Fair/Fair.esp", esp)], "Fair.esp");
+            return string.Join(", ", Look(sb, "Silver Fair", Put(sb, "Save 8", new MadeSave { Plugins = ["Skyrim.esm", "Fair.esp"], Ids = ids }.Bytes())).Save!.Items.Single().Names);
+        }
+        Assert.Equal("Bow of the Hunt (SF_Bow), Bow of the Hunt (SF_BowOld), SF_NoName, Silver Bell", Names(new EspBuilder().Master("Skyrim.esm").Top("WEAP", Records()).Build()),
+            "the name of the game; the maker's name where there is none, and beside it where two are called the same");
+        Assert.Equal("SF_Bell, SF_Bow, SF_BowOld, SF_NoName", Names(new EspBuilder().Master("Skyrim.esm").Localized().Top("WEAP", Records().Select(r => r).ToArray()).Build()),
+            "a plugin whose names are numbers into its string files");
+    }
+
+    [Test]
     public static void No_save()
     {
         using var sb = List([("Lib/Lib.esm", new EspBuilder().Build()), ("Quest/Quest.esp", new EspBuilder().Master("Lib.esm").Build())], "Lib.esm", "Quest.esp");

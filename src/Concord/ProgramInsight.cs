@@ -67,6 +67,7 @@ public static partial class Program
         var staged = SettingsStage.Set(ws, inst, picks[0], a[2], o.GetValueOrDefault("into"));
         Console.WriteLine($"staged [{picks[0].Source}] {picks[0].Id}: {staged.Before} -> {staged.After} (nothing live was written)");
         Console.Write(staged.Diff);
+        foreach (var n in staged.Notes ?? []) Console.WriteLine($"  note: {n}");
         foreach (var s in staged.Steps) Console.WriteLine($"  to apply: {s}");
         Console.WriteLine($"-> {Path.Combine(staged.Folder, "CHANGES.md")}");
         return 0;
@@ -151,19 +152,30 @@ public static partial class Program
             using var w = new StreamWriter(s, new System.Text.UTF8Encoding(false), 1 << 16, leaveOpen: true);
             w.WriteLine($"# File conflicts{(o.GetValueOrDefault("under") is { } u ? $" under {u}" : "")}{(o.GetValueOrDefault("mod") is { } m ? $" involving {m}" : "")}");
             w.WriteLine();
-            w.WriteLine($"{r.Paths:N0} path(s) with more than one provider: {r.Rows.Count(x => x.Real):N0} differ, {r.Identical:N0} identical copies (not conflicts), {r.Unknown:N0} not compared.");
+            w.WriteLine($"{r.Paths:N0} path(s) with more than one provider: {r.Differ:N0} differ, {r.Identical:N0} identical copies (not conflicts), {r.Unknown:N0} not compared.");
             foreach (var n in r.Notes) w.WriteLine($"- note: {n}");
             w.WriteLine();
             w.WriteLine("## Winner > loser (paths that differ)");
             foreach (var (pair, n) in r.Pairs.OrderByDescending(x => x.Value)) w.WriteLine($"- {pair}: {n}");
+            Apart("As intended: files a tool made from your mods, over those mods", r.Made);
+            Apart("No conflict: a mod's own loose files over its own archive", r.OwnArchive);
+            void Apart(string head, Dictionary<string, int> of)
+            {
+                if (of.Count == 0) return;
+                w.WriteLine();
+                w.WriteLine($"## {head}");
+                foreach (var (name, n) in of.OrderByDescending(x => x.Value)) w.WriteLine($"- {name}: {n}");
+            }
             w.WriteLine();
             w.WriteLine("## Paths");
             foreach (var row in r.Rows)
-                w.WriteLine($"- {row.Path}{(row.Unknown ? " (not compared)" : "")}: " +
+                w.WriteLine($"- {row.Path}{(row.Unknown ? " (not compared)" : row.Made ? " (as intended)" : "")}: " +
                             string.Join(" > ", row.Copies.AsEnumerable().Reverse().Select(c => c.Layer + (c.Loose ? "" : $" [{c.Archive}]") + (c.SameAsWinner && c != row.Copies[^1] ? " (=)" : ""))));
         });
-        Console.WriteLine($"{r.Paths:N0} path(s) with more than one provider: {r.Rows.Count(x => x.Real):N0} differ, {r.Identical:N0} identical (not conflicts), {r.Unknown:N0} not compared");
+        Console.WriteLine($"{r.Paths:N0} path(s) with more than one provider: {r.Differ:N0} differ, {r.Identical:N0} identical (not conflicts), {r.Unknown:N0} not compared");
         foreach (var (pair, n) in r.Pairs.OrderByDescending(x => x.Value).Take(12)) Console.WriteLine($"  {pair}: {n}");
+        if (r.Made.Count > 0) Console.WriteLine($"  as intended: {r.Made.Values.Sum():N0} files a tool made from your mods win over those mods ({string.Join(", ", r.Made.OrderByDescending(x => x.Value).Take(4).Select(x => x.Key))}{(r.Made.Count > 4 ? ", ..." : "")})");
+        if (r.OwnArchive.Count > 0) Console.WriteLine($"  no conflict: {r.OwnArchive.Values.Sum():N0} loose files of a mod over that mod's own archive ({r.OwnArchive.Count} mod(s))");
         foreach (var n in r.Notes) Console.WriteLine("  note: " + n);
         Console.WriteLine($"-> {md}");
         return 0;

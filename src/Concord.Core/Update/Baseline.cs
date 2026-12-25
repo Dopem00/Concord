@@ -184,8 +184,15 @@ public static class Baselines
         return list;
     }
 
-    /// <summary>The file name a mod's copy is stored under (MO2 names may hold characters a file name cannot).</summary>
-    public static string SafeName(string mod) => string.Concat(mod.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+    /// <summary>The file name a mod's copy is stored under (MO2 names may hold characters a file name cannot). A name so long that
+    /// the file beside it while it is written would not fit is cut, with a mark of the whole name behind it.</summary>
+    public static string SafeName(string mod)
+    {
+        var s = string.Concat(mod.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+        if (s.Length <= 190) return s;
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(mod.ToLowerInvariant()));
+        return s[..(char.IsHighSurrogate(s[149]) ? 149 : 150)] + "~" + Convert.ToHexString(hash, 0, 5).ToLowerInvariant();
+    }
 
     private static void Gzip(string from, string to)
     {

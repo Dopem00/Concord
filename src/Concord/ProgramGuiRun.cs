@@ -27,7 +27,7 @@ public static partial class Program
     /// <summary>The full version's additions (lanes C, D, E and the full integration): Concord Desktop shows a later screen
     /// only when the concord.exe beside it names that screen's capability.</summary>
     internal static readonly string[] FullCapabilities =
-        ["tools-install", "tools-json", "tools-off", "conflicts-summary", "hotkeys-summary", "decisions-json", "devbench", "perf", "perf-status-json",
+        ["tools-install", "tools-json", "tools-update", "tools-off", "conflicts-summary", "hotkeys-summary", "decisions-json", "devbench", "perf", "perf-status-json",
          "session-list-json", "update-status-json", "update-accept-why",
          // the SkySteward port's cards (lane guistewardcards1221): patches local/pool/fomod, catalog --format json, patch
          // search records, patches age, installs show --json, author reading, patch tracking
@@ -64,6 +64,8 @@ public static partial class Program
          // the Maintenance page's Recipes and Plugin update parts: recipe plan --file / apply / list --json / undo ID [--apply];
          // plugin update / write / changes --json / undo ID [--dry-run]
          "recipes", "plugin-update",
+         // My Concord patches (lane refreshall): patches status | refresh [--apply] | changes --json | undo ID [--apply]
+         "patches-refresh",
          // the Hotkeys page's Change key (lane w022-hotkeychange): hotkeys set / changes / undo / reapply
          "hotkeys-set",
          // the All settings page: settings page / change / changes / undo / reapply / export / compare
@@ -74,7 +76,10 @@ public static partial class Program
          // its "Put mine back" (lane w022-clash-join): clashes fix [--yes | --drop], undone with xfix undo
          "record-clashes-fix",
          // the "What changed this place?" page (lane place): place NAME / --crash / --save -> state\place.json
-         "place"];
+         "place",
+         // the "Put lost land back" page (lane landback024): land look / pick / status -> state\land-back.json, decisions\land-back.json;
+         // land look --yes writes the patch, undone with xfix undo
+         "land-back"];
 
     /// <summary>concord status --json (M2): the same facts as one JSON object on stdout, for a window's top bar and its
     /// "Check again": each step's and each card file's last time, the game and SKSE versions of the last DLL check, the
@@ -128,8 +133,10 @@ public static partial class Program
         // the files the cards read, each with its time (null: not made yet)
         var cards = new System.Text.Json.Nodes.JsonObject();
         var inputs = CardInputs(ws);
+        var dllNote = File.Exists(Concord.Core.Deps.SkseDlls.FileFor(ws)) ? Json.Read<Concord.Core.Deps.SkseDllReport>(Concord.Core.Deps.SkseDlls.FileFor(ws)) : null;
         foreach (var (card, file) in new[] { ("crashes", "crashes.json"), ("skse_dlls", "skse-dlls.json"), ("saves", Path.Combine("saves", "list.json")),
-                     ("hccheck", "hccheck.json"), ("health", "health.json"), ("loot", "loot.json"), ("lightid", "lightid.json"), ("updates", "updates-plan.json"), ("nexus", "nexus.json") })
+                     ("hccheck", "hccheck.json"), ("health", "health.json"), ("loot", "loot.json"), ("lightid", "lightid.json"), ("lost", "lost.json"), ("updates", "updates-plan.json"), ("nexus", "nexus.json"),
+                     ("conflicts", "conflicts.summary.json") })
         {
             var path = Path.Combine(ws.StateDir, file);
             var c = new System.Text.Json.Nodes.JsonObject { ["file"] = path, ["last"] = When(path) };
@@ -140,14 +147,16 @@ public static partial class Program
                 var made = File.Exists(path) ? File.GetLastWriteTime(path) : (DateTime?)null;
                 var newer = made == null ? [] : ins.Where(i => i.Changed > made.Value).Select(i => i.What).ToList();
                 c["stale"] = made != null && newer.Count > 0;
+                // judged by the wrong rules by an older Concord: due again, though nothing in the list changed
+                if (card == "skse_dlls" && made != null && dllNote is { OldJudged: > 0 }) { newer.Add("an older Concord made it"); c["stale"] = true; }
                 if (newer.Count > 0) c["stale_why"] = string.Join("; ", newer);
             }
             cards[card] = c;
         }
         o["cards"] = cards;
-        if (File.Exists(Concord.Core.Deps.SkseDlls.FileFor(ws)) && Json.Read<Concord.Core.Deps.SkseDllReport>(Concord.Core.Deps.SkseDlls.FileFor(ws)) is { } dlls)
+        if (dllNote is { } dlls)
             o["game"] = new System.Text.Json.Nodes.JsonObject { ["runtime"] = dlls.Runtime, ["skse"] = dlls.Skse, ["checked"] = dlls.Taken };
-        if (Json.Read<Concord.Core.Deps.NexusReport>(Path.Combine(ws.StateDir, "nexus.json")) is { } nx)
+        if (Concord.Core.Deps.NexusFacts.Read(ws.StateDir) is { } nx)
             o["nexus"] = new System.Text.Json.Nodes.JsonObject { ["taken"] = nx.Taken, ["linked"] = nx.Linked, ["offline"] = nx.Offline, ["not_asked"] = nx.NotAsked };
         var accepted = Path.Combine(Concord.Core.Update.Baselines.Dir(ws), "baseline.json");
         o["baseline"] = When(accepted);
@@ -193,6 +202,7 @@ public static partial class Program
             ["skse_dlls"] = [.. list],
             ["health"] = [.. list],
             ["lightid"] = [.. list],
+            ["lost"] = With("a newer Papyrus log", () => File.Exists(PapyrusLog) ? File.GetLastWriteTime(PapyrusLog) : null),
             ["hccheck"] = [.. list],
         };
     }

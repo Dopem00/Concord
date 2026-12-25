@@ -111,7 +111,14 @@ public static partial class OwnData
         {
             var home = Path.Combine(instances[i], "Concord");
             if (!File.Exists(Path.Combine(instances[i], "ModOrganizer.ini")) || !Directory.Exists(home)) continue;
-            if (!Link(home)) foreach (var d in Directory.GetDirectories(home)) Root(d);
+            if (!Link(home))
+                foreach (var d in Directory.GetDirectories(home))
+                {
+                    Root(d);
+                    // a list's folder whose note is gone (a Start fresh that was stopped, a hand that tidied up) is at least named
+                    if (!File.Exists(Path.Combine(d, Marker)) && Directory.Exists(Path.Combine(d, "state")) && !IsProgram(home) && !IsProgram(d) && refused.Add(d))
+                        plan.Stays.Add(new(d, "a folder Concord worked in", $"its workspace.json is gone, so nothing says that it is Concord's: {ByHand}"));
+                }
             else if (refused.Add(home)) plan.Stays.Add(new(home, "a folder Concord worked in", $"it is a link to another folder: {ByHand}"));
         }
         return [.. found.Values.OrderBy(o => o.Root, StringComparer.OrdinalIgnoreCase)];
@@ -123,7 +130,7 @@ public static partial class OwnData
     {
         var lib = Path.Combine(home, "library");
         if (IsProgram(home)) plan.Stays.Add(new(home, "the Concord program", "close Concord, then delete this folder yourself"));
-        else if (Directory.Exists(lib) && !Link(lib))
+        else if (Directory.Exists(lib) && !Link(home) && !Link(lib))
             foreach (var d in Directory.EnumerateFileSystemEntries(lib))
                 if (Path.GetFileName(d).ToLowerInvariant() is "maps" or "decisions") Take(plan, d, "notes on mods and shared decisions", "library");
                 else plan.Stays.Add(new(d, "not Concord's", "Concord did not make it"));
@@ -134,7 +141,7 @@ public static partial class OwnData
     // ---------------- %LOCALAPPDATA%\Concord and the temp folder ----------------
 
     // AtomicFile's temporary file (.name.pid.32hex.tmp) is among the small notes
-    [GeneratedRegex(@"^(?:(?<c>connect\.json)|(?<n>last-workspace\.txt|lists\.txt|last-error\.txt|mcp-out-.*\.txt|\..+\.\d+\.[0-9a-f]{32}\.tmp)|(?<t>tools\.json(\.lock|\.broken(-\d+)?)?|tools-started\.json|perf-helpers\.json)|(?<h>housecarl-binding\.json(\.\d+\.tmp)?|housecarl-data)" +
+    [GeneratedRegex(@"^(?:(?<c>connect\.json)|(?<n>last-workspace\.txt|lists\.txt|last-error\.txt|claude-code-(concord|housecarl)-before(-\d+)?\.json|mcp-out-.*\.txt|\..+\.\d+\.[0-9a-f]{32}\.tmp)|(?<t>tools\.json(\.lock|\.broken(-\d+)?)?|tools-started\.json|tools-newer\.json(\.lock)?|perf-helpers\.json)|(?<h>housecarl-binding\.json(\.\d+\.tmp)?|housecarl-data)" +
         @"|(?<a>approvals\.jsonl)|(?<p>perf)|(?<d>private)|(?<r>dotnet)|(?<x>nexus-catalog)|(?<w>wham-state)|(?<g>gui)|(?<b>WebView2))$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
     private static partial Regex PcName();
 
@@ -238,7 +245,7 @@ public static partial class OwnData
             var starts = AiApps.ServerCommand(file, p.Key, "concord");
             list.Add(new(file, what, starts == null || AiApps.Starts(starts, at.ConcordExe)
                 ? "you added it yourself, and it stops working when Concord is gone: take the entry \"concord\" out of this file yourself"
-                : $"it starts another Concord ({starts}), not this one. If you do not want it, take the entry \"concord\" out of this file yourself"));
+                : $"it starts another Concord ({AiApps.Shown(starts)}), not this one. If you do not want it, take the entry \"concord\" out of this file yourself"));
         }
         return list;
     }
@@ -268,7 +275,10 @@ public static partial class OwnData
         var workspaces = plan.Goes.Where(g => g.Group is not ("connection" or "library" or "pc" or "window" or "temp")).GroupBy(g => RootOf(g.Path), StringComparer.OrdinalIgnoreCase).ToList();
         foreach (var w in workspaces)
         {
-            try { Bin(w.Key, [.. w], r); }
+            // one Mod Organizer by two names (a link to it) is listed twice: gone is gone
+            var there = w.Where(g => There(g.Path)).ToList();
+            if (there.Count == 0) continue;
+            try { Bin(w.Key, there, r); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { r.Left.Add(new(w.Key, "a list's data", e.Message)); }
             EmptyHome(Path.GetDirectoryName(w.Key)!);
         }

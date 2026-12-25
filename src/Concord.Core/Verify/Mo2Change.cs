@@ -177,7 +177,7 @@ public static class Mo2Change
     {
         if (Open(stateDir) is { } open)
             throw new InvalidOperationException($"an MO2 change is already open in this workspace: {open.Id} by {open.Holder} since {open.Started} ({open.Reason}) - " +
-                                                "'concord mo2 end' or 'concord mo2 rollback' first");
+                                                "'concord mo2 end' or 'concord mo2 rollback' first. " + HowToFinish(stateDir));
         if (Game.Where(running.Contains).ToList() is { Count: > 0 } g)
             throw new InvalidOperationException($"the game is running ({string.Join(", ", g)}): it holds plugins.txt; close it before an MO2 write");
         if (!File.Exists(Path.Combine(profileDir, "modlist.txt")))
@@ -191,8 +191,15 @@ public static class Mo2Change
             Id = id, Holder = holder, Reason = reason, Started = now.ToString("yyyy-MM-ddTHH:mm:ss"), ProfileDir = profileDir, LockFile = Path.GetFullPath(lockFile),
             LockBefore = File.Exists(lockFile) ? File.ReadAllText(lockFile).Trim() : null, BackupDir = Path.Combine(backupsRoot, id),
         };
+        FreeOwn(stateDir, lockFile, now);
+        // held: the note there may be that of a begin of this workspace that still runs
+        if (Mo2Lock.Holder(lockFile) is { } held) throw new InvalidOperationException(Mo2Lock.HeldHelp(held, lockFile));
+        Json.Write(TakingFile(stateDir), new Taking(id, Environment.ProcessId, DateTime.UtcNow));
         if (Mo2Lock.Take(lockFile, Mo2Lock.HeldText(holder, reason, id, now)) is { } other)
+        {
+            File.Delete(TakingFile(stateDir));
             throw new InvalidOperationException(Mo2Lock.HeldHelp(other, lockFile));
+        }
         try
         {
             Directory.CreateDirectory(s.BackupDir);
@@ -211,6 +218,7 @@ public static class Mo2Change
             s.Floor = floor;
             Json.Write(SessionFile(stateDir), s);
             Json.Write(Path.Combine(s.BackupDir, "session.json"), s);
+            File.Delete(TakingFile(stateDir));
         }
         catch
         {
@@ -218,6 +226,30 @@ public static class Mo2Change
             throw;
         }
         return s;
+    }
+
+    /// <summary>The note a begin leaves while it has the lock and no open change yet: whose id is in the lock, and who writes it.</summary>
+    private sealed record Taking(string Id, int Pid, DateTime Utc);
+    private static string TakingFile(string stateDir) => Path.Combine(stateDir, "mo2-taking.json");
+
+    /// <summary>Gives back a lock this workspace took in a begin that was stopped before its change was open: nothing was
+    /// changed then, and no 'end' or 'rollback' would free it. Never while that begin may still run.</summary>
+    public static void FreeOwn(string stateDir, string lockFile, DateTime now)
+    {
+        Taking? t;
+        try { t = Json.Read<Taking>(TakingFile(stateDir)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { return; }
+        if (t?.Id is not { Length: > 0 } id || t.Pid != Environment.ProcessId && AtomicFile.Alive(t.Pid, t.Utc)) return;
+        if (Mo2Lock.Holder(lockFile)?.Contains($"[concord mo2 {id}]", StringComparison.Ordinal) == true)
+            AtomicFile.WriteAllText(lockFile, Mo2Lock.FreeText("Concord", "a change stopped before it began", now) + "\n");
+    }
+
+    /// <summary>How to finish an open change by hand, with whole commands to copy (the window has no button for it).</summary>
+    public static string HowToFinish(string stateDir)
+    {
+        var at = $"--workspace \"{Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(stateDir)))}\"";
+        return $"Close MO2 and the game, open a terminal in Concord's folder and run one of the two: .\\concord.exe mo2 rollback {at} (puts the lists back as they were), " +
+               $"or .\\concord.exe mo2 end {at} (keeps the lists as they are now)";
     }
 
     /// <summary>What changed since begin, with errors (a list cut short, ticked under the floor) and warnings (a drop).</summary>
@@ -405,8 +437,8 @@ public static class Mo2Change
         try { Rollback(stateDir, ledgerFile, s, running, source, now); return why; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            return new IOException($"{why.Message.TrimEnd('.')}. The lists could not be put back either ({e.Message.TrimEnd('.')}). They are safe in {s.BackupDir}. " +
-                                   "Once that is solved, with MO2 closed: 'concord mo2 rollback' puts them back.", why);
+            return new InvalidOperationException($"{why.Message.TrimEnd('.')}. The lists could not be put back either ({e.Message.TrimEnd('.')}). They are safe in {s.BackupDir}. " +
+                                   "Once that is solved: " + HowToFinish(stateDir), why);
         }
     }
 

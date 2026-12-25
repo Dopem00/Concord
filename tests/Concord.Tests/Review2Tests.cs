@@ -11,7 +11,7 @@ using Concord.Core.Work;
 namespace Concord.Tests;
 
 /// <summary>Odd names and odd answers (independent review 2 of 0.2.3, 24 Dec 2026): what it found and what was repaired.</summary>
-public static class Review2Tests
+public static partial class Review2Tests
 {
     private static void Say(string s) => Console.WriteLine("    > " + s.ReplaceLineEndings(" | "));
     private static readonly HashSet<string> None = [];
@@ -177,10 +177,16 @@ public static class Review2Tests
         using var m = new Mo2();
         m.Mod("Base", [.. Enumerable.Range(0, 40).Select(i => ($"Other{i}.esp", Head(A("Skyrim.esm"))))]);
         m.Mod("Hub", [.. Enumerable.Range(0, 12).Select(i => ($"Hub{i}.esp", Head(A("Skyrim.esm"))))]);
-        var pre = m.Run("mo2", "set", "--mod", "Hub", "--off", "--with-plugins");
-        var r = m.Run("mo2", "set", "--mod", "Hub", "--off", "--with-plugins", "--apply", "--lock", m.P("lock.txt"));
-        Say($"preview {pre.Code}; apply {r.Code} {r.Out} {r.Err}");
-        Assert.Equal(0, r.Code, "mo2 set --mod Hub --off --with-plugins --apply (exit)");
+        var keep = Concord.Cli.Program.RunningNow;
+        Concord.Cli.Program.RunningNow = () => [];   // not what runs on this PC
+        try
+        {
+            var pre = m.Run("mo2", "set", "--mod", "Hub", "--off", "--with-plugins");
+            var r = m.Run("mo2", "set", "--mod", "Hub", "--off", "--with-plugins", "--apply", "--lock", m.P("lock.txt"));
+            Say($"preview {pre.Code}; apply {r.Code} {r.Out} {r.Err}");
+            Assert.Equal(0, r.Code, "mo2 set --mod Hub --off --with-plugins --apply (exit)");
+        }
+        finally { Concord.Cli.Program.RunningNow = keep; }
     }
 
     [Test]

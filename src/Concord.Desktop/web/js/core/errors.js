@@ -66,19 +66,39 @@ window.Concord = window.Concord || {};
       // recommended, not required (the user 21 Dec): one line with its download page, never a dead end
       body: () => `${needsHouseCarl()} Everything else in Concord works without it.`,
       html: true, actions: ["settings", "copy"] },
+    // before "another Mod Organizer": its line begins the same when houseCARL was only slow, or had ended (firstday023 F18)
+    { id: "housecarl-slow", test: (e) => e.error_key === "housecarl-slow" || /houseCARL (\S+ did not answer within|stopped working during) /.test(e.first_line),
+      title: "houseCARL needed too long",
+      body: () => "Concord waited for houseCARL's answer and then gave up. That happens with a big list, on a slow disk, or while the PC is busy. Nothing is wrong with your list, and the other checks work without houseCARL. With more time, Concord waits up to an hour.",
+      actions: ["patient", "copy"] },
+    { id: "housecarl-down", test: (e) => e.error_key === "housecarl-down" || /houseCARL (exited \(code|closed the connection|did not answer|not reachable|MCP)|housecarl-mcp.*(exited|timed out)/i.test(e.first_line),
+      title: "houseCARL did not start, or ended early",
+      body: () => "Press Try again. If it says the same, get the newest houseCARL, or switch it off in Settings: the other checks work without it.",
+      actions: ["retry", "settings", "copy"] },
     { id: "housecarl-other", test: (e) => e.error_key === "housecarl-other-instance" || /houseCARL's load_order_status failed|houseCARL is bound to|another MO2 instance/i.test(e.first_line),
       title: "houseCARL is set to another Mod Organizer",
       body: () => "houseCARL is set to another MO2 setup than this list, so Concord did not trust its answers. Press Check again. If it says the same, get the newest houseCARL, or switch it off in Settings: the other checks work without it.",
       actions: ["retry", "copy"] },
+    // houseCARL refused a question over one plugin it cannot read (Nexus 25 Dec: the page showed only the answer's heading)
+    { id: "housecarl-plugin", test: (e) => !!unreadPlugin(e),
+      title: "houseCARL cannot read one of your plugins",
+      body: (e) => `houseCARL could not read <b>${C.util.esc(unreadPlugin(e))}</b> and stopped there. The game may still read it. Nothing was changed. Look for a newer version of its mod, or turn the plugin off if you do not need it, then press Try again. Technical detail has houseCARL's own words.`,
+      html: true, actions: ["retry", "copy"] },
     // houseCARL's or Windows' words for "no internet" sat inside "This check stopped. houseCARL ... failed" (try021)
-    { id: "no-internet", test: (e) => /couldn['’]t reach Nexus|need an internet connection|No such host is known|\(api\.nexusmods\.com:443\)/i.test(e.first_line),
+    { id: "no-internet", test: (e) => /couldn['’]t reach Nexus|need an internet connection|Nexus did not answer \(|No such host is known|\(api\.nexusmods\.com:443\)/i.test(e.first_line),
       title: "No connection to Nexus",
       body: () => "Nexus did not answer. Is this PC online, and does a firewall let Concord through? Nothing was changed, and the checks that only read this PC work without internet. Press Check again when you are online.",
       actions: ["retry", "copy"] },
-    { id: "housecarl-down", test: (e) => /houseCARL (did not answer|not reachable|MCP)|housecarl-mcp.*(exited|timed out)/i.test(e.first_line),
-      title: "houseCARL did not answer",
-      body: () => "Is MO2 open? The plugin check needs MO2 running.",
-      actions: ["retry", "copy"] },
+    // a tool Concord could not get (ToolGet.cs), also when a virus scanner holds the file: no check stopped, and its own words say what to do (firstday023 F21)
+    { id: "download", test: (e) => /Nothing was installed\. Get the zip|could not keep the download in its tools folder/.test(e.first_line),
+      title: "The tool was not installed",
+      body: (e) => C.util.esc(e.first_line),
+      html: true, actions: ["retry", "copy"] },
+    // any other refusal: houseCARL's reason, not the heading of its answer
+    { id: "housecarl-refused", test: (e) => HOUSECARL_REFUSED.test(e.first_line),
+      title: "houseCARL could not do its part",
+      body: (e) => `houseCARL answered: "${C.util.esc(refusal(e))}" Nothing was changed, and the other checks work without houseCARL. Press Try again. If it says the same, press Copy details, look the text over (it can name folders on your PC) and post it on Concord's Nexus page.`,
+      html: true, actions: ["retry", "copy"] },
     { id: "in-use", test: (e) => /in use by another process|being used by another process/i.test(e.first_line),
       title: "The game is still writing this save",
       body: () => "Nothing was changed. Close the game, then press Try again.",
@@ -135,6 +155,16 @@ window.Concord = window.Concord || {};
   const HOUSECARL_NET = /houseCARL needs the \.NET(?: (\d+))?|\.NET[^.]* Runtime (\d+) \(x64\) is missing\. houseCARL/;
   const housecarlNet = (line) => { const m = HOUSECARL_NET.exec(String(line || "")) || []; return m[1] || m[2] || "10"; };
   const dotnetPage = (v) => `https://dotnet.microsoft.com/download/dotnet/${v}.0`;
+  const HOUSECARL_REFUSED = /^(?:error: )?houseCARL housecarl_\w+ failed: (.*)$/;
+  // a run kept by 0.2.3 or older has the heading of houseCARL's answer as its line; the reason stands in the last lines
+  const HEADING = /^[\w ]+?(?:\s+[\w.]+=\S+)+$/;
+  function refusal(e) {
+    const said = (HOUSECARL_REFUSED.exec(e.first_line) || [])[1] || "";
+    const why = !HEADING.test(said) ? said : ((e.tail || []).find((l) => /^error: (?!houseCARL )/.test(l)) || "").replace(/^error: /, "") || "it gave no reason";
+    return why.length > 300 ? why.slice(0, 300).replace(/\s+\S*$/, "") + " ..." : why;
+  }
+  // the plugin houseCARL left out because it cannot read it, when that is why it refused
+  const unreadPlugin = (e) => (HOUSECARL_REFUSED.test(e.first_line) && /plugin '(.+?)' was excluded from this session/.exec(refusal(e)) || [])[1];
   const NOT_RUN = /'concord (\w+)' has not run in this workspace/;
   function needsHouseCarl() {
     return `This part needs houseCARL, which is recommended, not required: ${C.util.ext(HOUSECARL_PAGE, "get houseCARL")}.`;

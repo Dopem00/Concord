@@ -477,7 +477,7 @@ public static class LightId
 
     private static bool Placed(uint sig) => EspRecords.SigName(sig) is "REFR" or "ACHR" or "PHZD" or "PGRE";
 
-    private static string TypeName(uint sig) => EspRecords.SigName(sig) switch
+    internal static string TypeName(uint sig) => EspRecords.SigName(sig) switch
     {
         "REFR" => "placed object", "ACHR" => "placed character", "PHZD" => "placed hazard", "PGRE" => "placed trap",
         "NPC_" => "character", "CELL" => "cell", "WRLD" => "worldspace", "QUST" => "quest", "ARMO" => "armour", "ARMA" => "armour part",
@@ -485,7 +485,11 @@ public static class LightId
         "DOOR" => "door", "LIGH" => "light", "ACTI" => "activator", "MISC" => "item", "BOOK" => "book", "SPEL" => "spell",
         "MGEF" => "magic effect", "WATR" => "water type", "WTHR" => "weather", "REGN" => "region", "LAND" => "ground",
         "NAVM" => "navmesh", "COBJ" => "recipe", "LVLI" => "item list", "LVLN" => "character list", "INFO" => "dialogue line",
-        "DIAL" => "dialogue topic", "PACK" => "behaviour package", "FLST" => "form list", "OTFT" => "outfit", var s => s + " record",
+        "DIAL" => "dialogue topic", "PACK" => "behaviour package", "FLST" => "form list", "OTFT" => "outfit",
+        "SCEN" => "scene", "TXST" => "texture set", "IDLE" => "animation", "KYWD" => "keyword", "FACT" => "faction", "GLOB" => "global value",
+        "PERK" => "perk", "ENCH" => "enchantment", "ALCH" => "potion or food", "INGR" => "ingredient", "FLOR" => "plant", "TREE" => "tree",
+        "KEYM" => "key", "AMMO" => "ammunition", "SHOU" => "shout", "RACE" => "race", "LCTN" => "location", "MESG" => "message",
+        "SOUN" or "SNDR" => "sound", "MUSC" => "music", "VTYP" => "voice type", "EFSH" => "visual effect", "TACT" => "talking object", var s => s + " record",
     };
 
     // ---- the report as text ----

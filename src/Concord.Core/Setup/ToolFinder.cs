@@ -58,7 +58,7 @@ public static class ToolFinder
     public static string ConcordDir => ConcordDirOverride?.TrimEnd('\\', '/') ?? HomeOf(AppContext.BaseDirectory);
 
     /// <summary>The folder people unzipped, from the one the program files are in: the download keeps those in app\ and
-    /// concord.exe above it, so tools\, plugin\ and companion\ stay where a person sees them.</summary>
+    /// concord.exe above it, so tools\ and plugin\ stay where a person sees them.</summary>
     public static string HomeOf(string programDir)
     {
         var dir = programDir.TrimEnd('\\', '/');
@@ -221,6 +221,10 @@ public static class ToolFinder
     /// (ToolInstall.KeepBeside): never searched, so a removed tool is not found again.</summary>
     public const string KeptMark = ".kept-";
 
+    /// <summary>A folder an install or update moved aside (ToolInstall.Recover puts it back): not the tool's own place.</summary>
+    private static bool Aside(string folder) =>
+        Known.Any(t => new[] { ".old-", ".failed-", ".used-", ".yours-", ".kept-before-", ".busy-check-" }.Any(m => folder.StartsWith(t.Label + m, StringComparison.OrdinalIgnoreCase)));
+
     /// <summary>The program file in dir or up to depth folders below it, the shallowest first (by name within a level);
     /// null when none. Concord's own folders in tools\ (the .NET it lends, an install under way) are left out.</summary>
     public static string? InFolder(string dir, string program, int depth = Depth)
@@ -239,7 +243,7 @@ public static class ToolFinder
                 else
                 try
                 {
-                    next.AddRange(Directory.GetDirectories(folder).Where(f => System.IO.Path.GetFileName(f) is var n && !n.Contains(KeptMark, StringComparison.OrdinalIgnoreCase) && n is not (DotNet.FolderName or ".incoming"))
+                    next.AddRange(Directory.GetDirectories(folder).Where(f => System.IO.Path.GetFileName(f) is var n && !n.Contains(KeptMark, StringComparison.OrdinalIgnoreCase) && n is not (DotNet.FolderName or ".incoming") && !Aside(n))
                         .Order(StringComparer.OrdinalIgnoreCase));
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

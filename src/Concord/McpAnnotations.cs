@@ -38,10 +38,14 @@ internal static class McpAnnotations
         ["concord_dossier"] = R("Mapping page for a mod"),
         ["concord_controls"] = R("Settings, rolls and actions from code"),
         ["concord_loot"] = R("LOOT masterlist findings", openWorld: true),
+        ["concord_lost"] = R("Script settings a later plugin has emptied"),
         ["concord_lightid"] = R("IDs that do not fit a light master"),
         ["concord_hccheck"] = R("houseCARL check over the mod plugins"),
         ["concord_dlls"] = R("SKSE plugin load check"),
         ["concord_symptom"] = R("Likely causes of a symptom"),
+        // both write only their own report into the workspace; "wontstart off", which unticks plugins, is no tool
+        ["concord_wontstart"] = R("Why Skyrim does not start"),
+        ["concord_takeout"] = R("What needs a mod, before it is turned off"),
         // links / undo with apply=true write a mod folder (asked first): not read-only
         ["concord_fixit"] = W("What to fix, with its page; the link patch", destructive: true),
         ["concord_audio"] = R("Sound files the game may not play"),

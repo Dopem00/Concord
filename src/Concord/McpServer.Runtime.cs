@@ -69,7 +69,8 @@ public static partial class McpServer
         string[] c;
         try { c = tool.Args(rest); }
         catch (ArgumentException e) { return (null, $"{name}: {e.Message}"); }
-        return (new Call(tool.Name, name, c, null, detail, background ?? false, OutsideWrite(c[0], rest), confirm), null);
+        // by the tool's name, as the grouped call: the command line's first word is another one for clashes_fix ("clashes", "xfix")
+        return (new Call(tool.Name, name, c, null, detail, background ?? false, OutsideWrite(tool.Name["concord_".Length..], rest), confirm), null);
     }
 
     /// <summary>The refusal for a text that the command line would read as an option of its own: one that starts with
@@ -97,7 +98,44 @@ public static partial class McpServer
     /// <summary>An answer cut to the detail asked for: summary (default) at most SummaryText characters, full at most
     /// MaxText; when cut, the whole text is in a file the answer names (Cap).</summary>
     internal static string Shape(string text, string tool, string? workspace, string? detail) =>
-        detail == "full" ? Cap(text, tool, workspace) : Cap(text, tool, workspace, SummaryText, 900);
+        FromHere(text, detail == "full" ? Cap(text, tool, workspace) : Cap(text, tool, workspace, SummaryText, AnswerFirst.Contains(tool) ? 300 : 900));
+
+    /// <summary>What an answer written for the command line or the window sends its reader to, and the call that does it here.</summary>
+    private static readonly (string Said, string Here)[] Ways =
+    [
+        ("run 'concord init --instance DIR'", "concord_workspace action=init instance=<the MO2 folder with ModOrganizer.ini>; ask the player for it"),
+        ("--with-plugins", MoveWay), ("concord wontstart off", MoveWay),
+        ("Open the Crashes page", "the Crashes page is concord_logs action=crashes"), ("Open Plugin check for which ones", "Plugin check is concord_look action=wontstart"),
+        ("then Lost script settings", "Lost script settings is concord_scan action=lost"), ("then IDs in light plugins", "IDs in light plugins is concord_scan action=lightid"),
+        ("concord patches refresh --apply", MyPatches), ("concord patches undo ", MyPatches),
+        ("concord mo2 set", MoveWay),
+        ("Skyrim does not start: concord wontstart", "concord_look action=wontstart, concord_logs action=crashes, concord_scan action=hccheck"),
+        ("the same command with --apply", "the same call with apply=true; it needs the player's yes"),
+    ];
+
+    private const string MyPatches = "that write is the player's: the page My Concord patches in the Concord window. Do not run it for them";
+
+    private const string MoveWay = "concord_release action=\"mo2 set\" plugin= or mod=, on=false: first the plugins that need it, then the mod " +
+                                   "(on=true: the mod first). A preview; apply=true needs the player's yes";
+
+    [GeneratedRegex("Next: concord ([a-z]+)")]
+    private static partial Regex NextCommand();
+
+    private static string FromHere(string text, string answer)
+    {
+        var here = Ways.Where(w => text.Contains(w.Said, StringComparison.Ordinal)).Select(w => w.Here)
+            .Concat(NextCommand().Matches(text).Select(m => m.Groups[1].Value)
+                .SelectMany(c => Grouped.Where(g => g.Value.Group.Commands.Contains(c)).Select(g => $"{c} is {g.Key} action={c}"))).Distinct().ToList();
+        return here.Count == 0 ? answer : answer.TrimEnd() + "\n\nFrom here: " + string.Join(". ", here) + ".";
+    }
+
+    /// <summary>Tools whose text starts with the answer, not with a log: the room of a short answer goes to its start.</summary>
+    private static readonly HashSet<string> AnswerFirst = new(StringComparer.Ordinal) { "concord_hotkeys", "concord_symptom", "concord_place", "concord_wontstart", "concord_takeout" };
+
+    /// <summary>What differs from the last answer (SinceLast), before the text. Of an answer that starts with what was asked
+    /// and will be cut only its first line stays, so that it never pushes the answer out.</summary>
+    internal static string WithSince(string tool, string since, string text) =>
+        (AnswerFirst.Contains(tool) && since.Length + 2 + text.Length > SummaryText ? since.Split('\n')[0].TrimEnd('\r') : since) + "\n\n" + text;
 
     // ---------- changed since the last run ----------
 
@@ -115,19 +153,20 @@ public static partial class McpServer
         var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(tool + "\n" + string.Join("\n", cmd))))[..16].ToLowerInvariant();
         var dir = Path.Combine(workspace, "cache", "last-answer");
         var file = Path.Combine(dir, key + ".txt");
-        var lines = Normal(text);
+        var lines = Filled(text);
         string? note = null;
         if (File.Exists(file))
         {
             var before = File.ReadAllLines(file);
             var when = File.GetLastWriteTime(file);
             var old = before.Length > 0 && before[0].StartsWith("#cmd ", StringComparison.Ordinal) ? before.Skip(1).ToList() : before.ToList();
-            var left = old.GroupBy(x => x, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+            // compared without times and timings, shown as the answers said them
+            var left = old.GroupBy(Normal, StringComparer.Ordinal).ToDictionary(g => g.Key, g => new Queue<string>(g), StringComparer.Ordinal);
             var added = new List<string>();
             foreach (var l in lines)
-                if (left.TryGetValue(l, out var n) && n > 0) left[l] = n - 1;
+                if (left.TryGetValue(Normal(l), out var same) && same.Count > 0) same.Dequeue();
                 else added.Add(l);
-            var removed = left.Where(kv => kv.Value > 0).SelectMany(kv => Enumerable.Repeat(kv.Key, kv.Value)).ToList();
+            var removed = left.Values.SelectMany(q => q).ToList();
             var ago = (now ?? DateTime.Now) - when;
             var at = $"{when:yyyy-MM-dd HH:mm}{(ago.TotalHours < 48 ? $", {(ago.TotalMinutes < 90 ? $"{(int)ago.TotalMinutes} min" : $"{(int)ago.TotalHours} h")} ago" : "")}";
             if (added.Count == 0 && removed.Count == 0) note = $"Since this tool's last answer here ({at}): no change.";
@@ -168,14 +207,27 @@ public static partial class McpServer
                sub is "status" or "show" or "list" or "since" or "between" or "check" or "plan" or "audit" or "layers" or "prompts";
     }
 
-    /// <summary>An answer's lines without what changes on every run: timings ("12.3 s", "450 ms"), clock times and the
-    /// per-answer file names.</summary>
-    internal static List<string> Normal(string text) =>
-        text.Replace("\r", "").Split('\n')
-            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"\b\d+(?:\.\d+)?\s?(?:s|ms|sec|seconds)\b", "N s"))
-            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"\b\d\d:\d\d(?::\d\d)?\b", "HH:mm"))
-            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"mcp-out-[\w-]+\.txt", "mcp-out.txt"))
-            .Where(l => l.Trim().Length > 0).ToList();
+    /// <summary>An answer's lines that say something.</summary>
+    private static List<string> Filled(string text) => text.Replace("\r", "").Split('\n').Where(l => l.Trim().Length > 0).ToList();
+
+    /// <summary>A line without what changes on every run: timings ("12.3 s", "450 ms", with the blanks they are filled up
+    /// with), clock times and the per-answer file names.</summary>
+    internal static string Normal(string line)
+    {
+        line = System.Text.RegularExpressions.Regex.Replace(line, @"(?:(?<=\[)\s+)?\b\d+(?:\.\d+)?\s?(?:s|ms|sec|seconds)\b", "N s");
+        line = System.Text.RegularExpressions.Regex.Replace(line, @"\[\s+N s\b", "[N s"); // as an older Concord kept it
+        line = System.Text.RegularExpressions.Regex.Replace(line, @"\b\d\d:\d\d(?::\d\d)?\b", "HH:mm");
+        return System.Text.RegularExpressions.Regex.Replace(line, @"mcp-out-[\w-]+\.txt", "mcp-out.txt");
+    }
+
+    /// <summary>The next steps an AI app cannot take as the command line says them, as calls of these tools.</summary>
+    internal static string Calls(string text)
+    {
+        text = text.Replace("no workspace: run 'concord init --instance DIR' first", "no workspace: concord_workspace action=init instance=FOLDER")
+            .Replace("no sheets - run 'concord sheet' first", "first run concord_look action=sheet");
+        return System.Text.RegularExpressions.Regex.Replace(text, @"no setting '([^\r\n]*?)' in this list \('concord settings page'[^\r\n]*?first\)",
+            "'$1' is no setting id. concord_look action=sheet mods=[MOD] shows them (config:FILE#Section.Key)");
+    }
 
     // ---------- background jobs ----------
 
@@ -381,6 +433,9 @@ public static partial class McpServer
         return true;
     }
 
+    /// <summary>The first name behind the action in args, read as the command reads it: an option in front of it is not the name.</summary>
+    private static string? Named(JsonArray args) => Program.Positional([.. args.Select(x => Text(x) ?? "")]).ElementAtOrDefault(1);
+
     /// <summary>What a call writes outside the workspace, for the user's yes; null when it writes nothing outside it.</summary>
     internal static string? OutsideWrite(string command, JsonObject own) => (command, Text(own["action"])) switch
     {
@@ -390,7 +445,7 @@ public static partial class McpServer
         ("chronicle", "compact") when Text(own["step"]) == "put" => "put a Chronicle compaction into the profile (applied at that save's next load)",
         ("live", "apply") when own["write"]?.GetValueKind() == JsonValueKind.True => "SET MCM values in the running game",
         ("settings", "change") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
-            $"CHANGE the setting {Text(own["name"])} to '{Text(own["value"])}' in its settings file (a copy is kept first; undo in one step; the game must be closed, and MO2 too unless the file is SkyrimNet's in the Overwrite folder)",
+            $"set {Text(own["name"])} to '{Text(own["value"])}' in Concord's own mod '{Concord.Core.Settings.SettingChanges.ModName}', which the user then turns on in MO2 (undo in one step; MO2 and the game closed). Only a file SkyrimNet keeps in the Overwrite folder is changed there, and counts at once",
         ("settings", "undo") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
             $"UNDO the setting change {Text(own["name"])}: put the value from before back into its file (the game must be closed, and MO2 too unless the file is SkyrimNet's in the Overwrite folder)",
         ("update", "renames") when own["apply"]?.GetValueKind() == JsonValueKind.True => "move maps, decisions and hand-offs to renamed mod folders",
@@ -409,16 +464,22 @@ public static partial class McpServer
             "elsewhere (the original plugins are not changed; the mod stays off until turned on in MO2; undo moves the folder out; MO2 and the game must be closed)",
         ("plugin", _) when own["apply"]?.GetValueKind() == JsonValueKind.True && own["args"] is JsonArray { Count: > 0 } pa && Text(pa[0]) == "write" =>
             pa.Any(x => Text(x) == "--in-place")
-                ? $"REWRITE the plugin {(pa.Count > 1 ? Text(pa[1]) : "?")} IN PLACE with the update's records (backed up first; undo puts it back; MO2 and the game must be closed)"
-                : $"WRITE a new patch plugin for {(pa.Count > 1 ? Text(pa[1]) : "?")} into a NEW mod folder in MO2's mods (our copy is not changed; undo moves the folder out; MO2 and the game must be closed)",
+                ? $"REWRITE the plugin {Named(pa) ?? "?"} IN PLACE with the update's records (backed up first; undo puts it back; MO2 and the game must be closed)"
+                : $"WRITE a new patch plugin for {Named(pa) ?? "?"} into a NEW mod folder in MO2's mods (our copy is not changed; undo moves the folder out; MO2 and the game must be closed)",
         ("plugin", _) when own["apply"]?.GetValueKind() == JsonValueKind.True && own["args"] is JsonArray { Count: > 0 } ua && Text(ua[0]) == "undo" =>
-            $"UNDO the plugin update {(ua.Count > 1 ? Text(ua[1]) : "(the last)")}: its patch folder moves into Concord's backups, or the plugin is put back from its backup (MO2 and the game must be closed)",
+            $"UNDO the plugin update {Named(ua) ?? "(the last)"}: its patch folder moves into Concord's backups, or the plugin is put back from its backup (MO2 and the game must be closed)",
         ("clashes_fix", _) when own["apply"]?.GetValueKind() == JsonValueKind.True => own["args"] is not JsonArray { Count: > 0 } ca
             ? "WRITE Concord's record choices patch anew from every choice made so far (undo gives the one before back; MO2 and the game must be closed)"
             : Text(ca[0]) switch
             {
                 "changes" => null,
-                "undo" => $"UNDO the record choices patch {(ca.Count > 1 ? Text(ca[1]) : "?")}{(ca.Contains("--all") ? " and every write before it" : "")}: its mod folder moves into Concord's backups (MO2 and the game must be closed)",
+                "land" => (ca.Count > 1 ? Text(ca[1]) : "") switch
+                {
+                    "status" => null,
+                    "pick" => $"KEEP the player's answer about lost land: {string.Join(" ", ca.Skip(2).Select(Text))} (only in Concord's own notes; the next patch uses it)",
+                    _ => "WRITE the lost land patch shown last into a mod folder of its own in MO2's mods (the other mods are not changed, it stays off until turned on in MO2; undo takes it out; MO2 and the game must be closed)",
+                },
+                "undo" => $"UNDO the patch {Named(ca) ?? "?"}{(ca.Any(x => Text(x) == "--all") ? " and every write before it" : "")}: its mod folder moves into Concord's backups (MO2 and the game must be closed)",
                 _ => $"{(ca.Any(x => Text(x) == "--drop") ? "TAKE BACK a choice in" : "WRITE a choice into")} Concord's record choices patch, a mod folder of its own in MO2's mods: " +
                      $"{string.Join(" ", ca.Select(Text))} (the other mods are not changed; undo gives the patch before back; MO2 and the game must be closed)",
             },

@@ -216,7 +216,7 @@ public static partial class Program
         foreach (var c in rows)
         {
             var (ok, why, _) = changes.Undoable(c);
-            Console.WriteLine($"  {c.Id}  {c.When}  {c.Mod}: {c.Label}  {c.From ?? "not set"} -> {c.NewValue}  {c.Outcome ?? "in place"}  - {(ok ? $"undo: concord settings undo {c.Id} --apply" : "no undo: " + why)}");
+            Console.WriteLine($"  {c.Id}  {c.When}  {c.Mod}: {c.Label}  {c.From ?? "not set"} -> {c.NewValue}  {c.Outcome ?? (c.Where == "own" ? $"in '{SettingChanges.ModName}'" : "in place")}  - {(ok ? $"undo: concord settings undo {c.Id} --apply" : "no undo: " + why)}");
         }
         foreach (var s in stale) Console.WriteLine($"  STALE {s.File} ({s.Mod}): {s.Why}{(s.CanReapply ? " Run: concord settings reapply" : "")}");
         if (!changes.ModOn && rows.Any(c => c.Outcome == null && c.Where == "own")) Console.WriteLine($"  the mod '{SettingChanges.ModName}' is not on in MO2: its changes do not count yet");

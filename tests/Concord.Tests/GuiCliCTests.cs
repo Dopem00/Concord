@@ -26,7 +26,7 @@ public static class GuiCliCTests
             foreach (var t in ToolFinder.Known) ToolFinder.Forget(t.Name);
             Recycled.Clear();
             Started.Clear();
-            ToolInstall.Recycle = p => { Recycled.Add(p); Directory.Delete(p, true); };
+            ToolInstall.Recycle = p => { Recycled.Add(p); TestSupport.Fence.Recycle(root, p); };
             ToolInstall.NoBin = _ => null;
             ToolInstall.ProbeOverride = (t, exe) => { Started.Add(exe); return File.Exists(exe) && startOk ? (true, "it answered (test)") : (false, "it did not answer (test)"); };
             ToolInstall.IdentifyOverride = _ => throw new InvalidOperationException("Nexus must not be asked in this test");
@@ -61,9 +61,10 @@ public static class GuiCliCTests
 
     private static string Fixture(string name) => Path.Combine(Fixtures.Dir, "tools", name);
 
-    /// <summary>Every file under dir (relative, '/'), sorted: "nothing changed" is this list being the same.</summary>
+    /// <summary>Every file under dir (relative, '/'), sorted: "nothing changed" is this list being the same. Without
+    /// Concord's note of what it installed (0.2.4, ToolUpdateTests looks at it).</summary>
     private static string Tree(string dir) => !Directory.Exists(dir) ? "" :
-        string.Join("|", Directory.GetFileSystemEntries(dir, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(dir, p).Replace('\\', '/')).Order(StringComparer.Ordinal));
+        string.Join("|", Directory.GetFileSystemEntries(dir, "*", SearchOption.AllDirectories).Where(p => p != ToolRecord.BookFile).Select(p => Path.GetRelativePath(dir, p).Replace('\\', '/')).Order(StringComparer.Ordinal));
 
     private static (int Code, string Text) Cli(params string[] args)
     {
@@ -152,7 +153,7 @@ public static class GuiCliCTests
             Assert.Equal("done", (string?)j["state"], text);
             var exe = Path.Combine(ToolFinder.ToolsDir, "houseCARL", "server", "housecarl-mcp.exe");
             Assert.Equal(before, Tree(Path.Combine(ToolFinder.ToolsDir, "houseCARL")), "every file, nothing more");
-            Assert.Equal("houseCARL", string.Join("|", Directory.GetFileSystemEntries(ToolFinder.ToolsDir).Select(Path.GetFileName)), "no temp folder left");
+            Assert.Equal("houseCARL", string.Join("|", Directory.GetFileSystemEntries(ToolFinder.ToolsDir).Where(p => p != ToolRecord.BookFile).Select(Path.GetFileName)), "no temp folder left");
             Assert.Equal(exe, Started.Single(), "the copy is started, not the folder it came from");
             Assert.Equal(exe, ToolFinder.Remembered("housecarl"), "the copy is remembered");
             Assert.Contains("ZoneId=3", File.ReadAllText(exe + ":Zone.Identifier"), "a file's internet mark stays on it");
@@ -420,6 +421,67 @@ public static class GuiCliCTests
             Assert.Equal(3, r.ExitCode, "exit 3 = busy (as M16)");
             Assert.Equal(before, Tree(ToolFinder.ToolsDir), "nothing changed, no temp folder left");
         });
+    }
+
+    /// <summary>A virus scanner opens new files for a moment, and Windows refuses to rename their folder meanwhile: the install waits
+    /// up to 3 seconds, at each step.</summary>
+    [Test]
+    public static void An_install_waits_for_a_program_that_holds_a_file_for_a_moment()
+    {
+        foreach (var at in new[] { "before", "move-aside", "move-in" })
+            With(root =>
+            {
+                var (_, v2, exe) = V1In(root);
+                FileStream? held = null;
+                void Hold(string file)
+                {
+                    held = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    _ = Task.Delay(1000).ContinueWith(_ => held.Dispose());
+                }
+                if (at == "before") Hold(exe);
+                ToolInstall.FailAt = s => { if (s == at) Hold(s == "move-aside" ? exe : Directory.GetFiles(ToolInstall.WorkFolder, "new.txt", SearchOption.AllDirectories).Single()); };
+                var r = ToolInstall.Install(v2, null, allowUpdate: true);
+                Assert.True(held != null, at + ": the file was held");
+                Assert.Equal("done", r.State, $"{at}: {r.Message}");
+                Assert.Equal("v2", File.ReadAllText(exe), at + ": the new copy is in");
+            });
+    }
+
+    [Test]
+    public static void An_install_that_a_program_holds_for_good_stops_and_the_old_copy_stays()
+    {
+        foreach (var first in new[] { true, false })
+            With(root =>
+            {
+                var (before, v2, exe) = first ? ("", Zip(root, "v2.zip", ("housecarl/housecarl-mcp.exe", "v2"), ("housecarl/new.txt", "new")), "") : V1In(root);
+                FileStream? held = null;
+                ToolInstall.FailAt = s => { if (s == "move-in") held = new FileStream(Directory.GetFiles(ToolInstall.WorkFolder, "new.txt", SearchOption.AllDirectories).Single(), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete); };
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                ToolInstall.Result r;
+                try { r = ToolInstall.Install(v2, null, allowUpdate: true); }
+                finally { held?.Dispose(); }
+                Assert.Equal("failed", r.State, r.Message);
+                Assert.True(clock.Elapsed.TotalSeconds is > 2.9 and < 30, $"tried for about 3 seconds: {clock.Elapsed.TotalSeconds:0.0}");
+                Assert.Contains(first ? "nothing is installed" : "the old houseCARL is back", r.Message, "what is there now");
+                Assert.Contains("Another program has a file of it open, often a virus scanner, or Windows does not let Concord change this folder. Wait a minute, then try again", r.Message, "what to do");
+                if (!first) Assert.Equal((before, "v1"), (Tree(ToolFinder.ToolsDir), File.ReadAllText(exe)), "the old copy is whole and nothing is left over");
+            });
+    }
+
+    /// <summary>Only "access denied" and "in use" are asked again; a full disk or a missing folder is told at once.</summary>
+    [Test]
+    public static void Only_a_held_file_is_tried_again()
+    {
+        int Asked(Exception e, int ms)
+        {
+            var n = 0;
+            try { Core.Util.SafeMove.Patient(() => { n++; throw e; }, ms); }
+            catch (Exception x) when (x == e) { }
+            return n;
+        }
+        foreach (var code in new[] { 5, 32, 33 }) Assert.True(Asked(new IOException("held", unchecked((int)0x80070000) | code), 200) > 2, $"{code}: asked again");
+        Assert.True(Asked(new UnauthorizedAccessException("held"), 200) > 2, "access denied");
+        foreach (var e in new Exception[] { new IOException("full", unchecked((int)0x80070070)), new DirectoryNotFoundException("gone"), new InvalidOperationException("other") }) Assert.Equal(1, Asked(e, 200), e.Message);
     }
 
     // ---------------------------------------------------------------- install: a step that fails half way (Grok p332 must-fix)

@@ -37,7 +37,7 @@ window.Concord = window.Concord || {};
   const names = (xs, max) => (xs || []).slice(0, max).map(esc).join(", ") + ((xs || []).length > max ? ` and ${n(xs.length - max)} more` : "");
 
   function bisectPanel(b) {
-    const head = `<h3>Cell bisect: which plugin crashes this place?</h3><p class="small">When one place crashes the game and several plugins touch it, Concord halves the suspects round by round: you switch the plugins it names on or off, go to the place, and say whether it crashed.</p>`;
+    const head = `<h3>Cell bisect: which plugin crashes this place?</h3><p class="small">When one place crashes the game and several plugins touch it, Concord halves the suspects round by round: you switch the plugins it names on or off, go to the place, and say whether it crashed. Use a save you can lose, and do not save the game during the search.</p>`;
     const start = `<div class="panel" data-part="bisect-start"><h4>Start one</h4>
       <div class="row"><label class="small" for="bis-cell">The place</label><input id="bis-cell" type="text" size="30" autocomplete="off" placeholder="Tamriel:5,-1">
         <span class="small muted">Outdoors: the world and the cell's two numbers. Indoors: the cell's name, for example WhiterunDragonsreach.</span></div>

@@ -59,46 +59,9 @@ public static partial class Program
         (lo.Data, lo.Language) = (v, GameLanguage(profile.Path));
         Say($"{lo.Plugins.Count:N0} active plugins");
 
-        // light: the patches only override, so they need no ids of their own and no full plugin slot
-        byte[] bytes;
-        int records, edits, planned, skipped, prot;
-        List<string> masters, items, notes;
-        Func<string, (bool, List<string>)> verify;
-        if (port == "udr")
-        {
-            var u = UdrCheck.Run(lo, Say);
-            var p = UdrPatchWriter.Build(lo, u, true, Say);
-            (bytes, records, edits, planned, skipped, prot) = (p.Bytes, p.Refs.Count, p.Refs.Count, u.Udrs.Count, p.Skipped.Count, 0);
-            (masters, notes) = (p.Masters, [.. p.Notes, .. LeftOut(p.Skipped.Select(s => s.Why))]);
-            items = u.Findings.Select(f => UdrCheck.LogLine(lo, f).Trim()).ToList();
-            verify = path => { var r = UdrPatchVerifier.Verify(path); return (r.Ok, r.Lines()); };
-        }
-        else
-        {
-            XfixPatchPlan p;
-            switch (port)
-            {
-                case "stacked": p = XfixPatchWriter.Stacked(lo, StackedDuplicates.Run(lo, new StackedSettings(), Say), true, Say); break;
-                case "keywords": p = XfixPatchWriter.Keywords(lo, InvalidKeywords.Run(lo, Say), true, Say); break;
-                case "gear": p = XfixPatchWriter.Gear(lo, NpcGearDuplicates.Run(lo, new GearSettings(), Say), true, Say); break;
-                case "zrange": p = XfixPatchWriter.ZRangeRefs(lo, ZRange.Run(lo, Say), true, Say); break;
-                default:
-                {
-                    var m = RelevelGear.Read(lo, Say);
-                    var r = RelevelGear.Run(m, new RelevelSettings(), Say);
-                    if (r.Halted) return Fail("Relevel Gear stopped: " + RelevelGear.Summary(r) + " - run 'concord xfix relevel --opt-in-relevel' for its report, then write again");
-                    p = XfixPatchWriter.Relevel(lo, m, r, true, Say);
-                    break;
-                }
-            }
-            (bytes, records, edits, planned) = (p.Bytes, p.Records.Count, p.Edits, p.PlannedEdits);
-            skipped = p.Skipped.Count(s => !s.Why.StartsWith(XfixPatchPlan.ProtectedPrefix, StringComparison.Ordinal));
-            prot = p.Protected.Count + p.Skipped.Count - skipped;
-            (masters, notes) = (p.Masters, [.. p.Notes, .. LeftOut(p.Skipped.Select(s => s.Why).Where(w => !w.StartsWith(XfixPatchPlan.ProtectedPrefix, StringComparison.Ordinal)))]);
-            items = p.Records.Select(r => $"{r.Sig} {lo.FormKey(r.Record)}{(r.EditorId.Length > 0 ? " " + r.EditorId : "")} (from {r.Source}): {string.Join("; ", r.Edits)}").ToList();
-            var plan = p;
-            verify = path => { var r = XfixPatchVerifier.Verify(path, lo, plan); return (r.Ok, r.Lines()); };
-        }
+        var made = BuildPort(lo, port, Say);
+        if (made.Halted != null) return Fail(made.Halted);
+        var (bytes, records, edits, planned, skipped, prot, masters, items, notes, verify, _) = made;
 
         // a master whose winning file is in MO2's overwrite folder belongs to no mod: refused unless asked
         var overwrite = masters.Where(m => v.Winner(m) is { Layer: VirtualData.OverwriteLayer }).ToList();
@@ -142,6 +105,56 @@ public static partial class Program
             return 0;
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { return Fail(e.Message); }
+    }
+
+    /// <summary>A port's patch as it would be written for this load order. Halted = why nothing was made.</summary>
+    internal sealed record PortPatch(byte[] Bytes, int Records, int Edits, int Planned, int Skipped, int Protected, List<string> Masters, List<string> Items,
+        List<string> Notes, Func<string, (bool, List<string>)> Verify, string? Halted = null);
+
+    internal static PortPatch BuildPort(XfixLoadOrder lo, string port, Action<string> Say)
+    {
+        // light: the patches only override, so they need no ids of their own and no full plugin slot
+        byte[] bytes;
+        int records, edits, planned, skipped, prot;
+        List<string> masters, items, notes;
+        Func<string, (bool, List<string>)> verify;
+        if (port == "udr")
+        {
+            var u = UdrCheck.Run(lo, Say);
+            var p = UdrPatchWriter.Build(lo, u, true, Say);
+            (bytes, records, edits, planned, skipped, prot) = (p.Bytes, p.Refs.Count, p.Refs.Count, u.Udrs.Count, p.Skipped.Count, 0);
+            (masters, notes) = (p.Masters, [.. p.Notes, .. LeftOut(p.Skipped.Select(s => s.Why))]);
+            items = u.Findings.Select(f => UdrCheck.LogLine(lo, f).Trim()).ToList();
+            verify = path => { var r = UdrPatchVerifier.Verify(path); return (r.Ok, r.Lines()); };
+        }
+        else
+        {
+            XfixPatchPlan p;
+            switch (port)
+            {
+                case "stacked": p = XfixPatchWriter.Stacked(lo, StackedDuplicates.Run(lo, new StackedSettings(), Say), true, Say); break;
+                case "keywords": p = XfixPatchWriter.Keywords(lo, InvalidKeywords.Run(lo, Say), true, Say); break;
+                case "gear": p = XfixPatchWriter.Gear(lo, NpcGearDuplicates.Run(lo, new GearSettings(), Say), true, Say); break;
+                case "zrange": p = XfixPatchWriter.ZRangeRefs(lo, ZRange.Run(lo, Say), true, Say); break;
+                default:
+                {
+                    var m = RelevelGear.Read(lo, Say);
+                    var r = RelevelGear.Run(m, new RelevelSettings(), Say);
+                    if (r.Halted)
+                        return new([], 0, 0, 0, 0, 0, [], [], [], _ => (false, []), "Relevel Gear stopped: " + RelevelGear.Summary(r) + " - run 'concord xfix relevel --opt-in-relevel' for its report, then write again");
+                    p = XfixPatchWriter.Relevel(lo, m, r, true, Say);
+                    break;
+                }
+            }
+            (bytes, records, edits, planned) = (p.Bytes, p.Records.Count, p.Edits, p.PlannedEdits);
+            skipped = p.Skipped.Count(s => !s.Why.StartsWith(XfixPatchPlan.ProtectedPrefix, StringComparison.Ordinal));
+            prot = p.Protected.Count + p.Skipped.Count - skipped;
+            (masters, notes) = (p.Masters, [.. p.Notes, .. LeftOut(p.Skipped.Select(s => s.Why).Where(w => !w.StartsWith(XfixPatchPlan.ProtectedPrefix, StringComparison.Ordinal)))]);
+            items = p.Records.Select(r => $"{r.Sig} {lo.FormKey(r.Record)}{(r.EditorId.Length > 0 ? " " + r.EditorId : "")} (from {r.Source}): {string.Join("; ", r.Edits)}").ToList();
+            var plan = p;
+            verify = path => { var r = XfixPatchVerifier.Verify(path, lo, plan); return (r.Ok, r.Lines()); };
+        }
+        return new(bytes, records, edits, planned, skipped, prot, masters, items, notes, verify);
     }
 
     /// <summary>The game's language: sLanguage in the profile's own Skyrim.ini (LocalSettings) or My Games', else english.</summary>

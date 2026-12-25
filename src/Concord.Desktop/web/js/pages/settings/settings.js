@@ -13,7 +13,16 @@ window.Concord = window.Concord || {};
     const a = ctx.adapter, s = await B.settings(a, true), info = await a.info().catch(() => ({}));
     const m = s.mode === "ai" ? "ai" : "solo", ws = info.workspace;
     // the last answer at once when there is one (fresh behind it: the page draws again if it differs), else a new one
-    const again = () => { if (location.hash === "#settings") ctx.rerender(); };
+    // #settings/list and #settings/tools are this page too; the page stays where it was, and so does the keyboard
+    const here = () => /^#settings(\/|$)/.test(location.hash);
+    const again = async () => {
+      if (!here()) return;
+      const m = $("#main"), at = m ? m.scrollTop : 0, on = !!document.activeElement && document.activeElement.matches("[data-b-change]");
+      await ctx.rerender();
+      if (!here()) return;
+      if ($("#main")) $("#main").scrollTop = at;
+      if (on && $("[data-b-change]")) $("[data-b-change]").focus({ preventScroll: true });
+    };
     const hit = ws ? B.setupCached(a, m, again) || await B.setupSaved(a, m, again) : null;
     const r = ws ? hit ? hit.r : await B.setup(a, m) : { ok: false, error: null };
     const d = r.ok ? r.data : { checks: [], ai_apps: [] };
@@ -65,8 +74,8 @@ window.Concord = window.Concord || {};
     return `<div class="row mt8" data-part="mo2-button"><span class="grow small"><b>Button in Mod Organizer.</b> ${say}</span>${act}</div>`;
   }
   function listPanel(ws, game, skse, button) {
-    if (!ws) return `<div class="panel"><h3>Your list</h3><p>No list is set up yet.</p><a class="btn primary" href="#setup/mo2">Set up Concord&hellip;</a></div>`;
-    return `<div class="panel"><h3>Your list</h3><dl class="kv"><dt>MO2</dt><dd class="mono small">${esc(ws.instance)}</dd>
+    if (!ws) return `<div class="panel" data-part="list-panel"><h3>Your list</h3><p>No list is set up yet.</p><a class="btn primary" href="#setup/mo2">Set up Concord&hellip;</a></div>`;
+    return `<div class="panel" data-part="list-panel"><h3>Your list</h3><dl class="kv"><dt>MO2</dt><dd class="mono small">${esc(ws.instance)}</dd>
       <dt>Profile</dt><dd>${esc(ws.profile)} <a href="#setup/profile" data-b-change>Change&hellip;</a></dd>
       <dt>Concord's notes</dt><dd class="mono small">${esc(ws.root)}</dd>
       ${C.app.info && C.app.info.concord && C.app.info.concord.version ? `<dt>Concord</dt><dd data-part="concord-version">Version ${esc(C.app.info.concord.version)}</dd>` : ""}
@@ -80,7 +89,7 @@ window.Concord = window.Concord || {};
   // ---------- Internet ----------
   function internetPanel(net) {
     const opt = (v, html) => `<label class="pick${net === v ? " on" : ""}"><input type="radio" name="net" value="${v}" ${net === v ? "checked" : ""}> ${html}</label>`;
-    return `<div class="panel"><h3>Internet</h3><p class="small">The window itself sends nothing anywhere. These Concord lookups can ask Nexus, with no account and no key, and send only what each line says:</p>
+    return `<div class="panel"><h3>Internet</h3><p class="small">These Concord lookups can ask Nexus, with no account and no key, and send only what each line says:</p>
       <ul class="small b-list"><li><b>Nexus facts</b>, part of every check that reads the list (once a day: page still online, your file removed, requirements missing). Sent: your mods' Nexus numbers and, for a mod with a very long file list, the numbers of the files you installed. Concord asks Nexus itself, or through houseCARL when it is installed.</li>
         <li><b>The update check</b> (newer versions and changelogs), straight to api.nexusmods.com. Sent: your mods' Nexus numbers.</li>
         <li><b>Ask Nexus</b> in Patch search (which downloads hold a file, which mods need a mod). Sent: the file name or mod number you typed.</li>
@@ -89,11 +98,12 @@ window.Concord = window.Concord || {};
         <li><b>Saved Nexus pages</b>, when you add or refresh one or search for a patch: the search saves the pages it reads. Sent: the pages' numbers and their files' numbers.</li>
         <li><b>Tracked mods</b> (only when you or your AI app ask for it: <code>concord upstream check</code>). Sent: the Nexus numbers of the mods you track.</li>
         <li><b>Compare with Nexus</b>, when you install a tool's download here (through houseCARL; with Allow, for every download you drop). Sent: the download's checksum (MD5).</li>
-        <li><b>Install it for me</b>, for houseCARL, only when you press it: Concord downloads the file from its author's page on GitHub. Sent: only the request for that file.</li></ul>
+        <li><b>Install it for me</b>, for houseCARL, only when you press it: Concord downloads the file from its author's page on GitHub. Sent: only the request for that file.</li>
+        <li><b>Newer versions of your helper programs</b> (houseCARL and WHAM), at most once a day: Concord looks at their authors' pages on GitHub. An update is downloaded only when you press Update. Sent: only the request for that page or file.</li></ul>
       ${opt("never", "<b>Never</b>: checks use the Nexus answers Concord already has (with their date); nothing asks the internet")}
-      ${opt("ask", "<b>Ask me each time</b> before a check in this window would ask Nexus")}
+      ${opt("ask", "<b>Ask me each time</b> before a check in this window would ask Nexus. The command line and your AI app still ask Nexus without this question; Never stops them too")}
       ${opt("allow", "<b>Allow</b> them without asking")}
-      <p class="small muted" data-part="net-cli">Asking happens in this window only. The command line and your AI app ask Nexus by themselves, unless you choose Never. Only Find patches asks there too.</p></div>`;
+      <p class="small muted" data-part="net-cli">With "Ask me each time", Find patches on the command line and in your AI app waits for your yes too.</p></div>`;
   }
 
   // ---------- Tools Concord uses ----------

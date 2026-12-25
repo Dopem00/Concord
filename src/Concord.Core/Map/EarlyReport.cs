@@ -1,4 +1,5 @@
 using System.Text;
+using Concord.Core.Deps;
 using Concord.Core.Util;
 
 namespace Concord.Core.Map;
@@ -58,12 +59,23 @@ public static class EarlyReport
         var broken = ctx.Unlinked.Where(u => u.Verdict is "broken" or "partial").ToList();
         sb.AppendLine(broken.Count == 0 ? "- No script that cannot run." : $"- {broken.Count} script(s) that cannot run fully (broken / partial):");
         foreach (var u in broken.Take(25)) sb.AppendLine($"  - {u.Mod}: {u.Script} - {u.Verdict}: {u.Why}");
-        if (ctx.MissingFragments.Count > 0)
+        var addOns = ctx.Unlinked.Where(u => u.Why.StartsWith(ScriptClassifier.AddOn, StringComparison.Ordinal)).ToList();
+        if (addOns.Count > 0)
         {
-            sb.AppendLine($"- {ctx.MissingFragments.Count} fragment script(s) missing (the quest stage / dialogue line they belong to does nothing):");
-            foreach (var g in ctx.MissingFragments.GroupBy(f => ctx.ModOfPlugin.GetValueOrDefault(f.Plugin) ?? f.Plugin).OrderByDescending(g => g.Count()).Take(15))
+            sb.AppendLine($"- Note: {addOns.Count} script(s) are add-ons for a mod you do not have, so they do nothing. Does the mod's page list that mod as required? Then install it:");
+            foreach (var u in addOns.Take(15)) sb.AppendLine($"  - {u.Mod}: {u.Script} needs the script {string.Join(", ", u.Missing)}");
+            if (addOns.Count > 15) sb.AppendLine($"  - and {addOns.Count - 15} more: \"not used\" in state\\unlinked-scripts.json");
+        }
+        var lost = ctx.MissingFragments.Where(f => f.Unused == null).ToList();
+        if (lost.Count > 0)
+        {
+            sb.AppendLine($"- {lost.Count} fragment script(s) missing (the quest stage / dialogue line they belong to does nothing):");
+            foreach (var g in lost.GroupBy(f => ctx.ModOfPlugin.GetValueOrDefault(f.Plugin) ?? f.Plugin).OrderByDescending(g => g.Count()).Take(15))
                 sb.AppendLine($"  - {g.Key}: {g.Count()} ({string.Join(", ", g.Take(3).Select(f => f.Script))}{(g.Count() > 3 ? ", ..." : "")})");
         }
+        if (ctx.MissingFragments.Count > lost.Count)
+            sb.AppendLine($"- Note: {ctx.MissingFragments.Count - lost.Count} more missing fragment script(s) that nobody misses (the line never plays, or its author marked the script for deletion): " +
+                          "\"unused\" in state\\missing-fragment-scripts.json says why");
 
         // LOOT's masterlist (state\loot.json): only what needs doing - "say" notes and clean verdicts stay in state\loot.md
         if (ctx.Loot is { MasterlistDate: { } date } loot)
@@ -117,9 +129,13 @@ public static class EarlyReport
         {
             var bad = dl.Dlls.Where(d => d.Wins && (d.Verdict is "refused" or "unknown" ||
                                                     d.Log != null && !d.Log.StartsWith("loaded correctly") && d.Verdict != "helper")).ToList();
+            // the log is silent on a file that came after it, so only what it says did load is counted
+            var win = dl.Dlls.Where(d => d.Wins && d.Verdict != "helper").ToList();
+            var loaded = win.Count(d => d.Log?.StartsWith("loaded correctly") == true);
+            var seen = dl.LogFile != null ? $"; SKSE's log confirms {loaded} of {win.Count} loaded at the last start{(loaded < win.Count ? " (the others changed since, or the log does not name them)" : "")}" : "";
             sb.AppendLine(bad.Count == 0
-                ? $"- SKSE plugins (game {dl.Runtime}, SKSE {dl.Skse}): every one this list loads fits; none failed at the last start (state\\skse-dlls.md)."
-                : $"- SKSE plugins (game {dl.Runtime}, SKSE {dl.Skse}): {bad.Count} will not load or did not (state\\skse-dlls.md):");
+                ? $"- SKSE plugins (game {dl.Runtime ?? "?"}, SKSE {dl.Skse ?? "?"}): every one this list loads fits{seen} (state\\skse-dlls.md)."
+                : $"- SKSE plugins (game {dl.Runtime ?? "?"}, SKSE {dl.Skse ?? "?"}): {bad.Count} will not load, did not, or could not be judged (state\\skse-dlls.md):");
             foreach (var d in bad.Take(20))
                 sb.AppendLine($"  - {d.Mod}: {d.File} - {d.Why}{(d.Log != null ? $"; SKSE log: \"{d.Log}\"" : "")}");
             // scripts whose natives may not bind: confirmed by the Papyrus log, or no DLL names them (leads; the weak ones
@@ -149,7 +165,7 @@ public static class EarlyReport
         if (ctx.Crashes is { } cr)
         {
             var counted = cr.Groups.Where(g => g.Counts).ToList();
-            var open = cr.Groups.Where(g => g.Verdict == null && !g.Counts && g.Files.Count > 1).ToList();
+            var open = cr.Groups.Where(g => g.Verdict == null && !g.Counts && g.OldGame == null && g.Files.Count > 1).ToList();
             sb.AppendLine($"- Crashes ({cr.Logs} Crash Logger logs, {cr.Groups.Count} signatures): {counted.Count} put on a mod, " +
                           $"{open.Count} recurring with no verdict yet (state\\crashes.md){(counted.Count + open.Count > 0 ? ":" : ".")}");
             foreach (var g in counted.Take(10))

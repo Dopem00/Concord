@@ -11,7 +11,7 @@
 # instance are only sent with arguments the server must refuse. --slow adds the before-records sweep over every tool
 # (minutes: they share one workspace lock), the timeout test (~70 s) and the real large-output tool. Each check
 # prints PASS or FAIL; FINDINGS.md numbers are given as F<n> where one check proves one finding. Exit 1 on a FAIL.
-import argparse, json, os, re, subprocess, sys, tempfile, threading, time
+import argparse, atexit, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--exe", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "dist", "concord.exe"))
@@ -417,6 +417,7 @@ def unstamped(tx): return re.sub(r"\n\n\[data\] workspace [^\n]*\s*$", "", tx)
 if want("large"):
     G = "large"
     fx = tempfile.mkdtemp(prefix="concord-contract-")
+    atexit.register(shutil.rmtree, fx, ignore_errors=True)
     def fixture(name, obj):
         path = os.path.join(fx, name)
         with open(path, "w", encoding="utf-8") as f: json.dump(obj, f, ensure_ascii=False)

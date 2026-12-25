@@ -391,7 +391,7 @@ window.Concord = window.Concord || {};
       ${groups.length ? `<section class="panel"><h3>ModGroup files with a mistake</h3><p class="small">These lines were left out.</p><ul>${groups.map((g) => `<li class="small">${esc(g)}</li>`).join("")}</ul></section>` : ""}`;
   }
 
-  const CAN = `<p class="small muted rc-can"><b>What Concord can put back:</b> people (also their list of daily routines), things that stand somewhere, items, clothes of people, and what is found in chests. <b>What it cannot:</b> what people do inside a daily routine, quests, scenes, dialogue, scripts, walking paths, the ground, settings of a place, magic and perks. For those you need a patch made for both mods. Look for one on Nexus.</p>`;
+  const CAN = `<p class="small muted rc-can"><b>What Concord can put back:</b> people (also their list of daily routines), things that stand somewhere, items, clothes of people, and what is found in chests. <b>What it cannot:</b> what people do inside a daily routine, quests, scenes, dialogue, scripts, walking paths, settings of a place, magic and perks. For those you need a patch made for both mods. Look for one on Nexus. <b>The ground</b> has its own page: <a href="#card/landback">Put lost land back</a>.</p>`;
   const inner = () => `${patchPanel(M.status || {})}${banners()}${picker()}
       ${M.unread.length && !M.reading ? `<div class="panel"><b>Not read yet:</b> ${esc(M.unread.join(", "))}</div>` : ""}
       ${sections()}${M.mods.length ? CAN : ""}${notChecked()}

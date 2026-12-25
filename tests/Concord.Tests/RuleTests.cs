@@ -12,7 +12,7 @@ public static class RuleTests
     private static uint Unix(int y, int m, int d) => (uint)new DateTimeOffset(y, m, d, 0, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds();
 
     private static SkseDllHeader AddressLibrary(uint linked, bool v5 = false) =>
-        new("version-data", linked, 1, "Test", null, "1.0.0.0", SkseDll.AddressLibraryPostAE, v5 ? SkseDll.AddressLibraryV5 : 0, [], null);
+        new("version-data", linked, 1, "Test", null, "1.0.0.0", SkseDll.AddressLibraryPostAE | SkseDll.StructsPost629, v5 ? SkseDll.AddressLibraryV5 : 0, [], null);
 
     [Test]
     public static void Version_packing_round_trips()
@@ -41,12 +41,12 @@ public static class RuleTests
     [Test]
     public static void Runtime_list_and_minimum()
     {
-        var listed = new SkseDllHeader("version-data", Unix(2025, 1, 1), 1, Compatible: ["1.7.104.0"]);
+        var listed = new SkseDllHeader("version-data", Unix(2025, 1, 1), 1, "Test", Compatible: ["1.7.104.0"]);
         Assert.Equal("ok", SkseDlls.Judge(listed, Game, Skse).Verdict, "built for this runtime");
         Assert.Equal("refused", SkseDlls.Judge(listed with { Compatible = ["1.6.1170.0"] }, Game, Skse).Verdict, "built for another runtime");
         var needsNewer = AddressLibrary(Unix(2026, 1, 1)) with { XseMinimum = "2.4.0" };
         Assert.Equal("refused", SkseDlls.Judge(needsNewer, Game, Skse).Verdict, "needs a newer SKSE");
-        var sig = new SkseDllHeader("version-data", Unix(2020, 1, 1), 1, Independence: SkseDll.Signatures);
+        var sig = new SkseDllHeader("version-data", Unix(2020, 1, 1), 1, "Test", Independence: SkseDll.Signatures | SkseDll.StructsPost629);
         Assert.Equal("ok", SkseDlls.Judge(sig, Game, Skse).Verdict, "signature scanning");
     }
 

@@ -307,6 +307,17 @@ public static class FilesTests
             Assert.False(Links.IsAllowed(bad, out _), bad ?? "null");
     }
 
+    /// <summary>Every page a symptom's rule names as its source opens (rules/symptoms.json).</summary>
+    [Test]
+    public static void Every_source_of_the_symptoms_opens()
+    {
+        var table = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(CommandLineTests.Repo()!, "rules", "symptoms.json")))!;
+        var links = table["symptoms"]!.AsArray().SelectMany(s => s!["rules"]!.AsArray())
+            .SelectMany(r => System.Text.RegularExpressions.Regex.Matches(r!["source"]!.GetValue<string>(), @"https?://[^\s,)]+")).Select(m => m.Value).Distinct().ToList();
+        Assert.True(links.Count > 50, $"the links: {links.Count}");
+        foreach (var link in links) Assert.True(Links.IsAllowed(link, out _), link);
+    }
+
     /// <summary>Every download page Concord itself names opens (audit020: the setup checklist's SKSE link and the tools
     /// list's ffmpeg / 7-Zip pages were refused with "the window opens only Nexus, GitHub, ...").</summary>
     [Test]

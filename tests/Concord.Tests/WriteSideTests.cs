@@ -268,8 +268,12 @@ public static class WriteSideTests
         Assert.Equal(2, door.Crashes, "its crashes counted");
         Assert.False(r.Items.Any(i => i.Do.Contains("Other Fix")), "a harmless group asks for nothing");
         Assert.Equal("check", r.Items.Single(i => i.Do.Contains("Long String")).Kind, "installed but crashed since: update / check");
+        Assert.Contains("the newest file for your game version", r.Items.Single(i => i.Do.Contains("Long String")).Do, "a page can have a newer file for another game version (SSE Engine Fixes has)");
         Assert.Contains("Fix it: 6 steps", FixIt.Summary(r), "summary");
         Assert.Contains("Page: https://www.nexusmods.com/skyrimspecialedition/mods/111", FixIt.Render(r), "the page in the report");
+        var old = FixIt.Build(new SkseDllReport("2026-12-21", "1.5.97.0", "2.0.20", null, null,
+            [Row("New Mod", "SKSE/Plugins/NewAe.dll", "refused", "SE API", "built only for game 1.6 and newer")], []), null, _ => (null, null), DateTime.Now);
+        Assert.Contains("made for game 1.5.97.0", old.Items.Single(i => i.Mod == "New Mod").Do, "on 1.5.97 the file is too new, not too old");
         var empty = FixIt.Build(null, null, _ => (null, null), DateTime.Now);
         // the missing masters, the DLL check, the crash check and (lane concordwrite2_1221) the broken-link plan
         Assert.Equal(4, empty.Missing.Count, "says which checks have not run");

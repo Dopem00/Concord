@@ -101,7 +101,7 @@ public static class UdrPatchWriter
         S("XWCN"), S("XWCS"), S("XWCU"), S("XRNK"), S("XWEM")];
     internal static readonly HashSet<uint> WorldFids = [S("XLCN"), S("WNAM"), S("CNAM"), S("NAM2"), S("NAM3"), S("ZNAM"), S("INAM"), S("LTMP"), S("XEZN")];
     internal static readonly HashSet<uint> WorldPlain = [S("EDID"), S("FULL"), S("PNAM"), S("NAM4"), S("DNAM"), S("MNAM"), S("NAMA"), S("DATA"), S("NAM0"), S("NAM9"),
-        S("NNAM"), S("XNAM"), S("TNAM"), S("UNAM"), S("XWEM"), S("ICON"), S("MHDT"), S("MODL"), S("CLSZ")];
+        S("NNAM"), S("XNAM"), S("TNAM"), S("UNAM"), S("XWEM"), S("ICON"), S("MHDT"), S("MODL"), S("MODT"), S("ONAM"), S("CLSZ")];
     private static readonly uint Full = S("FULL"), Rnam = S("RNAM"), Ofst = S("OFST"), Xclc = S("XCLC"), Data = S("DATA");
 
     /// <summary>A subrecord to write: its data as read, the plugin it was read from and the offsets of the FormIDs in it.</summary>

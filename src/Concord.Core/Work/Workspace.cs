@@ -51,7 +51,7 @@ public sealed class Workspace
         }
         if (cfg == null)
         {
-            cfg = new WorkspaceConfig(inst.Path, profile, DateTime.Now.ToString("s"), Version, release);
+            cfg = new WorkspaceConfig(inst.Path, profile, DateTime.UtcNow.ToString("s") + "Z", Version, release);
             Json.Write(cfgPath, cfg);
         }
         else if (cfg.Release != release && string.Equals(cfg.Profile, profile, StringComparison.OrdinalIgnoreCase))
@@ -71,7 +71,7 @@ public sealed class Workspace
         // a folder the user named may hold a README.txt of its own: only Concord's is written again (review S3)
         if (OwnReadme(Path.Combine(root, "README.txt"))) Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(root, "README.txt"),
             "Concord workspace for MO2 profile '" + profile + "'.\n" +
-            "cache\\      file hash and archive index caches (safe to delete; makes the next run slower)\n" +
+            "cache\\      file list, file hash and archive index caches (safe to delete; makes the next run slower)\n" +
             "catalog\\    per-mod analyses, keyed by fingerprint\n" +
             "state\\      the last run's inventory, dependency graph and health findings\n" +
             "answers\\    your questionnaire answers\n" +
@@ -172,6 +172,9 @@ public sealed class Workspace
     public List<string> AssumeEnabled { get; } = [];
 
     public Profile OpenProfile(Instance inst) => inst.Profile(Config.Profile, IgnoredMods(), AssumeEnabled);
+
+    /// <summary>Another profile, read the way OpenProfile reads the played one.</summary>
+    public Profile SeenAsBuilt(Profile other) => other.Instance.Profile(other.Name, IgnoredMods(), AssumeEnabled);
 
     /// <summary>A new run folder: runs\yyyyMMdd-HHmmss-&lt;command&gt;.</summary>
     public string NewRunDir(string command)

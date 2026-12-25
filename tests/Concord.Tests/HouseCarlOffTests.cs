@@ -25,7 +25,7 @@ public static class HouseCarlOffTests
             foreach (var (k, v) in vars) Environment.SetEnvironmentVariable(k, v);
             ToolFinder.ConcordDirOverride = Path.Combine(root, "Concord");
             Directory.CreateDirectory(ToolFinder.ToolsDir);
-            ToolInstall.Recycle = p => Directory.Delete(p, true);
+            ToolInstall.Recycle = p => TestSupport.Fence.Recycle(root, p);
             ToolInstall.NoBin = _ => null;
             body(root);
         }

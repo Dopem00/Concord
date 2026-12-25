@@ -11,6 +11,7 @@ public static partial class Program
     /// 'show', 'status', 'list' and the like read; so do the commands that open no workspace.</summary>
     internal static bool LeavesFiles(string[] a)
     {
+        a = ActionFirst(a);
         var sub = a.Length > 1 ? a[1] : "";
         if (!Commands.ContainsKey(a[0]) || Subcommands.TryGetValue(a[0], out var subs) && sub.Length > 0 && !sub.StartsWith("--") && !subs.Contains(sub)) return false;
         var positional = Positional(a.Skip(1).ToArray());
@@ -20,6 +21,7 @@ public static partial class Program
             "init" or "mcp" or "keys" or "patch-test" or "companion" or "perf" or "instances" or "connect" or "capabilities" or "catalog" => false,
             "author" or "release" or "deploy" => false,            // --out, or a report only in a named workspace (ReportInWorkspace)
             "tools" => Writes(a),
+            "setup" when a.Contains("--apps-only") => false,       // the AI apps of this PC, no list
             "workspace" => sub is "fresh" && a.Contains("--yes"),   // remove-data is about the whole PC
             "plugin" => sub is "undo" or "write",                  // diff and update read two plugin files and print
             // reads the plugin files named, writes only --out

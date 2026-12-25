@@ -82,7 +82,7 @@ public static class RunningFile
 
     /// <summary>The window starts: a running.json whose process is gone moves to finished\ (Grok round 2); one whose
     /// process lives is returned, to show on Running and to stop.</summary>
-    public static RunningInfo? Adopt(string workspaceRoot, bool plugins = false)
+    public static RunningInfo? Adopt(string workspaceRoot, bool plugins = false, Func<RunningInfo, string?>? outcome = null)
     {
         if (Read(workspaceRoot, plugins) is not { } info)
         {
@@ -93,7 +93,7 @@ public static class RunningFile
             return null;
         }
         if (IsAlive(info)) return info;
-        Finish(workspaceRoot, info, null, null);
+        Finish(workspaceRoot, info, outcome?.Invoke(info), null);
         return null;
     }
 

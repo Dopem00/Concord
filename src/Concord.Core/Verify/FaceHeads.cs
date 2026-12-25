@@ -9,6 +9,9 @@ namespace Concord.Core.Verify;
 /// which a record can bring its own of without saying so. Null Parts = Concord cannot tell, Why says so.</summary>
 public sealed record HeadNeed(string? Winner, List<string>? Parts, List<string> Either, string? Why)
 {
+    /// <summary>The NPC takes its face from another one, its template.</summary>
+    public bool Taken { get; init; }
+
     /// <summary>Whether a head mesh holds every part the record asks for and none it does not.</summary>
     public bool Fits(IReadOnlyCollection<string>? shapes) => Parts != null && shapes != null &&
         !Parts.Except(shapes, StringComparer.OrdinalIgnoreCase).Any() &&
@@ -17,8 +20,9 @@ public sealed record HeadNeed(string? Winner, List<string>? Parts, List<string> 
 
 /// <summary>Which head fits which record. The game draws a baked head only when its shapes are the head parts of the NPC
 /// record that wins (a shape is named by its part's editor id); any other head gives a dark face. Reads the active plugins'
-/// head parts, races and NPCs once, on the first question, and of a head mesh only its header and shape names.</summary>
-public sealed class FaceHeads(VirtualData v, IReadOnlyList<string> loadOrder)
+/// head parts, races and NPCs once, on the first question, and of a head mesh only its header and shape names. 'step' is
+/// called before each plugin is read.</summary>
+public sealed class FaceHeads(VirtualData v, IReadOnlyList<string> loadOrder, Action? step = null)
 {
     private sealed record Part(string Name, uint Kind, bool Model, List<string> Extra);
     private sealed record Place(string File, string Plugin, List<string> Masters, long At);
@@ -109,7 +113,7 @@ public sealed class FaceHeads(VirtualData v, IReadOnlyList<string> loadOrder)
         (HeadNeed, HashSet<string>, EspRecord?) No(string why) => (new HeadNeed(at.Plugin, null, [], why), seen, null);
         if (RecordAt(at) is not { } r || r.Sub(Acbs) is not { Length: >= 20 } acbs) return No($"the record in {at.Plugin} could not be read");
         if ((BinaryPrimitives.ReadUInt16LittleEndian(acbs.Span[18..]) & 1) != 0 && r.Sub(Tplt) is { Length: 4 } t && U32(t) != 0)
-            return No("the NPC takes its face from another NPC, its template");
+            return (new HeadNeed(at.Plugin, null, [], "the NPC takes its face from another NPC, its template") { Taken = true }, seen, null);
         if (r.Sub(Rnam) is not { Length: 4 } rn || !_races.TryGetValue(Key(U32(rn), at), out var race)) return No("no active plugin has its race");
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var kinds = new HashSet<uint>();
@@ -132,18 +136,35 @@ public sealed class FaceHeads(VirtualData v, IReadOnlyList<string> loadOrder)
             : (new HeadNeed(at.Plugin, names.Order(StringComparer.OrdinalIgnoreCase).ToList(), either.ToList(), null), seen, r);
     }
 
+    /// <summary>Whether two head meshes have the same face, point for point: the parts of the kind the skin tint is painted on.
+    /// Hair, beard and eyes may differ. False also when Concord cannot tell.</summary>
+    public bool SameFace(HeadNeed need, FaceCopy a, FaceCopy b)
+    {
+        _parts ??= Load();
+        var face = _parts.Values.Where(p => p.Kind == FaceKind && need.Parts?.Contains(p.Name, StringComparer.OrdinalIgnoreCase) == true)
+            .Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (face.Count == 0 || Open(a, NifShapes.Points) is not { } pa || Open(b, NifShapes.Points) is not { } pb) return false;
+        return face.All(f => pa.GetValueOrDefault(f) is { } x && pb.GetValueOrDefault(f) is { } y && x.Length == y.Length &&
+                             x.Zip(y).All(p => MathF.Abs(p.First - p.Second) < 0.001f));
+    }
+
+    /// <summary>The head part kind "Face" (PNAM).</summary>
+    private const uint FaceKind = 1;
+
     /// <summary>The shape names of a head mesh (loose, or an entry of an archive); null when it cannot be read.</summary>
-    public List<string>? Shapes(FaceCopy c)
+    public List<string>? Shapes(FaceCopy c) => Open(c, NifShapes.Read);
+
+    private T? Open<T>(FaceCopy c, Func<Stream, T?> read) where T : class
     {
         try
         {
             if (c.Loose)
             {
                 using var fs = new FileStream(c.Source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                return NifShapes.Read(fs);
+                return read(fs);
             }
             if (!_archives.TryGetValue(c.Source, out var bsa)) _archives[c.Source] = bsa = Bsa.Open(c.Source);
-            return bsa.Find(c.Entry ?? "") is { } e ? NifShapes.Read(new MemoryStream(bsa.Read(e))) : null;
+            return bsa.Find(c.Entry ?? "") is { } e ? read(new MemoryStream(bsa.Read(e))) : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException) { return null; }
     }
@@ -152,7 +173,10 @@ public sealed class FaceHeads(VirtualData v, IReadOnlyList<string> loadOrder)
     {
         var parts = new Dictionary<string, Part>(StringComparer.OrdinalIgnoreCase);
         foreach (var plugin in loadOrder)
+        {
+            step?.Invoke();
             if (v.Winner(plugin) is { Loose: true } w && !ReadPlugin(w.FullPath, plugin, parts)) _unread.Add(plugin);
+        }
         return _parts = parts;
     }
 

@@ -104,6 +104,9 @@ public sealed class CrashGroup
     /// <summary>The game and crash logger of the newest crash of the group (its log's header), for Copy for help.</summary>
     public string? Game { get; set; }
     public string? Logger { get; set; }
+    /// <summary>The game version of the newest crash ("1.6.1170") when every crash of the group happened on another version than the
+    /// one installed now: an old crash. The game's code and the mods built for it were other files then, so it says nothing about today's list.</summary>
+    public string? OldGame { get; set; }
     /// <summary>The game sessions Concord kept logs of (LogCopies) and how many of them had this crash; 0 kept = none yet.</summary>
     public int SessionsWith { get; set; }
     public int SessionsKept { get; set; }
@@ -140,6 +143,11 @@ public sealed class CrashReport
     /// <summary>Lean Crash Helper NG's explanation of an unparsed log (a null call names no module: "at 0x0"), "crash-X.html: ...".</summary>
     public List<string> UnparsedExplained { get; set; } = [];
     public List<CrashGroup> Groups { get; set; } = [];
+    /// <summary>The game version installed now ("1.7.104"), null = unknown.</summary>
+    public string? Runtime { get; set; }
+    /// <summary>The groups that say something about the game as it is now: all but the old ones.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IEnumerable<CrashGroup> Current => Groups.Where(g => g.OldGame == null);
+    [System.Text.Json.Serialization.JsonIgnore] public string OldHead => $"Old crashes, from another game version (your game is {Runtime} now, so they most likely no longer apply):";
     /// <summary>Log copies (0.2.1): where Concord keeps the game sessions' logs, how many sessions and how big.</summary>
     public string? KeptFolder { get; set; }
     public int KeptSessions { get; set; }
@@ -153,10 +161,14 @@ public sealed class CrashReport
 /// crash, not a verdict: the player record, for one, sits on nearly every stack.</summary>
 public static class CrashLogs
 {
-    private static readonly Regex Exception = new(@"^Unhandled exception ""(?<exc>[^""]+)"" at 0x[0-9A-F]+ (?<mod>\S+?|[^\t+\[\]]+?\.(?:dll|exe))\+(?<off>[0-9A-F]+)(?:\s+(?<ins>.+))?$", RegexOptions.Compiled);
+    private static readonly Regex Exception = new(@"^Unhandled exception (?:""(?<exc>[^""]+)"" )?at 0x[0-9A-F]+ (?<mod>\S+?|[^\t+\[\]]+?\.(?:dll|exe))\+(?<off>[0-9A-F]+)(?:\s+(?<ins>.+))?$", RegexOptions.Compiled);
     /// <summary>An exception at an address in no module (a bad code pointer was called): located at the first stack frame
     /// that names a module.</summary>
-    private static readonly Regex NoModule = new(@"^Unhandled exception ""(?<exc>[^""]+)"" at (?<addr>0x[0-9A-F]+)\s*$", RegexOptions.Compiled);
+    private static readonly Regex NoModule = new(@"^Unhandled exception (?:""(?<exc>[^""]+)"" )?at (?<addr>0x[0-9A-F]+)\s*$", RegexOptions.Compiled);
+    /// <summary>What stands for the exception when Crash Logger names none ("Unhandled exception at 0x7FFE... ntdll.dll+0112FC5":
+    /// damaged memory that Windows itself noticed, for one).</summary>
+    internal const string UnnamedException = "unnamed exception";
+    private static string ExceptionName(Match m) => m.Groups["exc"] is { Success: true } g ? g.Value : UnnamedException;
     /// <summary>Trainwreck's probable call stack: "[0 ] 0x7FF6... SkyrimSE.exe+026FDD3 [function]".</summary>
     private static readonly Regex TwFrame = new(@"^\s*\[\s*(?<n>\d+)\s*\]\s+0x[0-9A-F]+\s+(?<mod>\S+?|[^\t+\[\]]+?\.(?:dll|exe))\+(?<off>[0-9A-F]+)\b", RegexOptions.Compiled);
     /// <summary>The time in a crash log's file name: crash-2026-12-18-02-00-15.log (Crash Logger) or 2024-06-19-00-32-32.log
@@ -249,14 +261,14 @@ public static class CrashLogs
             else if (log.Game == null && (line.StartsWith("Skyrim ", StringComparison.Ordinal) || line.StartsWith("SkyrimSE v", StringComparison.Ordinal) ||
                                           line.StartsWith("SkyrimVR v", StringComparison.Ordinal))) log.Game = line;
             else if (log.Logger == null && HelpText.LoggerOf(line) is { } logger) log.Logger = logger;
-            else if (Exception.Match(line) is { Success: true } e)
+            else if (Exception.Match(line) is { Success: true } e && Counts(e))
             {
-                log.Exception = e.Groups["exc"].Value;
+                log.Exception = ExceptionName(e);
                 log.Location = $"{e.Groups["mod"].Value}+{e.Groups["off"].Value}";
                 log.Instruction = e.Groups["ins"].Success ? e.Groups["ins"].Value.Split('|')[0].Trim() : null;
             }
-            else if (log.Location.Length == 0 && NoModule.Match(line) is { Success: true } nm)
-                (log.Exception, noModule) = (nm.Groups["exc"].Value, nm.Groups["addr"].Value);
+            else if ((log.Location.Length == 0 || log.Exception == UnnamedException) && NoModule.Match(line) is { Success: true } nm && Counts(nm))
+                (log.Exception, noModule, log.Location, log.Instruction) = (ExceptionName(nm), nm.Groups["addr"].Value, "", null);
             else if (Uptime.Match(line) is { Success: true } u && TimeSpan.TryParse(u.Groups["t"].Value, CultureInfo.InvariantCulture, out var up))
                 log.Uptime = up;
             else if (section is "SKSE PLUGINS:" or "SCRIPT EXTENDER PLUGINS:" && line.Trim() is var sp && sp.IndexOf(".dll", StringComparison.OrdinalIgnoreCase) is > 0 and var at)
@@ -304,6 +316,9 @@ public static class CrashLogs
             catch (IOException) { }
         return log;
 
+        // a line without a name never replaces what a line with a name said
+        bool Counts(Match m) => m.Groups["exc"].Success || log.Exception.Length == 0;
+
         void Located(string mod, string off)
         {
             if (noModule == null || log.Location.Length > 0) return;
@@ -324,10 +339,14 @@ public static class CrashLogs
     /// SKSE\Plugins\&lt;dll&gt;), the group seen last first.</summary>
     /// <param name="profileOf">the MO2 profile of the session a crash log came from (null = unknown); with
     /// <paramref name="profile"/> (the workspace's), a group whose crashes all came from another profile does not count.</param>
+    /// <param name="runtime">the game version installed now (null = unknown): a group whose crashes all happened on another one is old,
+    /// stands last and does not count.</param>
     public static CrashReport Triage(string folder, IReadOnlyList<CrashLog> logs, VirtualData? data, IReadOnlyList<CrashVerdict>? verdicts = null,
-        Func<CrashLog, string?>? profileOf = null, string? profile = null)
+        Func<CrashLog, string?>? profileOf = null, string? profile = null, string? runtime = null)
     {
-        var report = new CrashReport { Folder = folder, Logs = logs.Count };
+        var report = new CrashReport { Folder = folder, Logs = logs.Count, Runtime = HelpText.GameOf(runtime) };
+        string? Old(IEnumerable<CrashLog> of) => report.Runtime != null && of.All(l => HelpText.GameOf(l.Game) is { } then && then != report.Runtime)
+            ? HelpText.GameOf(of.MaxBy(l => l.Time)!.Game) : null;
         var parsed = logs.Where(l => l.Location.Length > 0).ToList();
         report.Parsed = parsed.Count;
         report.Unparsed = logs.Where(l => l.Location.Length == 0).Select(l => l.File).ToList();
@@ -341,7 +360,7 @@ public static class CrashLogs
             data?.Winner($"skse/plugins/{dll}") is { } w ? $"mod '{w.Layer}'" : "a DLL no mod of this list has";
         // the player record and the script VM sit near most crashes: shown, but not as a lead
         // newest first: a crash of two years ago on another game version must not stand above yesterday's
-        foreach (var g in parsed.GroupBy(l => $"{l.Exception} at {l.Location}").OrderByDescending(g => g.Max(l => l.Time)).ThenByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
+        foreach (var g in parsed.GroupBy(l => $"{l.Exception} at {l.Location}").OrderBy(g => Old(g) != null).ThenByDescending(g => g.Max(l => l.Time)).ThenByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
         {
             var list = g.OrderBy(l => l.Time).ToList();
             var first = list[0];
@@ -365,7 +384,7 @@ public static class CrashLogs
                 ShortestUptime = list.Min(l => l.Uptime), LongestUptime = list.Max(l => l.Uptime),
                 Dlls = dlls, Plugins = plugins, ObjectTypes = types, Number = report.Groups.Count + 1,
                 Explained = list.Where(l => l.Explained != null).Reverse().Take(3).Select(l => $"{Path.ChangeExtension(l.File, ".html")}: {l.Explained}").ToList(),
-                Game = list.LastOrDefault(l => l.Game != null)?.Game, Logger = list.LastOrDefault(l => l.Logger != null)?.Logger,
+                Game = list.LastOrDefault(l => l.Game != null)?.Game, Logger = list.LastOrDefault(l => l.Logger != null)?.Logger, OldGame = Old(list),
             };
             // code puts a crash on a mod only when it happened in that mod's own DLL
             var codeMod = !Hosts.Contains(module) && data?.Winner($"skse/plugins/{module}") is { } owner && owner.Layer != VirtualData.GameLayer
@@ -404,7 +423,7 @@ public static class CrashLogs
                 group.OtherProfileOnly = true;
                 group.Profiles = ["another list (its SKSE plugins are mostly not in this one)"];
             }
-            group.Counts = group.Mod != null && !group.OtherProfileOnly &&
+            group.Counts = group.Mod != null && !group.OtherProfileOnly && group.OldGame == null &&
                            v?.Verdict switch { "harmless" => false, "fixed" => group.Reopened, _ => true };
             report.Groups.Add(group);
         }
@@ -470,12 +489,15 @@ public static class CrashLogs
                       "plugin, kind, cell and order (a good guess, not a fact of the log).").AppendLine();
         foreach (var g in r.Groups)
         {
+            if (g.OldGame != null && r.Groups.First(x => x.OldGame != null) == g) sb.AppendLine($"# {r.OldHead}").AppendLine();
             sb.AppendLine($"## {g.Number}. {g.Files.Count}x {g.Location}{(g.AddressId != null ? $" (Address Library id {g.AddressId})" : "")} - in {g.Where}" +
                           $"{(g.Family != null ? $" - family {g.Family} ({g.FamilyLabel})" : "")}");
             sb.AppendLine($"- verdict: {(g.Verdict ?? "none")}{(g.Reopened ? " - REOPENED: it crashed again after" : "")}" +
                           $"{(g.CameBackSay != null ? $"{(g.Reopened ? "," : " -")} {g.CameBackSay}" : "")}" +
                           $"{(g.VerdictNote is { Length: > 0 } vn ? $" ({vn})" : "")}; put on: {g.Mod ?? "no mod"}" +
                           $"{(g.Counts ? " - counts against its stability" : "")}");
+            if (g.OldGame != null) sb.AppendLine($"- it happened on game version {g.OldGame}");
+            foreach (var k in g.KnownFixes.Where(_ => g.OldGame != null)) sb.AppendLine($"- {k.Say}");
             foreach (var c in g.KnownCauses) sb.AppendLine($"- {c.Line}");
             sb.AppendLine($"- {g.Exception}{(g.Instruction != null ? $", instruction `{g.Instruction}`" : "")}");
             for (var i = 0; i < g.Near.Count; i++) sb.AppendLine($"- {(i == 0 ? "nearest object" : "also near")}: {g.Near[i].Say}");

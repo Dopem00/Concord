@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
 using Concord.Core.Mo2;
+using Concord.Core.Vfs;
 using Concord.Core.Verify;
 using Concord.Core.Work;
 using static Concord.Tests.NexusContentsFixtures;
@@ -74,7 +75,7 @@ public static class WontStartTests
         /// <summary>SKSE's log, a minute after the DLLs; "X.dll!reason" = that one failed.</summary>
         public void Log(params string[] dlls)
         {
-            var sb = new StringBuilder("SKSE64 runtime: initialize (version = 2.2.6 010604920)\n");
+            var sb = new StringBuilder($"SKSE64 runtime: initialize (version = 2.2.6 {Concord.Core.Extract.SkseDll.Pack(Game):X8} 0, os = 6.2 (9200))\n");
             foreach (var d in dlls.Select(x => x.Split('!')))
                 sb.Append($"checking plugin {d[0]}\n").Append($"plugin {d[0]} (00000001 {Path.GetFileNameWithoutExtension(d[0])} 00000001) {(d.Length > 1 ? d[1] : "loaded correctly")} (handle {(d.Length > 1 ? 0 : 1)})\n");
             Bytes("My Games/SKSE/skse64.log", Encoding.ASCII.GetBytes(sb.ToString()));
@@ -149,6 +150,16 @@ public static class WontStartTests
     {
         var (o, e) = (new StringWriter(), new StringWriter());
         return (Concord.Cli.Program.RunCatalog(args, o, e), o.ToString(), e.ToString());
+    }
+
+    /// <summary>What "The game does not start" in "What do you see in the game?" says about the healthy list.</summary>
+    internal static SymptomReport NoStartOfAHealthyList()
+    {
+        using var rig = new Rig();
+        WontStart.FileVersion = f => Path.GetFileName(f) == "SkyrimSE.exe" ? rig.Game : Path.GetFileName(f).StartsWith("skse64_") ? "0.2.2.6" : null;
+        var profile = new Instance(rig.Root).Profile("Test");
+        try { return Symptoms.Run(Symptoms.Load().First(s => s.Id == "no-start"), profile, VirtualData.Build(profile), new WontStartInput { MyGames = rig.MyGames, Now = Now }); }
+        finally { WontStart.FileVersion = WontStart.WindowsVersion; }
     }
 
     // ------------------------------------------------------------------------------------------------ the list as a whole
@@ -258,6 +269,24 @@ public static class WontStartTests
         var r = rig.Run();
         Assert.True(r.Findings.All(f => f.Check == 8 && f.Severity == WontStart.Unknown), "at most the crash logger is asked for: " + string.Join(" | ", r.Findings.Select(f => f.Title)));
         Assert.Equal("not needed,not needed,not needed", string.Join(",", r.Checks.Where(c => c.Number is 2 or 3 or 7).Select(c => c.State)), "the SKSE checks do not apply");
+    }
+
+    /// <summary>.NET Script Framework writes the crash logs of many lists for 1.5.97, into its own folder; on 1.6 it does not run.</summary>
+    [Test]
+    public static void NET_Script_Framework_is_a_crash_logger_before_1_6()
+    {
+        using var rig = new Rig();
+        Directory.Delete(rig.P("mods/Crash Logger/SKSE"), true);
+        rig.Bytes("overwrite/NetScriptFramework/Crash/old.txt", [1]);
+        string Eight() => string.Join(",", rig.Run().Findings.Where(f => f.Check == 8).Select(f => f.Kind));
+        rig.Game = "1.5.97.0";
+        Assert.Equal("no-crash-logger", Eight(), "old logs in Overwrite are no crash logger");
+        rig.Bytes("mods/Dll Mod/NetScriptFramework/Plugins/Some.dll", [1]);
+        Assert.True(Eight() != "other-crash-logger", "a mod with a plugin for it is not the framework: " + Eight());
+        rig.Bytes("mods/Dll Mod/NetScriptFramework/NetScriptFramework.config.txt", [1]);
+        Assert.Equal("other-crash-logger", Eight(), "1.5.97");
+        rig.Game = GameVersion;
+        Assert.Equal("no-crash-logger", Eight(), "1.6");
     }
 
     [Test]
@@ -388,6 +417,7 @@ public static class WontStartTests
         using var rig = new Rig { Game = "1.6.640.0" };
         File.Move(rig.P("game/skse64_1_6_1170.dll"), rig.P("game/skse64_1_6_640.dll"));
         rig.Bytes("mods/Address Library/SKSE/Plugins/versionlib-1-6-640-0.bin", Library(1, 6, 640));
+        rig.Log("DllMod.dll", "CrashLogger.dll");
         rig.Mod("New Mod", ("New.esp", Plugin(1.71f, 0)));
         var f = Only(rig.Run(), 6, WontStart.May);
         Assert.Contains("New.esp", f.Title + f.What, "the plugin");
@@ -437,6 +467,18 @@ public static class WontStartTests
         rig.Bytes($"logs/usvfs-{at.AddMinutes(-5):yyyy-MM-dd_HH-mm-ss}.log", Encoding.ASCII.GetBytes($"inithooks called for SkyrimSE.exe\n{rig.P("profiles")}\\Other\\plugins.txt\n"));
         File.SetLastWriteTimeUtc(Directory.GetFiles(rig.P("logs")).Single(), at.AddMinutes(1));
         Assert.Contains("Other", Only(rig.Run(), 7, WontStart.Unknown).What, "whose log it is");
+    }
+
+    [Test]
+    public static void SKSEs_log_of_another_copy_of_the_game_does_not_count()
+    {
+        using var rig = new Rig();
+        rig.Log("DllMod.dll!disabled, incompatible with current version of the game");
+        var log = rig.P("My Games/SKSE/skse64.log");
+        var at = File.GetLastWriteTimeUtc(log);
+        File.WriteAllText(log, File.ReadAllText(log).Replace("checking plugin", "plugin directory = C:\\Another Skyrim\\Data\\SKSE\\Plugins\\\nchecking plugin"));
+        File.SetLastWriteTimeUtc(log, at);
+        Assert.Contains("another copy of the game", Only(rig.Run(), 7, WontStart.Unknown).What, "says why");
     }
 
     // ------------------------------------------------------------------------------------------------ 8 the crash log
@@ -596,6 +638,7 @@ public static class WontStartTests
         using var rig = new Rig { Game = "1.6.640.0" };
         File.Move(rig.P("game/skse64_1_6_1170.dll"), rig.P("game/skse64_1_6_640.dll"));
         rig.Bytes("mods/Address Library/SKSE/Plugins/versionlib-1-6-640-0.bin", Library(1, 6, 640));
+        rig.Log("DllMod.dll", "CrashLogger.dll");
         File.WriteAllText(rig.P("game/Skyrim.ccc"), "ccBroken.esl\r\nccNew.esl\r\n");
         rig.Bytes("game/Data/ccBroken.esl", []);
         rig.Bytes("game/Data/ccNew.esl", Plugin(1.71f, 0));

@@ -30,6 +30,12 @@ public sealed class ConnectResult
     public string? Backup { get; set; }
     public List<string> Notes { get; set; } = [];
     public int Exit { get; set; }
+    /// <summary>What a player added to the entry that is replaced, by name only (a value may be a key): env X, args, timeout.</summary>
+    public List<string>? OwnSettings { get; set; }
+    /// <summary>They are in the new entry too.</summary>
+    public bool OwnSettingsStay { get; set; }
+    /// <summary>Where the entry as it was is kept until they are in the new one (Connect.KeptFile).</summary>
+    public string? OwnSettingsFile { get; set; }
     /// <summary>An earlier run of this change was stopped half way (Connect.Stopped).</summary>
     [System.Text.Json.Serialization.JsonIgnore] internal bool Resumed { get; set; }
 }
@@ -87,12 +93,14 @@ public static class Connect
     // ---------------- stopped half way ----------------
 
     /// <summary>A change on record before its first write (connect.json "pending app part"), gone when it was done. Still
-    /// there later: Concord was stopped in it (review 22 Dec, C). Was: the server it takes out to put its own in.</summary>
+    /// there later: Concord was stopped in it (review 22 Dec, C). Was: the server it takes out to put its own in; Kept: the
+    /// file with that whole entry, when a player added something to it.</summary>
     internal sealed class Pending
     {
         public string What { get; set; } = "";
         public string Again { get; set; } = "";
         public string? Was { get; set; }
+        public string? Kept { get; set; }
         public DateTime When { get; set; }
         public int Pid { get; set; }
     }
@@ -105,7 +113,7 @@ public static class Connect
         var earlier = LoadRecord(env, key)?.Deserialize<Pending>(Util.Json.Options);
         r.Resumed = earlier != null;
         if (!r.DryRun)
-            SaveRecord(env, key, JsonSerializer.SerializeToNode(new Pending { What = what, Again = again, Was = earlier?.Was, When = DateTime.UtcNow, Pid = Environment.ProcessId }, Util.Json.Options));
+            SaveRecord(env, key, JsonSerializer.SerializeToNode(new Pending { What = what, Again = again, Was = earlier?.Was, Kept = earlier?.Kept, When = DateTime.UtcNow, Pid = Environment.ProcessId }, Util.Json.Options));
     }
 
     /// <summary>The change is through, or refused with nothing half done; a repeat that failed leaves the note of the first stop.</summary>
@@ -114,11 +122,11 @@ public static class Connect
         if (!r.DryRun && !(r.Resumed && r.State is "failed" or "unavailable" or "toml-error")) SaveRecord(env, PendingKey + r.App + " " + r.Part, null);
     }
 
-    private static void Was(ConnectResult r, AppEnv env, string? command)
+    private static void Was(ConnectResult r, AppEnv env, string? command, string? kept)
     {
         var key = PendingKey + r.App + " " + r.Part;
         if (LoadRecord(env, key)?.Deserialize<Pending>(Util.Json.Options) is not { } p) return;
-        p.Was = command;
+        (p.Was, p.Kept) = (command, kept);
         SaveRecord(env, key, JsonSerializer.SerializeToNode(p, Util.Json.Options));
     }
 
@@ -136,7 +144,7 @@ public static class Connect
             try { if (key.StartsWith(PendingKey, StringComparison.Ordinal)) p = node.Deserialize<Pending>(Util.Json.Options); }
             catch (JsonException) { }
             if (p == null || (p.Pid != Environment.ProcessId && Util.AtomicFile.Alive(p.Pid, p.When))) continue;
-            list.Add(($"Concord was stopped on {p.When.ToLocalTime():yyyy-MM-dd HH:mm} while it was {p.What}, so that may be only half done.{(p.Was != null ? $" Before, the server there was: {p.Was}." : "")}", p.Again));
+            list.Add(($"Concord was stopped on {p.When.ToLocalTime():yyyy-MM-dd HH:mm} while it was {p.What}, so that may be only half done.{(p.Was != null ? $" Before, the server there was: {p.Was}." : "")}{(File.Exists(p.Kept) ? $" That entry, with your own settings in it, is kept in {p.Kept}." : "")}", p.Again));
         }
         return list;
     }
@@ -150,6 +158,13 @@ public static class Connect
         List<string[]> cmds;
         bool there;
         string? before = null;   // the entry --replace takes out
+        string? moved = null;    // that entry with this houseCARL in it, when a player added something to it
+        string? kept = null;     // the file that entry is kept in until its settings are in the new one
+        // stopped after the old entry was out: what the player had added to it is in that file
+        var half = r.Resumed && r.Action == "add" && LoadRecord(env, PendingKey + r.App + " " + r.Part)?.Deserialize<Pending>(Util.Json.Options)?.Kept is { } k && File.Exists(k) ? k : null;
+        var on = LoadRecord(env, HouseCarlKey)?.Deserialize<HouseCarlRecord>(Util.Json.Options);
+        // a player's own settings can hold a key, so no text shows that entry
+        string Line(string[] c) => "claude " + string.Join(" ", c.Select(a => a == moved ? $"<the entry as it is, starting {houseCarl}>" : Quote(a)));
         switch (r.Part)
         {
             case "server":
@@ -157,8 +172,9 @@ public static class Connect
                 cmds = r.Action == "add" ? [["mcp", "add", "--scope", "user", "concord", "--", concordExe, "mcp"]] : [["mcp", "remove", "--scope", "user", "concord"]];
                 // a "concord" entry that starts ANOTHER Concord (a dev build, an older folder) is not this one's: never
                 // "already done", never removed by undo; named, and replaced only when asked (AI test 21 Dec, finding 1)
-                if (there && detected.ConcordAt is { } at && !AiApps.Starts(at, concordExe))
+                if (there && detected.ConcordAt is { } line && !AiApps.Starts(line, concordExe))
                 {
+                    var at = AiApps.Shown(line);
                     r.File = detected.ConfigFile;
                     if (r.Action == "undo")
                         return Done(r, "exists-outside", 2, $"Claude Code's \"concord\" server starts another Concord ({at}), not this one ({concordExe}): " +
@@ -169,7 +185,9 @@ public static class Connect
                     cmds = [["mcp", "remove", "--scope", "user", "concord"], .. cmds];
                     there = false;
                     before = at;
+                    Moved(r, detected.ConfigFile, "concord", [], concordExe);
                 }
+                else if (half != null && !there) Moved(r, half, "concord", [], concordExe);
                 break;
             case "housecarl":
                 there = detected.HouseCarl == true;
@@ -178,13 +196,31 @@ public static class Connect
                 if (there && !detected.HouseCarlByConcord)
                 {
                     r.File = detected.ConfigFile;
-                    var hcAt = detected.HouseCarlAt is { } c ? $" ({c})" : "";
+                    var hcAt = detected.HouseCarlAt is { } c ? $" ({AiApps.Shown(c)})" : "";
                     return r.Action == "undo"
                         ? Done(r, "exists-outside", 2, $"Claude Code's \"housecarl\" server{hcAt} was not added by Concord: left as it is. Remove it yourself (claude mcp remove --scope user housecarl) if you do not want it")
                         : Done(r, "exists-outside", 2, $"Claude Code has its own \"housecarl\" server already{hcAt}, not added by Concord: left as it is; nothing to do");
                 }
                 if (r.Action == "add" && houseCarl == null) return Done(r, "unavailable", 2, "houseCARL is not installed: get it first (Nexus 181738), then add it to Claude Code");
                 cmds = r.Action == "add" ? [["mcp", "add", "--scope", "user", "housecarl", "--", houseCarl!]] : [["mcp", "remove", "--scope", "user", "housecarl"]];
+                // Concord's own entry for a houseCARL in another place (an old Concord folder with its tools\), as in TomlBlock
+                List<string> from = [.. new[] { on?.Command, on?.Was }.OfType<string>()];
+                if (half != null && !there)
+                {
+                    moved = Moved(r, half, "housecarl", from, houseCarl!);
+                    if (claude == null) r.OwnSettingsStay = false;
+                    else if (moved != null) cmds[0] = ["mcp", "add-json", "--scope", "user", "housecarl", moved];
+                }
+                else if (r.Action == "add" && there && detected.HouseCarlAt is { } oldHc && !AiApps.Starts(oldHc, houseCarl!))
+                {
+                    cmds = [["mcp", "remove", "--scope", "user", "housecarl"], .. cmds];
+                    there = false;
+                    before = AiApps.Shown(oldHc);
+                    r.Notes.Add($"Claude Code starts houseCARL from {before}, not {houseCarl}: it is added again from here");
+                    moved = Moved(r, detected.ConfigFile, "housecarl", from, houseCarl!);
+                    if (claude == null) r.OwnSettingsStay = false;   // the lines shown are run by hand: no values in them
+                    else if (moved != null) cmds[1] = ["mcp", "add-json", "--scope", "user", "housecarl", moved];
+                }
                 break;
             case "plugin":
                 there = detected.Plugin == true;
@@ -195,7 +231,7 @@ public static class Connect
                     ? [["plugin", "marketplace", "add", pluginDir], ["plugin", "install", "concord@concord", "--scope", "user"]]
                     : [["plugin", "uninstall", "concord@concord", "--scope", "user"], ["plugin", "marketplace", "remove", "concord"]];
                 // stopped (now or by an earlier Concord) between the two: the marketplace is there without its plugin
-                if (!there && AiApps.PluginMarketplaceDir(env) is { } half && SameDir(half, pluginDir))
+                if (!there && AiApps.PluginMarketplaceDir(env) is { } market && SameDir(market, pluginDir))
                 {
                     cmds.RemoveAt(0);
                     there = r.Action == "undo";
@@ -214,14 +250,30 @@ public static class Connect
                 return Done(r, "unavailable", 2, "Claude Code takes Concord's skills and helpers as its plugin: use --part plugin");
         }
         r.File = detected.ConfigFile;
+        var server = r.Part == "housecarl" ? "housecarl" : "concord";
         var what = r.Part == "plugin" ? "Concord's plugin" : r.Part == "housecarl" ? "houseCARL" : "Concord";
-        if (r.Action == "add" && there) return Done(r, "already", 0, $"{what} is in Claude Code already; nothing to do");
+        if (r.Action == "add" && there)
+        {
+            // stopped after the new entry was in
+            if (half != null && Moved(new(), half, server, [.. new[] { on?.Command, on?.Was }.OfType<string>()], houseCarl ?? "") is { } asked && Lost(asked, EntryOf(detected.ConfigFile, server)).Count == 0)
+            {
+                if (!r.DryRun) File.Delete(half);
+            }
+            else if (half != null) r.Notes.Add(Stays(half));
+            return Done(r, "already", 0, $"{what} is in Claude Code already; nothing to do");
+        }
         if (r.Action == "undo" && !there)
         {
             if (r.Part == "housecarl" && !r.DryRun && LoadRecord(env, HouseCarlKey) != null) SaveRecord(env, HouseCarlKey, null);
             return Done(r, "not-added", 0, $"{what} is not in Claude Code; nothing to undo");
         }
-        foreach (var c in cmds) r.Changes.Add(new("run", "claude", "claude " + string.Join(" ", c.Select(Quote))));
+        foreach (var c in cmds) r.Changes.Add(new("run", "claude", Line(c)));
+        if (r.OwnSettings != null && claude != null) r.OwnSettingsFile = kept = half ?? KeptFile(env, server);
+        // said before the change; a run says it as it went
+        if (r.OwnSettings is { } own && (r.DryRun || claude == null))
+            r.Notes.Add(r.OwnSettingsStay ? $"your own settings in that entry go along: {string.Join(", ", own)}"
+                : $"your own settings in that entry are not taken along: {string.Join(", ", own)}. " + (kept == null ? "Write them down first and add them again afterwards"
+                    : $"Concord keeps the old entry in {kept}, so you can add them again"));
         r.Notes.Add("Claude Code's own command changes its settings; Concord does not edit .claude.json");
         // the dry run says it too: the window's Add button runs exactly what the dry run promised, and with no `claude` the
         // run ended "unavailable" (exit 2) while the window said Done (rctest1221)
@@ -230,16 +282,21 @@ public static class Connect
         // on record before the command, so an entry it leaves is known as Concord's
         var earlier = r.Part == "housecarl" ? LoadRecord(env, HouseCarlKey) : null;
         if (r.Part == "housecarl" && r.Action == "add")
-            SaveRecord(env, HouseCarlKey, JsonSerializer.SerializeToNode(new HouseCarlRecord { Command = houseCarl!, Added = DateTime.Now }, Util.Json.Options));
-        var entry = before != null ? Entry(detected.ConfigFile, "concord") : null;
-        if (before != null) Was(r, env, before);
+            SaveRecord(env, HouseCarlKey, JsonSerializer.SerializeToNode(new HouseCarlRecord { Command = houseCarl!, Was = OldHouseCarl(on, detected.HouseCarlAt) ?? on?.Was, Added = DateTime.Now }, Util.Json.Options));
+        var entry = before != null ? Entry(detected.ConfigFile, server) : null;
+        if (before != null)
+        {
+            Was(r, env, before, kept);   // names the file first: a stop between the two leaves no copy nobody knows of
+            if (kept != null)
+                Util.AtomicFile.WriteAllText(kept, new JsonObject { ["mcpServers"] = new JsonObject { [server] = JsonNode.Parse(entry!) } }.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        }
         var (marketAdded, taken) = (false, false);
         foreach (var c in cmds)
         {
             var (code, output) = RunProgram(claude, c);
             if (code != 0)
             {
-                var failed = $"`claude {string.Join(" ", c.Select(Quote))}` failed (exit {code}): {output.Trim()}";
+                var failed = $"`{Line(c)}` failed (exit {code}): {output.Trim()}";
                 // the plugin is two commands: a marketplace added here without its plugin is taken out again (C28)
                 if (marketAdded)
                 {
@@ -249,29 +306,88 @@ public static class Connect
                 }
                 if (r.Part == "housecarl" && r.Action == "add") SaveRecord(env, HouseCarlKey, earlier);
                 // --replace took the other Concord's entry out and could not put this one in: that one comes back
-                if (taken)
-                    failed += entry != null && RunProgram(claude, ["mcp", "add-json", "--scope", "user", "concord", entry]).Code == 0
-                        ? "; the entry that was there before is back" : $"; the entry that was there before is gone, it started: {before}";
+                var back = taken && entry != null && RunProgram(claude, ["mcp", "add-json", "--scope", "user", server, entry]).Code == 0;
+                if (taken) failed += back ? "; the entry that was there before is back" : $"; the entry that was there before is gone, it started: {before}";
+                if (kept != null && before != null && (!taken || back && Lost(entry!, EntryOf(detected.ConfigFile, server)).Count == 0)) File.Delete(kept);
+                else if (kept != null) r.Notes.Add(Stays(kept));
                 return Done(r, "failed", 1, failed);
             }
             if (c is ["plugin", "marketplace", "add", ..]) marketAdded = true;
             if (before != null && c is ["mcp", "remove", ..]) taken = true;
         }
         if (r.Part == "housecarl" && r.Action == "undo") SaveRecord(env, HouseCarlKey, null);
+        if (r.OwnSettings is { } mine)
+        {
+            r.OwnSettingsStay = moved != null;
+            var left = moved != null ? Lost(moved, EntryOf(detected.ConfigFile, server)) : mine;
+            var along = mine.Except(left).ToList();
+            if (along.Count > 0) r.Notes.Add($"your own settings in that entry went along: {string.Join(", ", along)}");
+            if (left.Count == 0) File.Delete(kept!);
+            else r.Notes.Add($"{(moved != null ? "Claude Code did not take these settings" : "your own settings in that entry are not in the new one")}: {string.Join(", ", left)}. {Stays(kept!)}");
+        }
+        if (r.Part == "housecarl" && r.Action == "add") SaveRecord(env, HouseCarlKey, JsonSerializer.SerializeToNode(new HouseCarlRecord { Command = houseCarl!, Added = DateTime.Now }, Util.Json.Options));
         return Done(r, r.Action == "add" ? "added" : "removed", 0,
             r.Action == "add" ? $"{what} added to Claude Code: start a new session (or /mcp) to see it" : $"{what} removed from Claude Code");
     }
 
-    /// <summary>A server's whole entry in Claude Code's file, as one line for `claude mcp add-json`. claude.cmd runs through
-    /// cmd.exe, which gives these signs a meaning of their own: as JSON escapes they have none.</summary>
-    private static string? Entry(string? file, string server)
+    /// <summary>A server's whole entry in Claude Code's file, as one line for `claude mcp add-json`.</summary>
+    private static string? Entry(string? file, string server) => EntryOf(file, server) is { } e ? OneLine(e) : null;
+
+    private static JsonObject? EntryOf(string? file, string server)
     {
-        try
-        {
-            if (file == null || JsonNode.Parse(File.ReadAllText(file))?["mcpServers"]?[server] is not JsonObject e) return null;
-            return e.ToJsonString().Replace("%", "\\u0025").Replace("^", "\\u005E").Replace("|", "\\u007C").Replace("!", "\\u0021");
-        }
+        try { return file == null ? null : JsonNode.Parse(File.ReadAllText(file))?["mcpServers"]?[server] as JsonObject; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { return null; }
+    }
+
+    /// <summary>The settings of an entry that are not in the one Claude Code has now.</summary>
+    private static List<string> Lost(string asked, JsonObject? now)
+    {
+        List<string> lost = [];
+        foreach (var (key, value) in JsonNode.Parse(asked)!.AsObject())
+            if (key == "env" && value is JsonObject vars) lost.AddRange(vars.Where(v => !JsonNode.DeepEquals(v.Value, now?["env"]?[v.Key])).Select(v => "env " + v.Key));
+            else if (!JsonNode.DeepEquals(value, now?[key])) lost.Add(key);
+        return lost;
+    }
+
+    /// <summary>In Concord's own folder: the entry that is taken out, until the player's settings are in the new one.</summary>
+    private static string KeptFile(AppEnv env, string server)
+    {
+        string Name(string n) => Path.Combine(Path.GetDirectoryName(RecordFile(env))!, $"claude-code-{server}-before{n}.json");
+        var file = Name("");
+        for (var n = 2; File.Exists(file); n++) file = Name($"-{n}");
+        return file;
+    }
+
+    private static string Stays(string kept) => $"The old entry is kept in {kept}. A setting in it can be a key: delete that file when you no longer need it";
+
+    /// <summary>claude.cmd runs through cmd.exe, which gives these signs a meaning of their own: as JSON escapes they have none.</summary>
+    private static string OneLine(JsonObject e) =>
+        e.ToJsonString().Replace("%", "\\u0025").Replace("^", "\\u005E").Replace("|", "\\u007C").Replace("!", "\\u0021");
+
+    /// <summary>The entry with another program in the place of from, when a player added something to it (named in
+    /// r.OwnSettings); null when there is nothing of theirs in it, or no word of it is that program alone.</summary>
+    private static string? Moved(ConnectResult r, string? file, string server, List<string> from, string to)
+    {
+        if (EntryOf(file, server) is not { } e) return null;
+        bool Is(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) && from.Any(f => SameDir(s.Trim('"'), f));
+        List<string> own = [];
+        foreach (var (key, value) in e)
+            if (key == "env" && value is JsonObject vars) own.AddRange(vars.Select(v => "env " + v.Key));
+            // "mcp" is the one argument `connect` itself gives the concord server
+            else if (key == "args" && value is JsonArray words) { if (words.Any(w => server != "concord" || w?.ToString() != "mcp")) own.Add(key); }
+            else if (key is not ("type" or "command")) own.Add(key);
+        if (own.Count == 0) return null;
+        r.OwnSettings = own;
+        // Claude Code refuses an entry with one of these that is no text, a wait that is no number and an alwaysLoad that is no yes or no
+        bool Text(JsonNode? n) => n?.GetValueKind() == JsonValueKind.String;
+        if (e["env"] is JsonObject env && !env.All(v => Text(v.Value)) || e["args"] is JsonArray all && !all.All(Text)
+            || e["timeout"] is { } wait && wait.GetValueKind() != JsonValueKind.Number || e["alwaysLoad"] is { } always && always.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False)) return null;
+        var at = e["args"] is JsonArray args ? args.ToList().FindIndex(Is) : -1;
+        if (Is(e["command"])) e["command"] = to;
+        else if (at >= 0) e["args"]![at] = to;
+        else return null;
+        r.OwnSettingsStay = true;
+        return OneLine(e);
     }
 
     private const string HouseCarlKey = "claude-code housecarl";
@@ -280,12 +396,17 @@ public static class Connect
     private sealed class HouseCarlRecord
     {
         public string Command { get; set; } = "";
+        /// <summary>The one the entry started before, until the change to Command is through.</summary>
+        public string? Was { get; set; }
         public DateTime Added { get; set; }
     }
 
+    private static string? OldHouseCarl(HouseCarlRecord? on, string? commandLine) =>
+        commandLine == null ? null : new[] { on?.Command, on?.Was }.FirstOrDefault(c => c is { Length: > 0 } && AiApps.Starts(commandLine, c));
+
     /// <summary>Did Concord add Claude Code's "housecarl" entry: its record names the program that entry starts.</summary>
     public static bool AddedHouseCarl(AppEnv env, string commandLine) =>
-        LoadRecord(env, HouseCarlKey)?.Deserialize<HouseCarlRecord>(Util.Json.Options) is { Command.Length: > 0 } rec && AiApps.Starts(commandLine, rec.Command);
+        OldHouseCarl(LoadRecord(env, HouseCarlKey)?.Deserialize<HouseCarlRecord>(Util.Json.Options), commandLine) != null;
 
     // ---------------- Codex ----------------
 
@@ -363,6 +484,7 @@ public static class Connect
                 if (command == null || at == null || AiApps.Starts(at, command))
                     return Done(r, "already", 0, $"[mcp_servers.{table}] is in Codex's config.toml already (Concord's block); nothing to do");
                 // Concord's block, but it starts a program in an old place: out with it, in with the one for this place
+                at = AiApps.Shown(at);
                 var stale = $"Concord's [mcp_servers.{table}] in {file} starts {at}, not {command}";
                 if (r.DryRun)
                 {
@@ -520,17 +642,154 @@ public static class Connect
 
     private sealed class GuideRecord
     {
-        public List<string[]> Files { get; set; } = [];  // [path, sha256]
+        public List<string[]> Files { get; set; } = [];  // [path, sha256]; while a newer version is copied over it also the sha256 before
         public List<string> Dirs { get; set; } = [];
+        /// <summary>What the copy left out because the user had deleted it: after a stop, a missing file that is not named here was never written.</summary>
+        public List<string>? Out { get; set; }
+    }
+
+    /// <summary>The files Concord's skills and helpers become in Codex, with their content there.</summary>
+    private static List<(string To, Func<byte[]> Content)> GuideFiles(AppEnv env, string pluginDir)
+    {
+        var plan = new List<(string, Func<byte[]>)>();
+        var skillsFrom = Path.Combine(pluginDir, "skills");
+        if (Directory.Exists(skillsFrom))
+            foreach (var dir in Directory.GetDirectories(skillsFrom).Where(d => File.Exists(Path.Combine(d, "SKILL.md"))).Order(StringComparer.OrdinalIgnoreCase))
+                foreach (var f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories).Order(StringComparer.OrdinalIgnoreCase))
+                    plan.Add((Path.Combine(SkillsTo(env), Path.GetRelativePath(skillsFrom, f)), Path.GetFileName(f).Equals("SKILL.md", StringComparison.OrdinalIgnoreCase)
+                        ? () => Encoding.UTF8.GetBytes(File.ReadAllText(f).TrimEnd() + CodexSkillNote)
+                        : () => File.ReadAllBytes(f)));
+        var agentsFrom = Path.Combine(pluginDir, "agents");
+        if (Directory.Exists(agentsFrom))
+            foreach (var md in Directory.GetFiles(agentsFrom, "*.md").Order(StringComparer.OrdinalIgnoreCase))
+                plan.Add((Path.Combine(AgentsTo(env), Path.GetFileNameWithoutExtension(md) + ".toml"), () => Encoding.UTF8.GetBytes(AgentToml(File.ReadAllText(md)))));
+        return plan;
+    }
+
+    private static string SkillsTo(AppEnv env) => Path.Combine(env.Home, ".agents", "skills");
+    private static string AgentsTo(AppEnv env) => Path.Combine(env.CodexHome, "agents");
+    private static string GuideNote(AppEnv env, string to) => to.StartsWith(AgentsTo(env), StringComparison.OrdinalIgnoreCase) ? "a Concord helper as a Codex agent" : "a Concord skill";
+
+    /// <summary>What another version's copy in Codex lacks: the files to write (new, or Concord's as it copied them) and those
+    /// this version does not have any more. Files the user changed or deleted, and skills and agents of their own, are in neither.</summary>
+    /// <param name="stopped">Concord was stopped in a copy: a file of its record that is not there was never written, but for those in rec.Out</param>
+    private static (List<(string To, byte[] Bytes)> Write, List<string> Drop, List<string> Edited, List<string> Out) GuideChanges(AppEnv env, string pluginDir, GuideRecord rec, bool stopped = false)
+    {
+        var known = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in rec.Files) known[f[0]] = f[1..];
+        var plan = GuideFiles(env, pluginDir);
+        // the skill's folder: one that is there without a file of Concord's is the user's
+        string Skill(string to) => Path.Combine(SkillsTo(env), Path.GetRelativePath(SkillsTo(env), to).Split('\\', '/')[0]);
+        var theirs = plan.Where(p => !p.To.StartsWith(AgentsTo(env), StringComparison.OrdinalIgnoreCase)).Select(p => Skill(p.To)).Distinct()
+            .Where(d => Directory.Exists(d) && !known.Keys.Any(k => Skill(k).Equals(d, StringComparison.OrdinalIgnoreCase))).ToHashSet();
+        // a skill the user took out: its SKILL.md was copied and is gone
+        bool Gone(string to) => Path.Combine(Skill(to), "SKILL.md") is var s && known.ContainsKey(s) && !File.Exists(s);
+        var write = new List<(string, byte[])>();
+        var edited = new List<string>();
+        var left = new List<string>();
+        foreach (var (to, content) in plan)
+        {
+            if (!to.StartsWith(AgentsTo(env), StringComparison.OrdinalIgnoreCase) && theirs.Contains(Skill(to))) continue;
+            var bytes = content();
+            var now = File.Exists(to) ? Sha(File.ReadAllBytes(to)) : null;
+            if (now == Sha(bytes)) continue;
+            if (now == null && (stopped ? rec.Out?.Contains(to, StringComparer.OrdinalIgnoreCase) == true
+                    : known.ContainsKey(to) || !to.StartsWith(AgentsTo(env), StringComparison.OrdinalIgnoreCase) && Gone(to))) { left.Add(to); continue; }
+            if (now != null && known.GetValueOrDefault(to)?.Contains(now) != true) { edited.Add(to); continue; }
+            write.Add((to, bytes));
+        }
+        var planned = plan.Select(p => p.To).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var drop = new List<string>();
+        foreach (var (file, shas) in known.Where(k => !planned.Contains(k.Key) && File.Exists(k.Key)))
+            (shas.Contains(Sha(File.ReadAllBytes(file))) ? drop : edited).Add(file);
+        return (write, drop, edited, left);
+    }
+
+    /// <summary>Codex has skills or helpers that another version of Concord copied, and this one's texts differ.</summary>
+    public static bool CodexGuideOld(AppEnv env, string pluginDir)
+    {
+        try
+        {
+            return Directory.Exists(Path.Combine(pluginDir, "skills")) && LoadRecord(env, "codex:guide")?.Deserialize<GuideRecord>(Util.Json.Options) is { } rec &&
+                   GuideChanges(env, pluginDir, rec) is var c && c.Write.Count + c.Drop.Count > 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return false; }
+    }
+
+    private static ConnectResult UpdateGuide(ConnectResult r, AppEnv env, string pluginDir, GuideRecord rec, bool agentsNote)
+    {
+        var (write, drop, edited, left) = GuideChanges(env, pluginDir, rec, r.Resumed);
+        var deleted = left.Count(l => rec.Files.Any(f => f[0].Equals(l, StringComparison.OrdinalIgnoreCase)));
+        r.Notes.AddRange(edited.Select(e => $"not Concord's text any more, left as it is: {e}"));
+        if (deleted > 0) r.Notes.Add($"{Files(deleted)} you deleted stay{(deleted == 1 ? "s" : "")} out. To get all of them back: undo, then add again");
+        var (note, skipped) = agentsNote ? AddAgentsNote(r, env) : (null, false);
+        var wouldNote = note is { Exit: 0, State: "added" or "dry-run" };
+        var (state, exit) = (skipped ? "override-present" : "added", skipped || note?.Exit > 0 ? 2 : 0);
+        if (write.Count + drop.Count == 0 && !wouldNote)
+            return Done(r, exit == 0 ? "already" : state, exit, "Concord's skills are in Codex already; nothing to do");
+        foreach (var (to, _) in write) r.Changes.Add(new("copy", to, GuideNote(env, to)));
+        foreach (var file in drop) r.Changes.Add(new("delete", file, "copied by Concord, not part of this version"));
+        var onlyNote = write.Count + drop.Count == 0;
+        if (r.DryRun)
+            return Done(r, "dry-run", 0, onlyNote ? "would add the note to AGENTS.md" : $"another version of Concord copied these skills: would copy {Files(write.Count)}{(drop.Count > 0 ? $" and take out {Files(drop.Count)}" : "")}{(wouldNote ? " and add the note to AGENTS.md" : "")}");
+        // on record before anything is written, with what was there: a stop leaves no file that looks changed by the user
+        var before = rec.Files.ToDictionary(f => f[0], f => f[1..], StringComparer.OrdinalIgnoreCase);
+        foreach (var (to, bytes) in write)
+        {
+            before[to] = [Sha(bytes), .. before.GetValueOrDefault(to) ?? []];
+            for (var d = Path.GetDirectoryName(to); d != null && !Directory.Exists(d) && !rec.Dirs.Contains(d); d = Path.GetDirectoryName(d)) rec.Dirs.Add(d);
+        }
+        void Save()
+        {
+            rec.Out = left;
+            rec.Files = [.. before.Select(f => (string[])[f.Key, .. f.Value])];
+            SaveRecord(env, "codex:guide", JsonSerializer.SerializeToNode(rec, Util.Json.Options));
+        }
+        Save();
+        foreach (var (to, bytes) in write)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            Util.AtomicFile.WriteAllBytes(to, bytes);
+            before[to] = [Sha(bytes)];
+        }
+        foreach (var file in drop)
+        {
+            File.Delete(file);
+            before.Remove(file);
+            if (Path.GetDirectoryName(file) is { } d && rec.Dirs.Contains(d) && !Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d);
+        }
+        Save();
+        return Done(r, state, exit, onlyNote ? "the note was added to AGENTS.md. Start a new Codex session" : $"copied {Files(write.Count)} of this version{(drop.Count > 0 ? $" and took out {Files(drop.Count)}" : "")}{(wouldNote ? "; the note added to AGENTS.md" : "")}. Start a new Codex session");
+    }
+
+    private static string Files(int n) => $"{n} file{(n == 1 ? "" : "s")}";
+
+    private const string NoteStart = "<!-- >>> concord -->", NoteEnd = "<!-- <<< concord -->";
+
+    /// <summary>Concord's note in Codex's AGENTS.md; skipped when Codex would never read it there. Null when it is there already.</summary>
+    private static (ConnectResult? Note, bool Skipped) AddAgentsNote(ConnectResult r, AppEnv env)
+    {
+        var agentsMd = Path.Combine(env.CodexHome, "AGENTS.md");
+        var overrideMd = Path.Combine(env.CodexHome, "AGENTS.override.md");
+        if (File.Exists(overrideMd))
+        {
+            r.Notes.Add($"Codex reads {overrideMd} instead of AGENTS.md, so it would never see the note: the note was not written (the skills work without it)");
+            return (null, true);
+        }
+        if (LoadRecord(env, "codex:agents-note") != null && File.Exists(agentsMd) && NotUtf8(agentsMd) == null &&
+            Markers(ReadText(agentsMd).Text, NoteStart, NoteEnd) is [{ End: >= 0 }]) return (null, false);
+        var note = AddBlock(new ConnectResult { App = r.App, Part = r.Part, DryRun = r.DryRun }, env, "codex:agents-note", agentsMd, NoteStart, NoteEnd,
+            [.. AgentsNote], _ => null, "");
+        r.Changes.AddRange(note.Changes);
+        r.Backup = note.Backup;
+        if (note.Exit != 0) r.Notes.Add($"the note was not added to AGENTS.md: {note.Message}");
+        return (note, false);
     }
 
     private static ConnectResult CodexGuide(ConnectResult r, AppEnv env, string pluginDir, bool agentsNote)
     {
-        var skillsTo = Path.Combine(env.Home, ".agents", "skills");
-        var agentsTo = Path.Combine(env.CodexHome, "agents");
+        var (skillsTo, agentsTo) = (SkillsTo(env), AgentsTo(env));
         var agentsMd = Path.Combine(env.CodexHome, "AGENTS.md");
-        var overrideMd = Path.Combine(env.CodexHome, "AGENTS.override.md");
-        const string noteStart = "<!-- >>> concord -->", noteEnd = "<!-- <<< concord -->";
         r.File = skillsTo;
         var key = "codex:guide";
         if (r.Action == "undo")
@@ -541,7 +800,7 @@ public static class Connect
             {
                 if (!r.DryRun) Util.AtomicFile.CleanLeftovers(f[0]);
                 if (!File.Exists(f[0])) continue;
-                if (Sha(File.ReadAllBytes(f[0])) != f[1]) { changed.Add(f[0]); continue; }
+                if (!f[1..].Contains(Sha(File.ReadAllBytes(f[0])))) { changed.Add(f[0]); continue; }
                 r.Changes.Add(new("delete", f[0], "copied by Concord"));
                 if (!r.DryRun) File.Delete(f[0]);
             }
@@ -549,8 +808,8 @@ public static class Connect
                 if (!r.DryRun && Directory.Exists(d) && !Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d);
             r.Notes.AddRange(changed.Select(c => $"changed since Concord copied it, left in place: {c}"));
             var noteDone = File.Exists(agentsMd) && (NotUtf8(agentsMd) != null ? LoadRecord(env, "codex:agents-note") != null
-                    : Markers(ReadText(agentsMd).Text, noteStart, noteEnd).Count > 0)
-                ? RemoveBlock(new ConnectResult { App = r.App, Part = r.Part, Action = "undo", DryRun = r.DryRun }, env, "codex:agents-note", agentsMd, noteStart, noteEnd, null)
+                    : Markers(ReadText(agentsMd).Text, NoteStart, NoteEnd).Count > 0)
+                ? RemoveBlock(new ConnectResult { App = r.App, Part = r.Part, Action = "undo", DryRun = r.DryRun }, env, "codex:agents-note", agentsMd, NoteStart, NoteEnd, null)
                 : null;
             if (noteDone != null) { r.Changes.AddRange(noteDone.Changes); if (noteDone.Exit != 0) r.Notes.Add(noteDone.Message); }
             if (rec == null && noteDone == null) return Done(r, "not-added", 0, "Concord's skills are not in Codex (no record of a copy); nothing to undo");
@@ -562,39 +821,16 @@ public static class Connect
 
         var skillsFrom = Path.Combine(pluginDir, "skills");
         if (!Directory.Exists(skillsFrom)) return Done(r, "unavailable", 2, $"Concord's skills folder is not there: {skillsFrom}");
-        if (LoadRecord(env, key) != null)
-        {
-            if (!r.Resumed) return Done(r, "already", 0, "Concord's skills are in Codex already (copied before); undo first to copy them again");
-            // stopped half way: what is there of that copy goes out, then all of it is copied
-            if (r.DryRun) return Done(r, "dry-run", 0, "would take out what a stopped copy left, then copy Concord's skills and helpers again");
-            var u = CodexGuide(new ConnectResult { App = r.App, Part = r.Part, Action = "undo" }, env, pluginDir, agentsNote);
-            if (u.Exit != 0) return Done(r, "edited", u.Exit, $"a copy was stopped half way; {u.Message}. {string.Join(". ", u.Notes)}");
-        }
+        // a copy that was stopped half way is finished the same way: its record names every file it was to write
+        if (LoadRecord(env, key)?.Deserialize<GuideRecord>(Util.Json.Options) is { } copied) return UpdateGuide(r, env, pluginDir, copied, agentsNote);
         var plan = new List<(string To, Func<byte[]> Content)>();
-        foreach (var dir in Directory.GetDirectories(skillsFrom).Where(d => File.Exists(Path.Combine(d, "SKILL.md"))).Order(StringComparer.OrdinalIgnoreCase))
+        foreach (var part in GuideFiles(env, pluginDir).GroupBy(p => p.To.StartsWith(agentsTo, StringComparison.OrdinalIgnoreCase) ? p.To
+                     : Path.Combine(skillsTo, Path.GetRelativePath(skillsTo, p.To).Split('\\', '/')[0])))
         {
-            var dest = Path.Combine(skillsTo, Path.GetFileName(dir));
-            if (Directory.Exists(dest)) { r.Notes.Add($"{dest} is there already (not Concord's copy): left as it is"); continue; }
-            foreach (var f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories).Order(StringComparer.OrdinalIgnoreCase))
-            {
-                var src = f;
-                var to = Path.Combine(dest, Path.GetRelativePath(dir, f));
-                plan.Add((to, Path.GetFileName(f).Equals("SKILL.md", StringComparison.OrdinalIgnoreCase)
-                    ? () => Encoding.UTF8.GetBytes(File.ReadAllText(src).TrimEnd() + CodexSkillNote)
-                    : () => File.ReadAllBytes(src)));
-            }
+            if (File.Exists(part.Key) || Directory.Exists(part.Key)) { r.Notes.Add($"{part.Key} is there already (not Concord's copy): left as it is"); continue; }
+            plan.AddRange(part);
         }
-        var agentsFrom = Path.Combine(pluginDir, "agents");
-        if (Directory.Exists(agentsFrom))
-            foreach (var md in Directory.GetFiles(agentsFrom, "*.md").Order(StringComparer.OrdinalIgnoreCase))
-            {
-                var to = Path.Combine(agentsTo, Path.GetFileNameWithoutExtension(md) + ".toml");
-                if (File.Exists(to)) { r.Notes.Add($"{to} is there already: left as it is"); continue; }
-                var src = md;
-                plan.Add((to, () => Encoding.UTF8.GetBytes(AgentToml(File.ReadAllText(src)))));
-            }
-        foreach (var (to, _) in plan) r.Changes.Add(new("copy", to, to.StartsWith(agentsTo, StringComparison.OrdinalIgnoreCase) ? "a Concord helper as a Codex agent" : "a Concord skill"));
-        ConnectResult? note = null;
+        foreach (var (to, _) in plan) r.Changes.Add(new("copy", to, GuideNote(env, to)));
         List<(string To, byte[] Bytes)> files = [];
         if (!r.DryRun)
         {
@@ -605,19 +841,7 @@ public static class Connect
                 for (var d = Path.GetDirectoryName(to); d != null && !Directory.Exists(d) && !record.Dirs.Contains(d); d = Path.GetDirectoryName(d)) record.Dirs.Add(d);
             SaveRecord(env, key, JsonSerializer.SerializeToNode(record, Util.Json.Options));
         }
-        if (agentsNote)
-        {
-            if (File.Exists(overrideMd))
-                r.Notes.Add($"Codex reads {overrideMd} instead of AGENTS.md, so it would never see the note: the note was not written (the skills work without it)");
-            else
-            {
-                note = AddBlock(new ConnectResult { App = r.App, Part = r.Part, DryRun = r.DryRun }, env, "codex:agents-note", agentsMd, noteStart, noteEnd,
-                    [.. AgentsNote], _ => null, "");
-                r.Changes.AddRange(note.Changes);
-                r.Backup = note.Backup;
-                if (note.Exit != 0) r.Notes.Add($"the note was not added to AGENTS.md: {note.Message}");
-            }
-        }
+        var (note, skipped) = agentsNote ? AddAgentsNote(r, env) : (null, false);
         if (r.DryRun)
             return Done(r, "dry-run", 0, $"would copy {plan.Count} files (skills to {skillsTo}, helpers to {agentsTo}){(note is { Exit: 0 } ? " and add the note to AGENTS.md" : "")}");
         foreach (var (to, bytes) in files)
@@ -625,7 +849,6 @@ public static class Connect
             Directory.CreateDirectory(Path.GetDirectoryName(to)!);
             Util.AtomicFile.WriteAllBytes(to, bytes);
         }
-        var skipped = agentsNote && note == null;
         return Done(r, skipped ? "override-present" : "added", skipped || note?.Exit > 0 ? 2 : 0,
             $"copied {plan.Count} files: Concord's skills to {skillsTo}, its helpers to {agentsTo}{(note?.State == "added" ? "; the note added to AGENTS.md" : "")}. Start a new Codex session");
     }

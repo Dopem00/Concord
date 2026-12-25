@@ -9,11 +9,11 @@ namespace Concord.Cli;
 public static partial class Program
 {
     internal const string NavmeshUsage =
-        "  navmesh nvpp check --plugins \"A.esm,B.esp,...\" [--json]   the NAVI record (NVER, NVMI navmesh info, NVPP preferred pathing)\n" +
+        "  navmesh nvpp check --plugins \"C:\\...\\A.esm,C:\\...\\B.esp\" [--json]   the NAVI record (NVER, NVMI navmesh info, NVPP preferred pathing)\n" +
         "                 across these plugins in load order: missing / stale / duplicate NVMI, wrong cells, dangling NVPP hubs and paths\n" +
-        "  navmesh nvpp patch --plugins \"A.esm,B.esp,...\" --out PATCH.esp [--dry-run] [--esl] [--json]   one new override plugin with the\n" +
+        "  navmesh nvpp patch --plugins \"C:\\...\\A.esm,C:\\...\\B.esp\" --out PATCH.esp [--dry-run] [--esl] [--json]   one new override plugin with the\n" +
         "                 merged, repaired NAVI (minimal masters), verified from disk after writing; never over an existing file\n" +
-        "  navmesh nvpp verify --patch PATCH.esp [--plugins \"A.esm,B.esp,...\"] [--json]   re-read a patch: sizes, framing byte for byte,\n" +
+        "  navmesh nvpp verify --patch PATCH.esp [--plugins \"C:\\...\\A.esm,C:\\...\\B.esp\"] [--json]   re-read a patch: sizes, framing byte for byte,\n" +
         "                 NVER, duplicates, dangling references; with --plugins every winning navmesh accounted for; exit 0 verified, 1 not\n";
 
     private static readonly JsonSerializerOptions NaviJsonOptions = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -37,7 +37,7 @@ public static partial class Program
         {
             case "check":
             {
-                if (plugins == null) return Fail("usage: concord navmesh nvpp check --plugins \"A.esm,B.esp,...\" [--json]");
+                if (plugins == null) return Fail("usage: concord navmesh nvpp check --plugins \"C:\\...\\A.esm,C:\\...\\B.esp\" [--json]");
                 var an = NaviAnalysis.Run(plugins);
                 if (json) Console.WriteLine(NaviJson.Check(an).ToJsonString(NaviJsonOptions));
                 else
@@ -55,7 +55,7 @@ public static partial class Program
             case "patch":
             {
                 if (plugins == null || o.GetValueOrDefault("out") is not { } outPath || outPath == "true")
-                    return Fail("usage: concord navmesh nvpp patch --plugins \"A.esm,B.esp,...\" --out PATCH.esp [--dry-run] [--esl] [--json]");
+                    return Fail("usage: concord navmesh nvpp patch --plugins \"C:\\...\\A.esm,C:\\...\\B.esp\" --out PATCH.esp [--dry-run] [--esl] [--json]");
                 var dry = o.ContainsKey("dry-run");
                 var an = NaviAnalysis.Run(plugins);
                 if (NaviPatchWriter.Refusal(outPath, an) is { } why) return Fail(why);
@@ -88,7 +88,7 @@ public static partial class Program
             default:
             {
                 if (o.GetValueOrDefault("patch") is not { } patch || patch == "true")
-                    return Fail("usage: concord navmesh nvpp verify --patch PATCH.esp [--plugins \"A.esm,B.esp,...\"] [--json]");
+                    return Fail("usage: concord navmesh nvpp verify --patch PATCH.esp [--plugins \"C:\\...\\A.esm,C:\\...\\B.esp\"] [--json]");
                 if (!File.Exists(patch)) return Fail($"no such file: {patch}");
                 var v = NaviVerifier.Verify(patch, plugins);
                 if (json) Console.WriteLine(v.Json().ToJsonString(NaviJsonOptions));

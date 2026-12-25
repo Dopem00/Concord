@@ -14,7 +14,7 @@ namespace Concord.Tests;
 public static class ToolGetTests
 {
     /// <summary>One answer of the made-up server per path; keeps what was asked.</summary>
-    private sealed class Server : IDisposable
+    internal sealed class Server : IDisposable
     {
         private readonly TcpListener _l = new(IPAddress.Loopback, 0);
         public readonly Dictionary<string, Action<NetworkStream>> Paths = [];
@@ -76,7 +76,15 @@ public static class ToolGetTests
         return m.ToArray();
     }
 
-    private static void With(Action<string, Server, byte[]> body)
+    /// <summary>The same path, when it is one of the made-up ones: nothing else is changed or deleted by a test.</summary>
+    internal static string InTemp(string path)
+    {
+        Assert.True(Path.GetFullPath(path).StartsWith(Path.Combine(Path.GetFullPath(Path.GetTempPath()), "concord-toolget-"), StringComparison.OrdinalIgnoreCase),
+            "a test may only change its own temp folder, not " + path);
+        return path;
+    }
+
+    internal static void With(Action<string, Server, byte[]> body)
     {
         var root = Directory.CreateTempSubdirectory("concord-toolget-").FullName;
         var vars = new Dictionary<string, string?>
@@ -93,7 +101,7 @@ public static class ToolGetTests
             foreach (var (k, v) in vars) Environment.SetEnvironmentVariable(k, v);
             ToolFinder.ConcordDirOverride = Path.Combine(root, "Concord");
             Directory.CreateDirectory(ToolFinder.ToolsDir);
-            ToolInstall.Recycle = p => Directory.Delete(p, true);
+            ToolInstall.Recycle = p => TestSupport.Fence.Recycle(root, p);
             ToolInstall.NoBin = _ => null;
             ToolInstall.ProbeOverride = (_, exe) => File.Exists(exe) ? (true, "it answered (test)") : (false, "it did not answer (test)");
             ToolGet.AllowOverride = u => u.Host == "127.0.0.1";
@@ -112,14 +120,14 @@ public static class ToolGetTests
             ToolInstall.NoBin = RecycleBin.WhyNone;
             foreach (var (k, v) in before) Environment.SetEnvironmentVariable(k, v);
             Cancel.Reset();
-            try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { Directory.Delete(InTemp(root), true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 
     private static void Pin(Server s, byte[] zip, string path = "/hc.zip") =>
         ToolGet.ListOverride = [new("housecarl", "9.9.9", s.Root + path, zip.Length, Convert.ToHexStringLower(SHA256.HashData(zip)))];
 
-    private static (int Code, string Text, string Err) Cli(params string[] args)
+    internal static (int Code, string Text, string Err) Cli(params string[] args)
     {
         var (sw, se) = (new StringWriter(), new StringWriter());
         var (o, e) = (Console.Out, Console.Error);
@@ -227,8 +235,22 @@ public static class ToolGetTests
                 Assert.Equal(16, code, what + ": " + text);
                 Assert.Equal("failed", (string?)J(text)["state"], what);
                 Assert.Contains(says, (string)J(text)["message"]!, what);
+                Assert.True(((string)J(text)["message"]!).EndsWith("or try again later.", StringComparison.Ordinal), what + ": ends as a sentence");
                 Empty(what);
             }
+        });
+    }
+
+    [Test]
+    public static void No_connection_is_said_in_plain_words()
+    {
+        With((_, s, zip) =>
+        {
+            ToolGet.ListOverride = [new("housecarl", "9.9.9", "http://127.0.0.1:1/hc.zip", zip.Length, Convert.ToHexStringLower(SHA256.HashData(zip)))];
+            var (code, text, _) = Cli("tools", "get", "housecarl", "--json");
+            Assert.Equal(16, code, text);
+            Assert.True(((string)J(text)["message"]!).StartsWith("No connection to GitHub. Is the internet on? Nothing was installed.", StringComparison.Ordinal), text);
+            Empty("no connection");
         });
     }
 

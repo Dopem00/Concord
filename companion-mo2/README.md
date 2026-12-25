@@ -68,7 +68,7 @@ account for (installed earlier, while capture was off, or by a tool that copies 
 
 | Setting | Meaning |
 | --- | --- |
-| `capture_enabled` | Capture on or off for this instance. Off until you enable it. |
+| `capture_enabled` | Capture on or off for this instance. Off until you enable it. Did you use Capture before Concord 0.2.3? Then press **Enable capture** once more after the update. |
 | `records_folder` | This instance's capture folder. |
 | `instance_folder` | The folder holding `ModOrganizer.ini`, when MO2 cannot tell (rare). |
 | `mod_installed_timeout_seconds` | How long to wait for MO2's "mod installed" notice before checking RIC (default 120). |
@@ -86,7 +86,7 @@ docs/INSTALLATION-HISTORY.md in its repository); SkySteward's `records.py` reads
 
 ## Checks
 
-- `py -3.12 -m unittest discover -s companion-mo2/tests -p "test_*.py"`: all 127 tests: the capture engine, the button and Concord
+- `py -3.12 -m unittest discover -s companion-mo2/tests -p "test_*.py"`: all 128 tests: the capture engine and its window's state, the button and Concord
   Install (no MO2 needed).
 - `py -3.12 companion-mo2/scripts/check_mo2_plugin.py --mo2 "<MO2 folder>"`: loads the plugin against that MO2's own
   mobase and PyQt6, drives synthetic installs and presses the button; it does not start MO2 and writes only to a temporary folder.

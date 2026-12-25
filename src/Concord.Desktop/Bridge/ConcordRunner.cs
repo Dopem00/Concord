@@ -74,7 +74,7 @@ public sealed class RunHandle
     private string? _errorLine, _lastErr, _errorKey;
     private bool _refused;   // a plain stderr line said the command refused
     private readonly Queue<string> _tail = new();
-    private const int TailKeep = 10;
+    private const int TailKeep = 40; // a refused houseCARL call's whole answer has to fit (10 before 25 Dec)
     private volatile bool _stopRequested, _killed, _detached;
     private readonly Stopwatch _sw = new();
 

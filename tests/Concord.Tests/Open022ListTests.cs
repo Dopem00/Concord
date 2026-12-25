@@ -111,7 +111,7 @@ public static class Open022ListTests
         finally { AtomicFile.WrittenForTest = null; }
         Assert.True(said.StartsWith("There is not enough space on the disk", StringComparison.Ordinal), "the write's own error first: " + said);
         Assert.Contains("the second error", said, "and why the lists are not back");
-        Assert.Contains("concord mo2 rollback", said, "and what to do");
+        Assert.Contains("concord.exe mo2 rollback --workspace", said, "and what to do");
         Closed(() =>
         {
             var (code, text) = sb.Run("mo2", "rollback", "--lock", l.Lock);

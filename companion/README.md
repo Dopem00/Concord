@@ -128,8 +128,8 @@ x64-windows-static`, then `concord companion package`, which writes `release\Con
 it: exactly the five entries above with `/` separators; the DLL is x64, exports SKSEPlugin_Load and SKSEPlugin_Version,
 calls itself ConcordCompanion and carries Concord's version (read back from SKSEPlugin_Version); no build paths in it;
 the README names every requirement. A DLL of another version is refused. `-NoBuild` packages the DLL that is there;
-`concord companion check [ZIP]` checks an archive again. `.\publish.ps1 -Package` puts the archive into Concord's own
-release zip as `companion\` (checked again) when it is there for that version.
+`concord companion check [ZIP]` checks an archive again. `.\publish.ps1 -Package` checks it once more
+and leaves it in `release\`: it is a download of its own and never goes into Concord's zip.
 
 - Version: one number for both, Concord's `<Version>` in `src\Concord\Concord.csproj`. CMakeLists.txt reads it and
   passes it to the code as `CONCORD_COMPANION_VERSION` (`kVersion`: status.json, the log); `vcpkg.json` repeats it

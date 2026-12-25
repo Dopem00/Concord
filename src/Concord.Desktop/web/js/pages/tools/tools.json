@@ -11,12 +11,12 @@
     "window": {
       "kind": "green",
       "label": "Works in the window",
-      "intro": "Concord uses these itself when this window runs a check."
+      "intro": "Concord uses these itself, in this window."
     },
     "later": {
       "kind": "amber",
-      "label": "Not yet in the window",
-      "intro": "They work from Concord's command line today. The window gets them in a later version."
+      "label": "Not in the window",
+      "intro": "Concord uses these on the command line. The window has no page for them."
     },
     "ai": {
       "kind": "grey",
@@ -48,15 +48,15 @@
     {
       "id": "housecarl_patches",
       "name": "houseCARL (making patches)",
-      "where": "ai",
+      "where": "window",
       "setup": [
         "housecarl"
       ],
-      "goes": "app",
+      "goes": "tools:houseCARL",
       "page": "https://www.nexusmods.com/skyrimspecialedition/mods/181738",
       "get": "houseCARL",
       "what": "Patch plugins, record fixes, moving things",
-      "why": "houseCARL has no window of its own; making patches is done through an AI app.",
+      "why": "The Fix it page repairs broken links in your plugins with it, in a new patch. Its other patches are made through an AI app.",
       "use": "a"
     },
     {
@@ -118,11 +118,11 @@
     {
       "id": "game_logs",
       "name": "Game logs (Papyrus log, SKSE log)",
-      "where": "later",
+      "where": "window",
       "setup": [],
       "goes": "part",
       "what": "Script errors, plugins that did not load",
-      "why": "Works from the command line; the window has no Papyrus log card.",
+      "why": "The SKSE plugins card reads SKSE's log. The full list of errors in the Papyrus log comes from the command line (concord papyrus) or from your AI app.",
       "use": "b"
     },
     {
@@ -170,7 +170,7 @@
     {
       "id": "mcm_memory",
       "name": "MCM Memory, MCM Recorder",
-      "where": "later",
+      "where": "window",
       "setup": [
         "mcm_memory",
         "mcm_recorder"
@@ -179,7 +179,7 @@
       "page": "https://www.nexusmods.com/skyrimspecialedition/mods/189722",
       "get": "MCM Memory",
       "what": "Your menu settings, and putting chosen settings back",
-      "why": "Command line today; settings changes in the window come later, each with its own confirm and undo.",
+      "why": "The All settings page shows the values MCM Memory saw last. The settings it can change, it changes with a preview and an undo.",
       "use": "b"
     },
     {
@@ -199,14 +199,14 @@
     {
       "id": "skyrimnet",
       "name": "SkyrimNet (its files)",
-      "where": "later",
+      "where": "window",
       "setup": [
         "skyrimnet"
       ],
       "goes": "mo2",
       "page": "https://www.nexusmods.com/skyrimspecialedition/mods/198346",
       "what": "Prompts, actions, settings",
-      "why": "Works from the command line; the window has no SkyrimNet card. Shown only when SkyrimNet is in the profile.",
+      "why": "The All settings page shows its settings and can change them, and the Hotkeys card shows its keys. The check of its prompts and actions runs from the command line. Shown only when SkyrimNet is in the profile.",
       "use": "b"
     },
     {
@@ -247,7 +247,7 @@
       "page": "https://www.nexusmods.com/skyrimspecialedition/mods/6194",
       "get": "Mod Organizer 2",
       "what": "Your list, profiles and backups",
-      "why": "Concord reads it. Changes you make in MO2 as usual.",
+      "why": "Concord reads it. The Mods on or off and Fix it pages change your list there, each time with a preview and an undo.",
       "use": "b"
     },
     {
@@ -266,15 +266,15 @@
     {
       "id": "devbench",
       "name": "DevBench",
-      "where": "ai",
+      "where": "window",
       "setup": [
         "devbench"
       ],
       "goes": "mo2",
       "page": "https://www.nexusmods.com/skyrimspecialedition/mods/181326",
       "what": "Drives the running game for tests",
-      "why": "Concord writes test plans. The full window's Run a test page runs one with a button (concord devbench run); otherwise an AI app runs them.",
-      "use": "c"
+      "why": "Concord writes test plans, and the Run a test page runs one with a button. An AI app can run them too.",
+      "use": "a"
     },
     {
       "id": "ffmpeg",
@@ -300,7 +300,7 @@
       "goes": "mo2",
       "page": "https://www.nexusmods.com/skyrimspecialedition/mods/175682",
       "what": "Live script stacks and save checks in the running game",
-      "why": "Concord only names it to the AI. Two or three window buttons are possible later.",
+      "why": "Concord only names it to the AI.",
       "use": "c"
     },
     {
@@ -310,7 +310,7 @@
       "setup": [],
       "goes": "part",
       "what": "The settle-your-list work",
-      "why": "The counting is code; naming and judging needs the AI. A questions form is possible later.",
+      "why": "The counting is code; naming and judging needs the AI.",
       "use": ""
     },
     {

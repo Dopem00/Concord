@@ -329,6 +329,31 @@ public static class PolicyTests
             Assert.Equal("refused", Assert.Throws<BridgeError>(() => CommandPolicy.Build(r, Ctx()), string.Join(" ", r)).Code, "refused: " + string.Join(" ", r));
     }
 
+    /// <summary>The page Put lost land back: a look and the status run without a token, an answer and the patch need it.</summary>
+    [Test]
+    public static void LandCommands()
+    {
+        const string cells = "0354EE:Skyrim.esm;009751:Skyrim.esm";
+        string[][] reads = [["land", "look"], ["land", "look", "--json"], ["land", "look", "--dry-run", "--json"], ["land", "status", "--json"]];
+        string[][] writes =
+        [
+            ["land", "look", "--yes", "--json"], ["land", "pick", "--cell", cells, "--mod", "Lux - Patches (Hub)", "--use", "--json"],
+            ["land", "pick", "--cell", cells, "--keep", "--json"], ["land", "pick", "--cell", "0354EE:Skyrim.esm", "--clear", "--json"],
+        ];
+        foreach (var r in reads) Assert.False(CommandPolicy.NeedsToken(r), "read: " + string.Join(" ", r));
+        foreach (var w in writes) Assert.True(CommandPolicy.NeedsToken(w), "a write: " + string.Join(" ", w));
+        foreach (var c in reads.Concat(writes))
+            Assert.Equal(string.Join("|", c) + $"|--workspace|{Ws.Root}", string.Join("|", CommandPolicy.Build(c, Ctx()).Argv), "runs as given: " + string.Join(" ", c));
+        string[][] refused =
+        [
+            ["land"], ["land", "write"], ["land", "look", "Lux"], ["land", "look", "--out", "x.esp"], ["land", "look", "--source", "ai"], ["land", "status", "--out", "x"],
+            ["land", "pick", "--cell", cells, "--mod", @"..\x", "--use"], ["land", "pick", "--cell", cells, "--mod", "Lux;Two", "--use"], ["land", "pick", "--cell", "0354EE", "--keep"],
+            ["land", "pick", "--cell", "0354EX:Skyrim.esm", "--keep"], ["land", "pick", "--cell", @"0354EE:..\A.esp", "--keep"], ["land", "pick", "--cell", "--keep"], ["land", "pick", "Lux", "--keep"],
+        ];
+        foreach (var r in refused)
+            Assert.Equal("refused", Assert.Throws<BridgeError>(() => CommandPolicy.Build(r, Ctx()), string.Join(" ", r)).Code, "refused: " + string.Join(" ", r));
+    }
+
     /// <summary>The crash loop card: status / plan / verify [--json] are reads; checkin (a clean run) and track (a log by the
     /// name the crash check gives it) need the token; every path option stays on the command line.</summary>
     [Test]

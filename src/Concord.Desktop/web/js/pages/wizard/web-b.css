@@ -33,7 +33,6 @@ body.b-dragging [data-drop] [data-drop] { outline-color: var(--navy-75); }
 
 /* the three ways to give Concord a helper program (toolways.js, tooldrop_1224): one row over the whole table */
 .b-waysrow > td { padding-top: 0; }
-.ck tr.skipped + .b-waysrow { display: none; }
 .b-ways { border: 1px solid var(--navy-38); border-radius: 8px; padding: 10px 12px; margin: 2px 0 8px; }
 .b-wayfor { margin-bottom: 8px; }
 .b-hcnote { border-left: 4px solid var(--gold); padding: 6px 10px; margin: 0 0 10px; font-size: 15px; }
@@ -46,4 +45,6 @@ body.b-dragging [data-drop] [data-drop] { outline-color: var(--navy-75); }
 .b-gettable td { padding: 3px 12px 3px 0; vertical-align: top; overflow-wrap: anywhere; }
 .b-gettable td:first-child { white-space: nowrap; }
 .b-runtime { margin: 0 0 8px; }
+.b-newer { margin: 0 0 8px; }
+.b-newer[data-state="newer"] { border-left: 4px solid var(--teal); padding: 6px 10px; }
 .b-runtime[data-state="missing"] { border-left: 4px solid var(--red); padding: 6px 10px; }

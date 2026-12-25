@@ -80,7 +80,7 @@ window.Concord = window.Concord || {};
   }
 
   const STATE = { ok: ["green", "Fine"], found: ["amber", "See above"], "could not check": ["grey", "Could not check"], "not needed": ["grey", "Not needed"] };
-  const when = (t) => String(t || "").replace("T", " ").slice(0, 16);
+  const when = (t) => C.util.when(t, C.app && C.app.now ? C.app.now() : new Date());
 
   function checksHtml() {
     const d = S.data;
@@ -104,11 +104,11 @@ window.Concord = window.Concord || {};
   const PARTS = [["ws-answer", answerHtml], ["ws-recent", recentHtml], ["ws-rest", restHtml], ["ws-checks", checksHtml]];
 
   function view() {
-    return F.detail({ title: "Skyrim won't start", crumbs: `<a href="#home">Home</a> &rsaquo; <a href="#full/fixit">Fix it</a>`,
+    return F.detail({ title: "Skyrim won't start",
       what: `<p>Concord looks at eight things that keep the game from opening, and shows the first one to fix.</p>`,
       why: `<p>The game often closes without a word. One missing file or one plugin can be enough.</p>`,
       todo: `<p>Fix the first thing, start the game, and check again if it still does not open. A button shows you what changes before anything is done.</p>`,
-      body: `${PARTS.map(([part, html], i) => `<div data-part="${part}">${html()}</div>${i ? "" : `<div class="row"><button class="btn" data-ws-again>&#x21BB; Check again</button></div>`}`).join("")}
+      body: `${PARTS.map(([part, html], i) => `<div data-part="${part}">${html()}</div>${i ? "" : `<div class="row" data-fs="mb-14px"><button class="btn" data-ws-again>&#x21BB; Check again</button></div>`}`).join("")}
       ${cmd("wontstart")}` });
   }
 

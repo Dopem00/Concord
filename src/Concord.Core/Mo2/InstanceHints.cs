@@ -5,7 +5,7 @@ namespace Concord.Core.Mo2;
 
 /// <summary>One MO2 folder the list shows. Kind: global (%LOCALAPPDATA%\ModOrganizer\&lt;game&gt;) or portable (its own
 /// folder). FoundBy: global (MO2's own list of instances), nxmhandler (MO2's Nexus link setting), wabbajack (Wabbajack's
-/// list of installs), picked (a folder the caller passed: the window's "you picked it before"). Title: the Wabbajack list's
+/// list of installs), picked (a folder the caller passed: the window's "you picked it before"), around (Concord's own folder lies in it). Title: the Wabbajack list's
 /// name. Check: the folder check (M21) of this folder.</summary>
 public sealed record FoundInstance(string Path, string Kind, List<string> FoundBy, string? Title, string? Game, List<string> Profiles,
     string? SelectedProfile, FolderVerdict Check);
@@ -36,7 +36,7 @@ public sealed class InstanceList
 /// holds ModOrganizer.ini). Merged by full path (case, slashes, trailing slash), the first spelling kept.</summary>
 public static class InstanceHints
 {
-    public static InstanceList Find(string? localAppData = null, IEnumerable<string>? picked = null, string? appData = null)
+    public static InstanceList Find(string? localAppData = null, IEnumerable<string>? picked = null, string? appData = null, string? program = null)
     {
         localAppData ??= Util.UserFolders.LocalAppData();
         var list = new InstanceList();
@@ -75,6 +75,11 @@ public static class InstanceHints
                 list.Skipped.WabbajackGone++;
                 list.Skipped.WabbajackGonePaths.Add(install);
             }
+
+        // Concord unpacked inside a portable Mod Organizer: that one is the likeliest of all. No folder is searched, only the ones above
+        if (program != null)
+            for (var up = System.IO.Path.GetDirectoryName(System.IO.Path.TrimEndingDirectorySeparator(program)); up != null; up = System.IO.Path.GetDirectoryName(up))
+                if (File.Exists(System.IO.Path.Combine(up, "ModOrganizer.ini"))) { Add(up, "portable", "around"); break; }
 
         foreach (var p in picked ?? [])
             if (!string.IsNullOrWhiteSpace(p)) Add(p.Trim().Trim('"'), "portable", "picked");

@@ -3,7 +3,7 @@ using Concord.Core.Verify;
 
 namespace Concord.Tests;
 
-/// <summary>The crash signatures added in 0.2.2: every one is read from a made-up log in Crash Logger's format (the parser
+/// <summary>The crash signatures added in 0.2.2 and 0.2.4: every one is read from a made-up log in Crash Logger's format (the parser
 /// finds the location, then the rules are asked), and a near miss of each must name nothing.</summary>
 public static class CrashRulesTests
 {
@@ -82,6 +82,75 @@ public static class CrashRulesTests
             ("cfc-startup-hook", Log("1.7.104", null, "\t[0] 0x7FF6B3684D9F\n\t[1] 0x7FF6A0CF9670 SkyrimSE.exe+0CF9670\tmov rax, [rcx]", "EXCEPTION_BREAKPOINT"), "a hook that is not finished"),
             ("", Log("1.7.104", null, "\t[0] 0x7FF6B3684D9F\n\t[1] 0x7FF6A0CF9670 SkyrimSE.exe+0CF9670\tmov rax, [rcx]"), "a hook: another exception"),
             ("", Log("1.7.104", "SkyrimSE.exe+0CF9670\tint3", "", "EXCEPTION_BREAKPOINT"), "a hook: a breakpoint inside the game itself"),
+        };
+        foreach (var (ids, log, why) in cases) Assert.Equal(ids, Ids(dir, log), why);
+    });
+
+    [Test]
+    public static void The_0_2_4_signatures_match_their_log_and_not_a_near_miss() => InTemp(dir =>
+    {
+        const string light = "\tRBX: (ShadowSceneNode*)", zero = "EXCEPTION_INT_DIVIDE_BY_ZERO";
+        const string nobody = "Exception Information: Tried to read memory at 0x000000000038", leftovers = "Exception Information: Tried to read memory at 0x01C2A3B40018\n";
+        const string journal = "\t[ 4] 0x1 QuestJournalOverhaul.dll+001D745";
+        const string keyboard = "\tRDI: (BSWin32KeyboardDevice*)";
+        static string Empty(string at) => $"Exception Information: Tried to read memory at 0x{at.PadLeft(12, '0')}\n";
+        static string At(string at) => $"SkyrimSE.exe+{at}\tmov rax, [rcx]";
+        static string Frame(string at, string id) => $"\t[ 0] 0x1 SkyrimSE.exe+{at} -> {id}\n";
+        var cases = new (string Ids, string Log, string Why)[]
+        {
+            ("ef-quit-leak-report", Log("1.7.104", At("1193E50")), "closing the game, 1.7.104"),
+            ("ef-quit-leak-report", Log("1.5.97", At("0FFFF00")), "closing the game, 1.5.97"),
+            ("ef-quit-leak-report", Log("1.6.1170", At("10EA559")), "closing the game: the call itself"),
+            ("ef-quit-leak-report", Log("1.6.353", At("1000050"), Frame("1000050", "87837+0x50")), "closing the game: a build known by its id only"),
+            ("", Log("1.6.1170", At("1193E50")), "closing the game: another build's address"),
+            ("", Log("1.7.104", At("1193E51")), "closing the game: another address"),
+            ("", Log("1.7.104", At("1193E71"), Frame("1193E71", "87837+0x71")), "closing the game: another place in the function, which Engine Fixes leaves as it is"),
+
+            ("ef-no-ai-process", Log("1.6.1170", At("06D88F0"), Empty("F0") + "\t[ 1] 0x1 SkyrimSE.exe+06C9E21"), "no AI: the first caller"),
+            ("ef-no-ai-process", Log("1.7.104", At("06EB4B0"), Empty("F8") + "\t[ 1] 0x1 SkyrimSE.exe+086B62B -> 47338+0x5B"), "no AI: the other function and caller"),
+            ("", Log("1.6.1170", At("06D88F0"), Empty("F0") + "\t[ 1] 0x1 SkyrimSE.exe+06C9E22"), "no AI: another caller"),
+            ("", Log("1.6.1170", At("06D88F0"), leftovers + "\t[ 1] 0x1 SkyrimSE.exe+06C9E21"), "no AI: something else is there"),
+            ("ef-no-ai-process", Log("1.6.353", At("0500000"), Empty("F0") + Frame("0500000", "39195+0x0") + "\t[ 1] 0x1 SkyrimSE.exe+0500100 -> 38899+0x71"), "no AI: a build known by its ids only"),
+
+            ("ef-face-morph-no-head", Log("1.6.1179", At("043031C"), Empty("24")), "face without a head"),
+            ("", Log("1.6.1179", At("043031C"), leftovers), "face without a head: something else is there"),
+            ("", Log("1.6.1179", At("04301DC"), Empty("24")), "face without a head: another build's address"),
+            ("ef-hit-without-weapon", Log("1.6.640", At("0781144"), Empty("1A")), "hit without a weapon"),
+            ("", Log("1.6.640", At("0781144"), leftovers), "hit without a weapon: something else is there"),
+            ("", Log("1.6.640", At("0781145"), Empty("1A")), "hit without a weapon: another address"),
+            ("ef-armor-node", Log("1.6.1170", At("0217E1F"), Empty("130")), "armor node"),
+            ("", Log("1.6.1170", At("0217E1F"), leftovers), "armor node: something else is there"),
+            ("", Log("1.6.1170", At("0217E10"), Empty("130") + Frame("0217E10", "15712+0x580")), "armor node: another place in the function"),
+            ("ef-texture-load", Log("1.5.97", At("0D6DDDA")), "texture"),
+            ("", Log("1.6.1170", At("0D6DDDA")), "texture: 1.5.97 only"),
+
+            ("ef-light-list", Log("1.7.104", At("150E416"), Empty("18")), "light list, nothing about ShadowSceneNode in the log"),
+            ("ef-light-list,shadow-scene-node-crash-fix", Log("1.7.104", At("150E416"), Empty("18") + Frame("150E416", "106342+0x16") + light), "light list: both fixes are made for it"),
+            ("shadow-scene-node-crash-fix", Log("1.7.104", At("150E416"), leftovers + Frame("150E416", "106342+0x16") + light), "light list: a light with leftovers in it, which Engine Fixes does not repair"),
+            ("shadow-scene-node-crash-fix", Log("1.6.1170", At("14A2600"), Frame("14A2600", "106342+0xD0") + light), "a deleted light"),
+            ("", Log("1.6.1170", At("14A2600"), Frame("14A2600", "106342+0xD0")), "a deleted light: no ShadowSceneNode in the log"),
+            ("", Log("1.6.1170", At("14A2600"), Frame("14A2600", "106343+0xD0") + light), "a deleted light: another function"),
+            ("", Log("1.5.97", At("14A2600"), Frame("14A2600", "106342+0xD0") + light), "a deleted light: an AE id in a 1.5.97 log"),
+
+            ("thunder-crash-fix", Log("1.6.1170", At("040D171"), "", zero), "thunder"),
+            ("thunder-crash-fix", Log("1.5.97", At("03B3900"), Frame("03B3900", "25688+0x260"), zero), "thunder, 1.5.97"),
+            ("", Log("1.6.1170", At("040D171")), "thunder: another exception"),
+
+            ("block-condition-crash-fix", Log("1.7.104", At("06AEF73"), nobody), "nobody blocks"),
+            ("", Log("1.7.104", At("06AEF73"), nobody.Replace("000000000038", "01C2A3B40038")), "somebody is there"),
+
+            ("precision-trail-crash-fix", Log("1.6.1170", "Precision.dll+00FDDC7\tmov rax, [rcx]"), "Precision"),
+            ("", Log("1.6.1170", "Precision.dll+00FDDC8\tmov rax, [rcx]"), "Precision: another address"),
+
+            ("quest-journal-overhaul-crash-fix", Log("1.5.97", At("0EC825B"), journal), "quest log"),
+            ("", Log("1.5.97", At("0EC825B"), "\tQuestJournalOverhaul.dll"), "quest log: the mod is only installed"),
+            ("", Log("1.6.1170", At("0EC825B"), journal), "quest log: another build"),
+
+            ("keyboard-buffer-crash-fix", Log("1.7.104", At("0E128B2"), keyboard), "keyboard, 1.7.104"),
+            ("keyboard-buffer-crash-fix", Log("1.6.1179", At("0CDFB52"), keyboard), "keyboard, 1.6.1179"),
+            ("", Log("1.7.104", At("0CDE0A2"), keyboard), "keyboard: 1.6.1170's address in a 1.7.104 log"),
+            ("", Log("1.6.640", At("0C52EC2"), Frame("0C52EC2", "68782+0xF2") + keyboard), "keyboard: the fix does not support 1.6.640"),
+            ("", Log("1.7.104", At("0E128B2")), "keyboard: no keyboard in the log"),
         };
         foreach (var (ids, log, why) in cases) Assert.Equal(ids, Ids(dir, log), why);
     });

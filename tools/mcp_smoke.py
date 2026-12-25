@@ -69,7 +69,8 @@ for name, args in calls:
         continue
     # a tool that needs one of its arguments (McpServer.Needs) refuses a call with none at once - that is its answer
     err = r.get("error") or {}
-    if shown == "{}" and err.get("code") == -32602 and "this tool needs" in err.get("message", ""): continue
+    # (concord_patches says it in its own words: an action, or args=[...])
+    if shown == "{}" and err.get("code") == -32602 and any(w in err.get("message", "") for w in ("this tool needs", "or args=[")): continue
     if (r.get("error") and name != "concord_nope") or "   at Concord" in text or "Unhandled" in text:
         problems.append(f"{name} {shown}: {r.get('error') or text.strip().splitlines()[-1][:200]}")
 if "result" not in send("ping"): problems.append("ping: no result")

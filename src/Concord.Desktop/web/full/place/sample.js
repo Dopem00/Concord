@@ -5,7 +5,7 @@ window.Concord = window.Concord || {};
   const S = (C.fullSample = C.fullSample || { files: {}, calls: [], writes: [], scenarios: {} });
   const row = (plugin, mod, result, say, items) => ({ plugin, mod, result, say, items: items || [], item_count: (items || []).length });
   const RIVERWOOD = { asked: "Riverwood", say: "6 plugins change this place. 3 lose some or all of it to a plugin loaded later.", matches: [], match_count: 0,
-    place: { name: "Riverwood", editor_id: "Riverwood", id: "009732:Skyrim.esm", world: "Skyrim", world_id: "00003C:Skyrim.esm", x: 5, y: -3, location: "Riverwood" },
+    place: { name: "Riverwood", editor_id: "Riverwood", id: "009732:Skyrim.esm", world: "Skyrim", world_id: "00003C:Skyrim.esm", x: 4, y: -12, location: "Riverwood" },
     kinds: [
       { kind: "land", title: "Land", say: "Northern Roads Overhaul shapes the ground here. Riverwood Expanded had another shape; it is lost.", rows: [
         row("RiverwoodExpanded.esp", "Riverwood Expanded", "lost", "Ground shape: lost, Northern Roads Overhaul is used.", [{ name: "ground shape", what: "changed", used: false, by: "NorthernRoads.esp" }]),
@@ -19,14 +19,14 @@ window.Concord = window.Concord || {};
       { kind: "navmesh", title: "Navmesh", say: "No mod changes the navmesh here.", rows: [] },
       { kind: "light", title: "Light and weather", say: "1 plugin changes the light, the weather or the cell's settings here. Nothing is lost.", rows: [
         row("HearthLighting.esp", "Better Hearth Lighting", "used", "1 change is in the game.", [{ name: "LanternWarm01", id: "000A10:HearthLighting.esp", what: "added", used: true }])] }],
-    tears: [{ side: "east", x: 6, y: -3, points: 9, units: 184, in_game: false, here: "NorthernRoads.esp", there: "RiverwoodExpanded.esp",
-      say: "The east edge does not meet the next cell (6, -3): up to 2.6 m apart at 9 of 33 points. The ground here is from Northern Roads Overhaul, there from Riverwood Expanded." }],
+    tears: [{ side: "east", x: 5, y: -12, points: 9, units: 184, in_game: false, here: "NorthernRoads.esp", there: "RiverwoodExpanded.esp",
+      say: "The east edge does not meet the next cell (5, -12): up to 2.6 m apart at 9 of 33 points. The ground here is from Northern Roads Overhaul, there from Riverwood Expanded." }],
     swaps: [{ plugin: "RiverwoodExpanded.esp", mod: "Riverwood Expanded", fits: true, new_tears: 0, say: "The shape of Riverwood Expanded would meet all four next cells. Textures, navmesh and the objects on the ground were not compared for this." }],
     notes: [], not_checked: ["Broken Bridge.esp: Its file is not there: the mod is off or was removed."], made: "2026-12-20T09:21:00", seconds: 1.4, read_again: 0 };
   const list = (asked, from, say, matches) => Object.assign({ asked, say, matches, match_count: matches.length, kinds: [], tears: [], swaps: [], notes: [], not_checked: [], made: "2026-12-20T09:21:00", seconds: 0.4, read_again: 0 }, from ? { from } : {});
   const WHITERUN = [{ name: "Whiterun", kind: "location", where: "Skyrim 4, -2", ask: "018A56:Skyrim.esm" }, { name: "Whiterun Stables", kind: "cell", where: "Skyrim 8, -5", ask: "009655:Skyrim.esm" }];
   const ANSWERS = {
-    riverwood: RIVERWOOD, "5,-3": RIVERWOOD, whiterun: list("Whiterun", null, "2 places match. Pick one.", WHITERUN),
+    riverwood: RIVERWOOD, "4,-12": RIVERWOOD, whiterun: list("Whiterun", null, "2 places match. Pick one.", WHITERUN),
     "--crash": Object.assign({}, RIVERWOOD, { from: "crash-2026-12-19-22-10-04.log" }),
     "--save": list("Whiterun", "Save 12.ess", "The save says Whiterun. It does not say which cell: pick one.", WHITERUN)
   };

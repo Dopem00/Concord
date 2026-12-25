@@ -67,6 +67,8 @@ public sealed class LinkFixSession
     public string? Outcome { get; set; }
     public string? Kept { get; set; }
     public string? LedgerId { get; set; }
+    /// <summary>The link fix a refresh made this one in place of.</summary>
+    public string? Replaces { get; set; }
     /// <summary>The Concord process that had houseCARL write the patch, on record before it did and gone when it was done:
     /// still there later, the fix was stopped half way.</summary>
     public int? Writing { get; set; }
@@ -91,7 +93,7 @@ public static partial class LinkFix
     public const int Batch = 25;
 
     /// <summary>The check's findings: every row of houseCARL's own check files in cache\housecarl (hc_check_*.jsonl), else
-    /// the findings hccheck.json lists. Only open dangling links (the engine's own forms settled) and missing masters.</summary>
+    /// the findings hccheck.json lists. Only open dangling links (the engine's own forms and the links the game never meets left out) and missing masters.</summary>
     /// <param name="masters">HcCheck.MastersOf: tells the engine's own forms in a plugin whose first master is not Skyrim.esm.</param>
     public static List<HcFinding> Findings(string houseCarlCache, HcCheckReport? report, List<string> notes,
         IReadOnlyDictionary<string, List<string>>? masters = null)
@@ -104,14 +106,19 @@ public static partial class LinkFix
         if (found.Count == 0 && report != null)
         {
             found.AddRange(report.Rows.SelectMany(r => r.Findings));
-            var shown = found.Count(f => f.Class == "dangling");
+            var shown = found.Where(f => f.CountKey == "dangling").Select(f => (f.Plugin.ToLowerInvariant(), f.Target?.ToLowerInvariant())).Distinct().Count();
             var open = report.Rows.Sum(r => r.Open.GetValueOrDefault("dangling"));
             if (open > shown) notes.Add($"the plugin check keeps {shown} of {open} broken links in its summary (houseCARL's own file is gone): run the plugin check again for all of them");
         }
+        // "none" is no answer for a plugin nobody could read
+        var left = (report?.Rows ?? []).Where(r => r.Open.ContainsKey(HcCheck.UnreadPlugin)).Select(r => r.Plugin).ToList();
+        if (left.Count > 0) notes.Add($"houseCARL could not read {(left.Count == 1 ? "1 plugin, so its links" : $"{left.Count} plugins, so their links")} were not looked at: {string.Join(", ", left.Take(5))}{(left.Count > 5 ? ", ..." : "")}");
+        notes.AddRange((report?.Notes ?? []).Where(n => n.Contains("did not check") && n.Contains("errors: ")));
         // the plugins the last check swept: a finding of a plugin no longer checked is left out
         var swept = report?.Rows.Select(r => r.Plugin).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var unread = HcCheck.Unread(found);
-        return found.Where(f => f.Family == "errors" && (MissingMaster(f) || f.Class == "dangling" && HcCheck.NotBroken(f, masters, unread) == null))
+        var elsewhere = (report?.Elsewhere ?? []).Select(LinkWinners.Key).ToHashSet();
+        return found.Where(f => f.Family == "errors" && (MissingMaster(f) || f.Class == "dangling" && HcCheck.NotBroken(f, masters, unread) == null && !elsewhere.Contains(LinkWinners.Key(f))))
             .Where(f => swept == null || swept.Count == 0 || swept.Contains(f.Plugin))
             .DistinctBy(f => (f.Class, f.Plugin.ToLowerInvariant(), f.FormId?.ToLowerInvariant(), f.Target?.ToLowerInvariant(), f.Detail))
             .ToList();
@@ -240,14 +247,46 @@ public static partial class LinkFix
         return j;
     }
 
+    /// <summary>Takes out of the plan every link whose target is there now (its plugin is on again, or an update brought the
+    /// record back since the check). A record whose targets could not be looked at is left out whole.</summary>
+    private static void LeaveWorking(LinkFixPlan plan, Func<IReadOnlyList<string>, JsonNode?> look)
+    {
+        var there = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unseen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var chunk in plan.Records.Where(r => r.Skip == null).SelectMany(r => r.Targets).Distinct(StringComparer.OrdinalIgnoreCase).Chunk(Batch))
+        {
+            try
+            {
+                var reply = look(chunk) ?? throw new InvalidOperationException("no answer");
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var rec in reply["records"]?.AsArray() ?? [])
+                    if (rec?["formid"]?.GetValue<string>() is { } id && seen.Add(id) && rec["error"] == null) there.Add(id);
+                foreach (var t in chunk.Where(t => !seen.Contains(t))) unseen[t] = "no answer for " + t;
+            }
+            catch (Exception e) when (e is InvalidOperationException or TimeoutException or System.Text.Json.JsonException)
+            {
+                foreach (var t in chunk) unseen[t] = First(e.Message);
+            }
+        }
+        var back = 0;
+        foreach (var r in plan.Records.Where(r => r.Skip == null))
+        {
+            back += r.Targets.RemoveAll(there.Contains);
+            if (r.Targets.Count == 0) r.Skip = "its links work now: what they point to is back since the plugin check";
+            else if (r.Targets.FirstOrDefault(unseen.ContainsKey) is { } t) r.Skip = "houseCARL could not look whether its links are still broken: " + unseen[t];
+        }
+        if (back > 0) plan.Notes.Add($"{back} link(s) work now (what they point to is back since the plugin check) and stay as they are; 'concord hccheck' takes them off the list");
+    }
+
     /// <summary>The plan: the records with broken links (of the named plugins, or all), each read as the game uses it
     /// through read (formids -> houseCARL's json reply of housecarl_records form=everything), then dry-run one by one
     /// through dryRun (ops -> null = accepted, else houseCARL's refusal). max: the most records in one patch.
-    /// modOf: a plugin's mod folder. masters: HcCheck.MastersOf. known: which missing masters are here but off (MissingMaster.Last).</summary>
+    /// look: like read, short, for the links' targets: one that is there now is no broken link (the check that found it may be
+    /// hours old). modOf: a plugin's mod folder. masters: HcCheck.MastersOf. known: which missing masters are here but off (MissingMaster.Last).</summary>
     public static LinkFixPlan Plan(List<HcFinding> findings, string? checkedAt, IReadOnlyCollection<string>? plugins,
         IReadOnlyDictionary<string, string> repoint, int max, Func<IReadOnlyList<string>, JsonNode?> read, Func<JsonArray, string?>? dryRun,
         Func<string, string?> modOf, DateTime now, IReadOnlyDictionary<string, List<string>>? masters = null,
-        IReadOnlyList<Deps.MissingMaster>? known = null)
+        IReadOnlyList<Deps.MissingMaster>? known = null, Func<IReadOnlyList<string>, JsonNode?>? look = null)
     {
         var plan = new LinkFixPlan { Taken = now.ToString("s"), Checked = checkedAt, Repoint = new(repoint, StringComparer.OrdinalIgnoreCase) };
         bool Wanted(string p) => plugins == null || plugins.Count == 0 || plugins.Contains(p, StringComparer.OrdinalIgnoreCase);
@@ -274,6 +313,7 @@ public static partial class LinkFix
         foreach (var r in plan.Records)
             if (orphans.TryGetValue(r.Plugin, out var mm))
                 r.Skip = $"{r.Plugin} misses {string.Join(", ", mm.Masters)}, so the game does not load it: {mm.Step} first (or turn the plugin off)";
+        if (look != null) LeaveWorking(plan, look);
         foreach (var chunk in plan.Records.Where(r => r.Skip == null).Chunk(Batch))
         {
             JsonNode? reply;
@@ -342,12 +382,14 @@ public static partial class LinkFix
 
     /// <summary>The patch name for a new link fix: PatchName, or "PatchName 2", 3, ... while an earlier link fix is still
     /// in MO2's mods (its houseCARL folder, or a mod folder holding a plugin of that name). Each patch gets its own folder
-    /// and plugin, so a second fix never writes into the first one or ships a plugin of the same name.</summary>
-    public static string PatchNameFor(string modsDir)
+    /// and plugin, so a second fix never writes into the first one or ships a plugin of the same name. keep: the name to
+    /// take when it is free (a fix that is made again).</summary>
+    public static string PatchNameFor(string modsDir, string? keep = null)
     {
         var dirs = Directory.Exists(modsDir) ? Directory.GetDirectories(modsDir) : [];
         bool Taken(string n) => dirs.Any(d => Path.GetFileName(d).Equals("houseCARL - " + n, StringComparison.OrdinalIgnoreCase) ||
                                               new[] { ".esp", ".esm", ".esl" }.Any(x => File.Exists(Path.Combine(d, n + x))));
+        if (keep != null && !Taken(keep)) return keep;
         if (!Taken(PatchName)) return PatchName;
         for (var i = 2; ; i++)
             if (!Taken($"{PatchName} {i}")) return $"{PatchName} {i}";
@@ -363,22 +405,30 @@ public static partial class LinkFix
     /// ledger) and Apply refuses with the read-back. The session goes to state\linkfix-changes\&lt;id&gt;.json, the ledger
     /// entry (kind patch) to ledgerFile. Refused while the game or MO2 runs (MO2 would not see a folder made beside it).</summary>
     public static LinkFixSession Apply(LinkFixPlan p, string modsDir, string stateDir, string ledgerFile, string keptRoot, ISet<string> running,
-        Func<string, JsonArray, string> apply, Func<string, string?> check, string source, DateTime now)
+        Func<string, JsonArray, string> apply, Func<string, string?> check, string source, DateTime now, string? keep = null, string? replaces = null)
     {
         RefuseWhileRunning(running, "written");
         if (p.Fixed == 0) throw new InvalidOperationException("nothing to write: no record in the plan has an edit houseCARL accepts");
         var before = Directory.Exists(modsDir) ? Directory.GetDirectories(modsDir).Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase) : [];
-        var name = PatchNameFor(modsDir);
+        var name = PatchNameFor(modsDir, keep);
+        // one that was stopped before houseCARL wrote left the name free: its record must not speak for the new patch
+        foreach (var x in Changes(stateDir).Where(NotWritten)) CloseNotWritten(stateDir, x, now);
         var s = new LinkFixSession
         {
             Id = now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..4], When = now.ToString("s"),
-            ModDir = Path.Combine(modsDir, "houseCARL - " + name), Plugin = name + ".esp", Writing = Environment.ProcessId,
+            ModDir = Path.Combine(modsDir, "houseCARL - " + name), Plugin = name + ".esp", Replaces = replaces, Writing = Environment.ProcessId,
         };
         var session = FileOf(stateDir, s.Id);
         // one stopped before anything was written: this folder is not that one's
         foreach (var old in Changes(stateDir).Where(o => o.Writing != null && o.Outcome == null && Folder(o) == null))
         {
             (old.Outcome, old.Writing) = (NeverWritten, null);
+            Util.Json.Write(FileOf(stateDir, old.Id), old);
+        }
+        // one whose undo was stopped after the folder moved out: it is out, and the folder made now is not that one's
+        foreach (var old in Changes(stateDir).Where(o => TakenOut(o) && o.ModDir.Equals(s.ModDir, StringComparison.OrdinalIgnoreCase)))
+        {
+            (old.Outcome, old.Writing) = ($"undone {now:s}", null);
             Util.Json.Write(FileOf(stateDir, old.Id), old);
         }
         Util.Json.Write(session, s);
@@ -401,6 +451,7 @@ public static partial class LinkFix
         var (dir, plugin) = made[0];
         (s.ModDir, s.Plugin, s.Sha) = (dir, Path.GetFileName(plugin)!, Ledger.Sha256(plugin!));
         (s.Records, s.Edits, s.FormIds) = (p.Fixed, p.Edits, p.Records.Where(r => r.Skip == null).Select(r => r.FormId).ToList());
+        Util.Json.Write(session, s);   // what was written is known from here on, also when the check is stopped
         try { s.ReadBack = check(s.Plugin); }
         catch (Exception e) when (e is InvalidOperationException or TimeoutException) { s.ReadBack = "not read back: " + First(e.Message); }
         s.Verified = ReadBackClean(s.ReadBack);
@@ -447,14 +498,30 @@ public static partial class LinkFix
     public static string FileOf(string stateDir, string id) => Path.Combine(SessionsDir(stateDir), id + ".json");
 
     /// <summary>What a stop left half done of this fix, in plain words; null when nothing is.</summary>
-    public static string? HalfDone(LinkFixSession s) => s.Writing != null && s.Outcome == null && Folder(s) is { } dir
+    public static string? HalfDone(LinkFixSession s) =>
+        TakenOut(s) ? $"Concord was stopped while it took back the link fix '{Path.GetFileName(s.ModDir)}'. Its mod folder is in the backups already" :
+        s.Writing != null && s.Outcome == null && Folder(s) is { } dir && !Edited(s)
         ? $"Concord was stopped while the link fix '{Path.GetFileName(dir)}' was written. Its mod folder is there, but nothing checked it"
         : null;
 
-    /// <summary>The fix's mod folder. Before houseCARL answered only the plugin's name is known, which no other folder had then.</summary>
-    private static string? Folder(LinkFixSession s) =>
-        Directory.Exists(s.ModDir) ? s.ModDir :
-        s.Writing != null && Path.GetDirectoryName(s.ModDir) is { } mods && Directory.Exists(mods) ? Directory.GetDirectories(mods).FirstOrDefault(d => File.Exists(Path.Combine(d, s.Plugin))) : null;
+    /// <summary>The plugin is another one than houseCARL wrote: the player's edit.</summary>
+    private static bool Edited(LinkFixSession s) => s.Sha != null && Path.Combine(s.ModDir, s.Plugin) is var f && File.Exists(f) && Ledger.Sha256(f) != s.Sha;
+
+    /// <summary>Its undo moved the folder out and was stopped before that was on record.</summary>
+    private static bool TakenOut(LinkFixSession s) => s.Outcome == null && s.Kept != null && !Directory.Exists(s.ModDir) && Directory.Exists(s.Kept);
+
+    /// <summary>Concord was stopped before houseCARL had written anything of it: there is only the record.</summary>
+    public static bool NotWritten(LinkFixSession s) => s.Writing != null && s.Outcome == null && !TakenOut(s) && Folder(s) == null;
+
+    /// <summary>Closes the record of a link fix that was never written.</summary>
+    public static void CloseNotWritten(string stateDir, LinkFixSession s, DateTime now)
+    {
+        (s.Outcome, s.Writing) = ($"undone {now:s} (it was never written)", null);
+        Util.Json.Write(FileOf(stateDir, s.Id), s);
+    }
+
+    /// <summary>The fix's mod folder. One of another name with the same plugin in it can be the player's own copy.</summary>
+    private static string? Folder(LinkFixSession s) => Directory.Exists(s.ModDir) ? s.ModDir : null;
 
     /// <summary>Can it be undone now: not undone yet, its folder still there with the plugin as written.</summary>
     public static (bool Ok, string Why) Undoable(LinkFixSession s, string? stateDir = null)
@@ -462,10 +529,11 @@ public static partial class LinkFix
         if (s.Outcome != null) return (false, $"it was {s.Outcome} already");
         if (stateDir != null && Work.Workspace.Elsewhere(stateDir, s.ModDir) is { } far) return (false, far);
         if (HalfDone(s) is { } half) return (true, half);
-        if (s.Writing != null) return (false, "Concord was stopped before it wrote anything");
+        if (s.Writing != null && Folder(s) == null) return (false, "Concord was stopped before it wrote anything");
         var plugin = Path.Combine(s.ModDir, s.Plugin);
         if (!File.Exists(plugin)) return (false, $"{plugin} is gone (moved or removed by hand)");
-        if (Ledger.Sha256(plugin) != s.Sha) return (false, $"{s.Plugin} has changed since it was written (edited in another tool?): undo would throw that away; remove its mod folder by hand");
+        if (Ledger.Sha256(plugin) is not { } sha) return (false, $"{plugin} cannot be read now: another program has it open. Close that program first");
+        if (sha != s.Sha) return (false, $"{s.Plugin} has changed since it was written (edited in another tool?): undo would throw that away; remove its mod folder by hand");
         return (true, "the patch is as it was written");
     }
 
@@ -479,14 +547,19 @@ public static partial class LinkFix
         RefuseWhileRunning(running, "undone");
         var (ok, why) = Undoable(s, stateDir);
         if (!ok) throw new InvalidOperationException($"link fix {id} cannot be undone: {why}");
-        s.ModDir = Folder(s)!;
-        var kept = Path.Combine(keptRoot, id, Path.GetFileName(s.ModDir));
-        Util.SafeMove.Folder(s.ModDir, kept);
+        var kept = s.Kept;
+        if (kept == null || !TakenOut(s))
+        {
+            s.ModDir = Folder(s)!;
+            // on record before it moves: a stop between the two must not lose the folder
+            s.Kept = kept = Util.SafeMove.Free(Path.Combine(keptRoot, id, Path.GetFileName(s.ModDir)));   // a stop on the way to another drive can leave a whole copy there
+            Util.Json.Write(file, s);
+            Util.SafeMove.Folder(s.ModDir, kept);
+        }
         var entry = Ledger.Make("revert", $"undo link fix {id}: the mod folder '{Path.GetFileName(s.ModDir)}' ({s.Plugin}) moved out of MO2's mods into {kept}",
             now, [Path.Combine(kept, s.Plugin)], [s.Sha], "undo of a Concord link fix", source, kept);
         Ledger.Append(ledgerFile, [entry]);
         s.Outcome = $"undone {now:s}";
-        s.Kept = kept;
         s.Writing = null;
         Util.Json.Write(file, s);
         return s;

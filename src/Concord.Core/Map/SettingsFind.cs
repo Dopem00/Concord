@@ -203,13 +203,15 @@ public static class SettingsFind
             }
             r.Searched.Add($"GMST / GLOB: {order.Count} active plugin(s){(unread > 0 ? $" ({unread} unreadable or packed in an archive)" : "")}");
             // only when no plugin sets a matching game setting: beside an MCM or INI hit the note says nothing
-            if (Want("gmst") && !all.Any(m => m.Source == "gmst"))
+            if (Want("gmst") && all.Count == 0)
                 r.Notes.Add("a game setting no plugin sets has only its engine default, which no file holds (not shown)");
         }
 
         // one option on two MCM pages (or one file read twice) is one row: same source, setting, value and winning file
         var rows = all.GroupBy(m => (m.Source, m.Id.ToLowerInvariant(), m.Effective, m.From, m.Owner)).Select(g => g.First()).ToList();
         r.Matches = rows.OrderBy(m => m.Score).ThenBy(m => Array.IndexOf(Sources, m.Source)).ThenBy(m => m.Owner, Cmp).ThenBy(m => m.Id, Cmp).ToList();
+        // 'settings change' takes the whole id, not the key alone
+        if (r.Matches.FirstOrDefault() is { Source: "config" } nearest) r.Notes.Add($"to change it, its name is config:{nearest.Target}#{nearest.Id}");
         return r;
     }
 

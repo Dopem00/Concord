@@ -61,6 +61,8 @@ public sealed class NexusReport
     /// <summary>The Internet switch went to Never during the run (Offline is then true too): the answers that had come are
     /// used, NotAsked counts the pages without a whole answer.</summary>
     public bool Stopped { get; set; }
+    /// <summary>When Nexus was asked last and did not answer; null once it did (the facts, if any, are Taken's).</summary>
+    public string? NoAnswer { get; set; }
 }
 
 /// <summary>Nexus facts per installed mod (S1 health, S4 maintenance, S12 updates), all code, through houseCARL's keyless
@@ -72,6 +74,35 @@ public static class NexusFacts
 {
     private const int InfoBatch = 20, FileBatch = 6;
     public static readonly TimeSpan CacheFor = TimeSpan.FromHours(24);
+
+    /// <summary>Nexus was asked and did not answer: the facts of the last run stay, and the report says so (Home reads it;
+    /// firstday023 F6: nothing was written, so nobody was told).</summary>
+    public static void NoteNoAnswer(string file)
+    {
+        try
+        {
+            var r = Json.Read<NexusReport>(file) ?? new NexusReport();
+            r.NoAnswer = DateTime.Now.ToString("s");
+            Json.Write(file, r);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
+    }
+
+    /// <summary>The error is a silent Nexus (or houseCARL waiting for it), not a full disk, a stop or a houseCARL that does
+    /// not start.</summary>
+    public static bool NoAnswerIn(Exception e) => e switch
+    {
+        HouseCarlFailedException h => h.Looks > 0,
+        HttpRequestException or HttpIOException or TimeoutException => true,
+        InvalidOperationException { InnerException: HouseCarlFailedException h } => h.Looks > 0,
+        InvalidOperationException => e.Message.StartsWith("Nexus did not answer", StringComparison.Ordinal) ||
+                                     e.Message.StartsWith("houseCARL housecarl_nexus_graphql failed:", StringComparison.Ordinal),
+        _ => false,
+    };
+
+    /// <summary>state\nexus.json; null when it only says that Nexus did not answer and holds no facts.</summary>
+    public static NexusReport? Read(string stateDir) =>
+        Json.Read<NexusReport>(Path.Combine(stateDir, "nexus.json")) is { } r && (r.NoAnswer == null || r.Taken != "") ? r : null;
 
     public static NexusReport Collect(Workspace ws, Instance inst, InventorySnapshot inv, bool refresh, RunLog log)
     {

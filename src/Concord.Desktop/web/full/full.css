@@ -18,6 +18,7 @@
 [data-fs="mt-6px"] { margin-top:6px; }
 [data-fs="mt-6px-ws-normal"] { margin-top:6px;white-space:normal; }
 [data-fs="mt-8px"] { margin-top:8px; }
+[data-fs="mb-14px"] { margin-bottom:14px; }
 [data-fs="width-100"] { width:100%; }
 [data-fs="width-220px"] { width:220px; }
 [data-fs="ws-pre"] { white-space:pre; }
@@ -39,6 +40,12 @@
 .sw-table .sw-act { text-align: right; white-space: nowrap; }
 button.tab { background: none; border-width: 0 0 2px; font: inherit; cursor: pointer; }
 /* lane keys022: every key with how it can be changed; on a narrow window the three columns stand under each other */
+.hk-shared td { vertical-align: top; }
+.hk-shared td:first-child { width: 110px; }
+.hk-use { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; }
+.hk-use + .hk-use { margin-top: 8px; }
+.hk-use > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.hk-use .btn { white-space: nowrap; }
 .hk-table .btn { margin-top: 6px; }
 .hk-table td { vertical-align: top; overflow-wrap: anywhere; }
 .hk-table td:first-child { width: 110px; }
@@ -162,5 +169,10 @@ button.tab { background: none; border-width: 0 0 2px; font: inherit; cursor: poi
 .fx-list li .btn[aria-pressed="true"] { border-color: var(--gold); }
 [data-part="health-plan"] ul.plan { list-style: none; margin: 10px 0; padding: 0; }
 [data-part="health-plan"] ul.plan > li { border-top: 1px solid var(--line); padding: 10px 0; }
+.patchlist { list-style: none; margin: 10px 0; padding: 0; }
+.patchlist > li { padding: 10px 14px; }
+.patchlist > li details { margin-top: 8px; }
+[data-part="patches"], [data-part="refreshes"] { margin-top: 12px; }
 [data-place-form] { flex-wrap: wrap; }
+#to-mod { flex: 1 1 340px; min-width: min(340px, 100%); max-width: 560px; }
 #placesince { background: transparent; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 14px; }

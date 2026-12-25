@@ -107,7 +107,22 @@ public static partial class Hotkeys
     /// <summary>Keys bound by two or more different mods. Bindings of one mod, or of one config folder (profiles of the same
     /// mod shipped by different MO2 mods: SLAC profile0 / SLACS Plus profile1), are one family and never clash.</summary>
     public static List<IGrouping<int, Binding>> Clashes(List<Binding> all) =>
-        all.GroupBy(b => b.Code).Where(g => Families(g.ToList()) > 1).OrderBy(g => g.Key).ToList();
+        WithoutSlots(all).GroupBy(b => b.Code).Where(g => Families(g.ToList()) > 1).OrderBy(g => g.Key).ToList();
+
+    /// <summary>The bindings without a mod's numbered setting files: "XSettings1.json", "XSettings2.json" beside
+    /// "DefaultXSettings.json" are places its menu saves to and loads from: with the same key in them they are copies of
+    /// one key. The default file stands for it. A saved file with another key stays, it may be the one in use. Numbered files without a default beside them may be keys in use.</summary>
+    private static List<Binding> WithoutSlots(List<Binding> all)
+    {
+        static (string Head, string Name, string Key)? File(Binding b) => ConfigFile.Match(b.Setting) is { Success: true } m
+            ? ($"{b.Mod}|{m.Groups[1].Value}".ToLowerInvariant(), m.Groups[2].Value.ToLowerInvariant(), m.Groups[3].Value.ToLowerInvariant()) : null;
+        var defaults = all.Select(b => (b.Code, File: File(b))).Where(x => x.File?.Name.Contains("default") == true)
+            .Select(x => (x.File!.Value.Head, x.File.Value.Name.Replace("default", "").Trim('_', '-', ' '), x.File.Value.Key, x.Code)).ToHashSet();
+        return defaults.Count == 0 ? all : all.Where(b => File(b) is not var (head, name, key) || !char.IsAsciiDigit(name[^1]) ||
+            !defaults.Contains((head, name.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9').TrimEnd('_', '-', ' '), key, b.Code))).ToList();
+    }
+
+    private static readonly Regex ConfigFile = new(@"^config:(.*/)?([^/#]+)\.[^./#]+#(.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static int Families(List<Binding> group)
     {
@@ -140,29 +155,32 @@ public static partial class Hotkeys
     /// <summary>A clash candidate code settles: every binding's context is proven by its script.</summary>
     public static bool Settled(IEnumerable<Binding> group) => group.All(b => b.CodeContext != null);
 
-    /// <summary>Contexts that keep bindings apart: none "always", all different.</summary>
-    public static bool Apart(List<string> contexts) => !contexts.Contains("always") && contexts.Distinct().Count() == contexts.Count;
+    /// <summary>Whether no two mods meet on this key: each two are live in different contexts, or both only hold it together
+    /// with another key ("modifier": Shift + X and Shift + Y are two hotkeys, unless both name the same X). A key that is live
+    /// always meets every other, and the free camera is used in scenes.</summary>
+    public static bool Apart(IEnumerable<Binding> group)
+    {
+        var l = group.Select(b => (b.Mod, Context: Context(b), With: HeldWith(b))).ToList();
+        return !l.Any(a => l.Any(b => !a.Mod.Equals(b.Mod, StringComparison.OrdinalIgnoreCase) &&
+            (a.Context == "always" || b.Context == "always" || a.Context == "scene" && b.Context == "camera" ||
+             a.Context == b.Context && (a.Context != "modifier" || a.With.Intersect(b.With).Any()))));
+    }
 
     public static string Render(List<Binding> all, IEnumerable<int>? taken = null)
     {
         var sb = new StringBuilder();
         var clashes = Clashes(all);
         var settled = clashes.Count(g => Settled(g));
-        sb.AppendLine($"# Hotkey table - {all.Count} bindings, {all.Select(b => b.Code).Distinct().Count()} keys, {clashes.Count} keys bound by more than one mod ({settled} settled by the scripts)");
-        sb.AppendLine("Codes are SKSE input codes (DirectInput scan codes, mouse 256+, gamepad 266+). Converted bindings show their stored value:");
-        sb.AppendLine("[VK n] = Windows virtual-key code (SkyrimNet native hotkeys - live only while its MCM \"Use In-Game Hotkeys\" is off),");
-        sb.AppendLine("[mouse button n] = a button number the file documents. A clash candidate is a clash only when both bindings are live");
-        sb.AppendLine("in the same context (always / in a scene / in a menu / in dialogue). [context, code] = proven by the mod's OnKeyDown");
-        sb.AppendLine("handler (\"script:\" says how); a candidate whose every binding has one is SETTLED. Judge only the others, with the");
-        sb.AppendLine("help lines ([context, words] = read from the label and help).").AppendLine();
+        sb.AppendLine($"# Hotkey table - {all.Count} bindings, {all.Select(b => b.Code).Distinct().Count()} keys, {clashes.Count} keys bound by more than one mod ({clashes.Count(g => !Apart(g))} may clash, {clashes.Count(g => Apart(g))} probably not, {settled} settled by the scripts)");
+        sb.AppendLine(InShort(clashes)).AppendLine();
         sb.AppendLine("## Clash candidates");
         foreach (var g in clashes)
         {
-            var contexts = g.Select(Context).ToList();
-            var apart = Apart(contexts);
+            var contexts = g.Select(Context).Distinct().ToList();
+            var apart = Apart(g);
             var verdict = Settled(g)
                 ? apart ? $" - SETTLED, contexts differ ({string.Join(" / ", contexts)}): no clash" : " - SETTLED: a clash (the same context)"
-                : apart ? $" - contexts differ ({string.Join(" / ", contexts)}): probably no clash" : "";
+                : apart ? $" - {(contexts is ["modifier"] ? "each only holds it together with another key" : $"contexts differ ({string.Join(" / ", contexts)})")}: probably no clash" : "";
             sb.AppendLine($"### {g.First().KeyName} ({g.Key}){verdict}");
             foreach (var b in g)
             {
@@ -174,10 +192,32 @@ public static partial class Hotkeys
         sb.AppendLine().AppendLine("## Free keys (common ones nobody binds)");
         var used = all.Select(b => b.Code).Concat(taken ?? []).ToHashSet();
         sb.AppendLine(string.Join(", ", Common.Where(c => !used.Contains(c)).Select(c => $"{Name(c)} ({c})")));
+        sb.AppendLine().AppendLine("## How to read this");
+        sb.AppendLine("Codes are SKSE input codes (DirectInput scan codes, mouse 256+, gamepad 266+). Converted bindings show their stored value:");
+        sb.AppendLine("[VK n] = Windows virtual-key code (SkyrimNet native hotkeys - live only while its MCM \"Use In-Game Hotkeys\" is off),");
+        sb.AppendLine("[mouse button n] = a button number the file documents. A clash candidate is a clash only when both bindings are live");
+        sb.AppendLine("in the same context (always / in a scene / in a menu / in dialogue / with the free camera; modifier = only held together");
+        sb.AppendLine("with another key, so two of them do not clash). [context, code] = proven by the mod's OnKeyDown");
+        sb.AppendLine("handler (\"script:\" says how); a candidate whose every binding has one is SETTLED. Judge only the others, with the");
+        sb.AppendLine("help lines ([context, words] = read from the label and help).");
         sb.AppendLine().AppendLine("## Every binding");
         foreach (var b in all.OrderBy(b => b.Code).ThenBy(b => b.Mod))
             sb.AppendLine($"- {b.KeyName,-12} {b.Code,3}  {b.Mod}: {b.Label}{Stored(b)}");
         return sb.ToString();
+    }
+
+    private const int ShownInShort = 5;
+
+    /// <summary>The clashes in one line, the likely ones first: a short answer shows only the start (McpServer.Shape).</summary>
+    private static string InShort(List<IGrouping<int, Binding>> clashes)
+    {
+        if (clashes.Count == 0) return "No key has more than one mod.";
+        var n = clashes.Count == 1 ? "1 key has more than one mod" : $"{clashes.Count} keys have more than one mod";
+        // a scripts' proof that they are never live together is no clash; words alone only make it less likely
+        var open = clashes.Select(g => (Keys: g, Apart: Apart(g))).Where(x => !(x.Apart && Settled(x.Keys))).OrderBy(x => x.Apart).ToList();
+        if (open.Count == 0) return $"No clash: {n}, but they never work at the same time.";
+        return $"{n}. " + string.Join("; ", open.Take(ShownInShort).Select(x => $"{x.Keys.First().KeyName} ({x.Keys.Key}): {string.Join(", ", x.Keys.Select(b => $"{b.Mod} \"{b.Label}\""))}")) +
+            (open.Count > ShownInShort ? $"; and {open.Count - ShownInShort} more" : "") + ". They clash only when they work at the same time.";
     }
 
     /// <summary>The Hotkeys card's data (state\hotkeys-summary.json, beside hotkeys.json): each clash candidate with its
@@ -192,7 +232,7 @@ public static partial class Hotkeys
         foreach (var g in clashes)
         {
             var contexts = g.Select(Context).ToList();
-            var apart = Apart(contexts);
+            var apart = Apart(g);
             var settled = Settled(g);
             list.Add(new System.Text.Json.Nodes.JsonObject
             {
@@ -247,13 +287,44 @@ public static partial class Hotkeys
     private static readonly Regex DialogueWords = new(@"\b(in (the )?dialogue|during (a |the )?(conversation|dialogue)|while talking)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    /// <summary>scene | menu | dialogue | always - where the binding is live: proven by its script (CodeContext), else from
-    /// its own words; "always" when they say nothing.</summary>
+    private static readonly Regex CameraWords = new(@"\b(when|while|in|with) (the )?free ?cam(era)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // SkyUI's own controls work inside the inventory, magic and favourites menus only (its favourites group hotkeys, F1 to F8,
+    // work in the game and are not among them)
+    private static readonly Regex SkyUiMenuKey = new(@"^mcmhelper:sky ?ui(_se)?\|i(SearchKey|SwitchTab(Key|Button)|EquipModeKey|(Previous|Next)ColumnButton|SortOrderButton|Favorite(GroupAdd|GroupUse|SetIcon|EquipState|ToggleFocus)Key):Controls$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // a key that does nothing by itself: the label of a Shift, Ctrl, Alt or gamepad button calls it a modifier, or the help
+    // says it is held for another key or a click ("while sprinting" names no other key: that one acts by itself)
+    private static readonly Regex ModifierLabel = new(@"\bmodifier\b|\bheld with$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex ModifierHelp = new(@"^\W*((the )?(key|button) to hold|hold this (key|button)) (with|before|while) (?<before>(\w+[ -]){0,3}?)(?<how>press|click|scroll|tapp?|equipp?|(hot)?key|button)(s|ing)?\b(?<after>( \w+){0,3})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static bool IsModifier(Binding b) => b.Code is 29 or 42 or 54 or 56 or 157 or 184 or >= 266 && (ModifierLabel.IsMatch(b.Label) || ModifierHelp.IsMatch(b.Help ?? ""));
+
+    /// <summary>What the help says a modifier is held together with: "forward" (pressing forward, the forward key), "left mouse"
+    /// (clicking), "equip"; two for "forward or back". Empty = it does not say.</summary>
+    private static string[] HeldWith(Binding b)
+    {
+        if (ModifierHelp.Match(b.Help ?? "") is not { Success: true } m) return [];
+        var how = m.Groups["how"].Value.ToLowerInvariant();
+        var before = m.Groups["before"].Value.ToLowerInvariant();
+        if (how == "click") return [before.Contains("right") ? "right mouse" : before.Contains("middle") ? "middle mouse" : "left mouse"];
+        if (how.StartsWith("equip")) return ["equip"];
+        if (how == "scroll") return [how];
+        var words = (how is "press" or "tap" or "tapp" ? m.Groups["after"].Value.ToLowerInvariant() : before).Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(w => w is not ("the" or "a" or "an" or "your"))
+            .TakeWhile(w => w is not ("to" or "for" or "in" or "on" or "when" or "while" or "twice" or "again" or "key" or "button"));
+        return string.Join(" ", words).Split([" or ", " and "], StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    /// <summary>scene | menu | dialogue | camera | modifier | always - where the binding is live: proven by its script
+    /// (CodeContext), else from its own words; "always" when they say nothing.</summary>
     public static string Context(Binding b)
     {
         if (b.CodeContext != null) return b.CodeContext;
+        if (IsModifier(b)) return "modifier";
+        if (SkyUiMenuKey.IsMatch(b.Setting)) return "menu";
         var text = $"{b.Label} {b.Where} {b.Help}";
-        return SceneWords.IsMatch(text) ? "scene" : MenuWords.IsMatch(text) ? "menu" : DialogueWords.IsMatch(text) ? "dialogue" : "always";
+        return SceneWords.IsMatch(text) ? "scene" : MenuWords.IsMatch(text) ? "menu" : DialogueWords.IsMatch(text) ? "dialogue" : CameraWords.IsMatch(text) ? "camera" : "always";
     }
 
     private static string Stored(Binding b) => b.OriginalCode is { } o ? b.System == "VK" ? $" [VK {o}]" : $" [{b.System} {o}]" : "";

@@ -8,7 +8,7 @@
   // the plan's tier codes (UpdatePlan.Tier, the CLI's updates-plan.md: "1 safe, 2 safe + config redo, 3 update + redo
   // step, H held, Q check by hand, ! page gone"), in words (updates020: the page showed the codes, "• H", "• -")
   const TIER = {
-    "1": ["green", "Safe to update"], "2": ["amber", "Read the notes, then update"], "3": ["amber", "Update, then redo a step"],
+    "1": ["green", "No risk found"], "2": ["amber", "Read the notes, then update"], "3": ["amber", "Update, then redo a step"],
     H: ["grey", "Held back"], Q: ["grey", "Check by hand"], "!": ["red", "Page gone"], "-": ["grey", "Nothing to do"]
   };
   // every row in exactly one group, in the order the page lists them (rows that need you first, up to date last)
@@ -32,7 +32,8 @@
     if (r.verdict === "NO-FILEID") return "noid";
     return "current";
   }
-  const tierWords = (r) => TIER[r.tier] || ["grey", r.tier || "?"];
+  // a DLL is made for one version of the game: such an update is counted under "need care", so its badge says it too
+  const tierWords = (r) => r.tier === "1" && r.has_dll ? ["amber", "Update, then check its DLL"] : TIER[r.tier] || ["grey", r.tier || "?"];
   // the Nexus page: rows carry the page's name (page), the link is made from the mod id; an older plan's URL is kept
   const pageUrl = (r) => /^https?:\/\//.test(r.page || "") ? r.page : r.mod_id ? `https://www.nexusmods.com/skyrimspecialedition/mods/${encodeURIComponent(r.mod_id)}` : "";
   const sorted = (rows) => rows.map((r) => ({ r, g: group(r) }))
@@ -105,8 +106,11 @@
     const latest = m.latest(r);
     const have = r.have || r.installed;
     // a row Nexus was not asked about: the version from Concord's mod facts is shown as that, not as a checked answer
+    // your file is gone from the page: "removed" only where nothing newer is there to install
+    const gone = r.verdict === "FILE-GONE" || r.verdict === "FILE-REMOVED";
     const newest = r.verdict === "NOT-FETCHED" ? `${badge("grey", m.noAnswer ? "No answer" : "Not asked")}${latest ? `<br><span class="small muted">mod facts say ${esc(latest)}</span>` : ""}`
-      : r.verdict === "FILE-GONE" || r.verdict === "FILE-REMOVED" ? `${badge("grey", "removed")}${latest ? `<br><span class="small muted">page: ${esc(latest)}</span>` : ""}`
+      : gone && latest && group(r) !== "filegone" ? `${esc(latest)}<br><span class="small muted">your old file is gone from Nexus</span>`
+      : gone ? `${badge("grey", "removed")}${latest ? `<br><span class="small muted">page: ${esc(latest)}</span>` : ""}`
       : latest ? esc(latest) : "?";
     const url = pageUrl(r);
     const pageName = r.page && !/^https?:\/\//.test(r.page) && r.page !== r.folder ? `<br><span class="small muted">${esc(r.page)}</span>` : "";
@@ -143,7 +147,7 @@
     const WWD = {
       what: "<p>Your installed mods against their Nexus pages: newer versions, files the author removed, and what each update would undo.</p>",
       why: "<p>An update with a DLL or new plugin can break a running save. An update can also wipe a hand edit you made inside the mod.</p>",
-      todo: "<p>Start with the safe ones. Read the changelog of the others first. Concord lists the downloads. You install them in MO2 as usual.</p>"
+      todo: "<p>Start with the ones where Concord found no risk. This does not say whether an old save survives an update. Read the changelog of the others first. Concord lists the downloads. You install them in MO2 as usual.</p>"
     };
     if (m.state === "error") return frame(ui.errorPanel(C.errors.explain(m.error), { card: "updates" }));
     if (m.state === "empty") return frame(`<div class="panel small" data-part="online">${onlineNote(m)}</div>` + ui.emptyState({ title: "Not checked yet", body: `Concord has not asked Nexus about your mods' versions yet. Check now ${m.internet === "allow" ? "asks Nexus" : "asks you first, then asks Nexus"} for newer versions, with your mods' ids only.`, action: { label: "Check now", action: "check", card: "updates" }, cmd: "updates plan" }), WWD);
@@ -155,7 +159,7 @@
     const body = `<div class="panel small" data-part="online">${onlineNote(m)}</div>
       <div class="summary" data-part="stats">${stats}</div>
       ${m.rows.length ? `<div class="panel" data-part="rows">${table(m, ctx)}</div>` : ""}
-      <div class="row"><button class="btn" data-action="copy-downloads">&#x2398; Copy the download list</button><span class="muted small">The newer versions, the files to check by hand and the removed ones, as on this page. Concord never downloads or installs on its own.</span><span class="copied" aria-live="polite"></span></div>`;
+      <div class="row"><button class="btn" data-action="copy-downloads">&#x2398; Copy the list of updates</button><span class="muted small">Copies text and downloads nothing: the newer versions, the files to check by hand and the removed ones, each with its Nexus page. You download and install them yourself.</span><span class="copied" aria-live="polite"></span></div>`;
     return frame(body, WWD);
   }
 

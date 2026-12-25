@@ -23,6 +23,7 @@ window.Concord = window.Concord || {};
       // the row as Preflight writes it since 0.2.0 (houseCARL recommended, not required): "info" + "not found", not "missing"
       Object.assign(row("housecarl"), { status: "info", detail: "not found", fix: "houseCARL not found. Download houseCARL from its Nexus page (https://www.nexusmods.com/skyrimspecialedition/mods/181738) and drop the zip on Concord's window, or point Concord at it with concord tools set housecarl <path>" });
       Object.assign(row("crash_logger"), { status: "info", detail: "no crash logger found in this profile" });
+      setup.taken = "2026-12-20T09:30:00";   // after the sample's log check, which still found one
       Object.assign(row("skse"), { status: "missing", detail: "no skse64_loader.exe in the game folder" });
       delete f["state\\hccheck.json"];
       delete f["state\\crashes.json"];
@@ -144,7 +145,7 @@ window.Concord = window.Concord || {};
       if (args[0] === "updates") return bare[0] !== "plan";
       // as the host's CommandPolicy: connect writes unless it only shows (--dry-run / --print); tools set / forget write
       if (args[0] === "connect") return !args.some((a) => a === "--dry-run" || a === "--print");
-      if (args[0] === "tools") return bare.length > 0 && bare[0] !== "list" && !args.includes("--dry-run");
+      if (args[0] === "tools") return bare.length > 0 && bare[0] !== "list" && bare[0] !== "newer" && !args.includes("--dry-run");
       return (subs[args[0]] || []).some((w) => bare.includes(w));
     }
 
@@ -193,7 +194,7 @@ window.Concord = window.Concord || {};
               `  the original ${name}.ess was not changed (sha256 checked); log clean.log`);
           }
           if (s.args[0] === "crashes" && s.args[1] === "verdict") this.applyVerdict(s.args[2], s.args[3]);
-          if (s.args[0] === "tools" && /^(install|get)$/.test(s.args[1] || "") && C.SAMPLE_B) job.stdout.push(C.SAMPLE_B.installed(s.args));
+          if (s.args[0] === "tools" && /^(install|get|update|back)$/.test(s.args[1] || "") && C.SAMPLE_B) job.stdout.push(C.SAMPLE_B.installed(s.args));
           this.emit("changed", { paths: ["state\\"] });
         }
         this.emit("job", { job: this.view(job) });
@@ -233,7 +234,13 @@ window.Concord = window.Concord || {};
     async openExternal(url) { this.opened.push(["url", url]); return { ok: true }; }
     async copyText(text) { this.clipboard = text; return { ok: true }; }
     async settings() { return clone(this.prefs); }
-    async setSetting(key, value) { this.prefs[key] = value; this.emit("settings", { settings: clone(this.prefs) }); return clone(this.prefs); }
+    async setSetting(key, value) {
+      // as the host: one row skipped or brought back
+      if (key === "skip") this.prefs.skipped = (this.prefs.skipped || []).filter((x) => x !== value.row).concat(value.on ? value.row : []);
+      else this.prefs[key] = value;
+      this.emit("settings", { settings: clone(this.prefs) });
+      return clone(this.prefs);
+    }
     async routeDrop(dropId, target) { return { ignored: target === "none" }; }
     on(event, handler) {
       (this.handlers[event] = this.handlers[event] || []).push(handler);

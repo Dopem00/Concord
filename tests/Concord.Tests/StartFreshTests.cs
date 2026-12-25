@@ -51,6 +51,7 @@ public static class StartFreshTests
             OwnData.Recycle = p =>
             {
                 Before?.Invoke(p);
+                TestSupport.Fence.Own(Root, p, orHome: true); // OwnData.DoFresh(pc.Ws) alone takes the user folders of the whole run
                 var to = Path.Combine(Bin, (n++).ToString());
                 if (Directory.Exists(p)) Directory.Move(p, to); else File.Move(p, to);
             };
@@ -89,7 +90,7 @@ public static class StartFreshTests
         }
     }
 
-    private static void Junction(string link, string target)
+    internal static void Junction(string link, string target)
     {
         using var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"") { CreateNoWindow = true, RedirectStandardOutput = true, UseShellExecute = false })!;
         p.WaitForExit();
@@ -283,6 +284,8 @@ public static class StartFreshTests
     {
         using var pc = new Pc();
         pc.Write("Local/Concord/tools-started.json", "{}");
+        pc.Write("Local/Concord/tools-newer.json", "{}");
+        pc.Write("Local/Concord/tools-newer.json.lock", "");
         pc.Write("Local/Concord/dotnet/10.0.1-0123abcd/host/fxr/10.0.1/hostfxr.dll", "x");
         var plan = OwnData.Remove(pc.At());
         Assert.False(plan.Stays.Any(x => x.Path.Contains("tools-started.json") || x.Path.EndsWith("dotnet")), "both are Concord's own");

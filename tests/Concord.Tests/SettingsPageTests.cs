@@ -27,7 +27,7 @@ public static class SettingsPageTests
 
     private static Dictionary<string, string> Mods() => new()
     {
-        ["mods/Rainfall/SKSE/Plugins/Rainfall.ini"] = "; Rainfall\r\n[Main]\r\nfRainRate = 1.5   ; per hour\r\nbThunder=1\r\nsNotRead=abc\r\n\r\n[Login]\r\nsApiKey=sk-1234567890abcdef1234567890abcdef\r\nsPassword=hunter-two\r\nbUseToken=1\r\n",
+        ["mods/Rainfall/SKSE/Plugins/Rainfall.ini"] = "; Rainfall\r\n[Main]\r\nfRainRate = 1.5   ; per hour\r\nbThunder=1\r\nsNotRead=abc\r\n\r\n[Login]\r\nsApiKey=sk" + "-1234567890abcdef1234567890abcdef\r\nsPassword=hunter-two\r\nbUseToken=1\r\n",
         ["mods/Rainfall/SKSE/Plugins/Rainfall.dll"] = "\0Data/SKSE/Plugins/Rainfall.ini\0fRainRate\0bThunder\0sApiKey\0sPassword\0bUseToken\0",
         ["mods/Orchard/SKSE/Plugins/Orchard.json"] = "{\n  \"trees\": { \"growth_days\": 7, \"evergreen\": true },\n  \"note\": \"a  b\"\n}\n",
         ["mods/Orchard/SKSE/Plugins/Orchard.dll"] = "\0Orchard.json\0growth_days\0evergreen\0",

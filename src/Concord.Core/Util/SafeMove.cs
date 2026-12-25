@@ -6,6 +6,24 @@ namespace Concord.Core.Util;
 /// Turn a mod off, or close a change, only after this has returned.</summary>
 public static class SafeMove
 {
+    /// <summary>The path itself, or with a number behind it when something is there already.</summary>
+    public static string Free(string path)
+    {
+        var free = path;
+        for (var i = 2; Directory.Exists(free); i++) free = $"{path} ({i})";
+        return free;
+    }
+
+    /// <summary>The folders a stop between two drives left beside this one: a copy that was not whole yet, or the original after
+    /// its copy was whole. One of them can have been stopped on its own way out again.</summary>
+    public static List<string> Leftovers(string path)
+    {
+        var (parent, name) = (Path.GetDirectoryName(path), Path.GetFileName(path));
+        if (!Directory.Exists(parent)) return [];
+        return [.. Directory.GetDirectories(parent).Where(d => Path.GetFileName(d) is var n && n.StartsWith(name, StringComparison.OrdinalIgnoreCase) &&
+            System.Text.RegularExpressions.Regex.IsMatch(n[name.Length..], @"^(\.concord-(part|moved)-[0-9a-f]{32})+$"))];
+    }
+
     private const int NotSameDevice = unchecked((int)0x80070011);
 
     /// <summary>Moves the folder from to the new path to (its parent is made). Throws an IOException when it cannot:
@@ -31,7 +49,7 @@ public static class SafeMove
         from = Path.TrimEndingDirectorySeparator(from);
         to = Path.TrimEndingDirectorySeparator(to);
         var once = rename;
-        rename = (a, b) => Patient(() => once(a, b));
+        rename = (a, b) => Patient(() => once(a, b), 800);
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(to)!);
@@ -45,8 +63,10 @@ public static class SafeMove
             try
             {
                 copy(from, part);
+                AtomicFile.WrittenForTest?.Invoke();
                 rename(part, to);
                 part = to;
+                AtomicFile.WrittenForTest?.Invoke();   // a stop here leaves both
                 rename(from, gone);
             }
             catch
@@ -55,6 +75,7 @@ public static class SafeMove
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
                 throw;
             }
+            AtomicFile.WrittenForTest?.Invoke();
             try { delete(gone); AtomicFile.WrittenForTest?.Invoke(); return null; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return gone; }
         }
@@ -64,16 +85,24 @@ public static class SafeMove
         }
     }
 
-    /// <summary>A virus scanner or the search index opens new files for a few milliseconds, and Windows refuses to rename a
-    /// folder meanwhile (measured 23 Dec: about 7 ms): asked again for under a second, then the refusal stands.</summary>
-    private static void Patient(Action rename)
+    /// <summary>One rename, asked again while another program holds a file of it: a virus scanner or the search index opens new files
+    /// for a moment (measured 23 Dec: about 7 ms), and Windows refuses to rename a folder meanwhile. After the time given (an install
+    /// or update: a few seconds) the refusal stands. Every other error stands at once.</summary>
+    public static void Patient(Action rename, int milliseconds = 3000)
     {
-        for (var wait = 25; ; wait *= 2)
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        for (var wait = 25; ; wait = Math.Min(wait * 2, 200))
             try { rename(); return; }
-            catch (Exception e) when (wait <= 400 && e is IOException or UnauthorizedAccessException && e.HResult != NotSameDevice) { Thread.Sleep(wait); }
+            catch (Exception e) when (Held(e) && clock.ElapsedMilliseconds < milliseconds) { Thread.Sleep(wait); }
     }
 
-    private static bool SameRoot(string a, string b) =>
+    /// <summary>Windows says "access denied" or "in use": another program holds the file, maybe only for a moment.</summary>
+    public static bool Held(Exception e) => e is IOException or UnauthorizedAccessException && (e.HResult & 0xFFFF) is 5 or 32 or 33;
+
+    /// <summary>Tests: every move goes the long way, as between two drives.</summary>
+    internal static bool OtherDriveForTest;
+
+    private static bool SameRoot(string a, string b) => !OtherDriveForTest &&
         string.Equals(Path.GetPathRoot(Path.GetFullPath(a)), Path.GetPathRoot(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
 
     private static void CopyFolder(string from, string to)

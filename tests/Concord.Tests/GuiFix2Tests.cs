@@ -107,11 +107,13 @@ public static class GuiFix2Tests
             ConnectResult Hc(bool undo = false) =>
                 Connect.Run("claude-code", "housecarl", undo, false, true, false, false, env, @"C:\Concord\concord.exe", Path.Combine(t, "plugin"), ours, false);
             var json = Path.Combine(env.Home, ".claude.json");
-            Touch(json, """{"mcpServers":{"housecarl":{"type":"stdio","command":"C:\\Tools\\MyHouseCarl\\housecarl-mcp.exe","args":[],"env":{"HouseCarl__Mo2InstanceDir":"D:\\MO2"}}}}""");
+            var theirs = Path.Combine(t, "Tools", "MyHouseCarl", "housecarl-mcp.exe");
+            Touch(theirs);
+            Touch(json, """{"mcpServers":{"housecarl":{"type":"stdio","command":"THEIRS","args":[],"env":{"HouseCarl__Mo2InstanceDir":"D:\\MO2"}}}}""".Replace("THEIRS", theirs.Replace("\\", "\\\\")));
 
             var add = Hc();
             Assert.Equal("exists-outside", add.State, "the user's own entry: not 'already' (" + add.Message + ")");
-            Assert.Contains(@"C:\Tools\MyHouseCarl\housecarl-mcp.exe", add.Message, "it names what is there");
+            Assert.Contains(theirs, add.Message, "it names what is there");
             Assert.Contains("not added by Concord", add.Message, "and whose it is");
             var undo = Hc(undo: true);
             Assert.Equal("exists-outside", undo.State, "Remove leaves it: " + undo.Message);

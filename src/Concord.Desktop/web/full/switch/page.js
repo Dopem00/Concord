@@ -78,7 +78,7 @@ window.Concord = window.Concord || {};
     `<button class="tab${S.tab === k ? " on" : ""}" role="tab" aria-selected="${S.tab === k}" data-sw="tab" data-tab="${k}">${t}${S.data ? ` (${n((S.data[k] || []).length)})` : ""}</button>`).join("");
 
   function view() {
-    return F.detail({ title: "Mods on or off", crumbs: `<a href="#home">Home</a> &rsaquo; <a href="#full/fixit">Fix it</a>`,
+    return F.detail({ title: "Mods on or off",
       what: `<p>The mods and plugins of your MO2 profile. You can turn each one on or off here, a mod together with its plugins.</p>`,
       why: `<p>Turning a mod off is a quick way to find out if it causes a problem. But the game does not start when a plugin is on and one it needs is off. Concord looks for that first and tells you.</p>`,
       todo: `<p>Close MO2 and the game. Find the mod and press Turn off. You see what changes before anything is done, and Undo puts it back.</p>`,

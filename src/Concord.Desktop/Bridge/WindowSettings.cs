@@ -35,6 +35,12 @@ public sealed class WindowSettings
     /// <summary>The AI apps ticked on "How will you use Concord?" (ids as setup --json names them: claude-code, codex, ...):
     /// which app rows the Get ready list shows.</summary>
     public List<string> AiApps { get; set; } = [];
+    /// <summary>What was skipped on Get ready, per list: the workspace root and the row ids (setup --json: resaver, loot, ...).</summary>
+    public Dictionary<string, List<string>> SkippedRows { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The rows skipped for the list this window shows.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> Skipped => Workspace is { } w && SkippedRows.TryGetValue(w.Root, out var ids) ? ids : [];
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Unknown { get; set; }
@@ -66,6 +72,10 @@ public sealed class WindowSettings
 
     /// <summary>What the page set since that start: these count even when they are the default (Internet put back to Ask).</summary>
     private readonly HashSet<string> _set = [];
+
+    /// <summary>What was skipped (true) or brought back since the last save: these go over the file's rows one by one, so two
+    /// windows with the same list keep each other's.</summary>
+    private readonly Dictionary<(string Root, string Row), bool> _skips = [];
 
     /// <summary>The values as this window last read or wrote them: what differs from these was changed here.</summary>
     private WindowSettings? _base;
@@ -129,6 +139,7 @@ public sealed class WindowSettings
         finally { if (!_unread) Workspace = ours; } // the list this window shows stays its own
         _unread = false;
         _set.Clear();
+        _skips.Clear();
         _base = Copy();
     }
 
@@ -154,6 +165,8 @@ public sealed class WindowSettings
         if (Workspace == d.Workspace) Workspace = file.Workspace;
         PickedFolders = file.PickedFolders.Concat(PickedFolders).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (AiApps.SequenceEqual(d.AiApps) && !_set.Contains("aiApps")) AiApps = file.AiApps;
+        SkippedRows = file.SkippedRows;
+        foreach (var ((root, row), on) in _skips) PutSkip(root, row, on);
         Version = file.Version;
         Unknown = file.Unknown;
     }
@@ -164,6 +177,10 @@ public sealed class WindowSettings
         if (!InternetChoices.Contains(Internet)) Internet = "ask";
         if (Mode != null && !Modes.Contains(Mode)) Mode = null;
         PickedFolders = PickedFolders.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var skipped = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (root, ids) in SkippedRows ?? [])
+            if (ids?.Where(id => id != null && RowId(id)).Distinct().ToList() is { Count: > 0 } kept) skipped[root] = kept;
+        SkippedRows = skipped;
     }
 
     /// <summary>The page's settings.set: only these keys, each checked. Tool paths and the workspace have their own
@@ -194,6 +211,13 @@ public sealed class WindowSettings
                         throw new BridgeError("bad-field", "aiApps is a list of app ids (claude-code, codex, ...)");
                     AiApps = apps.Select(a => a!.GetValue<string>()).Distinct().ToList();
                     break;
+                case "skip":
+                    if (value is not JsonObject one || !RowId(Text("skip.row", one["row"]))) throw new BridgeError("bad-field", "skip is { row, on }, the row's id as setup --json names it (resaver, loot, ...)");
+                    if (Workspace is not { } list) throw new BridgeError("bad-field", "skip is kept for a list, and none is set up yet");
+                    var (row, on) = (Text("skip.row", one["row"]), Flag("skip.on", one["on"]));
+                    _skips[(list.Root, row)] = on;
+                    PutSkip(list.Root, row, on);
+                    break;
                 default: throw new BridgeError("bad-field", $"'{key}' is not a setting the page can change");
             }
             _set.Add(key);
@@ -201,6 +225,15 @@ public sealed class WindowSettings
     }
 
     private static bool AppId(string id) => id.Length is > 0 and <= 40 && id.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-');
+
+    private static bool RowId(string id) => id.Length is > 0 and <= 40 && id.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-' or '_');
+
+    private void PutSkip(string root, string row, bool on)
+    {
+        var rows = SkippedRows.TryGetValue(root, out var ids) ? ids.Where(id => id != row).ToList() : [];
+        if (on) rows.Add(row);
+        if (rows.Count > 0) SkippedRows[root] = rows; else SkippedRows.Remove(root);
+    }
 
     private static string Text(string key, JsonNode? v) =>
         v?.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : throw new BridgeError("bad-field", $"{key} needs text");

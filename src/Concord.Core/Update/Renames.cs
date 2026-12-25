@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Concord.Core.Mo2;
 using Concord.Core.Util;
 using Concord.Core.Work;
 
@@ -43,6 +44,23 @@ public static class Renames
                 result.Add(new ModRename(from, to[0].Key, before.FeatureMaps.ContainsKey(from), SameFiles: false));
         }
         return result.OrderBy(r => r.To, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>What is no longer as the inventory says, looked at in MO2's folders right before the names are carried: the
+    /// old name is on again, the new one is gone or off, or it holds a mod of another Nexus page now. Its other files may
+    /// have changed: an edited mod still is the renamed one.</summary>
+    public static List<string> Stale(Profile profile, InventorySnapshot inv, IReadOnlyList<ModRename> renames)
+    {
+        static string Page(string? id) => id is null or "" or "0" or "-1" ? "" : id;
+        var on = profile.EnabledModsLowToHigh().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool Here(string mod) => on.Contains(mod) && Directory.Exists(Path.Combine(profile.Instance.ModsDir, mod));
+        var lines = new List<string>();
+        foreach (var r in renames)
+            if (Here(r.From)) lines.Add($"{r.From}: is on again under its old name");
+            else if (!Here(r.To)) lines.Add($"{r.To}: is off or gone");
+            else if (Page(ModMeta.Read(Path.Combine(profile.Instance.ModsDir, r.To)).ModId) != Page(inv.ModsByName[r.To].NexusId))
+                lines.Add($"{r.To}: another mod has this name now");
+        return lines;
     }
 
     /// <summary>Carries every piece of workspace work from the old names to the new ones: feature maps (catalog), setting

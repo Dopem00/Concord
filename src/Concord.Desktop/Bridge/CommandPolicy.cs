@@ -39,14 +39,17 @@ public static class CommandPolicy
     /// Everything not named here waits for the plugin check.</summary>
     public static bool RunsBesidePluginCheck(IReadOnlyList<string> args) => args.Count > 0 && args[0] switch
     {
-        "dlls" or "deps" or "loot" => true,
+        "dlls" or "deps" or "loot" or "lost" => true,
         // a player whose game does not open gets the answer now; its report is its own file
-        "wontstart" => args.Count == 1 || args[1].StartsWith("--", StringComparison.Ordinal),
+        "wontstart" => (args.Count == 1 || args[1].StartsWith("--", StringComparison.Ordinal)) && !Has(args, "off") && !Has(args, "undo"),
         "crashes" => !args.Contains("verdict"),
-        "saves" => args.Count == 1 || args[1].StartsWith("--", StringComparison.Ordinal),
+        // clean writes, also with an option in front of it
+        "saves" => (args.Count == 1 || args[1].StartsWith("--", StringComparison.Ordinal)) && !Has(args, "clean"),
         "which" => args.Contains("--conflicts"),
         _ => false,
     };
+
+    private static bool Has(IReadOnlyList<string> args, string word) => args.Contains(word, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>How a waiting run names the one it waits for: "waiting for the plugin check to finish".</summary>
     public static string NameOf(IReadOnlyList<string> args) => (args.Count > 0 ? args[0] : "") switch
@@ -63,6 +66,7 @@ public static class CommandPolicy
         "which" => "the check of which mod wins",
         "perf" => "the Performance mode change",
         "place" => "the look at a place",
+        "land" => "the look for lost land",
         "wontstart" => "the look at why Skyrim does not start",
         "patches" when IsPatchesFind(args) => "the search for patches",
         "" => "the check before this one",
@@ -84,7 +88,7 @@ public static class CommandPolicy
     private static readonly IReadOnlySet<string> Checks = new HashSet<string>
     {
         "help", "version", "--version", "instances", "capabilities", "init", "status", "setup", "inventory", "deps", "extract",
-        "records", "hccheck", "menus", "dlls", "loot", "lightid", "which", "hotkeys", "nexus", "cosave", "launch-check", "profile", "bisect", "logs",
+        "records", "hccheck", "menus", "dlls", "loot", "lightid", "lost", "which", "hotkeys", "nexus", "cosave", "launch-check", "profile", "bisect", "logs",
         // the full version's reads: the play sessions (bisect's picker); sheet writes only state\sheets (the Hotkeys card
         // runs it before hotkeys)
         // symptom reads the list and writes nothing
@@ -110,7 +114,7 @@ public static class CommandPolicy
         ["updates"] = ["plan"],
         ["update"] = ["status"],
         ["skyrimnet"] = ["audit", "usage"],
-        ["tools"] = ["list"],
+        ["tools"] = ["list", "newer"],
         // the full version (lanes C, D, E): decide show --json writes only state\decisions.json; pin / redo check read the
         // files; devbench status asks DevBench's local server; perf status / explain read the processor and the processes
         ["decide"] = ["show"],
@@ -136,13 +140,15 @@ public static class CommandPolicy
         ["darkface"] = ["status", "explain", "plan"],
         // clashes read writes only its own answer (state\record-clashes*); decide keeps the player's answers: a write
         ["clashes"] = ["read", "mods", "status"],
+        // land look writes only state\land-back.json (with --yes a patch: NeedsToken); pick keeps the player's answers: a write
+        ["land"] = ["look", "status"],
     };
 
-    /// <summary>A dry run only shows what a write would do: `tools install ARCHIVE --dry-run` (the zip's check dialog), `tools get TOOL --dry-run` (what a download would be: asks nobody),
+    /// <summary>A dry run only shows what a write would do: `tools install ARCHIVE --dry-run` (the zip's check dialog), `tools get TOOL --dry-run` (what a download would be: asks nobody), `tools update` and `back` the same way,
     /// `ledger import --mo2 --dry-run` (the import's preview) and `ledger repair --notes ... --dry-run` (the corrections it
     /// would append, into state\ledger-repair.md) write nothing.</summary>
     private static bool DryRunRead(IReadOnlyList<string> args, string? verb) =>
-        args.Contains("--dry-run") && (args[0] == "tools" && verb is "install" or "get" || args[0] == "ledger" && verb is "import" or "repair")
+        args.Contains("--dry-run") && (args[0] == "tools" && verb is "install" or "get" or "update" or "back" || args[0] == "ledger" && verb is "import" or "repair")
         || Mo2Read(args, verb);
 
     /// <summary>The navmesh doctor (lane concord_desktop_wave3_ui): check / show / list / why / diff / preflight / plan nvpp
@@ -328,6 +334,11 @@ public static class CommandPolicy
         [("settings", "change")] = new(1, ["--json", "--apply"], ["--value"], SettingId),
         [("settings", "changes")] = new(0, ["--json"], []),
         [("settings", "undo")] = new(1, ["--apply"], [], XfixId),
+        // My Concord patches (lane refreshall): status and changes read, refresh and undo are previews without --apply
+        [("patches", "status")] = new(0, ["--json"], []),
+        [("patches", "refresh")] = new(0, ["--apply", "--run-xedit"], ["--shown"]),
+        [("patches", "changes")] = new(0, ["--json"], []),
+        [("patches", "undo")] = new(1, ["--apply"], [], XfixId),
         [("settings", "reapply")] = new(0, ["--json", "--apply"], []),
         [("settings", "export")] = new(0, ["--json"], []),
         [("settings", "compare")] = new(0, ["--json"], ["--file"]),
@@ -338,11 +349,15 @@ public static class CommandPolicy
         [("clashes", "decide")] = new(1, [], ["--mod", "--card", "--record"], w => w is "fine" or "later" or "clear"),
         // "Put mine back": a preview (state\record-clashes.fix.json), with --yes the patch in its own mod folder; undo: xfix undo
         [("clashes", "fix")] = new(0, ["--dry-run", "--yes", "--drop", "--allow-overwrite", "--json"], ["--mod", "--card", "--record"]),
+        // "Put lost land back": the same two steps; pick answers for one mod, one cell or both
+        [("land", "look")] = new(0, ["--dry-run", "--yes", "--allow-overwrite", "--json"], []),
+        [("land", "pick")] = new(0, ["--use", "--keep", "--clear", "--json"], ["--mod", "--cell"]),
+        [("land", "status")] = new(0, ["--json"], []),
     };
 
     /// <summary>Commands whose every window use is in Shapes; of ledger only since-good and mark-good are (its other
     /// subcommands keep their own rules).</summary>
-    private static readonly IReadOnlySet<string> ShapedCommands = new HashSet<string> { "eslifier", "itm", "darkface", "crash", "xfix", "recipe", "plugin", "hotkeys", "settings", "clashes" };
+    private static readonly IReadOnlySet<string> ShapedCommands = new HashSet<string> { "eslifier", "itm", "darkface", "crash", "xfix", "recipe", "plugin", "hotkeys", "settings", "clashes", "land" };
 
     /// <summary>The xEdit ports the window runs, all reads (see Shapes).</summary>
     private static readonly IReadOnlySet<string> XfixReads = new HashSet<string> { "assets", "stacked", "keywords", "gear", "zrange", "udr" };
@@ -431,6 +446,7 @@ public static class CommandPolicy
         ["health"] = ["plan"],
         ["bisect"] = ["cell"],
         ["wontstart"] = ["off"],
+        ["patches"] = ["status", "refresh", "changes", "undo"],
     };
 
     /// <summary>A key setting's id as hotkeys-summary.json names it ("mcmhelper:...", "config:skse/plugins/x.ini#key",
@@ -462,8 +478,7 @@ public static class CommandPolicy
 
     /// <summary>A mod folder, plugin or save name: one name, never a path.</summary>
     private static bool PlainName(string s) =>
-        s.Trim().Length > 0 && s.Length <= 255 && s.IndexOfAny(NotInAName) < 0 && s.Trim('.', ' ').Length > 0 &&
-        !s.Contains("..", StringComparison.Ordinal) && !s.Any(char.IsControl);
+        s.Trim().Length > 0 && s.Length <= 255 && s.IndexOfAny(NotInAName) < 0 && s.Trim('.', ' ').Length > 0 && !s.Any(char.IsControl);
 
     /// <summary>clashes: --mod is one or, for read, more mod folders ("A;B"; MO2's overwrite as Concord writes it), --card
     /// "loses|look|Plugin.esp|REFR", --record "0A93B4:Skyrim.esm".</summary>
@@ -475,6 +490,9 @@ public static class CommandPolicy
         "--record" => value.Length > 7 && value[6] == ':' && value[..6].All(char.IsAsciiHexDigit) && PlainName(value[7..]),
         _ => false,
     };
+
+    /// <summary>One answer about lost land: a mod by its plain name, cells as the page got them (0354EE:Skyrim.esm;...).</summary>
+    private static bool LandValue(string option, string value) => option == "--mod" ? PlainName(value) && !value.Contains(';') : value.Split(';').All(c => ClashValue("--record", c));
 
     /// <summary>A crash log as crashes.json names it, relative to the folder that check read ("Crashlogs/2026-12-22-21-04-11.log").</summary>
     private static bool CrashLogName(string s) =>
@@ -488,8 +506,8 @@ public static class CommandPolicy
         "--note" => value.Length <= 500 && !value.Any(char.IsControl),
         "--save" or "--mod" => PlainName(value),
         "--plugin" or "--needs" => PluginName(value),
-        // the code of a preview (Mo2Edit.Token)
-        "--sha" => value.Length == 16 && value.All(char.IsAsciiHexDigit),
+        // the code of a preview (Mo2Edit.Token, PatchReport.Key)
+        "--sha" or "--shown" => value.Length == 16 && value.All(char.IsAsciiHexDigit),
         "--crash-log" => CrashLogName(value),
         // what the user did about a crash, the place a bisect is about: one line
         "--fix" or "--cell" => value.Trim().Length > 0 && value.Length <= 300 && !value.Any(char.IsControl),
@@ -549,7 +567,7 @@ public static class CommandPolicy
             if (eq < 0 && shape.Flags.Contains(name)) continue;
             if (!shape.Valued.Contains(name)) throw new BridgeError("refused", $"the window does not pass {name} to 'concord {cmd} {sub}'");
             var value = eq > 0 ? a[(eq + 1)..] : i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal) ? args[++i] : null;
-            if (value == null || !(cmd == "clashes" ? ClashValue(name, value) && (sub == "read" || name != "--mod" || !value.Contains(';')) : ValueAllowed(cmd, name, value))) throw new BridgeError("refused", $"{name} needs a plain value for 'concord {cmd} {sub}'");
+            if (value == null || !(cmd == "clashes" ? ClashValue(name, value) && (sub == "read" || name != "--mod" || !value.Contains(';')) : cmd == "land" ? LandValue(name, value) : ValueAllowed(cmd, name, value))) throw new BridgeError("refused", $"{name} needs a plain value for 'concord {cmd} {sub}'");
         }
         if (words.Count != shape.Words)
             throw new BridgeError("refused", $"'concord {cmd} {sub}' takes {(shape.Words == 0 ? "no name" : shape.Words == 1 ? "one name" : "a plugin name and a file")} from the window");
@@ -577,7 +595,9 @@ public static class CommandPolicy
         if (cmd == "redo" && verb is "apply" or "undo") return HasYes(args);
         if (cmd == "recipe") return !(verb is "plan" or "list" || verb == "undo" && !HasApply(args));
         if (cmd == "plugin") return !(verb is "update" or "changes" || verb == "write" && !HasYes(args) || verb == "undo" && args.Contains("--dry-run"));
-        if (cmd == "clashes" && verb == "fix") return HasYes(args);
+        if (cmd == "clashes" && verb == "fix" || cmd == "land" && verb == "look") return HasYes(args);
+        // My Concord patches: without --apply only state\patch-refresh.json (the other patches commands follow CheckSubs)
+        if (cmd == "patches" && args.Count > 1 && args[1] is "status" or "refresh" or "changes" or "undo") return HasApply(args);
         if (CheckSubs.TryGetValue(cmd, out var reads))
         {
             // tools without a subcommand lists them (tools set / forget change where Concord looks: writes)
@@ -631,6 +651,13 @@ public static class CommandPolicy
             throw new BridgeError("cli-too-old", "this concord.exe cannot change a key yet; update Concord's main files");
         if (cmd == "settings" && !ctx.Has(Capability.SettingsPage))
             throw new BridgeError("cli-too-old", "this concord.exe has no page of all settings yet; update Concord's main files");
+        if (cmd == "tools" && pageArgs.Skip(1).FirstOrDefault(a => !a.StartsWith("--")) is "newer" or "update" or "back")
+        {
+            if (!ctx.Has(Capability.ToolsUpdate))
+                throw new BridgeError("cli-too-old", "this concord.exe cannot update helper programs yet; update Concord's main files");
+            if (pageArgs.Any(a => a.Split('=')[0] == "--online"))
+                throw new BridgeError("refused", "the window gives --online itself, after your yes");
+        }
         if (IsPatchesFind(pageArgs))
         {
             if (!ctx.Has(Capability.FindPatches))
@@ -692,7 +719,7 @@ public static class CommandPolicy
             }
         }
         // the yes was given in the window (Allow, or "Allow this time"); without it the CLI would not ask Nexus
-        else if (IsPatchesFind(pageArgs)) argv.Add("--online");
+        else if (IsPatchesFind(pageArgs) || cmd == "tools" && sub == "newer") argv.Add("--online");
         if ((cmd is "saves" or "takeout") && ctx.ReSaver is { Length: > 0 } resaver) argv.AddRange(["--resaver", resaver]);
         if ((Long.Contains(cmd) || LongSub(cmd, sub)) && ctx.Has(Capability.ProgressJsonl)) argv.AddRange(["--progress", "jsonl"]);
 
@@ -744,7 +771,7 @@ public static class CommandPolicy
     }
 
     /// <summary>Long steps of an otherwise short command: a test run in the game, a tool's unpack, a read of every plugin.</summary>
-    private static bool LongSub(string cmd, string? sub) => cmd == "devbench" && sub == "run" || cmd == "tools" && sub is "install" or "get" || cmd == "clashes" && sub is "read" or "fix";
+    private static bool LongSub(string cmd, string? sub) => cmd == "devbench" && sub == "run" || cmd == "tools" && sub is "install" or "get" or "update" or "back" || cmd == "clashes" && sub is "read" or "fix" || cmd == "land" && sub == "look";
 }
 
 /// <summary>What the host knows when it builds a command line.</summary>
@@ -776,6 +803,7 @@ public static class Capability
     public const string LogsFolder = "logs-folder";          // logs where --json + tools set / forget logs (a Nexus user, 21 Dec)
     public const string NexusLookup = "nexus-lookup";        // 0.2.0: nexus find-file / dependents, WHAM's method built in (lane wham021)
     public const string HotkeysSet = "hotkeys-set";          // the Hotkeys page's Change key: hotkeys set / changes / undo / reapply (lane w022-hotkeychange)
+    public const string ToolsUpdate = "tools-update";        // 0.2.4: tools newer / update / back
     public const string ToolsOff = "tools-off";              // 0.2.2: tools off / on housecarl (lane nohousecarl)
     public const string SettingsPage = "settings-page";      // 0.2.2: settings page / change / changes / undo / reapply / export / compare (lane w023-settings)
     public const string FindPatches = "find-patches";        // 0.2.3: patches find (lane nexus1)

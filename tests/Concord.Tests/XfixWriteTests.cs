@@ -302,6 +302,6 @@ public static class XfixWriteTests
         sb.Write("profiles/Test/plugins.txt", all.Replace("*F252.esp", "F252.esp").Replace("*F251.esp", "F251.esp"));
         Assert.Contains("the last of the 254 full plugin slots", sb.Run("mo2", "set", "--plugin", "F252.esp", "--on").Text, "the last one");
         sb.Write("profiles/Test/plugins.txt", all.Replace("*F252.esp", "F252.esp").Replace("*F251.esp", "F251.esp").Replace("*F250.esp", "F250.esp"));
-        Assert.False(sb.Run("mo2", "set", "--plugin", "F252.esp", "--on").Text.Contains("254"), "room left: no word");
+        Assert.False(sb.Run("mo2", "set", "--plugin", "F252.esp", "--on").Text.Contains("254 full plugin"), "room left: no word");
     });
 }

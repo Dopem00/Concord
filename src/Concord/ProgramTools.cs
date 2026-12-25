@@ -26,6 +26,18 @@ public static partial class Program
     private static void PrintJson(JsonNode node) =>
         Console.WriteLine(node.ToJsonString(new JsonSerializerOptions(Json.Options) { WriteIndented = true }));
 
+    /// <summary>houseCARL can also be in the list's mods folder: names the list, when there is one, for a command that opens none.</summary>
+    private static void ExpectList(Dictionary<string, string> o)
+    {
+        try
+        {
+            if ((o.GetValueOrDefault("workspace") ?? DefaultWorkspace()) is not { Length: > 0 } root) return;
+            var c = Workspace.Open(root).Config;
+            Concord.Core.HouseCarl.HouseCarlClient.Expected = (c.Instance, c.Profile);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException or ArgumentException or InvalidDataException) { }
+    }
+
     /// <summary>concord tools --json (M27): the tools folder and each standalone tool: where it was found, whether it sits
     /// in its own folder (tools\&lt;Label&gt;\) or loose in tools\, the remembered path, its page.</summary>
     private static int ToolsJson()
@@ -54,6 +66,8 @@ public static partial class Program
                     ? JsonSerializer.SerializeToNode(offer, Json.Options) : null,
                 ["notes"] = new JsonArray(f.Notes.Select(n => (JsonNode)n!).ToArray()),
                 ["set"] = set.GetValueOrDefault(t.Name),
+                // a newer version, and the version before (0.2.4)
+                ["update"] = JsonSerializer.SerializeToNode(ToolNewer.RowFor(t, f.Path), Json.Options),
                 // "Do not use houseCARL": switched off by the user (tools off)
                 ["off"] = f.Where == Concord.Core.HouseCarl.HouseCarlClient.SwitchedOff,
                 ["folder"] = own, ["folder_exists"] = Directory.Exists(own),
@@ -154,7 +168,7 @@ public static partial class Program
                 Workspace? ws = o.ContainsKey("workspace") ? OpenWorkspace(o) : null;
                 var (state, message, recycled, forgot, kept) = ToolInstall.Remove(name);
                 if (ws != null && state == "removed")
-                    Ledger(ws, $"tools remove: {ToolFinder.Get(name).Label} {(kept != null ? "moved aside (no Recycle Bin)" : "to the Recycle Bin")}", kept ?? recycled, null);
+                    ToolLedger(ws, $"tools remove: {ToolFinder.Get(name).Label} {(kept != null ? "moved aside (no Recycle Bin)" : "to the Recycle Bin")}", kept ?? recycled, null);
                 // another copy that Concord did not install is still found: named, never touched (0.2.2)
                 var left = state == "busy" ? null : ToolFound(ToolFinder.Get(name));
                 if (left?.Path != null)
@@ -181,13 +195,13 @@ public static partial class Program
             case ["install", ..] or ["get", ..] or ["open", ..] or ["remove", ..]:
                 return Fail("usage: concord tools install ARCHIVE|FOLDER [--name NAME] [--dry-run] [--update] [--fingerprint] [--offline] [--json] | get NAME [--dry-run] [--update] [--offline] [--json] | open NAME | remove NAME");
         }
-        return null;
+        return RunToolUpdate(a, o);
 
         // one answer for install and get: the ledger line, then JSON or words
         int Answer(ToolInstall.Result r, Workspace? ws, string verb)
         {
             if (ws != null && !r.DryRun && r.State is "done" or "rollback")
-                Ledger(ws, r.State == "done" ? $"tools {verb}: {r.Label} into tools\\{r.Label}{(r.OldRecycled ? " (update; the old copy is in the Recycle Bin)" : r.OldKept != null ? $" (update; the old copy is {r.OldKept})" : "")}"
+                ToolLedger(ws, r.State == "done" ? $"tools {verb}: {r.Label} into tools\\{r.Label}{(r.OldRecycled ? " (update; the old copy is in the Recycle Bin)" : r.OldKept != null ? $" (update; the old copy is {r.OldKept})" : "")}"
                                              : $"tools {verb}: {r.Label} did not start, rolled back", r.ProgramAfter, r.Archive.Path);
             if (json) PrintJson(JsonSerializer.SerializeToNode(r, Json.Options)!);
             else
@@ -204,16 +218,16 @@ public static partial class Program
             }
             return r.ExitCode;
         }
+    }
 
-        static void Ledger(Workspace ws, string what, string? file, string? from)
+    private static void ToolLedger(Workspace ws, string what, string? file, string? from)
+    {
+        var e = new Concord.Core.Verify.LedgerEntry
         {
-            var e = new Concord.Core.Verify.LedgerEntry
-            {
-                When = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss"), Kind = "tool", What = what, Source = "user",
-                Why = from != null ? $"from {from}" : null, Recorded = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss"),
-                Files = file != null ? [new Concord.Core.Verify.LedgerFile { Path = file, New = File.Exists(file) ? Concord.Core.Verify.Ledger.Sha256(file) : null }] : [],
-            };
-            Concord.Core.Verify.Ledger.Append(Concord.Core.Verify.Ledger.FileFor(ws.Root), [e]);
-        }
+            When = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss"), Kind = "tool", What = what, Source = "user",
+            Why = from != null ? $"from {from}" : null, Recorded = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss"),
+            Files = file != null ? [new Concord.Core.Verify.LedgerFile { Path = file, New = File.Exists(file) ? Concord.Core.Verify.Ledger.Sha256(file) : null }] : [],
+        };
+        Concord.Core.Verify.Ledger.Append(Concord.Core.Verify.Ledger.FileFor(ws.Root), [e]);
     }
 }

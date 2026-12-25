@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO.MemoryMappedFiles;
 
 namespace Concord.Core.Formats;
 
@@ -55,5 +56,47 @@ public static class EspTops
             return list;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { return null; }
+    }
+
+    /// <summary>Every record header of the file's wanted top groups (null = all), bodies only on demand: the top group, the
+    /// signature, the flags, the raw FormID, the label of the group it sits in (a line's topic) and the body. A damaged file ends the
+    /// walk where it breaks.</summary>
+    public static void Each(string path, IReadOnlySet<uint>? only, Action<uint, uint, uint, uint, uint, Func<byte[]?>> visit)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1);
+        var len = fs.Length;
+        if (len < 24) return;
+        using var map = MemoryMappedFile.CreateFromFile(fs, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: true);
+        using var view = map.CreateViewAccessor(0, len, MemoryMappedFileAccess.Read);
+        if (view.ReadUInt32(0) != EspRecords.Tes4) return;
+        var pos = 24L + view.ReadUInt32(4);
+        long topEnd = 0;
+        uint top = 0, label = 0;
+        while (pos + 24 <= len)
+        {
+            var (sig, size) = (view.ReadUInt32(pos), view.ReadUInt32(pos + 4));
+            if (sig == EspRecords.Grup)
+            {
+                if (size < 24 || pos + size > len) return;
+                if (pos >= topEnd)
+                {
+                    (top, topEnd) = (view.ReadUInt32(pos + 8), pos + size);
+                    if (only != null && !only.Contains(top)) { pos = topEnd; continue; }
+                }
+                label = view.ReadUInt32(pos + 8);
+                pos += 24;
+                continue;
+            }
+            if (pos + 24 + size > len) return;
+            var at = pos + 24;
+            var flags = view.ReadUInt32(pos + 8);
+            visit(top, sig, flags, view.ReadUInt32(pos + 12), label, () =>
+            {
+                var raw = new byte[size];
+                if (size > 0) view.ReadArray(at, raw, 0, raw.Length);
+                return EspRecords.Body(raw, (flags & EspRecord.FlagCompressed) != 0);
+            });
+            pos += 24 + size;
+        }
     }
 }

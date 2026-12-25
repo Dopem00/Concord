@@ -12,7 +12,14 @@ public sealed record MissingSettings
     public bool CheckNifTextures { get; init; } = true;
     public bool CheckTextureSets { get; init; } = true;
     public bool CheckFaceGen { get; init; } = true;
+    /// <summary>Whether something points at the record; false saves the slow half of the run and calls all of them BROKEN.</summary>
+    public bool CheckUse { get; init; } = true;
     public bool SkipOfficialWinners { get; init; } = true;
+    /// <summary>For telling a player what is wrong (concord symptom): leaves out what the game's own records name too, the game's
+    /// own meshes and meshes whose record swaps the textures; names every record of a mesh, and the missing body of the other weight.</summary>
+    public bool Careful { get; init; }
+    /// <summary>Called before each record and each mesh; one that throws ends the run (a time limit).</summary>
+    public Action? Step { get; init; }
     public string SkipPlugins { get; init; } = "bsassets.esm";
     public string ModelSigs { get; init; } = "ACTI,ADDN,ALCH,AMMO,ANIO,ARMA,ARMO,ARTO,BOOK,BPTD,CONT,DOOR,EXPL,FLOR,FURN,GRAS," +
                                              "HAZD,HDPT,IDLM,INGR,IPCT,KEYM,LIGH,MISC,MSTT,PROJ,SCRL,SLGM,STAT,TACT,TREE,WEAP";
@@ -42,6 +49,9 @@ public static class MissingAssets
         Rnam = EspRecords.Sig("RNAM"), DataSig = EspRecords.Sig("DATA"), Txst = EspRecords.Sig("TXST"), Npc = EspRecords.Sig("NPC_"),
         Race = EspRecords.Sig("RACE"), Lvln = EspRecords.Sig("LVLN");
     private static readonly uint[] ModelSubs = new[] { "MODL", "MOD2", "MOD3", "MOD4", "MOD5" }.Select(EspRecords.Sig).ToArray();
+    // the texture swap of the model at the same place in ModelSubs
+    private static readonly uint[] SwapSubs = new[] { "MODS", "MO2S", "MO3S", "MO4S", "MO5S" }.Select(EspRecords.Sig).ToArray();
+    private static readonly uint Arma = EspRecords.Sig("ARMA"), Dnam = EspRecords.Sig("DNAM");
     private static readonly uint[] TxSubs = Enumerable.Range(0, 8).Select(i => EspRecords.Sig($"TX0{i}")).ToArray();
 
     public static MissingReport Run(XfixLoadOrder lo, VirtualData v, MissingSettings? settings = null, Action<string>? say = null)
@@ -56,17 +66,23 @@ public static class MissingAssets
         var winners = new Dictionary<ulong, (int Plugin, EspRecord Rec)>();
         var order = new List<ulong>();
         var unreadable = new List<string>();
+        var shipped = new HashSet<(ulong, string)>(); // files the game's own version of the record names
         say?.Invoke("reading the records that carry meshes and textures");
         lo.Walk(want.Contains, (p, r) =>
         {
+            s.Step?.Invoke();
             var key = lo.Resolve(p, r.FormId);
             if (key == XfixLoadOrder.None) return;
             if (!winners.ContainsKey(key)) order.Add(key);
             winners[key] = (p, r);
+            if (s.Careful && sigs.Contains(r.Sig) && XfixLoadOrder.IsOfficial(lo.Plugins[p].Name))
+                foreach (var (sig, d) in r.Subs())
+                    if (Array.IndexOf(TxSubs, sig) >= 0) shipped.Add((key, Norm(EspRecords.ZString(d.Span), "textures")));
+                    else if (Array.IndexOf(ModelSubs, sig) >= 0) shipped.Add((key, Norm(EspRecords.ZString(d.Span), "meshes")));
         }, unreadable.Add);
 
         var findings = new List<(string Kind, ulong Record, string Missing, string Note)>();
-        var nifs = new Dictionary<string, ulong>(StringComparer.Ordinal); // existing mesh -> first record that uses it
+        var nifs = new Dictionary<string, List<ulong>>(StringComparer.Ordinal); // existing mesh -> first record that uses it (Careful: all)
         var nifOrder = new List<string>();
         var exists = new Dictionary<string, bool>(StringComparer.Ordinal);
         bool Exists(string path)
@@ -88,7 +104,7 @@ public static class MissingAssets
                 foreach (var tx in TxSubs)
                 {
                     var path = Norm(w.Text(tx), "textures");
-                    if (path.Length > 0 && !Exists(path)) findings.Add(("Texture (texture set)", key, path, ""));
+                    if (path.Length > 0 && !Exists(path) && !shipped.Contains((key, path))) findings.Add(("Texture (texture set)", key, path, ""));
                 }
             }
             else if (w.Sig == Npc) FaceGen(lo, winners, key, w, Exists, findings);
@@ -103,10 +119,23 @@ public static class MissingAssets
                     if (path.Length == 0) continue;
                     if (Exists(path))
                     {
-                        if (s.CheckNifTextures && nifs.TryAdd(path, key)) nifOrder.Add(path);
+                        if (s.Careful) OtherWeight(sig, path);
+                        if (!s.CheckNifTextures || s.Careful && (w.Sub(SwapSubs[Array.IndexOf(ModelSubs, sig)]) != null ||
+                            v.Winner(path.Replace('\\', '/')) is { Loose: false, Layer: VirtualData.GameLayer })) continue;
+                        if (!nifs.TryGetValue(path, out var users)) { nifs[path] = users = []; nifOrder.Add(path); }
+                        if (users.Count == 0 || s.Careful && !users.Contains(key)) users.Add(key);
                     }
-                    else findings.Add(("Mesh", key, path, ""));
+                    else if (!shipped.Contains((key, path))) findings.Add(("Mesh", key, path, ""));
                 }
+
+            // worn armor with the weight slider on needs both files, name_0.nif (thin) and name_1.nif (heavy)
+            void OtherWeight(uint sig, string path)
+            {
+                var at = Array.IndexOf(ModelSubs, sig) + 1; // MOD2 = men, byte 2 of DNAM; MOD3 = women, byte 3
+                if (w.Sig != Arma || at is not (2 or 3) || w.Sub(Dnam) is not { Length: >= 4 } dnam || (dnam.Span[at] & 2) == 0) return;
+                var other = path.EndsWith("_1.nif", StringComparison.Ordinal) ? path[..^6] + "_0.nif" : path.EndsWith("_0.nif", StringComparison.Ordinal) ? path[..^6] + "_1.nif" : null;
+                if (other != null && !Exists(other)) findings.Add(("Mesh", key, other, " (the shape for the other body weight)"));
+            }
         }
 
         var unreadableNifs = new List<string>();
@@ -117,6 +146,7 @@ public static class MissingAssets
             var archives = new Dictionary<string, Bsa?>(StringComparer.OrdinalIgnoreCase);
             foreach (var mesh in nifOrder.OrderBy(m => m, StringComparer.Ordinal))
             {
+                s.Step?.Invoke();
                 var data = ReadFile(v, mesh, archives);
                 var tex = data == null ? null : NifTextures.Read(data);
                 if (tex == null) { unreadableNifs.Add(mesh); continue; }
@@ -124,18 +154,18 @@ public static class MissingAssets
                 foreach (var t in tex)
                 {
                     var path = Norm(t, "textures");
-                    if (path.Length > 0 && !Exists(path)) findings.Add(("Texture (inside mesh)", nifs[mesh], path, $" (used by {mesh})"));
+                    if (path.Length > 0 && !Exists(path)) findings.AddRange(nifs[mesh].Select(k => ("Texture (inside mesh)", k, path, $" (used by {mesh})")));
                 }
             }
         }
 
         // BROKEN or UNUSED: does anything point at the record
-        say?.Invoke("checking which of them something points at");
-        var used = RefScan.Referenced(lo, findings.Select(f => f.Record).ToHashSet());
+        if (s.CheckUse) say?.Invoke("checking which of them something points at");
+        var used = s.CheckUse ? RefScan.Referenced(lo, findings.Select(f => f.Record).ToHashSet(), (_, _) => s.Step?.Invoke()) : null;
         var rows = findings.Select(f =>
         {
             var (p, w) = winners[f.Record];
-            return new MissingFinding(used.ContainsKey(f.Record) ? "BROKEN (in use)" : "UNUSED (nothing points at it)", f.Kind,
+            return new MissingFinding(used?.ContainsKey(f.Record) != false ? "BROKEN (in use)" : "UNUSED (nothing points at it)", f.Kind,
                 w.Text(Edid), w.Signature, f.Record, lo.Plugins[p].Name, f.Missing, f.Note);
         }).ToList();
         return new MissingReport(records, nNifs, rows, unreadableNifs, unreadable);

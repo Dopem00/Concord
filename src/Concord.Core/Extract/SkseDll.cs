@@ -7,9 +7,12 @@ namespace Concord.Core.Extract;
 /// SE-era API SKSE for AE does not load), "none" (exports neither: a helper DLL, not a plugin).
 /// LinkTime: the PE header's TimeDateStamp (Unix seconds) - SKSE 2.3.1 judges Address Library plugins by it.
 /// The version data mirrors SKSE's PluginVersionData (SKSE / CommonLib Interfaces.h): dataVersion, pluginVersion, name,
-/// author, versionIndependenceEx, versionIndependence, compatibleVersions[16], xseMinimum - versions as "1.7.104.0".</summary>
+/// author, versionIndependenceEx, versionIndependence, compatibleVersions[16], xseMinimum - versions as "1.7.104.0".
+/// Query: the DLL has the SE-era entry too (SKSEPlugin_Query), the only one SKSE for 1.5.97 and VR asks; null = a catalog
+/// from before this was read. Bit32: a 32-bit file, made for the old Skyrim (LE); null as with Query.</summary>
 public sealed record SkseDllHeader(string Api, uint LinkTime, uint DataVersion = 0, string? Name = null, string? Author = null,
-    string? PluginVersion = null, uint Independence = 0, uint IndependenceEx = 0, List<string>? Compatible = null, string? XseMinimum = null);
+    string? PluginVersion = null, uint Independence = 0, uint IndependenceEx = 0, List<string>? Compatible = null, string? XseMinimum = null,
+    bool? Query = null, bool? Bit32 = null);
 
 public static class SkseDll
 {
@@ -29,14 +32,15 @@ public static class SkseDll
     /// <summary>The header of a PE64 / PE32 image, or null when the bytes are not one.</summary>
     public static SkseDllHeader? Read(byte[] b)
     {
-        uint U32(int o) => o >= 0 && o + 4 <= b.Length ? BitConverter.ToUInt32(b, o) : 0;
-        ushort U16(int o) => o >= 0 && o + 2 <= b.Length ? BitConverter.ToUInt16(b, o) : (ushort)0;
+        uint U32(int o) => o >= 0 && o <= b.Length - 4 ? BitConverter.ToUInt32(b, o) : 0;
+        ushort U16(int o) => o >= 0 && o <= b.Length - 2 ? BitConverter.ToUInt16(b, o) : (ushort)0;
         if (b.Length < 0x40 || b[0] != 'M' || b[1] != 'Z') return null;
         var pe = (int)U32(0x3C);
         if (pe <= 0 || U32(pe) != 0x00004550) return null;
+        var bit32 = U16(pe + 24) == 0x10B;
         int sections = U16(pe + 6), optSize = U16(pe + 20), opt = pe + 24;
         var linkTime = U32(pe + 8);
-        var dirs = opt + (U16(opt) == 0x20B ? 112 : 96);
+        var dirs = opt + (bit32 ? 96 : 112);
         uint expRva = U32(dirs), expSize = U32(dirs + 4);
         var secTable = opt + optSize;
 
@@ -61,24 +65,26 @@ public static class SkseDll
             for (var i = 0; i < names && i < 100_000 && funcs >= 0 && nameRvas >= 0 && ords >= 0; i++)
             {
                 var n = Off(U32(nameRvas + i * 4));
-                if (n < 0) continue;
+                if (n < 0 || n >= b.Length) continue;
                 var end = Array.IndexOf(b, (byte)0, n, Math.Min(256, b.Length - n));
                 if (end < 0) continue;
                 exports[Encoding.ASCII.GetString(b, n, end - n)] = U32(funcs + U16(ords + i * 2) * 4);
             }
         }
+        var query = exports.ContainsKey("SKSEPlugin_Query");
         if (!exports.TryGetValue("SKSEPlugin_Version", out var vRva))
-            return new SkseDllHeader(exports.ContainsKey("SKSEPlugin_Query") ? "query-only" : "none", linkTime);
+            return new SkseDllHeader(query ? "query-only" : "none", linkTime, Query: query, Bit32: bit32);
         var v = Off(vRva);
-        if (v < 0 || v + 848 > b.Length) return new SkseDllHeader("version-data", linkTime);
+        if (v < 0 || v > b.Length - 848) return new SkseDllHeader("version-data", linkTime, Query: query, Bit32: bit32);
         string Str(int o, int len)
         {
             var end = Array.IndexOf(b, (byte)0, o, len);
-            return Encoding.ASCII.GetString(b, o, (end < 0 ? o + len : end) - o).Trim();
+            var s = Encoding.ASCII.GetString(b, o, (end < 0 ? o + len : end) - o);
+            return s.Trim() is { Length: > 0 } t ? t : s;   // SKSE takes a name of one space
         }
         var compatible = Enumerable.Range(0, 16).Select(i => U32(v + 780 + i * 4)).TakeWhile(x => x != 0).Select(Unpack).ToList();
         var xse = U32(v + 844);
         return new SkseDllHeader("version-data", linkTime, U32(v), Str(v + 8, 256), Str(v + 264, 256), Unpack(U32(v + 4)),
-            U32(v + 776), U32(v + 772), compatible, xse == 0 ? null : Unpack(xse));
+            U32(v + 776), U32(v + 772), compatible, xse == 0 ? null : Unpack(xse), query, bit32);
     }
 }

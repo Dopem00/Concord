@@ -26,7 +26,8 @@
 //   openExternal(url)        the default browser, allow-listed hosts only (the host checks)
 //   copyText(text)           the clipboard
 //   settings()               the window's settings (host names): { mode, internet: never|ask|allow, houseCarl, reSaver,
-//                            showCommands, lightTheme, largerText, reduceMotion, checkOnStart, workspace, pickedFolders }
+//                            showCommands, lightTheme, largerText, reduceMotion, checkOnStart, workspace, pickedFolders,
+//                            skipped: the row ids of Get ready skipped for the list the window shows, written one by one: setSetting("skip", { row, on }) }
 //   setSetting(key, value)
 //   routeDrop(dropId, target)  answers the host's "drop" event (lane web B's drop zones; "none" elsewhere)
 //   on(event, handler)       "changed" { paths }, "job" { job }, "settings" { settings }, "workspace" { instance, profile } (another list picked), "drag.over", "drag.leave",

@@ -103,6 +103,11 @@ public static class Outcome
         ("busy", "another Concord command has been writing this workspace"),
         ("no-instance", "--instance DIR is required"),
         ("profile-not-selected", "houseCARL reads the profile MO2 has selected"),
+        // before the line they come in: slow or ended says nothing about which Mod Organizer it reads (firstday023 F18)
+        ("housecarl-slow", "houseCARL * did not answer within "),
+        ("housecarl-slow", "houseCARL stopped working during "),
+        ("housecarl-down", "houseCARL exited (code "),
+        ("housecarl-down", "houseCARL closed the connection"),
         ("housecarl-other-instance", "houseCARL's load_order_status failed"),
         ("housecarl-other-instance", "houseCARL reads the MO2 instance"),
         ("profile-not-selected", "houseCARL reads the profile '"),

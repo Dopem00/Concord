@@ -338,7 +338,7 @@ public sealed class MapContext
             FilesByMod = files,
             RuntimeMenuOptions = runtime,
             Loot = Json.Read<LootReport>(Path.Combine(st, "loot.json")),
-            Nexus = Json.Read<Deps.NexusReport>(Path.Combine(st, "nexus.json")),
+            Nexus = Deps.NexusFacts.Read(st),
             Dlls = Json.Read<Deps.SkseDllReport>(Path.Combine(st, "skse-dlls.json")),
             Papyrus = Json.Read<Verify.PapyrusReport>(Path.Combine(st, "papyrus.json")),
             Crashes = Json.Read<Verify.CrashReport>(Path.Combine(st, "crashes.json")),

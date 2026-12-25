@@ -38,8 +38,9 @@ public static partial class TakeOut
     private static bool InSkyPatcher(string f) => f.StartsWith("skse/plugins/skypatcher/", StringComparison.Ordinal) && f.EndsWith(".ini", StringComparison.Ordinal);
     private static bool HoldsLines(string f) => InSkyPatcher(f) || !f.Contains('/') && Readers.Any(r => r.Reads(f));
 
-    /// <summary>One record a plugin of the mod adds: its signature and editor id.</summary>
-    private readonly record struct Own(string Sig, string Name);
+    /// <summary>One record a plugin of the mod adds: its signature, its editor id, and the name the game shows ("" = none, or
+    /// a number into the plugin's string files).</summary>
+    private readonly record struct Own(string Sig, string Name, string Title = "");
 
     /// <param name="save">The .ess to read; null = the list side alone.</param>
     /// <param name="scriptsFile">The scan's scripts.jsonl; missing = other mods' scripts are not checked, and it says so.</param>
@@ -132,11 +133,13 @@ public static partial class TakeOut
             var d = new Dictionary<uint, Own>();
             try
             {
-                var masters = EspHeader.Read(file).Masters.Count;
+                var head = EspHeader.Read(file);
+                var (masters, words) = (head.Masters.Count, (head.Flags & EspHeader.FlagLocalized) == 0);
                 var ok = EspRecords.Headers(file, (sig, _, id) => { if (id >> 24 >= masters) d[id & 0xFFFFFF] = new Own(EspRecords.SigName(sig), ""); });
                 ok &= EspRecords.Walk(file, sig => !Unnamed.Contains(sig), rec =>
                 {
-                    if (rec.FormId >> 24 >= masters) d[rec.FormId & 0xFFFFFF] = new Own(rec.Signature, rec.Text(EspRecords.Sig("EDID")));
+                    if (rec.FormId >> 24 >= masters) d[rec.FormId & 0xFFFFFF] = 
+                        new Own(rec.Signature, rec.Text(EspRecords.Sig("EDID")), words && rec.Sub(EspRecords.Sig("FULL")) is { } t ? Clash.ClashFields.Decode(t.Span)?.Trim() ?? "" : "");
                 });
                 if (!ok) r.NotRead.Add($"{name}: its records could not be read to the end");
             }

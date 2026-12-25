@@ -123,7 +123,10 @@ public static partial class Program
         var place = GameFolders.Resolve(o.GetValueOrDefault("my-games"));
         var days = int.TryParse(Concord.Core.Setup.ToolFinder.Remembered(LoggingCheck.StaleDaysSetting), out var sd) && sd > 0 ? sd : 30;
         var (papyrus, iniFile) = PapyrusSettings(ws, inst, place.MyGames);
-        var r = LoggingCheck.Run(VirtualData.Build(profile, new RunLog { Quiet = true }), place, papyrus, iniFile, DateTime.Now, days);
+        var data = VirtualData.Build(profile, new RunLog { Quiet = true });
+        var (runtime, skse) = Concord.Core.Deps.SkseDlls.Versions(inst);
+        var start = new Concord.Core.Deps.SkseDlls.LastStart(inst, profile.Name, data, place.MyGames, runtime, skse);
+        var r = LoggingCheck.Run(data, place, papyrus, iniFile, DateTime.Now, days, start, runtime);
         Json.Write(Path.Combine(ws.StateDir, "logging.json"), r);
         AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "logging.md"), LoggingCheck.Render(r));
         return r;

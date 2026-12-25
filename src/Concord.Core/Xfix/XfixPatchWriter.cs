@@ -289,10 +289,11 @@ public static class XfixPatchWriter
 
     /// <summary>Puts the records into the plugin: parent cells and worldspaces around placed objects, masters, FormIDs, groups,
     /// header. by: the command named in the plugin's description. texts: a localized plugin's text by its number, for the
-    /// names of cells and worldspaces (null: from the .strings files). A record whose cell would lose its name is left out. skipGenerated: take cells and worldspaces
-    /// from the last plugin that is no generator's output.</summary>
+    /// names of cells and worldspaces (null: from the .strings files). A record whose cell would lose its name is left out. skip: plugins no cell
+    /// or worldspace is taken from, a generator's output for example. ports: also from Concord's other patches, for a plugin that
+    /// comes after them and must not take back what was chosen there.</summary>
     internal static XfixPatchPlan Finish(XfixLoadOrder lo, XfixPatchPlan plan, List<Draft> recs, string by, Action<string>? say = null,
-        Func<int, uint, byte[]?>? texts = null, bool skipGenerated = false)
+        Func<int, uint, byte[]?>? texts = null, Func<string, bool>? skip = null, bool ports = false)
     {
         // the parent cells and worldspaces of the refs, copied unchanged from their winning versions
         var cellKeys = recs.Where(x => x.Cell != XfixLoadOrder.None).Select(x => x.Cell).ToHashSet();
@@ -304,7 +305,7 @@ public static class XfixPatchWriter
             say?.Invoke($"reading the {cellKeys.Count:N0} parent cell(s)");
             lo.Walk(s => s == EspRecords.Cell || s == EspRecords.Wrld, (p, r) =>
             {
-                if (XfixCommon.IsPortPatch(lo.Plugins[p].Name) || skipGenerated && XfixCommon.IsGenerated(lo.Plugins[p].Name)) return;
+                if (!ports && XfixCommon.IsPortPatch(lo.Plugins[p].Name) || skip?.Invoke(lo.Plugins[p].Name) == true) return;
                 var key = lo.Resolve(p, r.FormId);
                 if (key == XfixLoadOrder.None || r.Deleted || r.Partial && (cells.ContainsKey(key) || worlds.ContainsKey(key))) return;
                 if (r.Sig == EspRecords.Cell && cellKeys.Contains(key)) cells[key] = (p, r);
@@ -686,9 +687,18 @@ public static class XfixPatchWriter
     }
 
     /// <summary>The FormID offsets of one subrecord as the writer used them (items, NPCs, lists and refs by XfixFieldLayout,
-    /// cells and worldspaces by the UDR tables); null when not known.</summary>
+    /// cells and worldspaces by the UDR tables, the ground by LandFids); null when not known.</summary>
     internal static int[]? FidsOf(uint recSig, uint subSig, ReadOnlySpan<byte> d) =>
-        recSig == EspRecords.Cell || recSig == EspRecords.Wrld ? XfixFieldLayout.ContainerFids(recSig, subSig, d, out _) : XfixFieldLayout.Fids(recSig, subSig, d);
+        recSig == EspRecords.Cell || recSig == EspRecords.Wrld ? XfixFieldLayout.ContainerFids(recSig, subSig, d, out _)
+            : recSig == S("LAND") ? LandFids(subSig, d) : XfixFieldLayout.Fids(recSig, subSig, d);
+
+    /// <summary>LAND: only the two kinds of layer name a texture. Not in XfixFieldLayout's table: no port edits the ground.</summary>
+    private static int[]? LandFids(uint subSig, ReadOnlySpan<byte> d) => EspRecords.SigName(subSig) switch
+    {
+        "BTXT" or "ATXT" => d.Length == 8 ? [0] : null,
+        "DATA" or "VNML" or "VHGT" or "VCLR" or "VTXT" or "MPCD" => [],
+        _ => null,
+    };
 }
 
 /// <summary>The verifier's answer: problems (the patch is not safe to load), warnings and the checks passed.</summary>

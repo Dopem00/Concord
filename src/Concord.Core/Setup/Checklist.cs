@@ -18,6 +18,8 @@ public sealed record ChecklistRow(string Id, string Need, string Section, List<s
     public DotNet.Runtime? Runtime { get; init; }
     /// <summary>The tool's archive lying in Concord's tools folder, not unpacked, while its program is not found.</summary>
     public string? ZipHere { get; init; }
+    /// <summary>A newer version, and the version before (0.2.4); null where Concord has no place to look.</summary>
+    public ToolNewer.Row? Update { get; init; }
     /// <summary>"Install it for me": what concord tools get would download (null: the tool is there, or Concord has no download for it).</summary>
     public ToolGet.Offer? Get { get; init; }
 }
@@ -85,9 +87,10 @@ public sealed class Checklist
     }
 
     /// <param name="mo2Button">Mo2Button.Row, or null: no such row</param>
+    /// <param name="guideOld">Codex has skills another version of Concord copied (Connect.CodexGuideOld)</param>
     /// <param name="concordExe">this concord.exe: an app's "concord" server that starts another one is "warn", not done</param>
     public static Checklist Build(SetupReport pre, Instance inst, string? mode, IReadOnlyList<AiApp> apps, IReadOnlyCollection<string>? pickedApps = null,
-        string? concordExe = null, ChecklistRow? mo2Button = null)
+        string? concordExe = null, ChecklistRow? mo2Button = null, bool guideOld = false)
     {
         var (m, source) = ResolveMode(mode, apps);
         var c = new Checklist { Taken = pre.Taken, Profile = pre.Profile, Mode = m, ModeSource = source, AiApps = apps.ToList(), Checks = pre.Checks, OpenQuestions = pre.OpenQuestions };
@@ -128,7 +131,7 @@ public sealed class Checklist
             if (!apps.Any(a => a.Id == id))
                 throw new ArgumentException($"--apps {id}: not an AI app Concord knows ({string.Join(", ", apps.Select(a => a.Id))})");
         c.Apps = picked;
-        var hc = HouseCarl.HouseCarlClient.Locate();
+        var hc = HouseCarl.HouseCarlClient.Locate(inst.ModsDir);
         var hcOff = hc.Where == HouseCarl.HouseCarlClient.SwitchedOff;
         foreach (var app in apps.Where(a => picked.Contains(a.Id)))
         {
@@ -137,28 +140,36 @@ public sealed class Checklist
             {
                 var elsewhere = app.Concord == true && concordExe != null && app.ConcordAt is { } at && !Setup.AiApps.Starts(at, concordExe);
                 Row(new($"concord_in_{key}", "required", "required", aiOnly, $"Concord in {app.Name}", elsewhere ? "warn" : app.Concord == true ? "ok" : "todo",
-                    elsewhere ? $"{app.Name} has a \"concord\" server that starts another Concord ({app.ConcordAt}), not this one ({app.ConfigFile})"
+                    elsewhere ? $"{app.Name} has a \"concord\" server that starts another Concord ({Setup.AiApps.Shown(app.ConcordAt!)}), not this one ({app.ConfigFile})"
                         : app.Concord == true ? $"added ({app.ConfigFile})" : $"not added yet ({app.ConfigFile})",
                     $"ask {app.Name} in plain words and it runs Concord's checks for you", App: app.Id,
-                    Fix: elsewhere ? $"Replace it with this Concord? Only if you no longer use the other one ({app.ConcordAt})"
+                    Fix: elsewhere ? $"Replace it with this Concord? Only if you no longer use the other one ({Setup.AiApps.Shown(app.ConcordAt!)})"
                         : app.Concord == true ? null : $"Add Concord to {app.Name}",
                     Action: elsewhere ? $"connect {app.Id} --part server --replace" : $"connect {app.Id} --part server", Part: "server"));
+                // a deleted Concord folder: Claude Code still names it, and loads nothing
+                var pluginGone = app.PluginFrom is { } from && !Directory.Exists(from) ? from : null;
+                var pluginOk = app.Plugin == true && pluginGone == null;
                 if (app.Id == "claude-code")
-                    Row(new("claude_code_plugin", "suggested", "ai_app", aiOnly, "Concord's skills and helpers for Claude Code", app.Plugin == true ? "ok" : "todo",
-                        app.Plugin == true ? "installed (concord@concord)" : "not installed", "Claude Code knows Concord's steps: what to run, in which order, what to check",
-                        App: app.Id, Fix: app.Plugin == true ? null : "Add Concord's plugin to Claude Code", Action: "connect claude-code --part plugin", Part: "plugin"));
+                    Row(new("claude_code_plugin", "suggested", "ai_app", aiOnly, "Concord's skills and helpers for Claude Code", pluginOk ? "ok" : "todo",
+                        pluginOk ? "installed (concord@concord)" : pluginGone != null ? $"added from a folder that is not there any more ({pluginGone})" : "not installed", "Claude Code knows Concord's steps: what to run, in which order, what to check",
+                        App: app.Id, Fix: pluginOk ? null : $"Add Concord's plugin to Claude Code{(pluginGone != null ? " again" : "")}", Action: "connect claude-code --part plugin", Part: "plugin"));
+                var guideOk = app.Guide == true && !guideOld;
                 if (app.Id == "codex")
-                    Row(new("codex_guide", "suggested", "ai_app", aiOnly, "Concord's skills and helpers for Codex", app.Guide == true ? "ok" : "todo",
-                        app.Guide == true ? "copied" : "not copied", "Codex knows Concord's steps: what to run, in which order, what to check",
-                        App: app.Id, Fix: app.Guide == true ? null : "Add Concord's skills to Codex", Action: "connect codex --part guide", Part: "guide"));
+                    Row(new("codex_guide", "suggested", "ai_app", aiOnly, "Concord's skills and helpers for Codex", guideOk ? "ok" : app.Guide == true ? "warn" : "todo",
+                        guideOk ? "copied" : app.Guide == true ? "copied by another version of Concord, some texts are different now. New texts (files you changed stay): concord connect codex --part guide --yes" : "not copied", "Codex knows Concord's steps: what to run, in which order, what to check",
+                        App: app.Id, Fix: guideOk ? null : app.Guide == true ? "Copy Concord's skills to Codex again (files you changed yourself stay)" : "Add Concord's skills to Codex", Action: "connect codex --part guide", Part: "guide"));
                 // the user's own houseCARL entry: there and working, but not "added" by Concord and no Remove (no action)
                 var ownHc = app.HouseCarl == true && !app.HouseCarlByConcord;
+                var hcGone = app.HouseCarl == true ? Setup.AiApps.GoneProgram(app.HouseCarlAt) : null;
+                var hcOk = app.HouseCarl == true && hcGone == null;
                 // switched off: nobody is asked to get it or add it
-                if (!hcOff || app.HouseCarl == true) Row(new($"housecarl_in_{key}", "suggested", "ai_app", aiOnly, $"houseCARL in {app.Name}", app.HouseCarl == true ? "ok" : "todo",
-                    ownHc ? $"in {app.Name} already, your own entry{(app.HouseCarlAt is { } hcAt ? $" ({hcAt})" : "")}: Concord did not add it and leaves it alone"
+                if (!hcOff || app.HouseCarl == true) Row(new($"housecarl_in_{key}", "suggested", "ai_app", aiOnly, $"houseCARL in {app.Name}", hcOk ? "ok" : ownHc ? "warn" : "todo",
+                    hcGone != null ? $"{app.Name} should start {hcGone}, but that file is not there any more{(ownHc ? ". Concord did not add this entry and leaves it alone" : app.Id == "codex" && hc.Path != null ? ". To add it again: concord connect codex --part housecarl --yes" : "")}"
+                        : ownHc ? $"in {app.Name} already, your own entry{(app.HouseCarlAt is { } hcAt ? $" ({Setup.AiApps.Shown(hcAt)})" : "")}: Concord did not add it and leaves it alone"
                         : app.HouseCarl == true ? "added by Concord" : hc.Path != null ? "not added yet" : "houseCARL is not installed yet (see houseCARL below)",
                     "so your AI can use houseCARL directly: make patch plugins, fix records, look things up", App: app.Id,
-                    Fix: app.HouseCarl == true ? null : hc.Path != null ? $"Add houseCARL to {app.Name}" : "get houseCARL first",
+                    Fix: hcOk ? null : ownHc ? $"Correct the \"housecarl\" entry in {app.ConfigFile}, or take it out"
+                        : hc.Path != null ? $"Add houseCARL to {app.Name}{(hcGone != null ? " again" : "")}" : "get houseCARL first",
                     Link: "https://www.nexusmods.com/skyrimspecialedition/mods/181738", Action: hc.Path != null && !ownHc ? $"connect {app.Id} --part housecarl" : null, Part: "housecarl"));
             }
         }
@@ -182,7 +193,8 @@ public sealed class Checklist
                      "the plugin check and your MCM menus' hotkeys are off",
             Action: hcOff ? "tools on housecarl" : hc.Path == null ? "tools set housecarl <path>" : null, FoundIn: hc.Path != null ? hc.Where : null, Recommended: true)
             { Runtime = hcOff ? null : DotNet.For("houseCARL", hc.Path, DotNet.HouseCarlNeeds), ZipHere = !hcOff && hc.Path == null ? ToolFinder.ZipHere("housecarl") : null,
-              Get = ToolGet.OfferFor("housecarl", !hcOff && hc.Path == null ? "missing" : "ok") });
+              Get = ToolGet.OfferFor("housecarl", !hcOff && hc.Path == null ? "missing" : "ok"),
+              Update = hcOff ? null : ToolNewer.RowFor(ToolFinder.Get("housecarl"), hc.Path) });
         var al = Pre("address_library");
         Row(new("address_library", "suggested", "concord", both, "Address Library for SKSE Plugins", St(al), al?.Detail ?? "the game version is unknown",
             "most SKSE plugins need it; the SKSE plugins card names it first when one does", Fix: al?.Status == "ok" ? null : "a mod: install it through Mod Organizer (the file for your game version)",
@@ -236,7 +248,7 @@ public sealed class Checklist
             Action: St(ff) == "ok" ? null : "tools set ffmpeg <path>") { ZipHere = St(ff) == "ok" ? null : ToolFinder.ZipHere("ffmpeg") });
         if (m == "solo")
             c.Hidden.AddRange([
-                new("devbench", "DevBench", "only an AI app uses it"),
+                new("devbench", "DevBench", "only Run a test in the game and AI apps use it"),
                 new("ffmpeg", "ffmpeg", "only an AI app uses it"),
                 new("skylink", "SkyLink AI", "only an AI app uses it"),
                 new("mo2_agent_control", "MO2 Agent Control", "only an AI app uses it"),
@@ -278,7 +290,7 @@ public sealed class Checklist
             sb.AppendLine($"{section.Item2}:");
             foreach (var r in rows) Line(r);
         }
-        if (c.Hidden.Count > 0) sb.AppendLine($"Not shown: {string.Join(", ", c.Hidden.Select(h => h.Name))} (only an AI app uses them)");
+        if (c.Hidden.Count > 0) sb.AppendLine($"Not shown: {string.Join(", ", c.Hidden.Select(h => h.Name))} (you do not need them to start)");
         return sb.ToString();
 
         void Line(ChecklistRow r)

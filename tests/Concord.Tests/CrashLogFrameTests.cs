@@ -52,6 +52,55 @@ public static class CrashLogFrameTests
     }
 
     [Test]
+    public static void A_crash_whose_exception_has_no_name_is_read()
+    {
+        var dir = Directory.CreateTempSubdirectory("concord-crashframe-").FullName;
+        try
+        {
+            const string named = "exception \"EXCEPTION_ACCESS_VIOLATION\" at";
+            var log = Parse(dir, "crash-2026-12-20-12-02-00.log", Log("ntdll.dll+0112FC5\tjmp 0x7FFE46B62FC7", "ntdll.dll+0112FC5").Replace(named, "exception at"));
+            Assert.Equal("ntdll.dll+0112FC5", log.Location, "the location");
+            Assert.Equal("unnamed exception", log.Exception, "what stands for the name");
+            var withName = Parse(dir, "crash-2026-12-20-12-01-00.log", Log("ntdll.dll+0112FC5\tjmp 0x7FFE46B62FC7", "ntdll.dll+0112FC5"));
+            Assert.True(CrashLoop.SignatureOf(log)!.Matches(CrashLoop.SignatureOf(withName)!), "the same place with a name: the same crash");
+            var nowhere = Parse(dir, "crash-2026-12-20-12-03-00.log", Log("SomeMod.dll+0002000").Replace(named, "exception at").Replace(" SkyrimSE.exe+01B4D9F\tcmp [rdi], eax", ""));
+            Assert.Equal("SomeMod.dll+0002000", nowhere.Location, "an address in no module: the first frame that names one");
+            Assert.Equal("unnamed exception", nowhere.Exception, "what stands for the name there");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    /// <summary>A line without a name comes second: it never changes what Concord reads from a line with a name, in either order.</summary>
+    [Test]
+    public static void An_error_line_without_a_name_never_replaces_one_with_a_name()
+    {
+        var dir = Directory.CreateTempSubdirectory("concord-crashframe-").FullName;
+        try
+        {
+            const string game = "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x7FF6B3684D9F SkyrimSE.exe+01B4D9F\tcmp [rdi], eax", nowhere = "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x2B4A6C3D7E0";
+            const string other = "Unhandled exception at 0x7FFE46B62FC5 ntdll.dll+0112FC5\tjmp 0x7FFE46B62FC7", otherNowhere = "Unhandled exception at 0x5F5E100";
+            var n = 0;
+            foreach (var named in new[] { game, nowhere })
+            {
+                string Text(string lines) => $"Skyrim SSE v1.7.104\nCrashLoggerSSE v1-29-3-0\n\n{lines}\n\nCALL STACK ANALYSIS:\n\t[ 0][P] 0x7FF6B3685000 SomeMod.dll+0002000\n";
+                string Read(string lines)
+                {
+                    var l = Parse(dir, $"crash-2026-12-20-13-{n++:00}-00.log", Text(lines));
+                    return $"{l.Exception} | {l.Location} | {l.Instruction}";
+                }
+                var alone = Read(named);
+                Assert.True(alone.StartsWith("EXCEPTION_ACCESS_VIOLATION | S", StringComparison.Ordinal), $"the line with a name is read: {alone}");
+                foreach (var without in new[] { other, otherNowhere })
+                {
+                    Assert.Equal(alone, Read(named + "\n" + without), "a line without a name after it");
+                    Assert.Equal(alone, Read(without + "\n" + named), "a line without a name before it");
+                }
+            }
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Test]
     public static void The_newest_crash_stands_first_however_often_an_old_one_happened()
     {
         var dir = Directory.CreateTempSubdirectory("concord-crashorder-").FullName;

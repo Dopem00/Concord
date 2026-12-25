@@ -22,6 +22,20 @@ public static class Cancel
     private static readonly DateTime Started = StartTime();
     private static long _next;
     private static volatile bool _seen;
+    private static int _held;
+
+    /// <summary>Until it is disposed a stop is not seen: for a step that must reach its end (ToolUpdate's switch).</summary>
+    public static IDisposable Hold()
+    {
+        Interlocked.Increment(ref _held);
+        return new Held();
+    }
+
+    private sealed class Held : IDisposable
+    {
+        private int _done;
+        public void Dispose() { if (Interlocked.Exchange(ref _done, 1) == 0) Interlocked.Decrement(ref _held); }
+    }
 
     private static DateTime StartTime()
     {
@@ -47,6 +61,7 @@ public static class Cancel
     {
         get
         {
+            if (Volatile.Read(ref _held) > 0) return false;
             if (_seen) return true;
             var now = Environment.TickCount64;
             if (now < Interlocked.Read(ref _next)) return false;

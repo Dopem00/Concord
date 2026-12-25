@@ -81,6 +81,7 @@ public static partial class Program
         ["crash"] = (args, opts) => RunCrashLoop(Positional(args.Skip(1).ToArray()), opts),
         ["loot"] = (args, opts) => RunLoot(OpenWorkspace(opts)),
         ["lightid"] = (args, opts) => RunLightId(OpenWorkspace(opts), opts),
+        ["lost"] = (args, opts) => RunLost(OpenWorkspace(opts), opts),
         ["hccheck"] = (args, opts) => RunHcCheck(OpenWorkspace(opts), !opts.ContainsKey("errors-only"), opts.ContainsKey("force"),
             !opts.ContainsKey("errors-only") && !opts.ContainsKey("no-faces"), opts.ContainsKey("dialogue")),
         ["darkface"] = (args, opts) => RunDarkFace(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
@@ -157,6 +158,8 @@ public static partial class Program
             if (verb == "wham") return RunWham(args.Skip(2).ToArray());
             if (verb == "find") return RunPatchesFind(OpenWorkspace(opts), Positional(args.Skip(2).ToArray()), opts, DateTime.Now);
             if (verb == "hand" && Concord.Core.Steward.PatchSearch.Mo2HandOver.On) return RunPatchesHand(OpenWorkspace(opts), Positional(args.Skip(2).ToArray()));
+            // the patches Concord wrote itself: still right, and a refresh for all of them (lane refreshall)
+            if (verb is "status" or "refresh" or "changes" or "undo") return RunOwnPatches(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts);
             return RunPatches(OpenWorkspace(opts), args);
         },
         // one navmesh tree: "navmesh nvpp ..." is the NAVI / NVPP patch (ROADMAP 2.10), it reads the plugin files named and
@@ -167,6 +170,8 @@ public static partial class Program
         ["clashes"] = (args, opts) => RunClashes(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         // what changed this place: every mod that changes one cell, by kind
         ["place"] = (args, opts) => RunPlace(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
+        // put lost land back: the ground a later plugin's old copy hides, and one patch with it
+        ["land"] = (args, opts) => RunLand(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
     };
 
     /// <summary>Runs one command. Used by the command line and by the MCP server (which captures what it prints).</summary>
@@ -215,6 +220,8 @@ public static partial class Program
             Console.WriteLine($"Concord {Concord.Core.Live.CompanionPackage.ConcordVersion()} (workspace format {Workspace.Version}, .NET {Environment.Version})");
             return 0;
         }
+        // before anything looks at the action: the lock, the unnamed workspace and the command itself all go by the same word
+        args = ActionFirst(args);
         // an option that needs a value given without one ("concord init --instance") would become the text "true"
         for (var i = 1; i < args.Length; i++)
             if (args[i].StartsWith("--") && ValueOptions.Contains(args[i][2..]) && !TakesValue(args, i) && !SwitchIn(args, args[i][2..]))
@@ -359,8 +366,28 @@ public static partial class Program
     internal static bool IsSkyrimVr(string? game) => game?.Trim().Equals("Skyrim VR", StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>The words for a file Windows refused (IOException, UnauthorizedAccessException).</summary>
-    internal static string WindowsRefused(Exception e) =>
-        $"Windows refused: {e.Message.Trim().TrimEnd('.')}. Nothing is wrong with Concord; close the program holding the file or pick another folder.";
+    internal static string WindowsRefused(Exception e) => ReadOnlyFile(e) is { } file
+        ? $"nothing was written: {file} is marked read-only. Right-click the file, open Properties, take the tick off \"Read-only\" and try again."
+        : $"Windows refused: {e.Message.Trim().TrimEnd('.')}. Nothing is wrong with Concord; close the program holding the file or pick another folder.";
+
+    /// <summary>The file a write was refused for because it carries the read-only mark (some players mark plugins.txt so).</summary>
+    private static string? ReadOnlyFile(Exception e)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(e.Message, "^could not write (.:?.+?): ");
+        try { return m.Success && File.Exists(m.Groups[1].Value) && File.GetAttributes(m.Groups[1].Value).HasFlag(FileAttributes.ReadOnly) ? m.Groups[1].Value : null; }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>Writes an answer's file; when that cannot be done, says so beside the answer instead of failing without one.</summary>
+    internal static bool Kept(string file, Action write, string what = "This answer could not be kept")
+    {
+        try { write(); return true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"{what}: {file} cannot be written.");
+            return false;
+        }
+    }
 
     /// <summary>Options that always take a value (never a bare switch).</summary>
     private static readonly HashSet<string> ValueOptions = new(StringComparer.OrdinalIgnoreCase)
@@ -401,7 +428,9 @@ public static partial class Program
         args[0].Equals("connect", StringComparison.OrdinalIgnoreCase) && option.Equals("replace", StringComparison.OrdinalIgnoreCase) ||
         // bisect objects: --good / --bad are the round's answer and --replace swaps the round plugin, not the session bisect's values
         args[0].Equals("bisect", StringComparison.OrdinalIgnoreCase) && args.Length > 1 && args[1].Equals("objects", StringComparison.OrdinalIgnoreCase) &&
-        option.ToLowerInvariant() is "good" or "bad" or "replace";
+        option.ToLowerInvariant() is "good" or "bad" or "replace" ||
+        // land pick --keep: the ground stays as it is now
+        args[0].Equals("land", StringComparison.OrdinalIgnoreCase) && option.Equals("keep", StringComparison.OrdinalIgnoreCase);
 
     private static string ValueHint(string option) => option switch
     {
@@ -413,7 +442,7 @@ public static partial class Program
         _ => "<value>",
     };
 
-    private const string Usage =
+    internal const string Usage =
                               "usage: concord <command> [options]\n" +
                               "  init --instance DIR [--profile NAME] [--workspace DIR] [--no-default | --default-if-none]   --no-default: last-workspace.txt stays as it is;\n" +
                               "                 --default-if-none: this list becomes the default only when there is none (or its folder is gone)\n" +
@@ -456,6 +485,7 @@ public static partial class Program
                               "  health plan [--json] [--stale-days N] | fix --id ID [--dry-run] [--json]   the health fix plan: every check's findings as fixes,\n" +
                               "      worst first, with command, safety and undo (a note older than N days, default 7, is stale); fix runs only a fix's read, preview or copy - a write is refused with its exact apply command\n" +
                               "  inventory | deps | extract [--force] [--offline] | records [--force] | status [--json]\n" +
+                              "      extract --force looks through every mod folder and reads every mod again (for example after you changed mods from Linux)\n" +
                               "  which PATH... | which --under PREFIX [--out FILE]\n" +
                               "  which --conflicts [--under PREFIX] [--mod MOD] [--budget MB] [--out FILE]   paths whose copies differ (identical copies are no conflict)\n" +
                               "  settings find NAME [--source gameini|config|mcmhelper|skyui|storageutil|gmst|glob] [--exact] [--all-json] [--my-games DIR] [--limit N]\n" +
@@ -471,6 +501,9 @@ public static partial class Program
                               "  clashes fix [--mod MOD (--card CARD | --record ID) [--drop]] [--yes] [--json]   put your mod's values back in a patch of its own; shows every old and new value, --yes writes it (MO2 and the game closed), --drop takes a choice back; undo: xfix undo ID --apply. It writes people, placed objects, items, outfits and leveled lists; not scripts, face tints, navmeshes, quests or other kinds\n" +
                               "  place NAME | X,Y | ID [--world NAME] [--since yesterday|played|DATE] [--json]   what changed this place and when: every mod that changes the land, objects, navmesh, light and weather of one cell, who wins, what is lost and where the ground does not meet the next cell\n" +
                               "  place --crash [LOG] | --save [SAVE]   the same for the cell in a crash log (default: the newest), or the places that fit a save's location name\n" +
+                              "  land [look] [--dry-run | --yes] [--json]   put lost land back: the cells where a mod's ground is lost to an old copy in a later plugin, and one patch that puts it back; --yes writes it (MO2 and the game closed)\n" +
+                              "  land pick (--mod MOD | --cell ID) --use | --keep | --clear [--dry-run]   where two mods changed the same ground on purpose: whose to use (--use needs --mod), or leave it as it is\n" +
+                              "  land status [--json]   the patch in place, and is it turned on\n" +
                               "  place --survey   the ground of every cell: how many edges do not meet, how many shapes are lost and how many would fit if put back\n" +
                               "  deadkeys [MOD...] [--configs] [--all-json]   settings keys nothing reads (StorageUtil JSON; --configs: INI / TOML too)\n" +
                               "  navmesh check [--goals FILE] [--no-baseline] | show [--json] | list [LETTER | CODE] [--code C] [--sev S] [--top N] [--all] | why PLACE | diff | plan nvpp\n" +
@@ -492,6 +525,8 @@ public static partial class Program
                               "  xfix relevel --opt-in-relevel [--plugins A;B] --out PATCH.esp [--dry-run] [--esl] [--json]   OPT-IN: write the Relevel Gear plan as a new override plugin (without --out: preview only)\n" +
                               "  xfix write stacked|keywords|gear|zrange|udr|relevel [--opt-in-relevel] [--apply] [--json]   preview, then --apply: the patch in a NEW mod folder (MO2 and the game closed), read back, ledger, undo id\n" +
                               "  xfix changes [--json] | xfix undo ID [--all] [--apply]   the patches xfix write made, and their undo (the folder moves into backups; --all: no earlier write comes back)\n" +
+                              "  patches status [--json]   the patches Concord wrote (xfix write, clashes fix, link repairs, cleaned copies): right, source changed, no longer needed, changed by you or loads too early\n" +
+                              "  patches refresh [--run-xedit] [--apply] [--json]   preview, then --apply: writes the outdated ones again, all or none (MO2 and the game closed) | patches changes [--json] | patches undo ID [--apply]\n" +
                               "  pex SCRIPT... [--calls REGEX]\n" +
                               "  ignore [add|remove MOD...]   mods every analysis treats as disabled\n" +
                               "  menus          decompile SkyUI menus (houseCARL): pages, sections, help, ranges\n" +
@@ -575,12 +610,13 @@ public static partial class Program
                               PatchTrackUsage +
                               "  loot           LOOT's masterlist against this list (deps / extract run it too): messages, requirements, incompatibilities, dirty edits\n" +
                               "  lightid [--json]   records and links whose ID does not fit a light master (deps / extract run it too) -> state\\lightid.md\n" +
+                              "  lost [--json]      script settings a later plugin has emptied, patches older than their mod, two mods with one script name, plugin version 1.70 with low record numbers, settings the game refused (records runs it too) -> state\\lost.md\n" +
                               "  hccheck [--errors-only] [--no-faces] [--dialogue] [--force]   houseCARL's check over the mod plugins: dangling refs, missing masters, unreadable records, unbound script properties, dark faces; --dialogue: the mod quests' dialogue wiring\n" +
                               "  darkface status [--all] [--json] | explain NPC [--json] | plan [--mod NAME] [--json] | apply [--mod NAME] | undo   dark faces:\n" +
                               "                 which NPC, which plugin wins its record and which mod its head mesh / tint, the fix in words; plan / apply /\n" +
                               "                 undo: the pairs a copy fixes, into an override mod 'Concord - FaceGen Fixes' (preview first; no other mod touched)\n" +
-                              "  symptom [list | ID | WORDS] [--json]   what you see in the game (npc-no-attack: NPCs draw their weapons but don't attack), checked in the\n" +
-                              "                 files of your list: found, possible, looked at and fine, cannot be seen from files. Reads only, no AI\n" +
+                              "  symptom [list | ID | WORDS] [--json]   what you see in the game (purple things, no sound, NPCs that don't attack ...; list names all),\n" +
+                              "                 checked in the files of your list: found, possible, looked at and fine, cannot be seen from files. Reads only, no AI\n" +
                               "  recipe plan --file RECIPES.json [--mod-folder NAME] [--allow-overwrite] [--json] | apply [--json] | list [--json] | undo [ID] [--apply]\n" +
                               "                 SPID / KID / SkyPatcher lines from recipes, checked against the bundled grammars and the installed DLL versions,\n" +
                               "                 one Concord-owned file per mod in 'Concord - Recipes' (plan = dry run with a diff; apply: backup, read-back, ledger)\n" +
@@ -687,7 +723,7 @@ public static partial class Program
     private static readonly string[] FolderOptions = ["my-games", "skse-logs", "dir"];
 
     /// <summary>The actions of the commands that take one (their usage lines); anything else is a usage error.</summary>
-    private static readonly Dictionary<string, HashSet<string>> Subcommands = new()
+    internal static readonly Dictionary<string, HashSet<string>> Subcommands = new()
     {
         ["rank"] = ["status", "auto", "draft", "propose", "check", "put", "show"],
         ["navmesh"] = ["check", "show", "list", "why", "diff", "preflight", "plan", "nvpp", "cells", "status"],
@@ -716,11 +752,11 @@ public static partial class Program
         ["redo"] = ["add", "show", "check", "list", "import", "drop", "apply", "undo"],
         ["release"] = ["check", "art", "package"],
         ["pin"] = ["add", "list", "check", "drop"],
-        ["tools"] = ["list", "set", "forget", "open", "install", "get", "remove", "off", "on"],
+        ["tools"] = ["list", "set", "forget", "open", "install", "get", "remove", "newer", "update", "back", "off", "on"],
         ["perf"] = ["status", "explain", "on", "off", "watch", "ab"],
         // written out, not spread from PatchTrackVerbs: static initializers across partial files have no order (CS8602, lane 8)
         ["patches"] = ["local", "pool", "fomod", "search", "candidates", "wham", "age", "review", "facts", "track", "plan", "next", "capture",
-            "import", "compare", "stash", "order", "find"],
+            "import", "compare", "stash", "order", "find", "status", "refresh", "changes", "undo"],
         ["catalog"] = ["status", "where", "page", "add", "refresh", "import", "history", "search", "names"],
         ["author"] = ["prepare", "facts", "verify"],
         ["installs"] = ["show", "gaps", "choices", "join", "import-ric"],
@@ -734,7 +770,34 @@ public static partial class Program
         ["crash"] = ["loop"],
         ["health"] = ["plan", "fix"],
         ["clashes"] = ["read", "mods", "status", "decide", "fix"],
+        ["land"] = ["look", "pick", "status"],
     };
+
+    /// <summary>The actions of the commands that have some, but take other words in their place too (a mod, a crash).</summary>
+    private static readonly Dictionary<string, HashSet<string>> LooseActions = new()
+    {
+        ["ledger"] = ["record", "import", "mark-good", "repair", "since-good", "show", "since", "between"],
+        ["crashes"] = ["verdict"],
+        ["upstream"] = ["show"],
+        ["papyrus"] = ["lint"],
+        ["nexus"] = ["find-file", "dependents"],
+        ["bisect"] = ["cell", "objects"],
+        ["live"] = ["status", "dump", "apply", "stop", "diff", "keys", "key", "page"],
+        ["saves"] = ["clean", "list"],
+    };
+
+    /// <summary>The words with the action right behind the command: "itm --workspace W undo X" is "itm undo --workspace W X".
+    /// The commands find their action behind the options, and what goes by the second word (the lock, the unnamed workspace)
+    /// took the first one for a reader (25 Dec). A word that is no action of the command stays where it is.</summary>
+    internal static string[] ActionFirst(string[] a)
+    {
+        if (a.Length < 3 || !a[1].StartsWith("--") || !(Subcommands.TryGetValue(a[0], out var known) || LooseActions.TryGetValue(a[0], out known))) return a;
+        for (var i = 1; i < a.Length; i++)
+            // bisect objects has --good, --bad and --replace as switches (SwitchIn), so "objects" behind one is the action
+            if (a[i].StartsWith("--")) { if (TakesValue(a, i) && !(i + 1 < a.Length && SwitchIn([a[0], a[i + 1]], a[i][2..]))) i++; }
+            else return known.Contains(a[i], StringComparer.OrdinalIgnoreCase) ? [a[0], a[i], .. a[1..i], .. a[(i + 1)..]] : a;
+        return a;
+    }
 
     /// <summary>How long a writer waits for another writer of the same workspace (tests shorten it).</summary>
     internal static TimeSpan LockWait = TimeSpan.FromMinutes(30);
@@ -754,6 +817,7 @@ public static partial class Program
     /// <summary>Does the command write workspace state? Read-only commands run without the workspace lock.</summary>
     internal static bool Writes(string[] a)
     {
+        a = ActionFirst(a);
         var sub = a.Length > 1 ? a[1] : "";
         // an action the command does not have only prints its usage: it must not wait minutes for another writer first
         if (Subcommands.TryGetValue(a[0], out var subs) && sub.Length > 0 && !sub.StartsWith("--") && !subs.Contains(sub)) return false;
@@ -772,7 +836,7 @@ public static partial class Program
             // writer it kept the window's Settings and Get ready waiting minutes behind an extract or records run, and an
             // extract behind the window's setup --json (21 Dec tests)
             "setup" => false,
-            "tools" => sub is "install" or "get" or "remove" && a.Any(x => x.Equals("--workspace", StringComparison.OrdinalIgnoreCase)) && !a.Contains("--dry-run"),
+            "tools" => sub is "install" or "get" or "remove" or "update" or "back" && a.Any(x => x.Equals("--workspace", StringComparison.OrdinalIgnoreCase)) && !a.Contains("--dry-run"),
             // the Nexus catalogue is one per-user folder outside the workspace, with a lock per page of its own
             "catalog" => false,
             // author reading writes only the evidence folder named by --out; it reads the workspace config at most
@@ -788,11 +852,15 @@ public static partial class Program
             "clashes" => sub is "fix" && a.Any(x => x.Equals("--yes", StringComparison.OrdinalIgnoreCase)),
             // its answer is a file of its own (state\place.json, place-survey.json), written in one go
             "place" => false,
+            // --yes writes the patch into MO2's mods folder and the ledger; without it only state\land-back.json, under a lock of its own
+            "land" => sub != "status" && a.Any(x => x.Equals("--yes", StringComparison.OrdinalIgnoreCase)),
             // the navmesh doctor writes only its own state\navmesh\ files; navmesh nvpp reads the plugin files named and
             // patch writes only its new --out file, never a workspace
             "navmesh" => false,
             // reads the plugin files; writes only its own state\lightid.json / .md (each atomically)
             "lightid" => false,
+            // the same: its own state\lost.json / .md
+            "lost" => false,
             // reads the list; writes nothing
             "symptom" => false,
             // the xEdit ports write only their own run folder (xfix\<port>\<stamp>); --apply writes the patch through
@@ -832,6 +900,8 @@ public static partial class Program
             // installs: join appends to the change ledger, import-ric writes a new record; show / gaps / choices read
             // (show and gaps write only their own report, state\installs*.md)
             "installs" => positional.FirstOrDefault() is "join" or "import-ric", // the CLI takes its options before the verb too
+            // Concord's own patches: a refresh plans in the workspace and writes its preview or the patches; undo --apply writes too
+            "patches" when sub is "refresh" || sub is "undo" && a.Any(x => x.Equals("--apply", StringComparison.OrdinalIgnoreCase)) => true,
             // reads MO2 and the downloads only; each writes its own hit list (state\patches\<probe>.json); pool runs for minutes.
             // Patch age writes only --out and its review folder; patch tracking writes new files only (decisions\patch-tracking,
             // never overwritten); capture and review housecarl run houseCARL for minutes
@@ -869,15 +939,22 @@ public static partial class Program
           "no-extract", "no-pitfalls", "no-resaver", "no-save", "no-skyrimnet", "off", "offline", "on", "online", "overwrite", "print", "redo", "refresh", "resync", "show", "undo", "until-exit", "update",
           "with-plugins", "write", "yes",
           "no-confirm", "skip-baseline", "skip-floor", "esl",
-          "decisions", "drop-undo", "from-window", "window-files", "survey" };
+          "decisions", "drop-undo", "from-window", "window-files", "survey",
+          // read as "is it there" only (land pick refuses a word behind --use and --clear itself): each took the word behind it, "plugin write --in-place OURS NEW" lost OURS (25 Dec)
+          "all-winners", "allow-overwrite", "drop", "errors-only", "free", "halt-on-no-material", "in-place", "include-tiered", "include-use-all", "keep-oldest",
+          "no-baseline", "no-downloads", "no-faces", "no-halt", "no-nif-textures", "no-stats", "one-handed-exclusive", "opt-in-relevel", "patch-only", "run-xedit", "use-wham-exe", "write-plan" };
 
-    private static bool TakesValue(string[] a, int i) => !Switches.Contains(a[i][2..]) && i + 1 < a.Length && !a[i + 1].StartsWith("--");
+    private static bool TakesValue(string[] a, int i) => !a[i].StartsWith(ModIs, StringComparison.OrdinalIgnoreCase) && !Switches.Contains(a[i][2..]) && i + 1 < a.Length && !a[i + 1].StartsWith("--");
+
+    /// <summary>--mod=NAME, for a mod whose name itself begins with "--". Only --mod: what guards the writing options looks for them as words of their own.</summary>
+    private const string ModIs = "--mod=";
 
     internal static Dictionary<string, string> ParseOptions(string[] a)
     {
         var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < a.Length; i++)
-            if (a[i].StartsWith("--")) d[a[i][2..]] = TakesValue(a, i) ? a[++i] : "true";
+            if (a[i].StartsWith(ModIs, StringComparison.OrdinalIgnoreCase)) d["mod"] = a[i][ModIs.Length..];
+            else if (a[i].StartsWith("--")) d[a[i][2..]] = TakesValue(a, i) ? a[++i] : "true";
         return d;
     }
 
@@ -923,14 +1000,14 @@ public static partial class Program
         {
             // the folder that holds ModOrganizer.ini: a portable MO2's own folder, else %LOCALAPPDATA%\ModOrganizer\<game>;
             // the global instances, then the ones MO2's Nexus link setting and Wabbajack's list of installs name (M20)
-            var found = InstanceHints.Find();
+            var found = InstanceHints.Find(program: AppContext.BaseDirectory);
             return Fail("--instance DIR is required: the folder that holds ModOrganizer.ini (a portable MO2: its own folder; " +
                         @"otherwise %LOCALAPPDATA%\ModOrganizer\<game>)" +
                         (found.Instances.Count > 0 ? "\n  MO2 instances on this PC:\n" + RenderInstances(found).TrimEnd() : ""));
         }
         // the folder check's plain words (M21) for a folder Concord cannot use; a dropped ModOrganizer.exe / .ini is its folder
         // with the known instances, so a mods folder kept outside its instance still names it (as instances --check does)
-        var check = FolderCheck.Check(instPath, InstanceHints.Find().Instances.Select(i => i.Path).ToList());
+        var check = FolderCheck.Check(instPath, InstanceHints.Find(program: AppContext.BaseDirectory).Instances.Select(i => i.Path).ToList());
         if (check.DroppedFile != null && check.Verdict == "ok") instPath = check.Use!;
         else if (check.Verdict is not "ok" && !(check.Verdict == "other-game" && IsSkyrimVr(check.Game)))
             return Fail($"--instance {instPath}: {check.Message}" +
@@ -971,6 +1048,7 @@ public static partial class Program
     /// mod enables, what is missing and what to do; the setup questions still open. -> state\setup.md, state\setup.json</summary>
     private static int RunSetup(Workspace ws)
     {
+        foreach (var n in Concord.Core.Setup.ToolInstall.RecoverAll()) Console.WriteLine($"note: {n}");
         var r = Concord.Core.Setup.Preflight.Run(new Instance(ws.Config.Instance), ws.Config.Profile, ws, Console.WriteLine);
         Json.Write(Path.Combine(ws.StateDir, "setup.json"), r);
         Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "setup.md"), Concord.Core.Setup.Preflight.Render(r));
@@ -1002,6 +1080,10 @@ public static partial class Program
             ws.AssumeEnabled.AddRange(with.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         return ws;
     }
+
+    /// <summary>The active plugins in load order with their files ("" = none on disk).</summary>
+    private static IEnumerable<(string Name, string Path)> InOrder(Profile profile, VirtualData vdata) =>
+        VirtualData.ActivePluginsInOrder(profile, vdata).Select(p => (p, vdata.Winner(p) is { Loose: true } w ? w.FullPath : ""));
 
     /// <summary>The workspace's profile with its ignore list applied; every ignored mod and plugin is logged, so leaving
     /// something out is never silent.</summary>
@@ -1164,8 +1246,10 @@ public static partial class Program
             if (!fatal) log.Info(Concord.Core.Deps.NexusFacts.Summary(r));
             return r;
         }
-        catch (Exception e) when (!fatal)
+        catch (Exception e)
         {
+            if (Concord.Core.Deps.NexusFacts.NoAnswerIn(e)) Concord.Core.Deps.NexusFacts.NoteNoAnswer(Path.Combine(ws.StateDir, "nexus.json"));
+            if (fatal) throw;
             log.Info($"warning: Nexus facts not refreshed ({e.Message.Split('\n')[0]}); the last ones stay in state\\nexus.json");
             return null;
         }
@@ -1218,7 +1302,7 @@ public static partial class Program
         foreach (var d in r.Dlls.Where(d => d.Wins && d.Verdict is "refused" or "unknown"))
             Console.WriteLine($"  {d.Verdict.ToUpperInvariant(),-8} {d.Mod}: {d.File} - {d.Why}{(d.Log != null ? $" [SKSE: {d.Log}]" : "")}");
         foreach (var d in r.Dlls.Where(Concord.Core.Deps.SkseDlls.Disagrees))
-            Console.WriteLine($"  DISAGREE {d.Mod}: {d.File} - rules {d.Verdict}, SKSE \"{d.Log}\"");
+            Console.WriteLine($"  DISAGREE {d.Mod}: {d.File} - rules {d.Rules ?? d.Verdict}, SKSE \"{d.Log}\"");
         Console.WriteLine($"-> {Path.Combine(ws.StateDir, "skse-dlls.md")}");
         return 0;
     }
@@ -1329,6 +1413,7 @@ public static partial class Program
     private static int RunHcCheck(Workspace ws, bool withScripts, bool force, bool withFaces = false, bool withDialogue = false)
     {
         var log = new RunLog();
+        log.Info("Plugin check: reading which files and scripts the list uses, then houseCARL is asked");
         var inst = new Instance(ws.Config.Instance);
         var profile = OpenProfile(ws, inst, log);
         var vdata = VirtualData.Build(profile, new RunLog { Quiet = true });
@@ -1391,7 +1476,8 @@ public static partial class Program
             Path.Combine(ws.CacheDir, "housecarl"), key, withScripts, log, withFaces, seeds,
             p => vdata.Winner(p) is { Loose: true } w && new FileInfo(w.FullPath) is { Exists: true } fi ? fi.Length : 1,
             p => loadIndex.TryGetValue(p, out var i) ? i : int.MaxValue, pluginKey, inputs, force, kept,
-            Concord.Core.Verify.HcCheck.MastersOf(g.Plugins), loadOrder);
+            Concord.Core.Verify.HcCheck.MastersOf(g.Plugins), loadOrder,
+            InOrder(profile, vdata));
         if (!kept.Same)
         {
             Json.Write(Concord.Core.Verify.HcCheck.FileFor(ws), r);
@@ -1410,12 +1496,13 @@ public static partial class Program
     }
 
     /// <summary>concord extract [--force]: inventory (cached hashes) + dependency graph (its state files too, as 'deps') + every extractor for every mod whose
-    /// fingerprint has no catalog yet. --force re-extracts everything.</summary>
+    /// fingerprint has no catalog yet. --force re-extracts everything and lists every mod folder anew.</summary>
     private static int RunExtract(Workspace ws, bool force)
     {
         var log = new RunLog();
         var run = ws.NewRunDir("extract");
         var inst = new Instance(ws.Config.Instance);
+        if (force) Concord.Core.Vfs.FileIndex.Forget(ws.CacheDir);
         var sum = ExtractMods(ws, inst, run, log, force);
         // the file list and the graph are done with; the map context below loads its own
         GC.Collect();
@@ -1442,6 +1529,7 @@ public static partial class Program
         var profile = OpenProfile(ws, inst, log);
         var vdata = VirtualData.Build(profile, new RunLog { Quiet = true });
         log.Info($"virtual Data: {vdata.Files.Count:N0} paths");
+        foreach (var w in vdata.Warnings.Take(20)) log.Info("warning: " + w);
         var cache = HashCache.Load(ws);
         var inv = Inventory.Take(profile, vdata, cache, log);
         cache.Save(log);
@@ -1513,7 +1601,7 @@ public static partial class Program
         var reuse = new Concord.Core.Extract.RecordsReuse(Concord.Core.Extract.LoadOrderKey.Compute(profile, vdata, hashes),
             p => Concord.Core.Extract.LoadOrderKey.PluginHash(vdata, hashes, p), force);
         var r = Concord.Core.Extract.RecordsExtractor.Run(vdata, store, modPlugins, profile.IgnoredPlugins(),
-            Path.Combine(ws.CacheDir, "housecarl"), log, reuse);
+            Path.Combine(ws.CacheDir, "housecarl"), log, reuse, g.Plugins.Select(p => p.Name).ToList());
         hashes.SaveIfChanged();
         Json.WriteLines(Path.Combine(ws.StateDir, "quests.jsonl"), r.Quests);
         Json.WriteLines(Path.Combine(ws.StateDir, "dialogue.jsonl"), r.Dialogue);
@@ -1521,16 +1609,19 @@ public static partial class Program
 
         // which records lose behaviour because their fragment script is not in the load order
         var users = r.Quests.Where(q => q.FragmentScript != null && r.MissingFragmentScripts.Contains(q.FragmentScript))
-            .Select(q => (Script: q.FragmentScript!, Record: $"QUST {q.EditorId ?? q.FormId}", q.Plugin))
+            .Select(q => (Script: q.FragmentScript!, Record: $"QUST {q.EditorId ?? q.FormId}", q.Plugin, Info: (string?)null))
             .Concat(r.Dialogue.Where(d => d.FragmentScript != null && r.MissingFragmentScripts.Contains(d.FragmentScript))
-                .Select(d => (Script: d.FragmentScript!, Record: $"INFO {d.FormId} in {d.Topic ?? "?"}", d.Plugin)));
+                .Select(d => (Script: d.FragmentScript!, Record: $"INFO {d.FormId} in {d.Topic ?? "?"}", d.Plugin, Info: (string?)d.FormId))).ToList();
+        var behind = Concord.Core.Verify.LineOrder.NeverReached(users.Select(u => u.Info).OfType<string>(), InOrder(profile, vdata));
         var sources = vdata.Files.Keys.Where(k => k.EndsWith(".psc")).GroupBy(k => k[(k.LastIndexOf('/') + 1)..^4])
             .ToDictionary(x => x.Key, x => x.ToList());
         var missingFragments = users.GroupBy(u => u.Script, StringComparer.OrdinalIgnoreCase)
             .Select(x => new Concord.Core.Extract.MissingFragment(x.Key, x.First().Plugin, x.Select(u => u.Record).ToList(),
-                sources.GetValueOrDefault(x.Key.ToLowerInvariant()) ?? [])).OrderBy(x => x.Plugin, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Script, StringComparer.OrdinalIgnoreCase).ToList();
+                sources.GetValueOrDefault(x.Key.ToLowerInvariant()) ?? [],
+                Concord.Core.Extract.MissingFragment.WhyUnused(x.Key, x.Select(u => u.Info).OfType<string>().ToList(), x.Count(u => u.Info == null), behind))).OrderBy(x => x.Plugin, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Script, StringComparer.OrdinalIgnoreCase).ToList();
         Json.Write(Path.Combine(ws.StateDir, "missing-fragment-scripts.json"), missingFragments);
-        log.Info($"missing fragment scripts: {missingFragments.Count} ({missingFragments.Count(m => m.SourceShipped.Count > 0)} have shipped source)");
+        log.Info($"missing fragment scripts: {missingFragments.Count(m => m.Unused == null)} ({missingFragments.Count(m => m is { Unused: null, SourceShipped.Count: > 0 })} have shipped source)" +
+                 (missingFragments.Count(m => m.Unused != null) is > 0 and var idle ? $"; {idle} more that nobody misses" : ""));
 
         var unlinked = ScriptClassifier.Classify(g.Scripts, r.Attachments, store);
         Json.Write(Path.Combine(ws.StateDir, "unlinked-scripts.json"), unlinked);
@@ -1552,6 +1643,9 @@ public static partial class Program
         if (Json.Read<Concord.Core.Deps.SkseDllReport>(Concord.Core.Deps.SkseDlls.FileFor(ws)) is { Natives: null } &&
             Concord.Core.Map.MapContext.MissingStep(ws.StateDir) == null)
             RunDllCheck(ws, inst, Concord.Core.Map.MapContext.Load(ws, inst, new RunLog { Quiet = true }), log);
+        // an extra: what it cannot do must not cost the records
+        try { RunLostCheck(ws, inst, profile, vdata, store, g, log); }
+        catch (Exception e) when (e is not OutOfMemoryException) { log.Warn($"lost settings: not checked ({e.Message})"); }
         log.Save(Path.Combine(run, "log.txt"));
         Console.WriteLine($"run folder: {run}");
         return r.Notes.Count == 0 ? 0 : 2;
@@ -2838,7 +2932,8 @@ public static partial class Program
         var readAt = logs.GroupBy(l => l.File, StringComparer.OrdinalIgnoreCase).ToDictionary(x => x.Key, x => x.First().FullPath, StringComparer.OrdinalIgnoreCase);
         // the MO2 profile of each crash's session: a crash of another profile's load order does not count here
         var r = Concord.Core.Verify.CrashLogs.Triage(folder, logs, vdata, verdicts.Verdicts,
-            l => Concord.Core.Mo2.Sessions.ProfileAt(crashInst.Path, File.GetLastWriteTimeUtc(l.FullPath)), ws.Config.Profile);
+            l => Concord.Core.Mo2.Sessions.ProfileAt(crashInst.Path, File.GetLastWriteTimeUtc(l.FullPath)), ws.Config.Profile,
+            Concord.Core.Deps.SkseDlls.Versions(crashInst).Runtime);
         Concord.Core.Verify.CrashLogs.Families(r, Concord.Core.Verify.SessionRules.Load(ws.AnswersDir).CrashFamilies);
         // known fixes first: a signature a published fix mod is made for (rules\knownfixes.json) is named before anything else,
         // from its newest log
@@ -2849,6 +2944,8 @@ public static partial class Program
         // a fix already in the list (its DLL, under any mod folder name) is said as installed, with whether it crashed since
         var refs = fixLines.Select(x => (x.g, x.f, Ref: Concord.Core.Verify.KnownFixRef.Of(x.f, vdata, x.g.Last))).ToList();
         foreach (var (g, _, fr) in refs) g.KnownFixes.Add(fr);
+        // an old crash (another game version) keeps its fix in its own part, not on top of the answer
+        refs = refs.Where(x => x.g.OldGame == null).ToList();
         // a crash whose cause is known but that no fix mod covers: said as "check if you have both mods", from the newest log
         var causes = Concord.Core.Verify.KnownFixes.Causes();
         foreach (var g in r.Groups)
@@ -2865,24 +2962,27 @@ public static partial class Program
         // copy for help: each signature's ready text, with the known fixes above (0.2.1)
         foreach (var g in r.Groups) g.Share = Concord.Core.Verify.HelpText.ForCrash(g, ShareVersions(ws, g));
         var md = Concord.Core.Verify.CrashLogs.Render(r);
-        if (r.Groups.Any(g => g.KnownCauses.Count > 0))
-            md = "## Known causes\n\n" + string.Join("\n", r.Groups.SelectMany(g => g.KnownCauses.Select(c => $"- signature {g.Number} ({g.Location}, {g.Files.Count}x): {c.Line} Source: {c.Source}"))) + "\n\n" + md;
-        if (fixLines.Count > 0)
+        if (r.Current.Any(g => g.KnownCauses.Count > 0))
+            md = "## Known causes\n\n" + string.Join("\n", r.Current.SelectMany(g => g.KnownCauses.Select(c => $"- signature {g.Number} ({g.Location}, {g.Files.Count}x): {c.Line} Source: {c.Source}"))) + "\n\n" + md;
+        if (refs.Count > 0)
             md = "## Known fixes first\n\n" + string.Join("\n", refs.Select(x => $"- signature {x.g.Number} ({x.g.Location}, {x.g.Files.Count}x): {x.Ref.Say}. Source: {x.f.Source}")) + "\n\n" + md;
         Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "crashes.md"), md);
         Json.Write(Path.Combine(ws.StateDir, "crashes.json"), r);
         foreach (var (g, _, fr) in refs) Console.WriteLine($"{fr.Say} [signature {g.Number}: {g.Location}, {g.Files.Count}x, last {g.Last:yyyy-MM-dd}]");
-        foreach (var g in r.Groups)
+        foreach (var g in r.Current)
             foreach (var c in g.KnownCauses) Console.WriteLine($"{c.Line} [signature {g.Number}: {g.Location}, {g.Files.Count}x, last {g.Last:yyyy-MM-dd}]");
         Console.WriteLine($"{r.Logs} crash logs{(since != null ? $" since {since:yyyy-MM-dd}" : "")}: {r.Groups.Count} different (by signature: error and place), {r.Unparsed.Count} unreadable");
         if (logs.Count(l => Concord.Core.Verify.Verifier.ForeignSession(l.SksePlugins, vdata) != null) is > 0 and var foreign)
             Console.WriteLine($"  NOTE: {foreign} of {logs.Count} crash logs are from another list (their SKSE plugins are mostly not in this one: " +
                               "another MO2 instance or profile) - they count against no mod here");
         foreach (var g in r.Groups.Take(12))
+        {
+            if (g.OldGame != null && r.Groups.First(x => x.OldGame != null) == g) Console.WriteLine(r.OldHead);
             Console.WriteLine($"  {g.Number,2}. {g.Files.Count,3}x {g.Location} in {g.Where}, last {g.Last:yyyy-MM-dd}{(g.Family != null ? $" [family {g.Family}]" : "")}" +
                               $"{(g.Verdict != null ? $" [{g.Verdict}{(g.Reopened ? ", REOPENED" : "")}{(g.CameBackSay != null ? $", {g.CameBackSay}" : "")}]" : "")}{(g.Counts ? $" - counts against {g.Mod}" : "")}" +
                               $"{(g.Dlls.Count > 0 ? $"; DLLs: {string.Join(", ", g.Dlls.Take(2))}" : "")}" +
                               $"{(g.Near.Count > 0 ? $"; nearest object: {g.Near[0].Say}" : "")}");
+        }
         // hangs and crashes the outside recorders caught (SkyrimDiag's folder, BlackBox, The Watcher, copies: --diag), Lean
         // Crash Helper NG's pages beside the logs; one row per event, a crash log of the same crash named with it
         if (DiagBlock(o, since, null, folder) is { Length: > 0 } diag)
@@ -3033,6 +3133,9 @@ public static partial class Program
                 if (renames.Count > 0) Console.WriteLine("preview only: --apply carries maps, setting decisions, notes, rankings and hand-offs over (backup first)");
                 return 0;
             }
+            if (Concord.Core.Update.Renames.Stale(ws.OpenProfile(new Instance(ws.Config.Instance)), inv, renames) is { Count: > 0 } stale)
+                return Fail($"nothing written: the mod list changed since the inventory of {inv.Taken}:\n" + string.Concat(stale.Select(x => $"  {x}\n")) +
+                            "Run 'concord inventory' again, then this command");
             foreach (var line in Concord.Core.Update.Renames.Apply(ws, renames)) Console.WriteLine("  " + line);
             return 0;
         }
@@ -3467,16 +3570,21 @@ public static partial class Program
         var stagingRoot = Path.Combine(ws.StagingDir, "delivery");
         var outRoot = Path.Combine(stagingRoot, opt.ConfigModName);
         var iniRoot = Path.Combine(stagingRoot, "profile-ini");
+        var builtFrom = Path.Combine(stagingRoot, "built-from.json");
         switch (a[0])
         {
             case "build":
             {
                 var sheetDir = Path.Combine(ws.StateDir, "sheets");
                 if (!Directory.Exists(sheetDir)) return Fail("no sheets - run 'concord sheet' first");
+                // what this is built from, looked at before it is read: 'install' looks again and stops when something changed
+                var look = new FreshLook();
+                look.Files("your setting decisions", Path.Combine(ws.DecisionsDir, "settings"), "*.json");
+                look.File("your answers", Concord.Core.Decide.Questions.AnswersFile(ws));
+                look.Sheets("the setting sheets", sheetDir);
                 var v = VirtualData.Build(profile, new RunLog { Quiet = true });
                 var tr = Concord.Core.Extract.ExtractContext.LoadTranslations(v);
                 string Tr(string s) => Concord.Core.Extract.ExtractContext.Translate(tr, s);
-                var mem = Concord.Core.Decide.McmMemoryState.Load(v);
                 var finals = new List<Concord.Core.Decide.FinalSetting>();
                 var undecided = new Dictionary<string, int>();
                 foreach (var f in Directory.GetFiles(sheetDir, "*.json"))
@@ -3491,15 +3599,19 @@ public static partial class Program
                 if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true);
                 Directory.CreateDirectory(outRoot);
                 var results = new List<Concord.Core.Deliver.BuildResult>();
-                if (opt.UseMcmMemory) results.Add(Concord.Core.Deliver.Builders.McmMemory(mem, items, outRoot, opt, Tr));
-                if (opt.UseRecorder) results.Add(Concord.Core.Deliver.Builders.McmRecorder(items, outRoot, opt));
                 // SkyrimNet settings the installed build no longer reads (G6): the delivery takes them out of its config files
                 var dead = Concord.Core.SkyrimNet.SnSettings.DeadKeys(v, Concord.Core.SkyrimNet.SnContent.Resolve(v));
-                results.Add(Concord.Core.Deliver.Builders.Configs(v, items, outRoot, opt, dead));
                 // the game INIs from where the game reads them now: the profile's own, or Documents\My Games
                 var profileSettings = Path.Combine(profile.Path, "settings.ini");
+                if (items.Any(i => i.Route == "game-ini")) look.File("the profile's settings.ini (it says which game INIs are used)", profileSettings);
                 var localInis = File.Exists(profileSettings) && IniFile.Load(profileSettings).Get("General", "LocalSettings") is "true";
-                results.Add(Concord.Core.Deliver.Builders.GameInis(items, localInis ? profile.Path : Concord.Core.Util.UserFolders.MyGames(), iniRoot));
+                var iniSource = localInis ? profile.Path : Concord.Core.Util.UserFolders.MyGames();
+                var mem = Concord.Core.Decide.McmMemoryState.Load(v);
+                Concord.Core.Deliver.Builders.LookAt(look, v, mem, items, opt, dead.Keys, iniSource);
+                if (opt.UseMcmMemory) results.Add(Concord.Core.Deliver.Builders.McmMemory(mem, items, outRoot, opt, Tr));
+                if (opt.UseRecorder) results.Add(Concord.Core.Deliver.Builders.McmRecorder(items, outRoot, opt));
+                results.Add(Concord.Core.Deliver.Builders.Configs(v, items, outRoot, opt, dead));
+                results.Add(Concord.Core.Deliver.Builders.GameInis(items, iniSource, iniRoot));
                 // the companion's half: what would be set by hand, as changes 'concord live apply' can send in game
                 var live = Concord.Core.Deliver.Builders.LivePlan(items, Path.Combine(stagingRoot, "live-apply.json"));
                 results.Add(live);
@@ -3521,6 +3633,7 @@ public static partial class Program
                 var notDone = switches.Count(s => s.State is "missing" or "unresolved" or "other");
                 if (notDone > 0) log.Warn($"{notDone} job switch(es) not carried out by setting decisions - see FLAGS.md");
                 Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(stagingRoot, "REPORT.md"), Concord.Core.Deliver.Reports.Report(opt, items, results, finals.Count, finals.Count(f => f.Outcome != "undecided")));
+                look.Save(builtFrom);
                 foreach (var n in results.SelectMany(r => r.Notes)) log.Info(n);
                 log.Info($"delivery built in {stagingRoot}: {items.Count} changes routed ({string.Join(", ", items.GroupBy(i => i.Route).Select(g => $"{g.Count()} {g.Key}"))}); " +
                          $"{results.SelectMany(r => r.Failed).Count()} could not be built (manual list)");
@@ -3539,6 +3652,8 @@ public static partial class Program
                 // only into a NEW profile, made from this one (rule: never write into the profile the user plays)
                 if (o.GetValueOrDefault("to") is not { Length: > 0 } to)
                     return Fail($"name the new profile to install into: --to \"Concord {ws.Config.Profile}\" (Concord makes it from '{ws.Config.Profile}'; your profile stays as it is)");
+                if (!Directory.Exists(outRoot)) return Fail("build a delivery first ('concord deliver build')");
+                FreshLook.Demand(builtFrom, () => VirtualData.Build(profile, new RunLog { Quiet = true }), "concord deliver build");
                 var target = Concord.Core.Deliver.Installer.MakeProfile(profile, to, Concord.Core.Util.UserFolders.MyGames(), opt.ConfigModName,
                     ws.BackupsDir, o.ContainsKey("resync"), log);
                 var r = Concord.Core.Deliver.Installer.Install(target, outRoot, iniRoot, opt.ConfigModName, ws.BackupsDir, log);
@@ -3582,7 +3697,7 @@ public static partial class Program
     /// %LOCALAPPDATA%\Concord\tools.json; it wins over Concord's tools folder and the other places (ToolFinder). No workspace.</summary>
     private static int RunTools(List<string> a, Dictionary<string, string> o)
     {
-        const string usage = "usage: concord tools [list] [--json] | set NAME PATH | forget NAME | off housecarl | on housecarl | open NAME | install ARCHIVE [--name NAME] | get NAME | remove NAME   (NAME: housecarl, resaver, ffmpeg, pitfalls, 7z, wham, logs)";
+        const string usage = "usage: concord tools [list] [--json] | set NAME PATH | forget NAME | off housecarl | on housecarl | open NAME | install ARCHIVE [--name NAME] | get NAME | remove NAME | newer | update NAME | back NAME   (NAME: housecarl, resaver, ffmpeg, pitfalls, 7z, wham, logs)";
         try
         {
             if (RunToolsMore(a, o) is { } more) return more;
@@ -3591,6 +3706,7 @@ public static partial class Program
             switch (a)
             {
                 case [] or ["list"] when o.ContainsKey("json"):
+                    ExpectList(o);
                     return ToolsJson();
                 case [] or ["list"]:
                     foreach (var n in Concord.Core.Setup.ToolInstall.RecoverAll()) Console.WriteLine($"note: {n}");
@@ -3605,6 +3721,7 @@ public static partial class Program
                         if (found.Where != Concord.Core.HouseCarl.HouseCarlClient.SwitchedOff) foreach (var n in found.Notes.Where(n => n != Concord.Core.Setup.ToolFinder.SettingsNote())) Console.WriteLine($"             {n}");
                         if (found.Path == null && found.Where != Concord.Core.HouseCarl.HouseCarlClient.SwitchedOff && Concord.Core.Setup.ToolFinder.ZipHere(t.Name) is { } zip)
                             Console.WriteLine($"             its zip is here, not unpacked yet: concord tools install \"{zip}\"");
+                        if (Concord.Core.Setup.ToolNewer.RowFor(t, found.Path) is { } row && UpdateLine(t, row) is { } newer) Console.WriteLine($"             {newer}");
                     }
                     var logs = Concord.Core.Util.GameFolders.Resolve();
                     Console.WriteLine($"  {"logs",-10} {logs.MyGames} ({logs.Why})" +
@@ -4445,10 +4562,19 @@ public static partial class Program
     /// <summary>concord which PATH... | --under PREFIX [--out FILE.jsonl]: the winning layer and every provider per path.</summary>
     private static int Which(Workspace ws, List<string> paths, Dictionary<string, string> o)
     {
+        VirtualData vdata = null!;
+        // a bare name is not looked for in the folders: the files with that name are named instead
+        string Nowhere(string path)
+        {
+            if (path.Contains('/')) return "not in this list's Data (no mod, archive or the game provides it)";
+            var there = vdata.Files.Keys.Where(k => k.EndsWith("/" + path, StringComparison.Ordinal)).OrderBy(k => k, StringComparer.Ordinal).ToList();
+            return there.Count == 0 ? "no file of this name directly in Data, nor in a folder of it"
+                : $"not directly in Data. Give the path with its folders: {string.Join(", ", there.Take(3))}{(there.Count > 3 ? $" and {there.Count - 3} more" : "")}";
+        }
         if (o.ContainsKey("conflicts")) return WhichConflicts(ws, o);
         if (paths.Count == 0 && !o.ContainsKey("under")) return Fail("usage: concord which PATH... | which --under PREFIX [--out FILE] | which --conflicts [--under PREFIX] [--mod MOD]");
         var inst = new Instance(ws.Config.Instance);
-        var vdata = VirtualData.Build(ws.OpenProfile(inst), new RunLog { Quiet = true });
+        vdata = VirtualData.Build(ws.OpenProfile(inst), new RunLog { Quiet = true });
         IEnumerable<string> keys = paths.Select(Paths.Norm);
         if (o.TryGetValue("under", out var under))
         {
@@ -4465,7 +4591,7 @@ public static partial class Program
         else if (rows.Count == 0 && o.TryGetValue("under", out var none))
             Console.WriteLine(none.EndsWith('*') ? $"no path starts with '{none.TrimEnd('*')}'"
                 : $"no file under the folder '{none}' (a folder, Data-relative; end it with * for a name prefix: {none.TrimEnd('/')}*)");
-        else foreach (var r in rows) Console.WriteLine(r.providers.Count == 0 ? $"{r.path}\n  not in this list's Data (no mod, archive or the game provides it)" : $"{r.path}\n  WINS: {r.winner}{(r.loose ? "" : " (archive " + r.archive + ")")}\n  providers: {string.Join(" > ", r.providers.AsEnumerable().Reverse())}");
+        else foreach (var r in rows) Console.WriteLine(r.providers.Count == 0 ? $"{r.path}\n  {Nowhere(r.path)}" : $"{r.path}\n  WINS: {r.winner}{(r.loose ? "" : " (archive " + r.archive + ")")}\n  providers: {string.Join(" > ", r.providers.AsEnumerable().Reverse())}");
         return 0;
     }
 

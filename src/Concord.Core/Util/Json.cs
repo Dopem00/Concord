@@ -101,7 +101,11 @@ public static class Json
     }
 
     /// <summary>What is said about a damaged file. Never "delete it": an undo may need what is left of it.</summary>
-    private static string DamagedText(string path, string where, JsonException e) => $"{path}{where} is damaged ({e.Message})" +
+    private static string DamagedText(string path, string where, JsonException e) => $"{path}{where} " +
+        // whole JSON with a field of another kind is no damage: that is how a newer Concord may write it
+        (e.Message.Contains("could not be converted", StringComparison.Ordinal)
+            ? $"cannot be read by this version of Concord ({e.Message}). A newer version may have written it: use the newest Concord. If you already do, the file is damaged"
+            : $"is damaged ({e.Message})") +
         (Path.GetFileName(Path.GetDirectoryName(path))?.EndsWith("-changes", StringComparison.OrdinalIgnoreCase) == true
             ? ", so Concord cannot take that change back by itself. Keep the file. Your other changes can still be undone"
             : ". Move it to another folder (do not delete it, an undo may need it), then run the step that writes it again");

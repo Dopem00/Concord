@@ -36,27 +36,38 @@ public static class HealthCheck
         if (Json.Read<CrashReport>(Path.Combine(st, "crashes.json")) is { } c)
         {
             // a crash whose fix went in after it needs only a tick, not the user (as the window's Crashes card)
-            var open = c.Groups.Count(g => g.Reopened || g.Counts && g.Verdict == null && !g.KnownFixes.Any(f => f.InstalledIn != null && !f.CrashedSince));
-            var fix = c.Groups.SelectMany(g => g.KnownFixes.Where(f => f.InstalledIn == null).Select(f => (g, f))).FirstOrDefault();
-            var back = c.Groups.Count(g => g.Reopened);
+            var open = c.Groups.Count(g => g.OldGame == null && (g.Reopened || g.Counts && g.Verdict is (null or "open") && !g.KnownFixes.Any(f => f.InstalledIn != null && !f.CrashedSince)));
+            var fix = c.Groups.Where(g => g.OldGame == null).SelectMany(g => g.KnownFixes.Where(f => f.InstalledIn == null).Select(f => (g, f))).FirstOrDefault();
+            var back = c.Groups.Count(g => g.Reopened && g.OldGame == null);
+            var old = c.Groups.Count(g => g.OldGame != null);
             lines.Add(c.Groups.Count == 0
                 ? new("Crashes", "ok", $"No crash logs{(c.KeptSessions > 0 ? $" in the last {c.KeptSessions} game sessions Concord kept" : "")}.")
                 : new("Crashes", open > 0 ? "needs" : "look",
                     $"{Count(c.Groups.Count, "different crash", "different crashes")} in {Count(c.Logs, "crash log")}" +
-                    (c.Groups.Count(g => g.Verdict == null) is var nov and > 0 ? $", {nov} without your verdict" : ", all with your verdict") + (back > 0 ? $"; {Count(back, "crash", "crashes")} you marked fixed came back" : "") + ".",
-                    fix.f != null ? $"Install {fix.f.Name}: it is made for crash {fix.g.Number}." : c.Groups.Any(g => g.Verdict == null) ? "Open Crashes: mark each crash fixed, ignored or still open." : null));
+                    (old > 0 ? $", {old} of them from another game version (old, nothing to do)" : "") +
+                    (c.Groups.Count(g => g.Verdict == null && g.OldGame == null) is var nov and > 0 ? $", {nov} without your verdict" : old == c.Groups.Count ? "" : ", all with your verdict") + (back > 0 ? $"; {Count(back, "crash", "crashes")} you marked fixed came back" : "") + ".",
+                    fix.f != null ? $"Install {fix.f.Name}: it is made for crash {fix.g.Number}." : c.Groups.Any(g => g.Verdict is (null or "open") && g.OldGame == null) ? "Open Crashes: mark each crash fixed, ignored or still open." : null));
         }
         else lines.Add(new("Crashes", "unknown", "Not checked yet.", "concord crashes"));
 
         // SKSE plugins that will not load on this game
         if (File.Exists(Deps.SkseDlls.FileFor(ws)) && Json.Read<Deps.SkseDllReport>(Deps.SkseDlls.FileFor(ws)) is { } d)
         {
-            var bad = d.Dlls.Where(x => x.Wins && x.Verdict == "refused").ToList();
-            var unsure = d.Dlls.Count(x => x.Wins && x.Verdict == "unknown");
-            lines.Add(bad.Count > 0
+            var bad = d.Dlls.Where(Deps.SkseDlls.WillNotLoad).ToList();
+            var skipped = d.Dlls.Where(Deps.SkseDlls.Skipped).ToList();
+            var unsure = d.Dlls.Count(x => x.Wins && x.Verdict == "unknown" && !Deps.SkseDlls.Skipped(x));
+            lines.Add(d.OldJudged > 0 && d.Runtime != null
+                ? new("SKSE plugins", "look", $"An older Concord judged {Count(d.OldJudged, "SKSE plugin")} by the rules of newer games. That does not count for your game ({d.Runtime}).", "Check again.")
+                : bad.Count > 0
                 ? new("SKSE plugins", "needs", $"{Count(bad.Count, "SKSE plugin")} will not load on your game ({d.Runtime ?? "?"}): {string.Join(", ", bad.Take(3).Select(x => x.Mod))}{(bad.Count > 3 ? ", ..." : "")}.",
                     "Get the version for your game from each mod's page, or untick it.")
-                : new("SKSE plugins", unsure > 0 ? "look" : "ok", unsure > 0 ? $"All load that Concord can judge; {unsure} it cannot judge from the file." : $"All load on your game ({d.Runtime ?? "?"}, SKSE {d.Skse ?? "?"})."));
+                : d.KnownFixes.Count > 0
+                ? new("SKSE plugins", "needs", $"Your SKSE plugins need {d.KnownFixes[0].Name} for your game ({d.Runtime ?? "?"}).", "Open SKSE plugins: it names the file.")
+                : skipped.Count > 0
+                ? new("SKSE plugins", "look", $"{Count(skipped.Count, "SKSE plugin")} did not load at the last start of the game: {string.Join(", ", skipped.Take(3).Select(x => x.Mod))}{(skipped.Count > 3 ? ", ..." : "")}.",
+                    "Open SKSE plugins: it shows what SKSE said about each.")
+                : new("SKSE plugins", unsure > 0 ? "look" : "ok", unsure > 0 && d.Runtime == null ? $"Concord did not find your game version, so it cannot judge your {Count(unsure, "SKSE plugin")}.{(d.OldJudged > 0 ? " An older Concord made this check: check again." : "")}"
+                    : unsure > 0 ? $"None that will not load; Concord cannot judge {unsure} of them." : $"All fit your game version ({d.Runtime ?? "?"}{(d.Skse != null ? $", SKSE {d.Skse}" : "")})."));
         }
         else lines.Add(new("SKSE plugins", "unknown", "Not checked yet.", "concord dlls"));
 
@@ -78,10 +89,13 @@ public static class HealthCheck
         var health = Node(Path.Combine(st, "health.json"));
         var masters = health?["missing_masters"]?.AsArray().Count ?? 0;
         var hc = Node(Path.Combine(st, "hccheck.json"));
-        if (health == null && hc == null) lines.Add(new("Plugins", "unknown", "Not checked yet.", "concord deps"));
+        var lid = Json.Read<LightIdReport>(LightId.FileFor(st)) is { Look: > 0 } li ? li : null;
+        var lost = LostSettings.Load(st) is { } lo && LostSettings.ToLook(lo) > 0 ? lo : null;
+        if (health == null && hc == null && lost == null) lines.Add(new("Plugins", "unknown", "Not checked yet.", "concord deps"));
         else if (masters > 0) lines.Add(new("Plugins", "needs", $"{Count(masters, "plugin")} {(masters == 1 ? "needs a master that is" : "need masters that are")} not active: the game will not start.", "Open Plugin check for which ones."));
-        else if (Json.Read<LightIdReport>(LightId.FileFor(st)) is { Look: > 0 } lid)
-            lines.Add(new("Plugins", "look", $"{Count(lid.Rows.Count(x => x.Items.Any(i => i.Look)), "plugin has", "plugins have")} IDs too high for a light plugin (light master): in game they change the wrong object or add a copy.", "Open Plugin check, then IDs in light plugins."));
+        else if (lost != null && lid == null) lines.Add(new("Plugins", "look", LostSettings.Short(lost), "Open Plugin check, then Lost script settings."));
+        else if (lid != null)
+            lines.Add(new("Plugins", "look", $"{Count(lid.Rows.Count(x => x.Items.Any(i => i.Look)), "plugin has", "plugins have")} IDs too high for a light plugin (light master): in game they change the wrong object or add a copy.{(lost == null ? "" : " " + LostSettings.Short(lost))}", "Open Plugin check, then IDs in light plugins."));
         else lines.Add(new("Plugins", hc == null ? "unknown" : "ok", hc == null ? "Every plugin's masters are there. houseCARL's plugin check has not run." : "Every plugin's masters are there."));
 
         // updates: newer files on Nexus
@@ -113,7 +127,7 @@ public static class HealthCheck
         var notes = new Dictionary<string, string[]>
         {
             ["Crashes"] = [Path.Combine(st, "crashes.json")], ["SKSE plugins"] = [Deps.SkseDlls.FileFor(ws)],
-            ["Saves"] = [Path.Combine(st, "saves", "list.json")], ["Plugins"] = [Path.Combine(st, "health.json"), Path.Combine(st, "hccheck.json"), LightId.FileFor(st)],
+            ["Saves"] = [Path.Combine(st, "saves", "list.json")], ["Plugins"] = [Path.Combine(st, "health.json"), Path.Combine(st, "hccheck.json"), LightId.FileFor(st), LostSettings.FileFor(st)],
             ["Updates"] = [Path.Combine(st, "updates-plan.json")], ["Logging"] = [Path.Combine(st, "logging.json")],
         };
         for (var i = 0; i < lines.Count; i++)

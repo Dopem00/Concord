@@ -102,7 +102,7 @@ public sealed partial class PlaceFind
     internal Found Ask(string asked, string? world = null)
     {
         asked = asked.Trim();
-        if (asked.Length == 0) return new Found("Type a place name, a cell name or grid numbers like 5, -3.");
+        if (asked.Length == 0) return new Found("Type a place name, a cell name or grid numbers like 4, -12.");
         if (GridWords().Match(asked) is { Success: true } g)
             return OnNumbers(int.Parse(g.Groups[1].Value, CultureInfo.InvariantCulture), int.Parse(g.Groups[2].Value, CultureInfo.InvariantCulture), world);
         if (_index.KeyOf(asked) is var key && key != XfixLoadOrder.None) return OnId(key, asked);
@@ -142,7 +142,7 @@ public sealed partial class PlaceFind
     }
 
     private Found OnWorld(ulong key) =>
-        new($"{WorldName(key)} is a whole world. Type grid numbers like 5, -3 and pick this world.");
+        new($"{WorldName(key)} is a whole world. Type grid numbers like 4, -12 and pick this world.");
 
     private Found OnLocation(ulong key)
     {
@@ -210,10 +210,16 @@ public sealed partial class PlaceFind
     {
         if (string.IsNullOrEmpty(s)) return "";
         var sb = new StringBuilder(s.Length);
-        foreach (var ch in s.Normalize(NormalizationForm.FormD))
-            if (char.IsLetterOrDigit(ch)) sb.Append(char.ToLowerInvariant(ch));
+        foreach (var ch in s)
+            if (char.IsLetterOrDigit(ch))
+                if (char.ToLowerInvariant(ch) is var low && Accents.IndexOf(low) is >= 0 and var at) sb.Append(Bare[at]);
+                else sb.Append(low switch { 'ß' => "ss", 'æ' => "ae", 'œ' => "oe", 'þ' => "th", _ => low.ToString() });
         return sb.ToString();
     }
+
+    // Normalize does nothing in Concord (InvariantGlobalization), so the letters with a mark stand here
+    private const string Accents = "àáâãäåāăąçćčďđðèéêëēėęěğģìíîïīįıķĺļľłñńņňòóôõöøōőŕřśşšșţťțùúûüūůűųýÿźżž",
+        Bare = "aaaaaaaaacccdddeeeeeeeeggiiiiiiikllllnnnnoooooooorrsssstttuuuuuuuuyyzzz";
 
     // ------------------------------------------------------------ from a crash or a save
 

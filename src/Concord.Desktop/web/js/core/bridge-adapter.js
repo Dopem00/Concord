@@ -51,11 +51,13 @@ window.Concord = window.Concord || {};
       this.handlers = {};
       this.jobList = [];
       this.byRun = new Map();      // runId -> { job, step } (a step of a plan) or { call } (a read-only call)
+      this.queued = new Set();     // the runIds of questions that wait for their turn
       this.early = new Map();      // events of a runId that came before its reply
       this.nextJob = 1;
       for (const ev of ["run.started", "run.output", "run.progress", "run.waiting", "run.exit"]) this.b.on(ev, (d) => this.runEvent(ev, d));
       this.b.on("files.changed", (d) => this.emit("changed", { paths: (d && d.paths) || [] }));
       this.b.on("settings.changed", (d) => this.emit("settings", { settings: fromHost(d) }));
+      this.b.on("jobs.left", (d) => ((d && d.jobs) || []).forEach((k) => this.goOn(k)));
       this.b.on("drag.over", () => this.emit("drag", { over: true }));
       this.b.on("drag.leave", () => this.emit("drag", { over: false }));
       this.b.on("drop", (d) => this.drop(d));
@@ -129,6 +131,11 @@ window.Concord = window.Concord || {};
         step.waiting = null;
         step.t0 = Date.now() - (d.seconds || 0) * 1000;
         this.ticking(job);
+      } else if (ev === "run.exit" && d.errorKey === "again") {
+        // the step of the window before ended without a result: driveSteps asks for it once more
+        step.state = "wait";
+        this.byRun.delete(d.runId);
+        if (step.resolve) step.resolve("again");
       } else if (ev === "run.exit") {
         step.elapsed_s = d.seconds;
         step.exit_code = d.code;
@@ -163,11 +170,19 @@ window.Concord = window.Concord || {};
     }
 
     callEvent(c, ev, d) {
+      this.waits(d.runId, ev === "run.waiting" && d.reason === "queued");
       if (ev === "run.output") (d.stream === "stdout" ? c.stdout : c.stderr).push(d.line);
       else if (ev === "run.exit") {
         this.byRun.delete(d.runId);
         c.resolve({ exit_code: d.code, outcome: d.outcome, stdout: c.stdout.join("\n"), stderr: c.stderr.join("\n"), error_line: d.errorLine, error_key: d.errorKey, tail: d.tail || [] });
       }
+    }
+
+    // the questions that wait for their turn (the window answers 6 at the same time): the page says how many
+    waits(runId, on) {
+      if (on === this.queued.has(runId)) return;
+      if (on) this.queued.add(runId); else this.queued.delete(runId);
+      this.emit("questions", { waiting: this.queued.size });
     }
 
     own(runId, owner) {
@@ -179,28 +194,33 @@ window.Concord = window.Concord || {};
     // a read-only command that answers on stdout (status --json): not tracked, not queued behind a check
     async call(args, opts) {
       const r = await this.b.call("run", { args: forHost(args), track: false, allowNexusOnce: !!(opts && opts.online) });
+      if (r.queued) this.waits(r.runId, true);
       return new Promise((resolve) => this.own(r.runId, { call: { stdout: [], stderr: [], resolve } }));
     }
 
     async run(plan, opts) {
       const o = opts || {};
-      const job = { id: "j" + this.nextJob++, title: plan.title, list: this.listNow, state: "running", started: new Date().toISOString(), offline: !o.online,
+      const job = { id: "j" + this.nextJob++, title: plan.title, list: this.listNow, state: "running", started: new Date().toISOString(), offline: !o.online, patient: !!plan.patient,
         steps: plan.steps.map((s) => ({ id: s.id, label: s.label, args: s.args, state: "wait", done: 0, total: 0, elapsed_s: 0 })), log: [], stdout: [] };
       this.jobList.push(job);
       this.emit("job", { job: this.view(job) });
       // the host keeps it until it is over: a new page in the place of this one goes on with it (goOn)
-      this.b.call("runs.keep", { key: this.keyOf(job), job: this.view(job), online: !!o.online, tokens: o.tokens || null }).catch(() => null);
+      this.b.call("runs.keep", { key: this.keyOf(job), job: this.view(job), online: !!o.online, tokens: o.tokens || null })
+        .then((r) => { if (r && r.kept === false) { job.notKept = true; if (job.state === "running") this.emit("job", { job: this.view(job) }); } }).catch(() => null);
       this.drive(job, plan, o);
       return { job_id: job.id };
     }
-    keyOf(job) { return job.id + "|" + job.started; }
+    keyOf(job) { return job.key || job.id + "|" + job.started; }
 
     // a check of the page before this one (the window replaced it because it answered no more): asked for again step by
-    // step; the host answers with the runs that are there and starts only what had not started yet
+    // step; the host answers with the runs that are there and starts only what had not started yet. The same for a check
+    // whose window was closed: job.resumed then holds the numbers of the steps that were still missing
     goOn(k) {
       if (this.jobList.some((j) => this.keyOf(j) === k.key)) return;
-      const job = Object.assign({}, k.job, { log: [], stdout: [], takenOver: true });
+      const job = Object.assign({}, k.job, { key: k.key, log: [], stdout: [], takenOver: true });
+      if (this.jobList.some((j) => j.id === job.id)) job.id = "j" + this.nextJob;
       this.nextJob = Math.max(this.nextJob, Number(job.id.slice(1)) + 1);
+      if (job.resumed) job.list = this.listNow;
       this.jobList.push(job);
       this.emit("job", { job: this.view(job) });
       this.drive(job, null, { online: k.online, tokens: k.tokens });
@@ -220,7 +240,7 @@ window.Concord = window.Concord || {};
     // of waiting minutes for it (the host puts them one after another on a small PC, and the row says what it waits for)
     async drive(job, plan, o) {
       const plugins = (s) => (s.args || [])[0] === "hccheck";
-      const quick = (s) => { const a = s.args || []; return (["crashes", "dlls", "saves", "deps", "loot"].includes(a[0]) && a.length === 1) || (a[0] === "which" && a[1] === "--conflicts"); };
+      const quick = (s) => { const a = s.args || []; return (["crashes", "dlls", "saves", "deps", "loot", "lost"].includes(a[0]) && a.length === 1) || (a[0] === "which" && a[1] === "--conflicts"); };
       // Fix it's answers and its plan read what the other checks wrote: at the end of a check they come last, on their own
       const reads = (s) => { const a = s.args || []; return (a[0] === "fixit" && a.length === 1) || (a[0] === "health" && a[1] === "plan"); };
       let last = job.steps.length;
@@ -244,15 +264,17 @@ window.Concord = window.Concord || {};
       for (const step of steps) {
         if (job.stopping) { step.state = "skipped"; continue; }
         // the host builds a command for the list that is open now: a step of another list's check would read the wrong one
-        if (!this.ofThisList(job)) {
+        const otherList = () => {
+          if (this.ofThisList(job)) return false;
           step.state = "failed";
           job.error = { exit_code: null, first_line: "Another list was opened while this check was running, so its other steps were not started. Open the first list again and start the check there.", tail: [] };
           job.stopping = true;
-          continue;
-        }
+          return true;
+        };
+        if (otherList()) continue;
         if (C.noHc.follows(job, step)) { C.noHc.leave(job, step); continue; }
-        try {
-          const r = await this.b.call("run", { args: forHost(step.args), track: true, steps: job.steps.map((s) => s.id), allowNexusOnce: !!o.online,
+        const ask = async () => {
+          const r = await this.b.call("run", { args: forHost(step.args), track: true, steps: job.steps.map((s) => s.id), allowNexusOnce: !!o.online, patient: !!job.patient,
             token: (o.tokens && o.tokens[step.id]) || null, job: this.keyOf(job), step: job.steps.indexOf(step) });
           if (r.was) this.before(job, r);
           step.runId = r.runId;
@@ -261,7 +283,15 @@ window.Concord = window.Concord || {};
           this.own(r.runId, { job, step });
           // Stop came while the host was still answering
           if (job.stoppedByUser) this.b.call("stop", { runId: r.runId }).catch(() => null);
-          const state = await done;
+          return done;
+        };
+        try {
+          let state = await ask();
+          if (state === "again" && !job.stoppedByUser) {
+            if (otherList()) continue;
+            state = await ask();
+          }
+          if (state === "again") step.state = state = "stopped";
           if (state !== "done" && state !== "left") { job.stopping = true; }
         } catch (e) {
           const hcErr = { exit_code: null, first_line: (e && e.message) || String(e), error_key: e && e.code, tail: [] };
@@ -280,8 +310,11 @@ window.Concord = window.Concord || {};
       const h = await this.b.call("runs.history").catch(() => null);
       if (!h) { this.past = []; this.stepTimes = {}; return; }
       const kept = (h.jobs || []).filter((j) => j && j.id && j.state && j.state !== "running").map((j) => Object.assign({}, j, { id: "h-" + j.id + "-" + (j.ended || ""), orig: j.id, past: true }));
-      const unwatched = (h.unwatched || []).map((u) => ({ id: "u-" + u.runId, runId: u.runId, title: "Ended while the window was closed: concord " + (u.argv || []).join(" ").replace(/\s*--.*$/, ""), state: "unwatched", unwatched: true,
-        started: u.started, ended: u.ended, steps: (u.steps && u.steps.length ? u.steps : [(u.argv || [])[0] || "check"]).map((s) => ({ id: s, label: s, args: [s], state: "done", done: 0, total: 0, elapsed_s: 0 })), log: [], stdout: [] }));
+      // only the step that ran: the steps after it did not (firstday023 F15). The times as the page writes its own, or a
+      // later check would not come after it
+      const utc = (t) => { const d = new Date(t); return isNaN(d) ? t : d.toISOString(); };
+      const unwatched = (h.unwatched || []).map((u) => ({ id: "u-" + u.runId, runId: u.runId, title: "Ended while the window was closed: " + C.stepLabel(u.argv), state: "unwatched", unwatched: true,
+        started: utc(u.started), ended: utc(u.ended), steps: [{ id: (u.argv || [])[0] || "check", label: C.stepLabel(u.argv), args: (u.argv || []).slice(0, 1), state: "done", done: 0, total: 0, elapsed_s: 0 }], log: [], stdout: [] }));
       // each step's last times, however old (the total of a running check weighs by them: C.ui.jobPct)
       this.stepTimes = h.times || {};
       this.past = kept.concat(unwatched).sort((p, q) => String(p.ended || p.started).localeCompare(String(q.ended || q.started)));
@@ -304,9 +337,9 @@ window.Concord = window.Concord || {};
     // a check an earlier window started and that still runs (gui\running.json): shown, Stop reaches it
     adopt(a) {
       const job = { id: "j" + this.nextJob++, title: "A check started before this window opened", list: this.listNow, state: "running", adopted: true, started: a.started,
-        steps: (a.steps || []).map((s) => ({ id: s, label: s, args: [s], state: s === a.step ? "running" : "wait", done: 0, total: 0, elapsed_s: 0, runId: a.runId })),
+        steps: (a.steps || []).map((s) => ({ id: s, label: C.stepLabel([s]), args: [s], state: s === a.step ? "running" : "wait", done: 0, total: 0, elapsed_s: 0, runId: a.runId })),
         log: ["This check runs in a Concord that an earlier window started. Its live lines are in its run folder; its results show on the cards when it ends."], stdout: [] };
-      if (!job.steps.length) job.steps.push({ id: "check", label: (a.argv || []).join(" "), args: a.argv || [], state: "running", done: 0, total: 0, elapsed_s: 0, runId: a.runId });
+      if (!job.steps.length) job.steps.push({ id: "check", label: C.stepLabel(a.argv), args: a.argv || [], state: "running", done: 0, total: 0, elapsed_s: 0, runId: a.runId });
       job.runId = a.runId;
       this.jobList.push(job);
       const poll = setInterval(async () => {
@@ -423,6 +456,7 @@ window.Concord = window.Concord || {};
       const r = await this.b.call("workspace.use", { instance: w.instance, profile: w.profile });
       this.nowOn(r.workspace);
       this.emit("workspace", { instance: w.instance, profile: w.profile });
+      (r.jobs || []).forEach((k) => this.goOn(k));
       await this.loadHistory();
       return Object.assign({ root: r.workspace && r.workspace.root }, r);
     }

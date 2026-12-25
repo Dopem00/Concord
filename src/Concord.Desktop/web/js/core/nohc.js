@@ -5,7 +5,7 @@ window.Concord = window.Concord || {};
 (function (C) {
   const HC = ["records", "hccheck"];
   // the steps that read neither houseCARL nor the plugin records
-  const ALONE = ["inventory", "extract", "deps", "crashes", "dlls", "saves", "cosave", "loot", "menus", "nexus", "updates", "fixit", "health"];
+  const ALONE = ["inventory", "extract", "deps", "crashes", "dlls", "saves", "cosave", "loot", "menus", "nexus", "updates", "lost", "fixit", "health"];
   const first = (s) => (s.args || [])[0];
   const isHc = (s) => HC.includes(first(s));
   const alone = (s) => ALONE.includes(first(s)) || (first(s) === "which" && (s.args || [])[1] === "--conflicts");
@@ -13,7 +13,7 @@ window.Concord = window.Concord || {};
   // the failed step is left out instead of failing the check: only houseCARL's own steps, only beside steps that work
   // without it, and never for "another Concord is writing" (nothing is wrong with houseCARL then)
   function leaves(job, step, err) {
-    return isHc(step) && err.error_key !== "busy" && err.exit_code !== 3 && job.steps.some(alone);
+    return isHc(step) && err.error_key !== "busy" && err.error_key !== "started-twice" && err.exit_code !== 3 && job.steps.some(alone);
   }
   function leave(job, step, err) {
     step.state = "left";
@@ -37,10 +37,13 @@ window.Concord = window.Concord || {};
     if (x.id === "housecarl-off") return "houseCARL was switched off.";
     if (x.id === "housecarl-missing") return "Concord did not find houseCARL on this PC.";
     if (x.id === "housecarl-other" || x.id === "housecarl-instance") return "houseCARL could not read this list from Mod Organizer.";
-    if (x.id === "housecarl-down") return "houseCARL did not answer.";
+    if (x.id === "housecarl-slow") return "houseCARL needed too long for its answer.";
+    if (x.id === "housecarl-down") return "houseCARL did not start, or ended early.";
+    if (x.id === "housecarl-plugin") return x.title + ". Running has its name and what to do.";
     return "houseCARL stopped with an error; Running has the details.";
   }
-  const button = (job) => `<button class="btn" data-action="hc-again" data-job="${C.util.esc(job.id)}">Do the plugin check again</button>`;
+  const slow = (job) => C.errors.explain((job.left && job.left.error) || job.error || {}).id === "housecarl-slow";
+  const button = (job) => `<button class="btn" data-action="hc-again" data-job="${C.util.esc(job.id)}">${slow(job) ? "Try again with more time" : "Do the plugin check again"}</button>`;
   // the steps the button runs: what was left out, or houseCARL's own steps of a check that failed on them
   const againSteps = (job) => job.steps.filter((s) => s.state === "left" || (!job.left && isHc(s))).map(({ id, label, args }) => ({ id, label, args }));
 
@@ -56,6 +59,24 @@ window.Concord = window.Concord || {};
   function homeLine(jobs) {
     const l = lastLeft(jobs);
     return !l ? "" : `<div class="panel small row nowrap-row" role="status" data-part="hc-left">${C.util.badge("amber", "Plugin check left out")} <span class="grow1">${reason(l.error)} The other checks work without it.</span>${button(l.job)}${goWithout()}</div>`;
+  }
+
+  // houseCARL has no window of its own: Home says that it worked and what it found ("failed to do anything", bug report of
+  // 25 Dec). m: the plugin card's model, found: what a player can act on in it (null: houseCARL's check has no result yet)
+  function foundLine(m, found, now, jobs) {
+    if (!found && (jobs || []).some((j) => j.state === "running" && (j.steps || []).some(isHc))) return "";   // its progress is on the page
+    const { esc, n, plural, when, badge } = C.util;
+    const line = (b, words, button) => `<div class="panel small row nowrap-row" role="status" data-part="hc-found">${b} <span class="grow1">${words}</span>${button}</div>`;
+    if (!found) return line(badge("grey", "Plugin check not run yet"), "houseCARL is on this PC, but it has not looked at your plugins yet. It has no window of its own: Concord starts it and shows here what it found.",
+      `<button class="btn" data-action="check" data-card="plugins">Check my plugins now</button>`);
+    const see = (t) => `<a class="btn" href="#card/plugins/hc">${t}</a>`, at = when(m.h.taken, now), seen = `houseCARL looked at your ${plural(m.h.plugins, "mod plugin")}${at ? ` (${esc(at)})` : ""}`;
+    if (!m.h.plugins) return line(badge("grey", "Plugin check"), "houseCARL found no mod plugin to look at. Is the right list picked, and are its plugins switched on in Mod Organizer?", see("Open the plugin check"));
+    // a kind of check that refused: never the green line, the card has what is missing
+    if (!found.total && found.partly) return line(badge("amber", "Plugin check not complete"), `${found.masters ? `Your list has ${found.masters}: fix that first. ` : ""}${seen} and found nothing ${found.masters ? "else " : ""}so far, but it did not check everything.`, see("See what is missing"));
+    if (!found.total && found.masters) return line(badge("amber", "Plugin check done"), `${seen} and found nothing else for you to fix, but your list has ${found.masters}.`, `<a class="btn" href="#card/plugins/masters">Open the list</a>`);
+    if (!found.total) return line(badge("green", "Plugin check done"), `${seen} and found nothing you need to fix.`, see("See the result"));
+    if (found.masters) return line(badge("amber", "Plugin check done"), `Your list has ${found.masters}: fix that first. ${seen} and found ${plural(found.total, "problem")} to look at too.`, `<a class="btn" href="#card/plugins/masters">Open the list</a>`);
+    return line(badge("amber", "Plugin check done"), `${seen} and found ${plural(found.total, "problem")} to look at, in ${n(found.plugins)} of them.`, see("See what it found"));
   }
 
   // ---------- "Do not use houseCARL" (concord tools off housecarl): one switch, the same on every page ----------
@@ -122,5 +143,5 @@ window.Concord = window.Concord || {};
       broke ? ` It ${j.state === "failed" ? "stopped with an error" : "was stopped"} at: ${label(broke)}.` : ""}${left ? ` Left out: the plugin check (${why}).` : ""} <a href="#jobs">Details</a></p>`;
   }
 
-  C.noHc = { isHc, alone, leaves, leave, follows, reason, button, againSteps, lastLeft, homeLine, rowOf, isOff, know, keep, offBox, getIt, goWithout, useAgain, endLine };
+  C.noHc = { isHc, alone, leaves, leave, follows, reason, button, slow, againSteps, lastLeft, homeLine, foundLine, rowOf, isOff, know, keep, offBox, getIt, goWithout, useAgain, endLine };
 })(window.Concord);

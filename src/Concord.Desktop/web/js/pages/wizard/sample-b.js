@@ -116,7 +116,7 @@ window.Concord = window.Concord || {};
     const done = r.status === "ok";
     return { id, need: r.need, section: r.need === "required" ? "required" : r.app ? "ai_app" : "concord", modes: r.modes, name: r.name, status: r.status,
       detail: r.detail, adds: r.adds, app: r.app, fix: done ? null : r.kind === "mod" ? "a mod: install it through Mod Organizer" : r.fix || null,
-      link: r.link ? r.link.url : null, without: r.without || null, get: r.get || null, zip_here: r.zip_here || null, runtime: r.runtime || null, action: r.tool && !done ? `tools set ${r.tool === "resaverpp" ? "resaver" : r.tool} <path>` : r.app ? `connect ${r.app} --part ${r.part}` : r.id === "mo2_button" ? "connect mo2 --part button" : null,
+      link: r.link ? r.link.url : null, without: r.without || null, get: r.get || null, zip_here: r.zip_here || null, runtime: r.runtime || null, update: r.update || null, action: r.tool && !done ? `tools set ${r.tool === "resaverpp" ? "resaver" : r.tool} <path>` : r.app ? `connect ${r.app} --part ${r.part}` : r.id === "mo2_button" ? "connect mo2 --part button" : null,
       found_in: done ? FOUND_IN[r.where] || null : null, part: r.part || null };
   }
   // ToolChecks.cs's rows (group "tools", toolscheck020): git, 7-Zip, WHAM, the MO2 plugins, SkyLink AI
@@ -152,6 +152,7 @@ window.Concord = window.Concord || {};
         // the fixed list's entry (concord tools get), the .NET it needs, and ?zip=here: its zip lies in the tools folder
         const q = new URLSearchParams(location.search);
         r.get = clone(GET.housecarl);
+        r.update = updateOf(fake);
         r.runtime = clone(NET[fake.net || q.get("net") || "own"]);
         if (q.get("zip") === "here" || fake.zipHere) r.zip_here = CONCORD + "\\tools\\houseCARL\\houseCARL 181738 2.2.3.zip";
         if (st.hcOff) Object.assign(r, { status: "off", where: "none", detail: "switched off by you; nothing was deleted", version: undefined, fix: null });
@@ -201,17 +202,29 @@ window.Concord = window.Concord || {};
     if (/housecarl|resaver/i.test(path)) return install("check", name, path, { program: name === "resaver" ? "cli/resaverpp-cli.exe" : "houseCARL/housecarl/server/housecarl-mcp.exe", destination: CONCORD + "\\tools\\" + (name === "resaver" ? "ReSaver++" : "houseCARL") });
     return install("wrong", named, path, { message: "Not a program Concord runs", looks_like_mod: true, holds: { plugins: 1, skse_dlls: 1, meshes: 40, textures: 61, scripts: 0, programs: [] }, exit_code: 10 });
   }
-  const installed = (args) => JSON.stringify(install("done", args[1] === "get" ? args[2] : args[args.indexOf("--name") + 1], args[2], { dry_run: false, installed: true, start: { ok: true, line: "houseCARL 2.2.3 answered" },
+  // tools newer / update / back: ?newer=1 (or fake.newer) = 2.2.4 is out; "yours" = a copy the person put there; "back" = 2.2.2 is kept
+  const NEWER = { version: "2.2.4", size: 18500000, from: "https://github.com/Avick3110/houseCARL/releases/download/v2.2.4/houseCARL-2.2.4.zip", page: "https://github.com/Avick3110/houseCARL/releases/tag/v2.2.4", can: true, why: null };
+  const updateOf = (fake) => {
+    const k = fake.newer || new URLSearchParams(location.search).get("newer"), u = { version: "2.2.3", by_concord: k !== "yours", newer: null, before: null, before_is_newer: false, looked: "2026-12-20T07:30:00", line: null };
+    if (k === "1" || k === "yours") Object.assign(u, { line: "houseCARL 2.2.4 is out. You have 2.2.3.", newer: k === "1" ? NEWER : { ...NEWER, can: false, why: "You put this copy there yourself, so Concord does not change it" } });
+    if (k === "back") Object.assign(u, { version: "2.2.4", before: "2.2.3" });
+    return u;
+  };
+  const changed = (args) => JSON.stringify({ format: "concord-tools-update/1", state: "done", dry_run: false, name: args[2], label: "houseCARL", notes: [], exit_code: 0,
+    ...(args[1] === "back" ? { version_before: "2.2.4", version_after: "2.2.3", message: "houseCARL 2.2.3 is in use. Concord started it: it answered (houseCARL 2.2.3). 2.2.4 is kept, so you can go back" }
+      : { version_before: "2.2.3", version_after: "2.2.4", message: "houseCARL 2.2.4 is in use. Concord started it: it answered (houseCARL 2.2.4). 2.2.3 is kept, so you can go back" }) });
+  const installed = (args) => args[1] === "update" || args[1] === "back" ? changed(args) : JSON.stringify(install("done", args[1] === "get" ? args[2] : args[args.indexOf("--name") + 1], args[2], { dry_run: false, installed: true, start: { ok: true, line: "houseCARL 2.2.3 answered" },
     program_after: CONCORD + "\\tools\\houseCARL\\server\\housecarl-mcp.exe" }));
 
   function handles(args) {
-    return (args[0] === "tools" && (args[1] === "get" || args[1] === "install" || args[1] === "--json")) || (args[0] === "setup" && args.includes("--json")) || args[0] === "instances" || args[0] === "connect";
+    return (args[0] === "tools" && (args[1] === "get" || args[1] === "install" || args[1] === "newer" || args[1] === "--json")) || (args[0] === "setup" && args.includes("--json")) || args[0] === "instances" || args[0] === "connect";
   }
   function call(args, fake) {
     const sc = fake.scenario;
     const opt = (name) => { const i = args.indexOf(name); return i > 0 ? args[i + 1] : null; };
     if (args.join(" ") === "tools --json") return ok({ schema: "concord-tools/1", tools: setup(fake, "solo", []).rows.filter((r) => r.id === "housecarl")
       .map((r) => ({ name: "housecarl", label: "houseCARL", found: r.status === "ok" || r.status === "warn", off: r.status === "off" })) });
+    if (args[0] === "tools" && args[1] === "newer") return ok({ format: "concord-tools-newer/1", state: "looked", message: updateOf(fake).line || "Concord looked: nothing newer is out", tools: [{ name: "housecarl", label: "houseCARL", update: updateOf(fake) }] });
     if (args[0] === "tools" && args[1] === "install") return ok(archiveAnswer(args));
     if (args[0] === "tools") return GET[args[2]] ? ok({ format: "concord-tools-install/1", state: "check", dry_run: true, name: args[2], installed_exists: state(fake).tool.housecarl !== "missing", get: GET[args[2]], exit_code: 0 })
       : fail(`tools get: ${args[2]} is not on Concord's list`);

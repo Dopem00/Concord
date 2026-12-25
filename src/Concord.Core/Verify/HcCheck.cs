@@ -22,8 +22,8 @@ public sealed record HcFinding(string Family, string Class, string Plugin, strin
                                             Family == "dialogue" || Family == "facegen" && !FaceAdvisory.Contains(Class));
     public bool IsError => Family == "errors";
     /// <summary>The class as the per-plugin counts key it: the dialogue and facegen families' prefixed ("facegen:split_bake"),
-    /// so the errors / unbound counts (Counts) keep their meaning.</summary>
-    public string CountKey => Family is "dialogue" or "facegen" ? $"{Family}:{Class}" : Class;
+    /// so the errors / unbound counts (Counts) keep their meaning. The navmesh list's links have a key of their own.</summary>
+    public string CountKey => Family is "dialogue" or "facegen" ? $"{Family}:{Class}" : LinkWinners.IsNavmeshList(this) ? "navmesh" : Class;
     /// <summary>facegen classes that are no dark face: one product's two mods (family_split), a file that keys no NPC
     /// (inert), the Player / CharGen presets the Creation Kit never bakes (never_baked).</summary>
     public static readonly HashSet<string> FaceAdvisory = ["family_split", "inert", "never_baked"];
@@ -40,9 +40,11 @@ public sealed record HcPluginRow(string Plugin, string? Mod, Dictionary<string, 
 /// <summary>Taken = when houseCARL ran; Scripts = whether the scripts family ran; Total = houseCARL's own total, Listed =
 /// the rows it wrote (Total above Listed = its listing was cut). Unreadable = records houseCARL could not parse, listed in
 /// full (the records step only counts them). Faces = whether the facegen family ran; Seeds = the quests the dialogue
-/// family validated (0 = it did not run).</summary>
+/// family validated (0 = it did not run). Elsewhere = the dangling rows the game never meets, or that another row stands
+/// for, with the reason as Settled (LinkWinners); null = not looked at (a report of an older Concord).</summary>
 public sealed record HcCheckReport(string Taken, string HouseCarl, bool Scripts, int Plugins, int Total, int Listed,
-    List<HcPluginRow> Rows, List<HcFinding> Unreadable, List<string> Notes, bool Faces = false, int Seeds = 0)
+    List<HcPluginRow> Rows, List<HcFinding> Unreadable, List<string> Notes, bool Faces = false, int Seeds = 0,
+    List<HcFinding>? Elsewhere = null)
 {
     /// <summary>The open findings, the number a headline gives: Total also counts what code settled and the advisory
     /// classes (192,659 against 43,535 open on a real list).</summary>
@@ -74,10 +76,15 @@ public static partial class HcCheck
     public static readonly Dictionary<string, string[]> KindWords = new(StringComparer.Ordinal)
     {
         ["dangling"] = ["broken reference", "broken references"],
+        ["navmesh"] = ["navmesh list with broken links", "navmesh lists with broken links"],
         ["missing_masters"] = ["missing master", "missing masters"],
         // houseCARL's row class is singular (missing_master); missing_masters is its findings= token (21 Dec, a real sweep)
         ["missing_master"] = ["missing master", "missing masters"],
         ["unreadable"] = ["unreadable record", "unreadable records"],
+        ["scan_error"] = ["record houseCARL could not read", "records houseCARL could not read"],
+        // Concord's own row for a plugin houseCARL refuses whole (Skipped): nothing in it was checked
+        [UnreadPlugin] = ["plugin houseCARL cannot read", "plugins houseCARL cannot read"],
+        [UnreadFaces] = ["plugin whose faces houseCARL could not check", "plugins whose faces houseCARL could not check"],
         ["unbound_object"] = ["empty script link", "empty script links"],
         ["unbound_scalar"] = ["empty script value", "empty script values"],
         ["facegen:split_bake"] = ["face whose head mesh and skin tint come from different mods", "faces whose head mesh and skin tint come from different mods"],
@@ -87,6 +94,27 @@ public static partial class HcCheck
         ["facegen:stale_bake"] = ["face baked for an older version of the NPC", "faces baked for an older version of the NPC"],
         ["facegen:foreign_index"] = ["face file for a plugin not in this list", "face files for a plugin not in this list"],
     };
+
+    /// <summary>The class of Skipped's rows for a plugin.</summary>
+    public const string UnreadPlugin = "unread_plugin";
+    /// <summary>Only the faces of the plugin were not checked; UnreadFamily: a family houseCARL refused for a whole part (a note).</summary>
+    public const string UnreadFaces = "unread_faces", UnreadFamily = "unread_family";
+    internal const string AskAgain = "\"ask_again\":true";
+
+    /// <summary>A row Concord writes into a sweep for what houseCARL could not check: a plugin, or one record. again: it
+    /// failed over it and may not next time, so the answer is not kept for the next run. asked: the families it was asked for.</summary>
+    private static string Skipped(string name, string why, bool again, string asked)
+    {
+        var record = name.Contains(':');
+        var row = new JsonObject { ["family"] = "errors", ["class"] = record ? "scan_error" : name.Length == 0 ? UnreadFamily : asked == "facegen" ? UnreadFaces : UnreadPlugin, ["plugin"] = record ? OwnerOf(name) : name };
+        if (record) row["formid"] = name;
+        row["detail"] = why;
+        row["asked"] = asked;
+        if (again) row["ask_again"] = true;
+        return row.ToJsonString();
+    }
+
+    private static string Asked(JsonObject request) => string.Join(",", request["findings"]?.AsArray().Select(f => f?.ToString()) ?? []);
 
     /// <summary>Open findings kept per plugin in the report (the counts and groups are whole; every finding is in the cached
     /// JSONL, cache\housecarl\hc_check.jsonl).</summary>
@@ -106,14 +134,18 @@ public static partial class HcCheck
     /// <param name="masters">MastersOf: which low ids are the exe's own forms (EngineForm).</param>
     /// <param name="kept">The report of the last run, returned as it is while nothing it is made of changed.</param>
     /// <param name="loadOrder">LoadOrderKey.Lines, what loadOrderKey is made of: kept beside the key to say what is different.</param>
+    /// <param name="order">The active plugins in load order with their files (Read).</param>
     public static HcCheckReport Run(IReadOnlyList<(string Plugin, string Mod)> plugins, ScriptStore scripts,
         Func<string, IEnumerable<string>> usersOf, Func<string, string, int>? carriers, string workDir, string? loadOrderKey,
         bool withScripts, RunLog log, bool withFaces = false, IReadOnlyList<string>? seeds = null, Func<string, long>? weight = null,
         Func<string, int>? loadIndex = null, Func<string, string?>? pluginKey = null, HcInputs? inputs = null, bool force = false, KeptReport? kept = null,
-        IReadOnlyDictionary<string, List<string>>? masters = null, IReadOnlyList<string>? loadOrder = null)
+        IReadOnlyDictionary<string, List<string>>? masters = null, IReadOnlyList<string>? loadOrder = null,
+        IEnumerable<(string Name, string Path)>? order = null)
     {
         Directory.CreateDirectory(workDir);
-        HouseCarlClient.Retried = log.Warn;
+        (HouseCarlClient.Retried, HouseCarlClient.Waiting) = (log.Warn, log.Info);
+        var told = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+        HouseCarlClient.LeftOut = (plugin, why) => { if (told.TryAdd(plugin, 0)) log.Warn($"houseCARL cannot read {plugin}, the check goes on without it ({why})"); };
         var list = Path.Combine(workDir, "hc_check_plugins.txt");
         Concord.Core.Util.AtomicFile.WriteAllLines(list, plugins.Select(p => p.Plugin));
         seeds ??= [];
@@ -174,13 +206,20 @@ public static partial class HcCheck
                     : "different since the last finished check: " + (CheckKey.Different(was[1..], made) is { Length: > 0 } d ? d : "something this cannot name")));
             (swept, parts) = SweepChanged(request, plugins.Select(p => p.Plugin).ToList(), families, file, workDir, weight, loadIndex, pluginKey,
                 inputs, loadOrderKey, !force && loadOrderKey != null, log);
-            if (key != null) CheckKey.Write(keyFile, key, made);
+            if (key != null && !File.ReadLines(file).Any(l => l.Contains(AskAgain, StringComparison.Ordinal))) CheckKey.Write(keyFile, key, made);
         }
         if (parts.Length > 0) log.Info("houseCARL check: " + parts);
         log.Info(!asked ? "houseCARL check: the load order is unchanged since its last sweep - reused"
             : swept < plugins.Count ? $"houseCARL check: {swept} of {plugins.Count} plugins swept, {plugins.Count - swept} unchanged since their last sweep - reused"
             : $"houseCARL check: {plugins.Count} plugins swept");
-        baseTask.GetAwaiter().GetResult();
+        // without it a few more empty script properties are listed: no reason to lose the whole check
+        var baseRead = withScripts;
+        try { baseTask.GetAwaiter().GetResult(); }
+        catch (Exception e) when (e is HouseCarlUnreadException || HouseCarlClient.PartsMayWork(e))
+        {
+            log.Warn($"houseCARL check: the base game's own empty script properties were not read, so some of them are listed as open ({HouseCarlParts.Said(e)})");
+            (baseRead, key) = (false, null);
+        }
         // the same answers read by the same code with the same scripts, mods and record counts: the same report
         var reportKey = key == null || withScripts && (baseKey == null || inputs?.ScriptAssets == null) ? null
             : Hashing.Lines([key, baseKey ?? "-", typeof(HcCheck).Module.ModuleVersionId.ToString(), kept?.CarriersKey ?? "", .. plugins.Select(p => $"{p.Plugin}|{p.Mod}")]);
@@ -197,11 +236,11 @@ public static partial class HcCheck
             kept.Key = reportKey;
         }
         HashSet<string>? vanilla = null;
-        if (withScripts)
+        if (baseRead)
             vanilla = Parse(File.ReadLines(baseFile)).Findings.Where(f => f.Class.StartsWith("unbound", StringComparison.Ordinal))
                 .Select(VanillaKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var r = Read(File.ReadLines(file), plugins.ToDictionary(p => p.Plugin, p => p.Mod, StringComparer.OrdinalIgnoreCase),
-            scripts, usersOf, withScripts, vanilla, carriers, masters);
+            scripts, usersOf, withScripts, vanilla, carriers, masters, order);
         return r with { Taken = File.GetLastWriteTime(file).ToString("s"), Faces = withFaces, Seeds = seeds.Count };
     }
 
@@ -412,7 +451,7 @@ public static partial class HcCheck
                 fresh.Add(to);
                 tasks.Add(Task.Run(() =>
                 {
-                    SweepInParts(r, scope, fams, to, dir, weight, loadIndex, log, faceParts, face?.Scope ?? plugins);
+                    SweepInParts(r, scope, fams, to, dir, weight, loadIndex, log, faceParts, face?.Scope ?? plugins, others: true);
                 }));
             }
             // the faces and the changed plugins share one list of parts (and its processes)
@@ -427,27 +466,37 @@ public static partial class HcCheck
         }
         foreach (var f in fresh) lines.AddRange(File.ReadLines(f));
         // every part answered from one state of the load order
-        var epochs = fresh.Select(Epoch).Distinct().ToList();
+        var epochs = fresh.Select(Epoch).Where(e => e.Length > 0).Distinct().ToList();
         if (epochs.Count > 1)
             throw new InvalidOperationException("houseCARL check: the load order changed during the sweep (plugins written while it ran) - run it again");
-        var manifest = fresh.Select(f => File.ReadLines(f).FirstOrDefault()).FirstOrDefault(l => l != null)
+        var manifest = fresh.OrderBy(f => Epoch(f).Length > 0 ? 0 : 1).Select(f => File.ReadLines(f).FirstOrDefault()).FirstOrDefault(l => l != null)
                        ?? (File.Exists(file) ? File.ReadLines(file).FirstOrDefault() : null);
         var rows = lines.Where(l => l.Length > 0 && !l.Contains("\"housecarl_artifact\"", StringComparison.Ordinal))
             .Select(l => (Family: JsonNode.Parse(l)?["family"]?.ToString() ?? "", Line: l)).ToList();
-        store = Remember(store, rows.Where(x => perPlugin.Contains(x.Family)).Select(x => x.Line).Prepend(""), changed, keys, perPlugin);
+        // what it failed over is said in this answer; its family is asked again next time, the others are kept
+        var failed = rows.Where(x => x.Family == "errors" && x.Line.Contains(AskAgain, StringComparison.Ordinal)).Select(x => x.Line).Distinct(StringComparer.Ordinal)
+            .Select(l => (Line: l, Row: JsonNode.Parse(l)!)).Select(x => (x.Line, Asked: x.Row["asked"]?.ToString().Split(',') ?? [], Class: x.Row["class"]?.ToString())).ToList();
+        bool Failed(string family) => failed.Any(x => x.Asked.Contains(family));
+        // a row about a whole family, a face or a quest is not about the plugin's own errors and scripts
+        var beside = failed.Where(x => x.Class == UnreadFamily || !x.Asked.Contains("errors")).Select(x => x.Line).ToHashSet(StringComparer.Ordinal);
+        if (failed.Any(x => x.Class == UnreadFamily && x.Asked.Intersect(perPlugin).Any())) foreach (var p in changed) keys[p] = "";
+        store = Remember(store, rows.Where(x => perPlugin.Contains(x.Family) && !beside.Contains(x.Line)).Select(x => x.Line).Prepend(""), changed, keys, perPlugin);
         // a plugin that left the list takes its 'unverifiable' notes along (WithNoteCarriers has found their next carrier)
         var listed = plugins.Select(p => p.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
         foreach (var gone in store.Plugins.Where(p => !listed.Contains(p.Key) && NotedScripts(p.Value).Any()).Select(p => p.Key).ToList()) store.Plugins.Remove(gone);
         if (pluginKey != null) Concord.Core.Util.Json.Write(storeFile, store with { Order = plugins });
         var note = new List<string>();
         var wholeLines = new List<string> { "" };
+        wholeLines.AddRange(beside);
         if (face != null)
         {
             var freshFaces = rows.Where(x => x.Family == "facegen").Select(x => x.Line).ToList();
             var faces = face.Reuse ?? (face.Kept != null ? MergeFaces(face.Kept, freshFaces) : freshFaces);
             faces = FaceOrder(faces, loadIndex);
             wholeLines.AddRange(faces);
-            if (face.Now != null) Concord.Core.Util.Json.Write(faceFile, face.Now with { Rows = faces });
+            // faces it failed over: the page of dark faces reads this store as the whole answer, so an older one goes too
+            if (Failed("facegen")) File.Delete(faceFile);
+            else if (face.Now != null) Concord.Core.Util.Json.Write(faceFile, face.Now with { Rows = faces });
             note.Add(face.Reuse != null ? "facegen reused (no NPC's face depends on what changed)"
                 : face.Ask != null ? $"facegen asked for the {face.Ask.Count:N0} NPC(s) the changes touch, the rest reused"
                 : "facegen over the whole list" + (face.Why != null ? $" ({face.Why})" : ""));
@@ -456,7 +505,7 @@ public static partial class HcCheck
         {
             var dialogueRows = dialogue?.Rows ?? rows.Where(x => x.Family == "dialogue").Select(x => x.Line).ToList();
             wholeLines.AddRange(dialogueRows);
-            if (dialogueKey != null && dialogueAsked) Concord.Core.Util.Json.Write(dialogueFile, new WholeStore(dialogueKey, dialogueRows));
+            if (dialogueKey != null && dialogueAsked && !Failed("dialogue")) Concord.Core.Util.Json.Write(dialogueFile, new WholeStore(dialogueKey, dialogueRows));
             note.Add(dialogueAsked ? "dialogue asked" : "dialogue reused (its key is unchanged)");
         }
         // only now is the last answer replaced: a check that was refused or stopped before this leaves it and its key
@@ -560,7 +609,9 @@ public static partial class HcCheck
                 list.Add(line);
             }
         foreach (var p in swept)
-            if (keys.GetValueOrDefault(p) is { } k) store.Plugins[p.ToLowerInvariant()] = new StoredPlugin(k, rows.GetValueOrDefault(p) ?? []);
+            // a plugin it failed over: its row is for this answer, without a key it is asked again
+            if (keys.GetValueOrDefault(p) is { } k)
+                store.Plugins[p.ToLowerInvariant()] = new StoredPlugin(rows.GetValueOrDefault(p)?.Any(l => l.Contains(AskAgain, StringComparison.Ordinal)) == true ? "" : k, rows.GetValueOrDefault(p) ?? []);
             else store.Plugins.Remove(p.ToLowerInvariant());
         return store;
     }
@@ -601,7 +652,7 @@ public static partial class HcCheck
     /// epoch); parts of an older epoch are asked again once.
     /// faceParts: the facegen family by NPC (formids= over the plugins faceScope) in place of by plugin.</summary>
     private static void SweepInParts(JsonObject request, List<string> plugins, List<string> families, string file, string workDir,
-        Func<string, long>? weight, Func<string, int>? loadIndex, RunLog log, List<FacePart>? faceParts = null, List<string>? faceScope = null)
+        Func<string, long>? weight, Func<string, int>? loadIndex, RunLog log, List<FacePart>? faceParts = null, List<string>? faceScope = null, bool others = false)
     {
         faceParts ??= [];
         var perPlugin = families.Where(f => f is "errors" or "scripts" || f == "facegen" && faceParts.Count == 0).ToList();
@@ -615,9 +666,17 @@ public static partial class HcCheck
         {
             // one call, as before
             using var oneBeat = log.Heartbeat(() => $"houseCARL check: still checking {string.Join(" / ", families)} over {plugins.Count} plugins in one call");
-            using var slot = Slot();
-            HouseCarlClient.RecordsToFile(request, file, null, Timeout(request, 1), "housecarl_check", $"the whole list ({plugins.Count} plugins)");
-            return;
+            var mixed = whole.Count > 0 && perPlugin.Count > 0;
+            try
+            {
+                Ask([new Part(file, request, Timeout(request, 1), $"the whole list ({plugins.Count} plugins)")], log, others: others);
+                return;
+            }
+            // its two halves are asked differently (plugins and quests): by the parts below, one after the other
+            catch (Exception e) when (mixed && HouseCarlClient.PartsMayWork(e))
+            {
+                log.Warn($"{HouseCarlParts.Said(e)} - asked in smaller parts, to go on without what fails");
+            }
         }
         var partsDir = Path.GetFullPath(Path.Combine(workDir, "hc_check_parts")); // houseCARL takes absolute list paths only
         if (Directory.Exists(partsDir)) Directory.Delete(partsDir, true);
@@ -688,19 +747,20 @@ public static partial class HcCheck
         }
         // the count of the whole check (shared with the sweeps that run beside this one), a line about once a second
         using var count = SweepCount.Join(log, jobs);
-        Ask(jobs, count.Did, count.Began);
+        Ask(jobs, log, count.Did, count.Began, others);
         // one state of the load order: parts answered from an older epoch than the newest are asked again
         for (var round = 1; ; round++)
         {
             var epochs = jobs.ToDictionary(j => j.File, j => Epoch(j.File));
-            var newest = epochs[jobs.OrderByDescending(j => File.GetLastWriteTimeUtc(j.File)).First().File];
-            var stale = jobs.Where(j => epochs[j.File] != newest).ToList();
+            // a part whose plugins houseCARL cannot read at all has no epoch
+            var newest = jobs.Where(j => epochs[j.File].Length > 0).OrderByDescending(j => File.GetLastWriteTimeUtc(j.File)).Select(j => epochs[j.File]).FirstOrDefault();
+            var stale = jobs.Where(j => epochs[j.File].Length > 0 && epochs[j.File] != newest).ToList();
             if (stale.Count == 0) break;
             if (round > EpochRounds)
                 throw new InvalidOperationException("houseCARL check: the load order kept changing during the sweep (plugins written while it ran) - run it again");
             log.Warn($"houseCARL check: the load order changed during the sweep - {stale.Count} of {jobs.Count} part(s) asked again");
             count.Add(stale);
-            Ask(stale, count.Did, count.Began);
+            Ask(stale, log, count.Did, count.Began);
         }
         if (seedParts.Count > 0) JoinSeeds(seedParts, chunks.Count == 0 && faceParts.Count == 0 ? file : wholeFile!);
         if (chunks.Count > 0 || faceParts.Count > 0)
@@ -854,13 +914,15 @@ public static partial class HcCheck
     private sealed record Part(string File, JsonObject Request, TimeSpan Timeout, string What, int Plugins = 0, double Weight = 0, int Faces = 0);
 
     /// <summary>The parts on up to Processes houseCARL processes, each holding a Slot shared with the run's other sweeps. A process that dies or stops working is replaced and its part
-    /// asked once more (HouseCarlClient.CallFresh); a part that fails twice stops the other workers at once (their
-    /// processes are closed) and the sweep fails with the part named. Nothing is joined from a failed sweep.</summary>
-    private static void Ask(List<Part> todo, Action<Part>? done = null, Action<Part>? began = null)
+    /// asked once more (HouseCarlClient.CallFresh); a part that is refused or fails twice is asked in halves (Halves) and what
+    /// fails alone is left out and named. A part that times out, or whose halves fail too, stops the other workers at once
+    /// (their processes are closed) and the sweep fails with the part named. Nothing is joined from a failed sweep.</summary>
+    private static void Ask(List<Part> todo, RunLog log, Action<Part>? done = null, Action<Part>? began = null, bool others = false)
     {
         var queue = new System.Collections.Concurrent.ConcurrentQueue<Part>(todo);
         using var stop = new CancellationTokenSource();
         Exception? failed = null;
+        others |= todo.Count > 1;
         var workers = Enumerable.Range(0, Math.Min(Processes, todo.Count)).Select(_ => Task.Run(() =>
         {
             HouseCarlClient? hc = null;
@@ -874,7 +936,14 @@ public static partial class HcCheck
                 {
                     job.Request["to_file"] = job.File;
                     began?.Invoke(job);
-                    HouseCarlClient.CallFresh(ref hc, "housecarl_check", job.Request, job.Timeout, job.What, stop.Token);
+                    try { AddRefused(job, HouseCarlClient.CallFresh(ref hc, "housecarl_check", job.Request, job.Timeout, job.What, stop.Token, goOn: true), log); }
+                    catch (HouseCarlUnreadException) { Concord.Core.Util.AtomicFile.WriteAllLines(job.File, [NoRows]); }
+                    catch (Exception e) when (HouseCarlClient.PartsMayWork(e) && Names(job.Request) is { Names.Count: > 0 } names && (others || names.Names.Count > 1))
+                    {
+                        log.Warn($"{HouseCarlParts.Said(e)} - {job.What} is asked in smaller parts, to go on without what fails");
+                        Halves(job, names.Key, names.Names, e, ref hc, log, others, stop.Token);
+                    }
+                    AddUnread(job, hc);
                     // the count moves per part (SweepCount); a stop asked for ends the sweep here (M15)
                     Util.Cancel.Check();
                     done?.Invoke(job);
@@ -894,6 +963,98 @@ public static partial class HcCheck
         })).ToArray();
         Task.WaitAll(workers);
         if (failed != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failed);
+    }
+
+    private const string NoRows = "{\"housecarl_artifact\":1,\"tool\":\"housecarl_check\",\"total\":0,\"row_count\":0}";
+
+    /// <summary>What a request can be cut by, and its names: the quests of the dialogue family (seeds), the NPCs of a face part
+    /// (formids), else its plugins. No names when it asks for quests and plugins at once (SweepInParts takes that apart).</summary>
+    private static (string Key, List<string> Names) Names(JsonObject request)
+    {
+        var dialogue = request["findings"]?.AsArray().Any(f => f?.ToString() == "dialogue") == true;
+        if (dialogue && request["findings"]!.AsArray().Count > 1) return ("", []);
+        var key = dialogue ? "seeds" : request["formids"] != null ? "formids" : "plugins";
+        return (key, HouseCarlClient.Named(new JsonObject { ["plugins"] = request[key]?.DeepClone() }));
+    }
+
+    /// <summary>A part that failed, asked in halves of its names (HouseCarlParts); the answers joined are the part's answer, with a
+    /// row for each name that failed alone.</summary>
+    private static void Halves(Part job, string key, List<string> names, Exception why, ref HouseCarlClient? hc, RunLog log, bool others, CancellationToken cancel)
+    {
+        var answers = new List<(int At, string File)>();
+        var client = hc;
+        try
+        {
+            var alone = HouseCarlParts.Ask(names, why, (at, part) =>
+            {
+                Util.Cancel.Check();
+                var (list, answer) = (Path.GetFullPath($"{job.File}.list.txt"), $"{job.File}.{at}-{part.Count}.jsonl");
+                Concord.Core.Util.AtomicFile.WriteAllLines(list, part);
+                var r = (JsonObject)job.Request.DeepClone();
+                r[key] = new JsonArray("@" + list);
+                r["to_file"] = answer;
+                var own = new Part(answer, r, job.Timeout, "");
+                try { AddRefused(own, HouseCarlClient.CallOnce(ref client, "housecarl_check", r, job.Timeout, cancel, goOn: true), log); }
+                catch { File.Delete(answer); throw; }
+                finally { File.Delete(list); }
+                AddUnread(own, client);
+                answers.Add((at, answer));
+            }, others);
+            // nothing answered at all: before the plugins are blamed, houseCARL has to answer for the game's own file
+            if (answers.Count == 0)
+            {
+                var (r, probe) = ((JsonObject)job.Request.DeepClone(), $"{job.File}.probe.jsonl");
+                foreach (var k in new[] { "seeds", "formids" }) r.Remove(k);
+                (r["findings"], r["plugins"], r["to_file"]) = (new JsonArray("errors"), new JsonArray("Skyrim.esm"), probe);
+                try { HouseCarlClient.CallOnce(ref client, "housecarl_check", r, job.Timeout, cancel, goOn: true); }
+                catch (Exception e) when (HouseCarlClient.PartsMayWork(e)) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(why); }
+                finally { File.Delete(probe); }
+            }
+            if (answers.Count == 0) Concord.Core.Util.AtomicFile.WriteAllLines(job.File, [NoRows]);
+            else if (key == "seeds") JoinSeeds(answers.OrderBy(a => a.At).Select(a => a.File).ToList(), job.File);
+            else Join(answers.OrderBy(a => a.At).Select(a => a.File).ToList(), null, job.File);
+            foreach (var (name, reason) in alone.Take(20)) log.Warn($"houseCARL fails over {name}, the check goes on without it ({reason})");
+            if (alone.Count > 20) log.Warn($"houseCARL: and {alone.Count - 20} more like that, all in the report");
+            AddRows(job.File, alone.Select(a => Skipped(a.Key, a.Value, again: true, Asked(job.Request))));
+        }
+        finally
+        {
+            hc = client;
+            foreach (var (_, f) in answers) File.Delete(f);
+        }
+    }
+
+    /// <summary>A row for each plugin of the part houseCARL cannot read, in the family that says what cannot be read.</summary>
+    private static void AddUnread(Part job, HouseCarlClient? hc)
+    {
+        if (hc is not { Unread.Count: > 0 }) return;
+        // a part without the errors: another part names the plugin. Only a file in use is said here, or its faces count as checked
+        if (job.Request["findings"]?.AsArray().Any(f => f?.ToString() == "errors") != true)
+        {
+            if (Asked(job.Request) == "facegen")
+                AddRows(job.File, HouseCarlClient.Named(job.Request).Where(p => hc.Unread.TryGetValue(p, out var why) && HouseCarlClient.MayPass(why)).Select(p => Skipped(p, hc.Unread[p], again: true, "facegen")));
+            return;
+        }
+        AddRows(job.File, HouseCarlClient.Named(job.Request).Where(hc.Unread.ContainsKey).Select(p => Skipped(p, hc.Unread[p], HouseCarlClient.MayPass(hc.Unread[p]), Asked(job.Request))));
+    }
+
+    /// <summary>A row for each family that refused while the others of the call answered: no findings there is not "nothing found".</summary>
+    private static void AddRefused(Part job, string answer, RunLog log)
+    {
+        var refused = HouseCarlClient.NotAnswered(answer);
+        foreach (var (family, why) in refused) log.Warn($"houseCARL did not check \"{family}\" for {(job.What.Length > 0 ? job.What : "a part of the list")}, the rest goes on ({why})");
+        if (refused.Count > 0) AddRows(job.File, refused.Select(f => Skipped("", $"{f.Family}: {f.Why}", again: true, f.Family)));
+    }
+
+    private static void AddRows(string file, IEnumerable<string> more)
+    {
+        var lines = File.ReadLines(file).Where(l => l.Length > 0).ToList();
+        var there = lines.ToHashSet(StringComparer.Ordinal);
+        var rows = more.Where(there.Add).ToList();
+        if (rows.Count == 0) return;
+        var m = JsonNode.Parse(lines[0])!.AsObject();
+        foreach (var count in new[] { "total", "row_count" }) m[count] = (m[count]?.GetValue<int>() ?? 0) + rows.Count;
+        Concord.Core.Util.AtomicFile.WriteAllLines(file, [m.ToJsonString(), .. lines.Skip(1), .. rows]);
     }
 
     /// <summary>The time one call may take for a share (0..1, by plugin weight) of the list: 10 minutes plus 50 for the
@@ -1012,7 +1173,7 @@ public static partial class HcCheck
             }
         output.AddRange(faces.OrderBy(x => x.Place).Select(x => x.Line)); // stable: chunk order within one winner
         if (wholePart != null) output.AddRange(rows[^1].Select(r => r.Line));
-        var m = (JsonObject)manifests[0].DeepClone();
+        var m = (JsonObject)(manifests.FirstOrDefault(x => x["epoch"] != null) ?? manifests[0]).DeepClone();
         m["total"] = manifests.Sum(x => x["total"]?.GetValue<int>() ?? 0) - dropped;
         m["row_count"] = output.Count;
         m["parts"] = manifests.Count;
@@ -1074,7 +1235,7 @@ public static partial class HcCheck
     /// <summary>What houseCARL could not read: record ids, and plugins it could not open at all. A link into them points at
     /// something that may well be there.</summary>
     public static HashSet<string> Unread(IEnumerable<HcFinding> findings) =>
-        findings.Where(f => f.IsError && f.Class is not ("dangling" or "missing_masters" or "missing_master")).Select(f => f.FormId ?? f.Plugin)
+        findings.Where(f => f.IsError && f.Class is not ("dangling" or "missing_masters" or "missing_master" or UnreadFaces)).Select(f => f.FormId ?? f.Plugin)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The one rule for a dangling row that is no broken link, or not for certain: why, or null = broken. The plugin
@@ -1093,12 +1254,16 @@ public static partial class HcCheck
 
     /// <summary>Reads houseCARL's JSONL and settles what code can. usersOf: the scripts that name a script (extend it, or
     /// use it as a type) - where an outside write of its property can be. vanilla: the script properties the base game's
-    /// own records leave unbound (VanillaKey).</summary>
+    /// own records leave unbound (VanillaKey). order: the active plugins in load order with their files, to tell the links
+    /// the game never meets (LinkWinners).</summary>
     public static HcCheckReport Read(IEnumerable<string> lines, IReadOnlyDictionary<string, string> modOf, ScriptStore? scripts,
         Func<string, IEnumerable<string>>? usersOf, bool withScripts, IReadOnlySet<string>? vanilla = null,
-        Func<string, string, int>? carriers = null, IReadOnlyDictionary<string, List<string>>? masters = null)
+        Func<string, string, int>? carriers = null, IReadOnlyDictionary<string, List<string>>? masters = null,
+        IEnumerable<(string Name, string Path)>? order = null)
     {
         var (manifest, findings) = Parse(lines);
+        var refused = findings.Where(f => f.Class == UnreadFamily).Select(f => f.Detail).Distinct().ToList();
+        var refusals = findings.RemoveAll(f => f.Class == UnreadFamily);
         // houseCARL names a declaring script in the spelling it met first in its process ("declared in wbptlightswitchscript"
         // or "WBPTLightSwitchScript"), so a sweep in parts (SweepInParts) spells some differently from run to run: there
         // the compiled script's own name is the one spelling. A whole sweep's own spelling is kept.
@@ -1122,26 +1287,44 @@ public static partial class HcCheck
         var settle = new Settler(scripts, usersOf);
         var unread = Unread(findings);
         findings = findings.Select(f => NotBroken(f, masters, unread) is { } fine ? f with { Settled = fine } : f).ToList();
+        List<HcFinding>? elsewhere = null;
+        if (order != null)
+        {
+            var why = LinkWinners.Settle(findings.Where(f => f.Open), order);
+            findings = findings.Select(f => f.Open && f.Class == "dangling" && why.TryGetValue(LinkWinners.Key(f), out var w) ? f with { Settled = w } : f).ToList();
+            elsewhere = findings.Where(f => f.Class == "dangling" && why.ContainsKey(LinkWinners.Key(f))).DistinctBy(LinkWinners.Key).ToList();
+        }
         findings = findings.Select(f => f.Family != "scripts" || !f.Class.StartsWith("unbound") ? f
             : vanilla != null && vanilla.Contains(VanillaKey(f)) ? f with { Settled = "the base game leaves it unbound too" }
             : settle.Why(f) is { } why ? f with { Settled = why }
             : Everywhere(f) is { } all ? f with { Settled = all } : f).ToList();
-        var notes = new List<string>();
-        var total = manifest?["total"]?.GetValue<int>() ?? findings.Count;
+        var notes = refused.Select(f => $"houseCARL did not check this for a part of the list, so nothing found there does not mean it is fine. {f}").ToList();
+        var total = manifest?["total"]?.GetValue<int>() - refusals ?? findings.Count;
         if (total > findings.Count) notes.Add($"houseCARL counted {total:N0} findings and listed {findings.Count:N0}");
         var rows = findings.GroupBy(f => f.Plugin, StringComparer.OrdinalIgnoreCase)
             .Select(g => new HcPluginRow(g.Key, modOf.GetValueOrDefault(g.Key),
-                g.Where(f => f.Open).GroupBy(f => f.CountKey).ToDictionary(c => c.Key, c => c.Count()),
+                g.Where(f => f.Open).GroupBy(f => f.CountKey).ToDictionary(c => c.Key, CountOf),
                 g.Count(f => f.Settled != null), g.Count(f => !f.Open && f.Settled == null),
                 g.Where(f => f.Open).GroupBy(GroupKey, StringComparer.OrdinalIgnoreCase).OrderByDescending(k => k.Count())
-                    .Select(k => $"{k.Key}: {k.Count()} record(s), e.g. {string.Join(", ", k.Select(f => f.EditorId ?? f.FormId).Distinct().Take(3))}").Take(30).ToList(),
+                    .Select(k => LinkWinners.IsNavmeshList(k.First()) ? $"{k.Key}: {k.Select(f => f.Target).Distinct(StringComparer.OrdinalIgnoreCase).Count()} link(s) to things no plugin has"
+                        : k.First().Class is UnreadPlugin or UnreadFaces ? $"{k.Key}: {k.First().Detail}"
+                        : $"{k.Key}: {k.Count()} record(s), e.g. {string.Join(", ", k.Select(f => f.EditorId ?? f.FormId).Distinct().Take(3))}").Take(30).ToList(),
                 g.Where(f => f.Open).OrderBy(f => f.IsError ? 0 : 1).Take(PerPlugin).ToList()))
             .OrderByDescending(r => r.Open.Where(c => IsErrorClass(c.Key)).Sum(c => c.Value)).ThenByDescending(r => r.Open.Values.Sum())
             .ThenBy(r => r.Plugin, StringComparer.OrdinalIgnoreCase).ToList();
         var unreadable = findings.Where(f => f.IsError && f.Class is not ("dangling" or "missing_masters" or "missing_master")).ToList();
         return new HcCheckReport("", manifest?["epoch"]?.GetValue<string>() ?? "", withScripts, modOf.Count, total, findings.Count,
-            rows, unreadable, notes);
+            rows, unreadable, notes, Elsewhere: elsewhere);
     }
+
+    /// <summary>How many faults one plugin's open rows of a kind are: broken links by what is missing (ten chairs that name
+    /// one lost object are one fault), the navmesh list as one, everything else a row each.</summary>
+    private static int CountOf(IGrouping<string, HcFinding> rows) => rows.Key switch
+    {
+        "dangling" => rows.Select(f => (f.Target ?? f.FormId)?.ToLowerInvariant()).Distinct().Count(),
+        "navmesh" => 1,
+        _ => rows.Count(),
+    };
 
     /// <summary>An errors-family count key: not unbound, not a dialogue / facegen key (HcFinding.CountKey).</summary>
     private static bool IsErrorClass(string c) => !c.StartsWith("unbound", StringComparison.Ordinal) && !c.Contains(':');
@@ -1149,24 +1332,35 @@ public static partial class HcCheck
     /// <summary>An unbound property is filled at runtime when (1) the attached script or a script it extends assigns it
     /// (SkyUI's SKI_ConfigBase fills Pages; a quest script sets its own Actor in OnInit), or (2) another script sets it on
     /// an object of the declaring type (SexLab's registry fills each sslBaseAnimation slot's properties).</summary>
-    private sealed class Settler(ScriptStore? scripts, Func<string, IEnumerable<string>>? usersOf)
+    internal sealed class Settler(ScriptStore? scripts, Func<string, IEnumerable<string>>? usersOf)
     {
         private readonly Dictionary<string, List<Formats.PexScript>> _chains = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<(string, string), string?> _outside = [];
 
-        public string? Why(HcFinding f)
+        public string? Why(HcFinding f) => f.Script == null || f.Property == null ? null : Why(f.Script, f.Declares ?? f.Script, f.Property);
+
+        public string? Why(string script, string declares, string property)
         {
-            if (scripts == null || f.Script == null || f.Property == null) return null;
-            if (Chain(f.Script).FirstOrDefault(s => s.Assigned.Contains(f.Property)) is { } own) return $"set in code by {own.Name}";
-            return Outside(f.Declares ?? f.Script, f.Property) is { } other ? $"set in code by {other}" : null;
+            if (scripts == null) return null;
+            if (Chain(script).FirstOrDefault(s => s.Assigned.Contains(property)) is { } own) return $"set in code by {own.Name}";
+            return Outside(script, declares, property) is { } other ? $"set in code by {other}" : null;
         }
 
-        private string? Outside(string declares, string property)
+        /// <summary>The script and the ones it extends, down to the one that declares the setting: another script can reach the setting
+        /// through any of these names. Not further: Quest and Actor are named by nearly every script.</summary>
+        internal List<string> NamesFor(string script, string declares)
         {
-            var key = (declares.ToLowerInvariant(), property.ToLowerInvariant());
+            var names = Chain(script).Select(s => s.Name).ToList();
+            var at = names.FindIndex(n => n.Equals(declares, StringComparison.OrdinalIgnoreCase));
+            return at < 0 ? [declares] : names[..(at + 1)];
+        }
+
+        internal string? Outside(string script, string declares, string property)
+        {
+            var key = (script.ToLowerInvariant(), property.ToLowerInvariant());
             if (_outside.TryGetValue(key, out var hit)) return hit;
             hit = null;
-            foreach (var user in usersOf?.Invoke(declares) ?? [])
+            foreach (var user in usersOf == null ? [] : NamesFor(script, declares).SelectMany(usersOf))
                 if (scripts!.Get(user) is { } s && s.Writes.Any(w => w.Via == "property" && w.Owner != null &&
                         w.Name.Equals(property, StringComparison.OrdinalIgnoreCase) &&
                         (w.OwnerType == null || Chain(w.OwnerType).Any(c => c.Name.Equals(declares, StringComparison.OrdinalIgnoreCase)))))
@@ -1174,7 +1368,7 @@ public static partial class HcCheck
             return _outside[key] = hit;
         }
 
-        private List<Formats.PexScript> Chain(string script)
+        internal List<Formats.PexScript> Chain(string script)
         {
             if (_chains.TryGetValue(script, out var c)) return c;
             c = [];
@@ -1198,13 +1392,17 @@ public static partial class HcCheck
     /// a face's class and the two winners of its bake, a dialogue finding's class and record.</summary>
     public static string GroupKey(HcFinding f) => f.Family switch
     {
+        "errors" when LinkWinners.IsNavmeshList(f) => "navmesh list",
+        "errors" when f.Class == UnreadPlugin => "houseCARL cannot read this plugin, so nothing in it was checked",
+        "errors" when f.Class == UnreadFaces => "houseCARL could not check the faces of this plugin",
         "errors" => $"{f.Class}{(f.Target != null ? " -> " + f.Target : "")}{(f.Type != null ? $" ({f.Type})" : "")}",
         "facegen" => $"facegen {f.Class}: mesh {f.MeshWinner ?? "none"} / tint {f.TintWinner ?? "none"}",
         "dialogue" => $"dialogue {f.Class}{(f.Type != null ? $" ({f.Type})" : "")}{(f.Target != null ? " -> " + f.Target : "")}",
         _ => $"{f.Class} {f.Script}.{f.Property}{(f.Declares is { } d && !d.Equals(f.Script, StringComparison.OrdinalIgnoreCase) ? $" (declared in {d})" : "")}",
     };
 
-    public static string Describe(HcFinding f) =>
+    public static string Describe(HcFinding f) => f.Class == UnreadPlugin ? $"the whole plugin was not checked ({f.Detail})" :
+        f.Class == UnreadFaces ? $"its faces were not checked ({f.Detail})" :
         $"{f.Class}: {f.Type ?? (f.Family == "facegen" ? "NPC" : "record")} {f.EditorId ?? f.FormId}" +
         (f.Property != null ? $" - {f.Script}.{f.Property}" : "") +
         (f.Target != null ? $" -> {f.Target}" : "") +
@@ -1220,7 +1418,8 @@ public static partial class HcCheck
         sb.AppendLine($"Swept {r.Plugins} mod plugins on {r.Taken} (houseCARL {r.HouseCarl}); families: errors{(r.Scripts ? " + scripts" : "")}" +
                       $"{(r.Faces ? " + facegen" : "")}{(r.Seeds > 0 ? $" + dialogue ({r.Seeds:N0} quests)" : "")}. " +
                       $"{r.Listed:N0} findings{(r.Total > r.Listed ? $" of {r.Total:N0}" : "")}.");
-        sb.AppendLine("Errors: dangling references (a link to a record no plugin defines), missing masters, records houseCARL cannot parse.");
+        sb.AppendLine("Errors: dangling references (a link to a record no plugin defines), missing masters, records houseCARL cannot parse. " +
+                      "Dangling counts what is missing, once per plugin; navmesh = the plugin's navmesh list, one finding whatever it names.");
         if (r.Scripts)
             sb.AppendLine("Scripts: Auto properties never bound in the record's VMAD. Settled by code = the script (or one it extends) assigns it; " +
                           "bound_null is houseCARL's advisory class. What is left: a property nothing fills - None or 0 at runtime.");
@@ -1240,6 +1439,13 @@ public static partial class HcCheck
             sb.AppendLine();
             sb.AppendLine($"## Records houseCARL cannot read ({r.Unreadable.Count})");
             foreach (var f in r.Unreadable) sb.AppendLine($"- {f.Plugin}: {Describe(f)}");
+        }
+        if (r.Elsewhere is { Count: > 0 } gone)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"## Broken links the game does not use ({gone.Count})");
+            sb.AppendLine("A later plugin repairs them or deletes their record, or another row already lists them. They are not counted above.");
+            foreach (var f in gone) sb.AppendLine($"- {f.Plugin}: {f.Type ?? "record"} {f.EditorId ?? f.FormId} -> {f.Target}: {f.Settled}");
         }
         sb.AppendLine();
         sb.AppendLine("## By plugin (open findings first)");

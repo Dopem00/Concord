@@ -96,7 +96,7 @@ public static class Loot
                 if ((f.Condition == null ? true : env.Eval(f.Condition)) is var c && c != false && env.File(f.Name) == false)
                     Add("requirement", $"needs {f.Display ?? f.Name}, which is not installed", c);
             foreach (var f in matched.SelectMany(e => e.Inc))
-                if ((f.Condition == null ? true : env.Eval(f.Condition)) is var c && c != false && env.File(f.Name) == true)
+                if ((f.Condition == null ? true : env.Eval(f.Condition)) is var c && c != false && p.Active && env.InUse(f.Name))
                     Add("incompatible", $"incompatible with {f.Display ?? f.Name}, which is installed", c);
             var dirty = matched.SelectMany(e => e.Dirty).ToList();
             var clean = matched.SelectMany(e => e.Clean).ToList();
@@ -230,6 +230,17 @@ public static class Loot
         }
 
         public bool? File(string path) => IsRegex(path[(path.LastIndexOf('/') + 1)..]) ? Matching(path).Any() : Disk(path) != null || LooseDir(path);
+
+        /// <summary>Is a file there that can clash: a plugin only when it is ticked (LOOT looks at it the same way), any other
+        /// file when it is in the Data folder.</summary>
+        public bool InUse(string path)
+        {
+            if (!IsRegex(path[(path.LastIndexOf('/') + 1)..])) return On(path);
+            return path.StartsWith("../") ? Matching(path).Any() : Matching(path).Any(On); // names from the game folder come without the ../
+
+            bool On(string file) => File(file) == true &&
+                (Paths.Ext(file) is not (".esp" or ".esm" or ".esl") || file.StartsWith("../") || _plugins.GetValueOrDefault(file)?.Active == true);
+        }
 
         private HashSet<string>? _looseDirs;
 

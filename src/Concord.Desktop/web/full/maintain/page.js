@@ -117,7 +117,7 @@ window.Concord = window.Concord || {};
 
   // ---------- dark faces ----------
   const FACE_KIND = { split_bake: "head and skin from two mods", stale_bake: "old face bake", bake_absent: "no face bake", mesh_absent: "head mesh missing",
-    tint_absent: "skin tint missing", foreign_index: "files of a missing plugin", one_source: "one source", family_split: "family split", inert: "unused", never_baked: "never baked", texture_pass: "a texture mod reworks it" };
+    tint_absent: "skin tint missing", foreign_index: "files of a missing plugin", one_source: "one source", family_split: "family split", inert: "unused", never_baked: "never baked", texture_pass: "a texture mod reworks it", other_hair: "same face, other hair" };
   const FIX_KIND = { override: ["green", "Concord can fix it"], "forward-or-rebake": ["amber", "forward or re-bake"], rebake: ["amber", "re-bake"], reinstall: ["amber", "reinstall"],
     check: ["grey", "look in the game"], reorder: ["amber", "move a mod in MO2"],
     "plugin-missing": ["grey", "plugin missing"], none: ["grey", "nothing to do"] };

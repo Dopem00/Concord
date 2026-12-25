@@ -251,6 +251,46 @@ public static class BuildFiveTests
         Assert.Equal("msdia140.dll", g.SkseHelpers.Single(), "a helper");
     }
 
+    /// <summary>SKSE 2.0.20 (game 1.5.97) names every DLL with its whole path, as in public logs of it.</summary>
+    [Test]
+    public static void SKSE_2_0_20_writes_whole_paths()
+    {
+        var mg = Temp("mygames");
+        Directory.CreateDirectory(Path.Combine(mg, "SKSE"));
+        const string dir = @"D:\SkyrimSE\Data\SKSE\Plugins\\";
+        File.WriteAllText(Path.Combine(mg, "SKSE", "skse64.log"),
+            "SKSE64 runtime: initialize (version = 2.0.20 01050610 01D834D7747AD1BF, os = 6.2 (9200))\n" +
+            $"checking plugin {dir}ActorLimitFix.dll\nplugin {dir}ActorLimitFix.dll (00000001 ActorLimitFix 00000005) loaded correctly (handle 1)\n" +
+            $"checking plugin {dir}CrashLogger.dll\nplugin {dir}CrashLogger.dll (00000001 CrashLogger 00000001) reported as incompatible during query (handle 0)\nplugin 4 allocated 64 bytes from branch pool\n");
+        var g = GameLogs.Read(mg);
+        Assert.Equal((2, 1, "CrashLogger.dll"), (g.SkseChecked, g.SkseLoaded, string.Join(",", g.SkseIssues.Select(i => i.Dll))), "one loaded, one not");
+        Assert.Contains("reported as incompatible", g.SkseIssues.Single().Line, "with SKSE's reason");
+    }
+
+    /// <summary>The other result lines of SKSE 2.0.x, as public logs hold them: a helper library, a file Windows could not load,
+    /// and a refusal without a handle number.</summary>
+    [Test]
+    public static void SKSE_2_0_says_helper_not_loadable_and_incompatible()
+    {
+        var mg = Temp("mygames");
+        Directory.CreateDirectory(Path.Combine(mg, "SKSE"));
+        const string dir = @"C:\Program Files (x86)\Steam\steamapps\common\Skyrim Special Edition\Data\SKSE\Plugins\\";
+        var file = Path.Combine(mg, "SKSE", "skse64.log");
+        File.WriteAllText(file, "SKSE64 runtime: initialize (version = 2.0.17 01050610 01D918DBD0865800, os = 6.2 (9200))\n" +
+            $"checking plugin {dir}msdia140.dll\nplugin {dir}msdia140.dll does not appear to be an SKSE plugin\n" +
+            $"checking plugin {dir}EngineFixes.dll\ncouldn't load plugin {dir}EngineFixes.dll (Error 1114)\n" +
+            $"checking plugin {dir}PapyrusUtil.dll\nplugin {dir}PapyrusUtil.dll (00000001 papyrusutil plugin 00000002) reported as incompatible during query\n");
+        var g = GameLogs.Read(mg);
+        Assert.Equal("msdia140.dll", string.Join(",", g.SkseHelpers), "a helper is no failed plugin");
+        Assert.Equal((2, 0, "EngineFixes.dll,PapyrusUtil.dll"), (g.SkseChecked, g.SkseLoaded, string.Join(",", g.SkseIssues.Select(i => i.Dll))), "two did not load");
+        Assert.Contains("Error 1114", g.SkseIssues[0].Line, "with the reason");
+        var said = Concord.Core.Deps.SkseDlls.ReadLog(file);
+        Assert.Equal("does not appear to be an SKSE plugin|couldn't be loaded by Windows (error 1114)|reported as incompatible during query",
+            string.Join("|", new[] { "msdia140.dll", "EngineFixes.dll", "PapyrusUtil.dll" }.Select(d => said.GetValueOrDefault(d))), "the plugin table reads the same lines");
+        File.Move(file, Path.Combine(mg, "SKSE", "sksevr.log"));
+        Assert.Equal(2, GameLogs.Read(mg).SkseChecked, "the log of VR");
+    }
+
     /// <summary>Item 6: a crash a published fix is made for names that fix first; the stack frame is part of the match.</summary>
     [Test]
     public static void Known_fixes_match_location_and_stack()

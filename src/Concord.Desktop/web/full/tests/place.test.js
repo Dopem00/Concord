@@ -60,8 +60,19 @@ const has = (html, text, name) => ok(html.includes(text), name, html.slice(0, 40
   r = await show("card/place", "empty");
   ok(!r.html.includes("Your last look") && r.html.includes("data-place-form"), "never asked: only the form");
 
+  // small024: an example that works at once, and the place a crash log gave stands in the fields
+  has(r.html, 'placeholder="for example 4,-12 (that is Riverwood)"', "the example is one place, not a name that two have");
+  r = await show("card/place/newest%20crash%20log");
+  ok(/id="placeq"[^>]* value="4,-12"/.test(r.html) && /id="placew"[^>]* value="Skyrim"/.test(r.html), "the place of the crash log is in the fields", r.html.slice(r.html.indexOf("placeq"), r.html.indexOf("placeq") + 400));
+  ok(!/type="date"/.test(r.html), "no field that speaks the language of Windows");
+  r = await show("card/place/newest%20save");
+  ok(/id="placeq"[^>]* value="Whiterun"/.test(r.html), "a save that names a place without its cell");
+  const said0 = (x) => { const d = F.place.dayOf(x, new Date(2026, 11, 25)); return d; };
+  for (const [typed, want] of [["24 Dec", "2026-12-24"], ["24 december", "2026-12-24"], ["Dec 24", "2026-12-24"], ["26 Dec", "2025-12-26"], ["1 Dec 2024", "2024-12-01"], ["2026-12-24", "2026-12-24"], ["24.12.2026", "2026-12-24"], ["31 Feb", ""], ["12/11/2026", ""], ["soon", ""], ["", ""]])
+    ok(said0(typed) === want, `the day "${typed}"`, said0(typed));
+
   const text = F.place.copyText(JSON.parse(JSON.stringify(C.fullSample.files["state\\place.json"])));
-  has(text, "What changed this place (Concord): Riverwood, Skyrim 5,-3", "copy: the place");
+  has(text, "What changed this place (Concord): Riverwood, Skyrim 4,-12", "copy: the place");
   ok(!text.includes("Holds a copy") && text.includes("The east edge does not meet") && text.includes("Not checked:"), "copy: no copies, the tear, what was not checked", text);
 
   // the clicks: an empty question is refused, others change the address
@@ -141,6 +152,8 @@ const has = (html, text, name) => ok(html.includes(text), name, html.slice(0, 40
     ok(drawn === 1 && F.place.answerHtml(d).includes("Since yesterday"), "a button filters");
     input.value = "2025-01-31"; on.date();
     ok(drawn === 2 && F.place.answerHtml(d).includes("Since 31 Jan 2025"), "a date filters");
+    input.value = "11/12/2026"; let told = ""; const was0 = F.toast; F.toast = (t) => { told = t; }; on.date(); F.toast = was0;
+    ok(drawn === 2 && /24 Dec/.test(told), "a day that can be read in two ways is asked again", told);
     input.value = "2999-01-01"; let toast = ""; const was = F.toast; F.toast = (t) => { toast = t; }; on.date(); F.toast = was;
     ok(drawn === 2 && toast.includes("has not come yet"), "a day to come does not", toast);
     r = await show("card/place/Riverwood");

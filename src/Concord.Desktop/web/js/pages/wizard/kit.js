@@ -324,6 +324,11 @@ window.Concord = window.Concord || {};
     // no `claude` on PATH (rctest1221): the lines to run in a terminal, since the message says to run them
     const byHand = !ok && dry.ok && dry.data.state === "unavailable" && (dry.data.changes || []).some((c) => c.kind === "run")
       ? dry.data.changes.filter((c) => c.kind === "run").map((c) => c.text).join("\n") : "";
+    // what a player added to the entry that is replaced (Connect.cs OwnSettings: names only, a value may be a key)
+    const names = ((dry.ok && dry.data.own_settings) || []).map((n) => `<b>${esc(n)}</b>`).join(", ");
+    const own = !names ? "" : dry.data.own_settings_stay ? `<li data-part="own-settings">You added settings to this entry. They go along: ${names}.</li>`
+      : `<li data-part="own-settings">You added settings to this entry, and they are not taken along: ${names}. ${dry.data.own_settings_file
+        ? `Concord keeps the old entry in <span class="mono">${esc(dry.data.own_settings_file)}</span>, so you can add them again.` : "Write them down first and add them again afterwards."}</li>`;
     // exists-outside: a "concord" entry that starts ANOTHER Concord; never "done", never removed by Remove; its words, and
     // Replace offered only from the add side
     const outside = ok && dry.data.state === "exists-outside";
@@ -332,9 +337,9 @@ window.Concord = window.Concord || {};
       ${outside ? `<p>${esc(dry.data.message)}</p><p class="small">${t.files ? "Concord leaves that folder as it is." : undo ? "Concord leaves that entry alone: it was not added by this Concord." : part === "server" ? "Concord leaves it alone unless you replace it. Replace it only if you no longer use the other Concord." : "It is your own entry: Concord leaves it as it is. If it works for you, there is nothing to do."}</p>`
         : nothing ? `<p>${esc(dry.data.message)}</p>` : ok ? `<p>${undo && t.undoIntro ? t.undoIntro : undo || replace ? "Concord runs Claude Code's own commands for this:" : t.intro}</p><div class="pathbox b-prewrap">${esc(shown)}</div>
       <ul>${undo && t.undoStays ? `<li>${t.undoStays}</li>` + (dry.data.notes || []).map((n) => `<li>${esc(n)}</li>`).join("") : undo ? `<li>Only ${part === "plugin" ? "Concord's plugin" : `the <b>${part === "housecarl" ? "housecarl" : "concord"}</b> entry`} this Concord added is taken out. Nothing else in your Claude Code settings changes.</li>`
-        : replace ? "<li>The <b>concord</b> entry that starts the other Concord is removed, then this one is added. Nothing else changes.</li><li><b>To undo:</b> Remove takes this one out; add the other one back in its own way.</li>"
-        : t.stays.map((s) => `<li>${s}</li>`).join("") + `<li><b>To undo:</b> ${t.undo}</li>`}</ul>
-      ${undo ? (t.undoAfter ? `<p class="small">${t.undoAfter}</p>` : "") : `<p class="small">${t.after}</p>`}${undo || part !== "server" ? "" : listNote(C.app && C.app.status)}` : byHand ? `<p>Concord could not find Claude Code's <span class="mono">claude</span> command on this PC, so it cannot run it for you. Nothing was changed. Run ${byHand.includes("\n") ? "these lines" : "this line"} in a new terminal yourself (it is Claude Code's own command), then press Check again:</p><div class="pathbox b-prewrap" data-part="by-hand">${esc(byHand)}</div>`
+        : replace ? "<li>The <b>concord</b> entry that starts the other Concord is removed, then this one is added. Nothing else changes.</li>" + own + "<li><b>To undo:</b> Remove takes this one out; add the other one back in its own way.</li>"
+        : t.stays.map((s) => `<li>${s}</li>`).join("") + own + `<li><b>To undo:</b> ${t.undo}</li>`}</ul>
+      ${undo ? (t.undoAfter ? `<p class="small">${t.undoAfter}</p>` : "") : `<p class="small">${t.after}</p>`}${undo || part !== "server" ? "" : listNote(C.app && C.app.status)}` : byHand ? `<p>Concord could not find Claude Code's <span class="mono">claude</span> command on this PC, so it cannot run it for you. Nothing was changed. Run ${byHand.includes("\n") ? "these lines" : "this line"} in a new terminal yourself (it is Claude Code's own command), then press Check again:</p><div class="pathbox b-prewrap" data-part="by-hand">${esc(byHand)}</div>${own && `<ul>${own}</ul>`}`
         : errorBox(undo ? "Concord could not prepare the removal" : "Concord could not prepare the change", err)}
       <div class="row end mt12"><span class="copied" aria-live="polite" data-b-copied></span><button class="btn ghost" data-close>Cancel</button>${byHand ? `<button class="btn" data-b-copyhand>Copy</button>` : ""}${outside && !undo && part === "server" ? `<button class="btn" data-b-replace>Replace it&hellip;</button>` : ""}${ok && !nothing ? `<button class="btn primary" data-b-go>${undo ? "Remove it" : replace ? "Replace it" : "Add it"}</button>` : ""}</div>
       ${cmd(args.join(" ") + "   (the dry run above; the button runs it)")}`;
@@ -408,6 +413,8 @@ window.Concord = window.Concord || {};
   // they hang under a tool row from here, so the rows themselves do not change shape
   C.toolRowLater = C.toolRowLater || (() => "");
 
+  // what can be left out: never a required row, never one that is there
+  const canSkip = (r) => r.status !== "ok" && r.need === "suggested" && r.id !== "housecarl";
   // the actions of one row; ctx = { apps, mode } (apps: ai_apps[] for the app names)
   function rowActions(r, ctx) {
     const done = r.status === "ok", out = [];
@@ -419,7 +426,9 @@ window.Concord = window.Concord || {};
       } else if (part === "housecarl" && !done && !r.action) {
         // houseCARL is not on this PC yet: get it first; the Add button comes once Concord finds it
         const l = linkOf(r);
-        if (l) out.push(`<a class="btn" href="${esc(l.url)}" data-ext="1" rel="noopener">${esc(l.label)} &#x2197;</a>`);
+        // the user's own entry starts a file that is gone: getting houseCARL again would not repair it
+        if (r.status === "warn") out.push(`<span class="small">${esc(r.fix || "")}</span>`);
+        else if (l) out.push(`<a class="btn" href="${esc(l.url)}" data-ext="1" rel="noopener">${esc(l.label)} &#x2197;</a>`);
       } else if (done && !r.action) {
         // the user's own entry (setup --json gives it no action): it works, Concord did not add it, so no Remove (AI re-test B2)
         out.push(`<span class="small muted">Your own entry</span>`);
@@ -441,8 +450,8 @@ window.Concord = window.Concord || {};
       if (l) out.push(`<a class="btn" href="${esc(l.url)}" data-ext="1" rel="noopener">${esc(l.label)} &#x2197;</a>`);
       if (r.id === "housecarl") out.push(C.noHc.goWithout());
     }
-    // houseCARL has "Go on without it" instead: remembered, not only for this page
-    if (!done && r.need === "suggested" && r.id !== "housecarl") out.push(`<button class="btn ghost" data-b-skip>Skip</button>`);
+    // Skip is remembered for this list (Get ready keeps those rows under "Skipped by you"); houseCARL has "Go on without it"
+    if (canSkip(r)) out.push(ctx.skipped ? `<button class="btn" data-b-unskip aria-label="Bring it back: ${esc(r.name)}">Bring it back</button>` : `<button class="btn ghost" data-b-skip aria-label="Skip ${esc(r.name)}">Skip</button>`);
     return out.join("");
   }
   // a required row that is only a note: MO2 has another profile selected
@@ -463,10 +472,12 @@ window.Concord = window.Concord || {};
         ${r.without ? `<div class="small b-mt4">Without it: ${ticks(r.without)}</div>` : ""}
         ${place}
         ${r.tech ? `<details class="small"><summary class="muted pointer">Technical detail</summary><div class="logtail b-mt4 b-wrap">${esc(r.tech)}</div></details>` : ""}`;
+    // a row with nothing else to fold says its reason in sight
+    const inSight = done || r.need === "required" || r.status === "warn" || r.status === "off" || !more.trim();
     return `<tr class="${done || note ? "" : r.need === "required" ? "need" : ""}" data-row="${esc(r.id)}"${drop}><td>${statusBadge(r)}</td>
-      <td><b>${esc(r.name)}</b>${r.recommended ? ` ${badge("gold", "Recommended")}` : ""}${done || r.need === "required" || r.status === "warn" || r.status === "off" ? `<br>${detail}` : ""}
+      <td><b>${esc(r.name)}</b>${r.recommended ? ` ${badge("gold", "Recommended")}` : ""}${inSight ? `<br>${detail}` : ""}
         ${!done && r.need === "required" && r.fix ? `<div class="doit${note ? " note" : ""}"><b>${note ? "Note" : r.status === "warn" ? "Your call" : "Do this"}:</b> ${ticks(r.fix)}</div>` : ""}
-        ${more.trim() ? `<details class="small" data-part="how"><summary class="muted pointer">${r.status === "warn" || helper ? "More" : "How to get it"}</summary>${r.need === "required" || r.status === "warn" ? "" : detail}${more}</details>` : ""}
+        ${more.trim() ? `<details class="small" data-part="how"><summary class="muted pointer">${r.status === "warn" || helper ? "More" : "How to get it"}</summary>${inSight ? "" : detail}${more}</details>` : ""}
         ${C.toolRowLater(r)}</td>
       <td class="small">${r.adds ? "Adds: " + ticks(r.adds) : ""}</td>
       <td class="nowrap"><div class="row end">${rowActions(r, ctx)}</div></td></tr>${helper ? `
@@ -482,8 +493,19 @@ window.Concord = window.Concord || {};
 
   // wires the buttons the rows above draw; onChange() re-reads setup --json (Check again, after a connect)
   function wireRows(root, a, ctx, onChange) {
-    $$("[data-b-skip]", root).forEach((b) => b.addEventListener("click", () => {
-      const tr = b.closest("tr"); tr.classList.toggle("skipped"); b.textContent = tr.classList.contains("skipped") ? "Skipped (undo)" : "Skip";
+    $$("[data-b-skip], [data-b-unskip]", root).forEach((b) => b.addEventListener("click", async () => {
+      const tr = b.closest("tr"), id = tr.dataset.row, skip = b.hasAttribute("data-b-skip"), name = esc($("b", tr).textContent);
+      b.disabled = true;
+      try { await a.setSetting("skip", { row: id, on: skip }); }
+      catch (e) {
+        toast(`&#x2716; ${esc((e && e.message) || String(e))}`);
+        // a held file: it counts in this window until it closes, so the page shows it
+        if (e && e.code === "settings-held" && ctx.onSkip) return ctx.onSkip(id, skip);
+        b.disabled = false;
+        return;
+      }
+      toast(skip ? `${name} is skipped for this list. It stands under <b>Skipped by you</b>.` : `${name} is back in its place.`);
+      if (ctx.onSkip) ctx.onSkip(id, skip);
     }));
     $$("[data-b-connect]", root).forEach((b) => b.addEventListener("click", () => {
       const [app, part, mode] = b.dataset.bConnect.split("|");
@@ -552,6 +574,6 @@ window.Concord = window.Concord || {};
   C.B = {
     ctxOf, HOUSECARL_PAGE, RESAVER_PAGE, ONE_CLICK, callJson, aiApps, normSetup, lines, errorBox, setup, instances, checkFolder, settings, set, modal, closeModal, toast,
     ckFold, VERDICT, isGood, verdictBox, dropVeil, wireDrop, pickAndCheck, oneClick, appName, openConnect, listNote, openCopy, statusBadge, rowActions, isNote, ckRow, ckTable,
-    wireRows, watchJob, setTool, clearTool, openToolsFolder, houseCarlState, notStarting, name, setupRecent, setupCached, setupSaved, forgetSetup, houseCarlSwitched, ticks, pathBreaks,
+    canSkip, wireRows, watchJob, setTool, clearTool, openToolsFolder, houseCarlState, notStarting, name, setupRecent, setupCached, setupSaved, forgetSetup, houseCarlSwitched, ticks, pathBreaks,
   };
 })(window.Concord);

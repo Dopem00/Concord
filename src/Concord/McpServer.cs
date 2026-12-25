@@ -122,6 +122,8 @@ public static partial class McpServer
             if (n.Values != null && (value == null || !n.Values.Contains(value))) continue;
             var any = n.Needs.Split('|');
             if (any.Any(a => Given(args[a]))) continue;
+            if (n.Tool == "concord_settings" && value == "undo")
+                return "action=undo needs name=, the id of the change. action=\"settings changes\" lists them.";
             var what = n.When.Length == 0 ? "this tool" : value != null ? $"{n.When}={value}" : n.When;
             return any.Length == 1
                 ? $"{what} needs argument '{any[0]}' ({props[any[0]]?["description"]?.GetValue<string>()})"
@@ -139,6 +141,20 @@ public static partial class McpServer
         ("offline", "boolean", "Ask Nexus nowhere: use the cached answers however old (the user's Internet = Never; CONCORD_OFFLINE=1 does the same for every command).", false);
 
     private static string[] Offline(JsonObject a, string[] args) => a["offline"]?.GetValue<bool>() == true ? [.. args, "--offline"] : args;
+
+    /// <summary>The words of "Put lost land back". --yes only through apply=true; an answer without it is only shown.</summary>
+    private static string[] LandWords(string[] head, List<string> w, bool apply)
+    {
+        var l = head.ToList();
+        var pick = w.ElementAtOrDefault(1) == "pick";
+        for (var i = 1; i < w.Count; i++)
+            if (w[i] is "--mod" or "--cell" && i + 1 < w.Count && !w[i + 1].StartsWith("--")) { l.AddRange([w[i], w[i + 1]]); i++; }
+            else if (w[i] is "--use" or "--keep" or "--clear" or "--allow-overwrite" or "--json") l.Add(w[i]);
+            else if (w[i] is not ("--yes" or "--dry-run") && !(i == 1 && w[i] is "look" or "pick" or "status"))
+                throw new ArgumentException($"land: '{w[i]}' is not known. After land comes look, pick or status, then --mod NAME, --cell ID, --use, --keep, --clear, --allow-overwrite or --json");
+        if (pick ? !apply : apply && w.ElementAtOrDefault(1) != "status") l.Add(pick ? "--dry-run" : "--yes");
+        return l.ToArray();
+    }
 
     private static string[] With(JsonObject a, params string[] head)
     {
@@ -194,7 +210,7 @@ public static partial class McpServer
             "(maps, rankings, answers, settings, delivery, bridges, Chronicle, update baseline), data caveats.",
             Schema(WorkspaceProp), a => With(a, "status")),
         new("concord_which",
-            "Which layer (mod, archive, game Data, overwrite) provides each Data path, winner last - the same answer the " +
+            "Which layer (mod, archive, game Data, overwrite) provides each Data path, winner first - the same answer the " +
             "game gets through MO2. Give paths, or under= a folder prefix.",
             Schema(WorkspaceProp, ("paths", "string[]", "Data-relative paths, e.g. scripts/foo.pex.", false),
                 ("under", "string", "Folder prefix, e.g. skse/plugins/skyrimnet.", false),
@@ -218,7 +234,7 @@ public static partial class McpServer
             "What changed one place of the game, and when: every mod that changes its land, objects, navmesh, light and weather, who wins, " +
             "what is lost, and when each mod came into this list, was updated, turned on or moved. since= answers \"it was fine yesterday, " +
             "what changed here?\". It cannot see game settings, the save, or scripts that name no place. Read-only for the game, MO2 and the mods.",
-            Schema(WorkspaceProp, ("name", "string", "Record, script, event, key or plugin (place: a place's name, X,Y or cell ID; X,Y are grid numbers of Skyrim, so in another world use a name or an ID; crash or save: where the newest crash log or save was).", true),
+            Schema(WorkspaceProp, ("name", "string", "A place's name, X,Y, crash or save (or a cell ID; X,Y are grid numbers of Skyrim, so in another world use a name or an ID; crash or save: where the newest crash log or save was).", true),
                 ("since", "string", "yesterday, played or yyyy-MM-dd. Only what changed since then; played is the last game.", false)),
             a =>
             {
@@ -256,7 +272,10 @@ public static partial class McpServer
             "--drop with them takes one back, no words makes the patch anew. Without apply=true this is the preview: every old and new " +
             "value and what is left out and why. apply=true writes exactly the patch shown last, after the user's yes; MO2 and the game " +
             "must be closed. args = changes lists the patches written, undo ID (apply=true) takes the last write back and the one before it returns, undo ID --all takes back every write. Scripts, face tints, " +
-            "quests and walking paths are not written.",
+            "quests and walking paths are not written. args starting with 'land' put lost LAND back (ground shape, colours, textures) in a " +
+            "patch of its own: land shows what is lost, who takes it and what comes back, with apply=true it writes the patch shown last; " +
+            "land pick --cell ID;ID with --mod NAME --use, --keep or --clear is the player's answer where two mods changed the same ground on " +
+            "purpose (ask the player, never answer for them; apply=true keeps it, then run land again); land status; undo ID as above.",
             Schema(WorkspaceProp, ("args", "string[]", "clashes fix: the CLI words after it", false),
                 ("apply", "boolean", "clashes fix: write it", false)),
             a =>
@@ -266,6 +285,7 @@ public static partial class McpServer
                 if (w is ["changes", ..]) return With(a, "xfix", "changes");
                 // the ID must be the one the user is asked about
                 if (w is ["undo", var id, ..] && !id.StartsWith('-')) return [.. With(a, "xfix", "undo"), id, .. w.Contains("--all") ? new[] { "--all" } : [], .. apply ? new[] { "--apply" } : []];
+                if (w is ["land", ..]) return LandWords(With(a, "land", w.ElementAtOrDefault(1) is "pick" or "status" ? w[1] : "look"), w, apply);
                 var l = With(a, "clashes", "fix").ToList();
                 // --yes only through apply=true (the user's yes), also not as the "value" of another option
                 for (var i = 0; i < w.Count; i++)
@@ -316,11 +336,24 @@ public static partial class McpServer
                 return l.ToArray();
             }),
         new("concord_symptom",
-            "Something the player sees in the game ('NPCs don't attack'): the likely causes in this list's files, by the rules in " +
-            "rules\\symptoms.json. Found (the file proves the fault), possible (not proven; easiest step first), looked at and fine, " +
-            "cannot be seen from files. Never say 'this is the cause' for a possible one. Writes nothing.",
+            "Something the player sees in the game (purple things, no sound, NPCs don't attack ...): the likely causes in this " +
+            "list's files. Found (the file proves the fault), possible (not proven; easiest step first), looked at and fine, " +
+            "cannot be seen from files. Never say 'this is the cause' for a possible one. Skyrim does not start: wontstart. " +
+            "A crash: crashes. Every dark face: hccheck. Writes nothing.",
             Schema(WorkspaceProp, ("filter", "string", "The symptom's id or the player's words; none = the list of symptoms.", false)),
             a => a["filter"]?.GetValue<string>() is { Length: > 0 } f ? With(a, "symptom", f) : With(a, "symptom", "list")),
+        new("concord_wontstart",
+            "Why Skyrim does not open: eight quick checks of the list (missing masters, damaged plugins, SKSE, too many plugins ...), " +
+            "the answer first, then the mod and what helps. Needs no extract. Changes nothing in MO2, the game or the mods; writes " +
+            "state\\wontstart.md. Its commands are for the player's command line; from here a mod or plugin goes off with mo2 set, " +
+            "after the player's yes.",
+            Schema(WorkspaceProp), a => With(a, "wontstart")),
+        new("concord_takeout",
+            "Before a mod is turned off: which plugins and mods need it, and what it leaves in a save (scripts, quests, items). A " +
+            "preview: it changes nothing in MO2, the game or the save; writes state\\takeout\\MOD.md. The switch itself: mo2 set " +
+            "(first each plugin it names, then the mod; --with-plugins is only on the command line).",
+            Schema(WorkspaceProp, ("mod", "string", "The mod's folder name.", true), ("save", "string", "A save's name or path (default: the newest).", false)),
+            a => a["save"]?.GetValue<string>() is { Length: > 0 } s ? With(a, "takeout", a["mod"]!.GetValue<string>(), "--save", s) : With(a, "takeout", a["mod"]!.GetValue<string>())),
         new("concord_menus",
             "Decompile every SkyUI MCM script through houseCARL (cached per script version) and read each option's page, " +
             "section, help text, slider default / range and menu choices from the source. Writes state\\menus.json; " +
@@ -650,12 +683,16 @@ public static partial class McpServer
             Schema(WorkspaceProp),
             a => With(a, "loot")),
         new("concord_lightid",
-            "Records whose ID does not fit a light (ESL) master, read from the plugin files by Concord itself: the game keeps " +
-            "only the last three hex digits, so an ID above FFF (from a patch older than the flag) lands on another object. " +
-            "Says per plugin what each lands on (a real object replaced, an extra copy, nothing) and what to do. Common links " +
-            "and script properties too. Seconds; deps and extract run it too. Writes state\\lightid.md and .json; changes no plugin.",
+            "Records whose ID does not fit a light (ESL) master: the game keeps only the last three hex digits, so an ID above " +
+            "FFF lands on another object. Says per plugin what each lands on and what to do. deps and extract run it too. " +
+            "Writes state\\lightid.md and .json; changes no plugin.",
             Schema(WorkspaceProp),
             a => With(a, "lightid")),
+        new("concord_lost",
+            "Script settings a later plugin has emptied while the script still uses them; also patches older than their mod, " +
+            "script names two mods use, settings the Papyrus log refused. records runs it too. Writes state\\lost.md.",
+            Schema(WorkspaceProp),
+            a => With(a, "lost")),
         new("concord_hccheck",
             "houseCARL's check (housecarl_check) over the mod plugins, ignored mods left out: dangling references, missing " +
             "masters, records houseCARL cannot read (errors), and script properties never bound in a record's VMAD. Code " +
@@ -1112,17 +1149,19 @@ public static partial class McpServer
             "Patches, nothing installed (from SkySteward by Piranha91). Between two or more mods: args=[find, MOD A, MOD B], this " +
             "PC and saved Nexus answers; Nexus itself when Internet is Allow, or with --online after the user's yes. search, wham may " +
             "ask Nexus: ask the user first. The rest: no network. action=local: every " +
-            "plugin of this and the user's other MO2 instances indexed by the master pairs it declares; per pair (pairs=): " +
-            "active, off, in another list, a download whose name fits, which other lists ship both mods with or " +
-            "without a patch; no pair: what other lists ship that would apply here. action=pool: " +
-            "never-installed downloads opened with 7-Zip, their plugins that would install now (long: background=true). " +
-            "action=fomod: installer options the FOMOD recommends for your active plugins that you did not take. Every hit is a " +
+            "plugin of the user's MO2 instances indexed by the master pairs it declares; per pair (pairs=): " +
+            "active, off, in another list, a fitting download, other lists that ship both mods with or " +
+            "without a patch; no pair: what other lists ship that fits here. action=pool: " +
+            "never-installed downloads (7-Zip), their plugins that would install now (long: background=true). " +
+            "action=fomod: options the FOMOD recommends for your plugins and you did not take. Every hit is a " +
             "candidate, not a fix. Writes state\\patches\\<probe>.json. " +
             "args = the words after 'concord patches ACTION' (its options: --roots, --downloads, --list), or without action " +
-            "the other parts (concord help patches): [search, ...] / [candidates, ...]: a patch of two mods in the held Nexus " +
-            "pages; [wham, ...]: the two Nexus lookups (concord_lookup); [age, ...] / [review, prepare|local|housecarl|collect, ...]: patch age; " +
-            "[facts|track|plan|next|capture|compare|review|import|stash|order, ...]: patch tracking (new files only; capture " +
-            "reads through houseCARL for minutes: background=true). Nothing changes MO2; --tool and --7z stay the CLI's.",
+            "the rest (concord help patches): [search, ...] / [candidates, ...]: patches in the held Nexus " +
+            "pages; [wham, ...]: the two Nexus lookups (concord_lookup); [age, ...] / [review, prepare|local|housecarl|collect]: patch age; " +
+            "[facts|track|plan|next|capture|compare|review|import|stash|order, ...]: patch tracking (capture: " +
+            "minutes, background=true); [status|refresh|changes] / [undo, ID]: the patches Concord " +
+            "wrote. refresh and undo only preview here; the user does them on the page My Concord patches. " +
+            "The rest changes no mod. --tool, --7z, --xedit: CLI.",
             Schema(WorkspaceProp, ("action", "local|pool|fomod", "local | pool | fomod (or none, with args)", false),
                 ("pairs", "string[]", "local only: A.esp|B.esp (pool and fomod leave it out)", false),
                 ("args", "string[]", "The words after 'concord patches' (after the action: its own options).", false)),
@@ -1132,12 +1171,12 @@ public static partial class McpServer
                 // so each has an MCP way in without a schema of its own under the 33,000 cap (concordquick2_1221); after an
                 // action, args are its own command-line options (--roots, --downloads, --list ...)
                 var words = (a["args"] as JsonArray ?? []).Select(x => x!.GetValue<string>()).ToArray();
-                if (words.FirstOrDefault(w => w.Equals("--tool", StringComparison.OrdinalIgnoreCase) || w.Equals("--7z", StringComparison.OrdinalIgnoreCase)) is { } exe)
+                if (words.FirstOrDefault(w => w.Equals("--tool", StringComparison.OrdinalIgnoreCase) || w.Split('=')[0].Equals("--xedit", StringComparison.OrdinalIgnoreCase) || w.Equals("--7z", StringComparison.OrdinalIgnoreCase)) is { } exe)
                     throw new ArgumentException($"patches: {exe} names a program to run, which only the command line sets (the configured one is used here)");
                 if (a["action"]?.GetValue<string>() is not { } action)
                 {
                     if (words.Length == 0)
-                        throw new ArgumentException("patches: action=local|pool|fomod, or args=[the words after 'concord patches'] (help topic=patches)");
+                        throw new ArgumentException("patches needs args=[find, MOD A, MOD B], or action=\"patches local\" (help topic=patches)");
                     return With(a, ["patches", .. words]);
                 }
                 var l = With(a, "patches", action).ToList();
@@ -1661,7 +1700,7 @@ public static partial class McpServer
                                                "say records has not run. Answers are short (~1,500 characters) and name the file with all of " +
                                                "it; detail=full shows up to 20,000. Resources: concord://mod/{name}, plugin/{name}, crash/{id}, " +
                                                "ledger/{date}, session/{id}. Record edits: houseCARL; the running game: DevBench; live stacks and " +
-                                               "save cleaning: SkyLink. Which mod wins a file: concord_look action=which. Saved Nexus pages (what is " +
+                                               "save cleaning: SkyLink. Skyrim does not start: concord_look action=wontstart. Which mod wins a file: concord_look action=which. Saved Nexus pages (what is " +
                                                "kept on this PC, a page's files and history, search them): concord_steward action=catalog. " +
                                                "Install history (which archive went into which folder, its version, FOMOD choices; recorded by " +
                                                "Concord Capture in MO2): concord_steward action=installs. Which Nexus archives hold a file of an " +
@@ -1705,11 +1744,11 @@ public static partial class McpServer
                         // a call without a workspace runs on this server's own default, pinned at its first use (or by
                         // an init through this server): an init in another session no longer moves it. A write needs it named once (NoPlace)
                         var noPlace = call.Own == null && cmd is { Length: > 0 } && Array.IndexOf(cmd, "--workspace") < 0 ? NoPlace(cmd) : null;
-                        var pinnedNote = (string?)null;
+                        var pinned = false;
                         if (cmd is { Length: > 0 } && cmd[0] != "init" && Array.IndexOf(cmd, "--workspace") < 0 && Pinned() is { } pin)
                         {
                             cmd = [.. cmd, "--workspace", pin];
-                            pinnedNote = $"workspace: {pin} (this MCP server's default; pass workspace for another)";
+                            pinned = true;
                         }
                         var progressToken = parameters["_meta"]?["progressToken"]?.DeepClone();
                         // each call runs as its own concord process, side by side with the others (commands that write
@@ -1787,22 +1826,24 @@ public static partial class McpServer
                                     int code;
                                     (code, text) = await RunChild(cmd!, TimeoutFor(call.Tool, cmd!), cancel.Token, line: progress);
                                     failed = code is not (0 or 2);
+                                    text = Calls(text);
                                     if (cmd![0] == "init" && !failed && InitWorkspace(text) is { } made) lock (PinLock) (_pinned, _placeNamed) = (made, true);
                                     // what differs from this tool's last answer to the same call (read tools; before the cut, so it stays)
-                                    if (!failed && SinceLast(call.Tool, cmd, WorkspaceOf(cmd), text) is { } since) text = since + "\n\n" + text;
+                                    if (!failed && SinceLast(call.Tool, cmd, WorkspaceOf(cmd), text) is { } since) text = WithSince(call.Tool, since, text);
                                     // a writer beside this read: said first, and inside the cut, so the answer keeps its size limit
                                     if (busyNote != null) { text = busyNote + "\n\n" + text; busyNote = null; }
                                     // keys reads any file and opens no workspace: its overflow never goes into a workspace
                                     text = Shape(text, call.Tool, call.Tool == "concord_keys" ? null : WorkspaceOf(cmd!), call.Detail);
                                     // when the data behind the answer was made (workspace, first steps, files it names)
-                                    if (cmd[0] != "init" && Concord.Core.Util.Freshness.Stamp(WorkspaceOf(cmd), text, pinnedNote != null) is { } stamp)
+                                    if (cmd[0] != "init" && Concord.Core.Util.Freshness.Stamp(WorkspaceOf(cmd), text, pinned) is { } stamp)
                                         text = text.TrimEnd() + "\n\n" + stamp;
                                 }
                                 // a cancelled call gets no answer (the client gave up on it)
                                 if (cancel.IsCancellationRequested) return;
                                 if (busyNote != null && refused == null) text = busyNote + "\n\n" + text;
                                 if (approved != null && refused == null) text = approved + "\n\n" + text;
-                                if (pinnedNote != null) text = pinnedNote + "\n" + text;
+                                // the [data] line names the workspace; an answer without it (a refusal, a question) says it here
+                                if (pinned && !text.Contains("[data] workspace ")) text = $"workspace: {WorkspaceOf(cmd!)} (this MCP server's default; pass workspace for another)\n{text}";
                                 if (build.Stale() is { } note) text = note + "\n\n" + text;
                                 Send(protocol, Result(id, new JsonObject
                                 {

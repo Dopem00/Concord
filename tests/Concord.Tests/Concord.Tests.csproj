@@ -13,6 +13,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\TestTemp.cs" Link="TestTemp.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Concord.Core\Concord.Core.csproj" />
     <ProjectReference Include="..\..\src\Concord\Concord.csproj" />
   </ItemGroup>
@@ -24,6 +28,10 @@
     <None Include="Fixtures\tools\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- the Nexus lookups (0.2.0, lane wham021): keyless GraphQL replies recorded by the live proof, replayed in order -->
     <None Include="Fixtures\nexus-lookup\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Fence.cs" Link="Fence.cs" />
   </ItemGroup>
 
 </Project>

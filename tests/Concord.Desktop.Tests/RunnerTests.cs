@@ -168,6 +168,8 @@ public static class RunnerTests
         Assert.Equal("profile-gone", Outcome.Match(@"profile 'Old' is not in C:\MO2\profiles; profiles there: Main"), "profile gone");
         Assert.Equal("housecarl-other-instance", Outcome.Match("houseCARL reads the MO2 instance D:\\Other (profile 'X'), but this workspace is for C:\\MO2"), "other instance");
         Assert.Equal("no-instance", Outcome.Match("--instance DIR is required: the folder that holds ModOrganizer.ini"), "no instance");
+        Assert.Equal("housecarl-slow", Outcome.Match("error: houseCARL's load_order_status failed: houseCARL load_order_status did not answer within 120 s"), "slow is not another instance");
+        Assert.Equal("housecarl-down", Outcome.Match("error: houseCARL's load_order_status failed: houseCARL exited (code 3) before it answered"), "nor is one that ended");
         Assert.Equal(null, Outcome.Match("something else"), "unknown");
     }
 }

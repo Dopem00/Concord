@@ -20,6 +20,7 @@ widgets, shown off screen, with MO2 2.5.2's object names. A live MO2 installatio
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import os
 import ctypes  # noqa: F401  before MO2's own libffi is on the DLL path (Python 3.12.10 against its 3.12.3 crashes otherwise)
@@ -163,6 +164,7 @@ def main(argv=None) -> int:
             failures.append(label)
 
     work = Path(tempfile.mkdtemp(prefix="concord-capture-mo2check-"))
+    atexit.register(shutil.rmtree, work, ignore_errors=True)
     instance, downloads, plugin_data = work / "instance", work / "downloads", work / "plugins-data"
     mods = instance / "mods"
     for d in (mods, downloads, plugin_data):
@@ -373,6 +375,7 @@ def main(argv=None) -> int:
           "Merge and Replace were observed through the dialog watch and the folder identity")
     check((ctl.snapshot or {}).get("counts", {}).get("not-applied") == 1, "the cancelled installation is kept out of the ledger")
 
+    from concord import concord_capture
     from concord.concord_capture.window import CaptureWindow
     window = CaptureWindow(ctl, main_window)
     window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
@@ -401,7 +404,6 @@ def main(argv=None) -> int:
 
     check_button(button, mobase, work, instance, pump, check)
 
-    shutil.rmtree(work, ignore_errors=True)
     print("\n" + (f"{len(failures)} FAILED" if failures else "MO2 binding check passed"))
     return 1 if failures else 0
 

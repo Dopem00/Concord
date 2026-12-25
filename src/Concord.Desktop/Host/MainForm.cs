@@ -200,11 +200,37 @@ public sealed class MainForm : Form, IHostUi
     /// folder). SmartScreen goes off in InitWebAsync. No browser flags: Microsoft says not to use them in a finished app.</summary>
     internal static CoreWebView2EnvironmentOptions WebOptions() => new() { IsCustomCrashReportingEnabled = true };
 
+    /// <summary>Half a second apart: about ten seconds before the window gives up.</summary>
+    private const int WebTries = 20;
+
     private async Task InitWebAsync()
     {
-        try { await StartWebAsync(_web, ""); }
+        try
+        {
+            string? first = null;
+            for (var tries = 1; ; tries++)
+            {
+                try { await StartWebAsync(_web, ""); break; }
+                // the WebView2 of a window that closed a moment ago still ends, and until then no new one starts
+                catch (Exception e) when (e is COMException or InvalidOperationException && tries < WebTries)
+                {
+                    if (first != e.Message) Program.WriteLogLine("WebView2 did not start, tried again: " + (first = e.Message).ReplaceLineEndings(" "));
+                    if (_splash != null) _splash.Waiting = "Microsoft Edge WebView2, which is still busy with a Concord window that closed";
+                    await Task.Delay(500);
+                    if (IsDisposed) return;
+                    var old = _web;
+                    _web = NewWeb();
+                    Controls.Add(_web);
+                    Controls.Remove(old);
+                    old.Dispose();
+                    _splash?.BringToFront();
+                }
+            }
+        }
         catch (Exception e) when (e is WebView2RuntimeNotFoundException or System.Runtime.InteropServices.COMException or InvalidOperationException)
         {
+            if (IsDisposed) return;
+            Program.WriteLogLine("WebView2 did not start: " + e.Message.ReplaceLineEndings(" "));
             EndSplash();
             TaskDialog.ShowDialog(this, new TaskDialogPage
             {

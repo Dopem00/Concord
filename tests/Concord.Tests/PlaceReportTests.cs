@@ -121,7 +121,7 @@ public static class PlaceReportTests
         Assert.Equal("001000:Skyrim.esm", a.Place.Id, "id");
         Assert.Equal("Skyrim", a.Place.World, "world");
         Assert.Equal("Old Farm Lands", a.Place.Location, "location");
-        Assert.Equal("No mod changes this place. It is as the game made it.", a.Say, "say");
+        Assert.Equal("Concord found no mod that changes this place.", a.Say, "say");
         Assert.Equal("land,objects,navmesh,light", string.Join(',', a.Kinds.Select(k => k.Kind)), "kinds");
         Assert.Equal(0, a.Kinds.Sum(k => k.Rows.Count), "rows");
         Assert.Equal("The ground has the game's own shape.", Kind(a, "land").Say, "land");
@@ -245,7 +245,7 @@ public static class PlaceReportTests
         var a = b.Ask("5,-3");
         Assert.True(a.Tears.Single().InGame, "in the game");
         Assert.True(a.Tears[0].Say.EndsWith("The game's own files have this gap too."), a.Tears[0].Say);
-        Assert.Equal("No mod changes this place. It is as the game made it.", a.Say, "not in the sentence");
+        Assert.Equal("Concord found no mod that changes this place.", a.Say, "not in the sentence");
     }
 
     [Test]

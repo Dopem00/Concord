@@ -41,6 +41,57 @@ public static class PublishScriptTests
             Assert.Contains("param=" + name + "\r\n", output + "\r\n", "publish.ps1 has -" + name);
     }
 
+    /// <summary>25 Dec 2026: Nexus locked the 0.2.3 file because a zip (Concord Companion's) was inside Concord's zip.</summary>
+    [Test]
+    public static void A_package_with_any_archive_in_it_is_refused()
+    {
+        var check = Path.Combine(Repo(), "tools", "check-package.ps1");
+        var dir = Directory.CreateTempSubdirectory("concord-package-").FullName;
+        try
+        {
+            var pack = Path.Combine(dir, "Concord");
+            Directory.CreateDirectory(Path.Combine(pack, "companion"));
+            File.WriteAllText(Path.Combine(pack, "README.md"), "a text");
+            File.WriteAllText(Path.Combine(pack, "short"), "PK");
+            string Zip(string name) { var z = Path.Combine(dir, name); System.IO.Compression.ZipFile.CreateFromDirectory(pack, z, System.IO.Compression.CompressionLevel.Fastest, true); return z; }
+            var (exit, output) = PowerShell("-File", check, pack);
+            Assert.Equal(0, exit, "a folder without an archive passes: " + output);
+            var good = Zip("good.zip");
+            (exit, output) = PowerShell("-File", check, good);
+            Assert.Equal(0, exit, "and so does its zip: " + output);
+
+            string[] bad = ["ConcordCompanion-0.2.3.zip", "a.7z", "b.rar", "c.gz", "d.cab", "e.BSA"];
+            foreach (var f in bad) File.WriteAllText(Path.Combine(pack, "companion", f), "x");
+            File.Copy(good, Path.Combine(pack, "companion", "renamed.dat"));
+            File.WriteAllText(Path.Combine(pack, "companion", "tar.dat"), new string('x', 257) + "ustar" + new string('x', 20));
+            File.WriteAllBytes(Path.Combine(pack, "companion", "zst.dat"), [0x28, 0xB5, 0x2F, 0xFD, 0]);
+            foreach (var what in new[] { pack, Zip("bad.zip") })
+            {
+                (exit, output) = PowerShell("-File", check, what);
+                Assert.Equal(1, exit, "refused: " + output);
+                foreach (var f in bad.Concat(["renamed.dat", "tar.dat", "zst.dat"])) Assert.Contains(f, output, "names " + f);
+                Assert.False(output.Contains("README.md", StringComparison.Ordinal), "and nothing else: " + output);
+            }
+            Directory.CreateDirectory(Path.Combine(dir, "empty"));
+            Assert.Equal(1, PowerShell("-File", check, Path.Combine(dir, "empty")).Exit, "an empty folder is no package");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Test]
+    public static void The_companion_is_a_download_of_its_own()
+    {
+        var script = File.ReadAllText(Path.Combine(Repo(), "publish.ps1"));
+        Assert.False(System.Text.RegularExpressions.Regex.IsMatch(script, @"(Copy|Move)-Item[^\r\n]*\$companion"), "publish.ps1 does not put the companion into the package");
+        int before = script.IndexOf("& $check $pack", StringComparison.Ordinal), zips = script.IndexOf("ZipArchiveMode]::Create", StringComparison.Ordinal), after = script.IndexOf("& $check $zip", StringComparison.Ordinal);
+        Assert.True(before > 0 && before < zips && zips < after, "it checks the folder before it zips, and the zip");
+        foreach (var f in new[] { "README.md", "companion/README.md" })
+        {
+            var text = File.ReadAllText(Path.Combine(Repo(), f));
+            Assert.False(text.Contains(@"companion\ConcordCompanion-", StringComparison.Ordinal) || text.Contains("inside the Concord zip", StringComparison.Ordinal), f + " does not send people into Concord's zip for it");
+        }
+    }
+
     [Test]
     public static void The_folder_people_unzipped_is_the_one_above_app()
     {

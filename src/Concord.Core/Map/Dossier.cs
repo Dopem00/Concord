@@ -186,7 +186,7 @@ public static class Dossier
         foreach (var u in ctx.Unlinked.Where(u => u.Mod.Equals(mod, StringComparison.OrdinalIgnoreCase)))
             health.Add($"- script {u.Script}: {u.Verdict} - {u.Why}");
         foreach (var m in ctx.MissingFragments.Where(m => pluginSet.Contains(m.Plugin)))
-            health.Add($"- missing fragment script {m.Script} ({m.Records.Count} record(s){(m.SourceShipped.Count > 0 ? ", source shipped" : "")}): {Short(string.Join("; ", m.Records.Take(Lim(3))), 140)}");
+            health.Add($"- missing fragment script {(m.Unused == null ? "" : "(no fault) ")}{m.Script} ({m.Records.Count} record(s){(m.SourceShipped.Count > 0 ? ", source shipped" : "")}): {Short(string.Join("; ", m.Records.Take(Lim(3))), 140)}{(m.Unused == null ? "" : $" - {m.Unused}")}");
         if (cat != null)
         {
             foreach (var a in cat.Animations.Where(a => a.BehaviorFilePresent == false))
@@ -215,7 +215,7 @@ public static class Dossier
         }
         foreach (var d in ctx.DllsFor(mod).Where(d => d.Verdict is "refused" or "unknown" ||
                                                      d.Log != null && !d.Log.StartsWith("loaded correctly") && d.Verdict != "helper"))
-            health.Add($"- SKSE plugin {d.File} will not load or did not: {d.Why}{(d.Log != null ? $"; SKSE log: \"{d.Log}\"" : "")}");
+            health.Add($"- SKSE plugin {d.File} {(d.Verdict == "unknown" && d.Log == null ? "could not be judged" : "will not load or did not")}: {d.Why}{(d.Log != null ? $"; SKSE log: \"{d.Log}\"" : "")}");
         foreach (var g in (ctx.Audio?.Findings ?? []).Where(f => f.Level == "bad" && f.Mod.Equals(mod, StringComparison.OrdinalIgnoreCase))
                      .GroupBy(f => f.What).Take(3))
             health.Add($"- Sound files the game may not play: {g.Count()} - {g.Key} (e.g. {g.First().File})");

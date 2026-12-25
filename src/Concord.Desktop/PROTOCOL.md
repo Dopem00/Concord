@@ -24,11 +24,11 @@ DESIGN 4.7); `message` is the technical detail.
 |---|---|---|---|
 | `hello` | - | `protocol, app, concord{exe, found, version}, capabilities[], settings, settingsNote?, running, open?` (settingsNote: why the window started with the default settings; open: what the window was started to show, as the event `open`, told once) | first call of the page |
 | `settings.get` | - | settings | |
-| `settings.set` | `patch{mode?, internet?, showCommands?, largerText?, reduceMotion?, checkOnStart?}` | settings | other keys: `bad-field` (tool paths and the list have their own requests) |
+| `settings.set` | `patch{mode?, internet?, showCommands?, lightTheme?, largerText?, reduceMotion?, checkOnStart?, aiApps?, skip?}` | settings | `skip`: `{row, on}`, one Get ready row skipped or brought back for the list the window shows (no list yet: `bad-field`); the answer has `skipped`, the row ids. Other keys: `bad-field` (tool paths and the list have their own requests) |
 | `settings.pickTool` | `tool: housecarl\|resaver` | settings, or `{cancelled}` | native picker; houseCARL must be `housecarl-mcp.exe` |
 | `settings.clearTool` | `tool` | settings | |
 | `workspace.use` | `instance, profile` | `{workspace{instance,profile,root}, running}` | root = `<instance>\Concord\<profile>` (Concord's default place, passed as `--workspace` on every command) |
-| `run` | `args[]`, `token?`, `track?`, `steps?[]`, `allowNexusOnce?`, `job?`, `step?` | `{runId, argv, online, queued, waiting, was?}` | `waiting`: the line that says what it waits for, null when it starts at once; then events `run.*`; see Runs |
+| `run` | `args[]`, `token?`, `track?`, `steps?[]`, `allowNexusOnce?`, `job?`, `step?`, `patient?` | `{runId, argv, online, queued, waiting, was?}` | `waiting`: the line that says what it waits for, null when it starts at once; `patient` = "Try again with more time": houseCARL may take up to an hour for an answer; then events `run.*`; see Runs |
 | `run.preview` | `args[]`, `allowNexusOnce?` | `{exe, argv, env, online, needsToken}` | the exact command line (Show commands, dialogs); runs nothing |
 | `stop` | `runId` | `{runId, result: gentle\|killed\|ended}` | cancel file, 10 s, then the whole tree |
 | `runs.current` | - | `{runs[], adopted}` | `adopted`: a check an earlier window started that still runs (gui\running.json, gui\running-plugins.json), the plugin check first when two do |
@@ -58,6 +58,16 @@ A new page: when the page hears nothing any more the window puts a new one in it
 answers `jobs: [{key, job, online, tokens}]`, the checks of the page before that are not over. The new page asks for their
 steps again with `run` and the same `job` (the key) and `step` (its number); a step that was started before is not started
 again: the answer names the run that is there and `was: {state: queued|running|ended, seconds, end?}`, `end` = the fields of `run.exit`.
+
+A closed window: a check whose every step only reads the list is also kept in `gui\left-checks.json` (Bridge/LeftChecks.cs)
+until it is over. The next start hands it over the same way, in `hello` or in `workspace.use` (`jobs`), under a new key, with
+`job.resumed` = the numbers of the steps that were still missing. A step is done when the window saw it end well, or when its
+own result files are newer than its start; one that still runs is waited for. When that one ends without a
+result, its `run.exit` has the `errorKey` `again`, and the page asks for the step once more. A step that was started twice
+without a result ends as failed and waits for the person. When modlist.txt or plugins.txt changed since, or the check is
+older than 12 hours, every step is missing. The check of another window that is still open is not handed over; a stopped one
+is gone. The check asks Nexus nothing unless Settings > Internet allows it. `runs.keep` answers `kept`: whether the check
+would go on. The event `jobs.left` (`jobs`) hands checks over when the list was opened again without a question of the page.
 
 `drop.route` also takes `target: logs` (Settings' Game logs folder zone): the dropped folder, or a log file's folder, is set
 with `concord tools set logs` and the answer is `{target: logs, how: dropped, path, logs}`.

@@ -18,13 +18,15 @@ public sealed record CrashSignature(string Exception, string Module, string Offs
     public string? IdKey => AddressId != null ? $"{Exception}@{Module.ToLowerInvariant()}#{AddressId}" : null;
 
     /// <summary>The same crash: the same place (by offset, or by Address Library id when both have one) and the same
-    /// exception (an empty one matches any).</summary>
+    /// exception (an empty one, or one Crash Logger gave no name, matches any).</summary>
     public bool Matches(CrashSignature o)
     {
-        if (Exception.Length > 0 && o.Exception.Length > 0 && !Exception.Equals(o.Exception, StringComparison.OrdinalIgnoreCase)) return false;
+        if (Named(Exception) && Named(o.Exception) && !Exception.Equals(o.Exception, StringComparison.OrdinalIgnoreCase)) return false;
         if (!Module.Equals(o.Module, StringComparison.OrdinalIgnoreCase)) return false;
         return Offset == o.Offset || AddressId != null && AddressId == o.AddressId;
     }
+
+    private static bool Named(string exception) => exception.Length > 0 && !exception.Equals(CrashLogs.UnnamedException, StringComparison.OrdinalIgnoreCase);
 
     public override string ToString() => Key;
 }

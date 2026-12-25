@@ -27,19 +27,22 @@ public static partial class Program
         catch (InvalidOperationException e) { return Fail(e.Message); }
     }
 
+    private static WontStartInput StartInput(Workspace ws, Dictionary<string, string> o) => new()
+    {
+        MyGames = MyGames(o),
+        Marks = SinceGood.ReadMarks(SinceGood.MarksFile(ws.Root)),
+        CatalogDir = NexusCatalogLocation.Resolve(),
+    };
+
     private static int RunWontStartCheck(Workspace ws, Dictionary<string, string> o)
     {
-        var r = WontStart.Run(new Instance(ws.Config.Instance).Profile(ws.Config.Profile), new WontStartInput
-        {
-            MyGames = MyGames(o),
-            Marks = SinceGood.ReadMarks(SinceGood.MarksFile(ws.Root)),
-            CatalogDir = NexusCatalogLocation.Resolve(),
-        });
+        var r = WontStart.Run(new Instance(ws.Config.Instance).Profile(ws.Config.Profile), StartInput(ws, o));
         var json = System.Text.Json.JsonSerializer.Serialize(r, Json.Options);
-        AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "wontstart.json"), json);
+        var file = Path.Combine(ws.StateDir, "wontstart.json");
         var md = Path.Combine(ws.StateDir, "wontstart.md");
-        AtomicFile.WriteAllText(md, WontStart.Render(r));
-        if (o.ContainsKey("json")) { Console.WriteLine(json); return 0; }
+        // not kept is an error at the end too: the window draws the file, and must not draw an older one
+        var kept = Kept(file, () => { AtomicFile.WriteAllText(file, json); AtomicFile.WriteAllText(md, WontStart.Render(r)); });
+        if (o.ContainsKey("json")) { Console.WriteLine(json); return kept ? 0 : 1; }
         Console.WriteLine(r.Answer);
         foreach (var f in r.Findings.Take(10))
         {
@@ -50,8 +53,8 @@ public static partial class Program
         }
         if (r.Findings.Count > 10) Console.WriteLine($"  and {r.Findings.Count - 10} more, in the file below");
         if (r.Stops + r.May == 0) foreach (var l in r.Logs) Console.WriteLine($"  {l.Name}: {l.Path}{(l.There ? "" : " (not there)")}");
-        Console.WriteLine($"-> {md}");
-        return 0;
+        if (kept) Console.WriteLine($"-> {md}");
+        return kept ? 0 : 1;
     }
 
     internal static int RunWontStartOff(Workspace ws, Dictionary<string, string> o, ISet<string> running, DateTime now)
@@ -74,13 +77,13 @@ public static partial class Program
         var again = $"concord wontstart off {(plugin != null ? "--plugin" : "--needs")} \"{plugin ?? needs}\" --apply --sha {token}";
         if (!o.ContainsKey("apply"))
         {
-            AtomicFile.WriteAllText(md, Mo2Edit.Render(plan, false, null));
+            var kept = Kept(md, () => AtomicFile.WriteAllText(md, Mo2Edit.Render(plan, false, null)));
             if (o.ContainsKey("json")) { Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { applied = false, sha = token, plan }, Json.Options)); return 0; }
             Console.WriteLine("Preview: nothing has changed yet.");
             foreach (var l in plan.Lines) Console.WriteLine("  " + l);
             foreach (var w in plan.Warnings) Console.WriteLine("  Note: " + w);
             Console.WriteLine($"  run it with MO2 and the game closed: {again}");
-            Console.WriteLine($"-> {md}");
+            if (kept) Console.WriteLine($"-> {md}");
             return 0;
         }
         if (o.GetValueOrDefault("sha") is not { Length: > 0 } sha || sha == "true") return Fail("look at the preview first: the same command without --apply. It gives the code for --sha");
@@ -89,7 +92,7 @@ public static partial class Program
         var reason = o.GetValueOrDefault("reason") is { } why ? Ledger.Clean(why, 300) : Ledger.Own(plan.Lines[0], 300);
         var s = Mo2Edit.Apply(plan, ws.StateDir, Path.Combine(ws.BackupsDir, "mo2"), Ledger.FileFor(ws.Root), profileDir, Mo2LockFile(ws, o), holder,
             reason, running, o.GetValueOrDefault("source") ?? "user", now);
-        AtomicFile.WriteAllText(md, Mo2Edit.Render(plan, true, s.Id));
+        Kept(md, () => AtomicFile.WriteAllText(md, Mo2Edit.Render(plan, true, s.Id)), "The change is made. Only its report could not be kept");
         if (o.ContainsKey("json")) { Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { applied = true, id = s.Id, backup = s.BackupDir, plan }, Json.Options)); return 0; }
         Console.WriteLine($"Done (change {s.Id}):");
         foreach (var l in plan.Lines) Console.WriteLine("  " + l);

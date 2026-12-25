@@ -40,6 +40,7 @@ public static class Fake
                         ["CONCORD_HOUSECARL"] = Environment.GetEnvironmentVariable("CONCORD_HOUSECARL"),
                         ["HouseCarl__Mo2InstanceDir"] = Environment.GetEnvironmentVariable("HouseCarl__Mo2InstanceDir"),
                         ["CONCORD_WORKSPACE"] = Environment.GetEnvironmentVariable("CONCORD_WORKSPACE"),
+                        ["CONCORD_HC_WAIT_S"] = Environment.GetEnvironmentVariable("CONCORD_HC_WAIT_S"),
                         ["CONCORD_UTF8"] = Environment.GetEnvironmentVariable("CONCORD_UTF8"),
                     },
                 }.ToJsonString());
@@ -100,6 +101,14 @@ public static class Fake
                 return 0;
             case "sleep":
                 Thread.Sleep(TimeSpan.FromMinutes(5));
+                return 0;
+            case "read":
+                // a command that only reads and takes its time: ARG is "milliseconds|folder", one file there says when it ran
+                var (ms, notes) = (int.Parse(arg!.Split('|')[0]), arg.Split('|')[1]);
+                var began = DateTime.UtcNow.Ticks;
+                Thread.Sleep(ms);
+                File.WriteAllText(Path.Combine(notes, $"{Environment.ProcessId}.txt"), $"{args[0]}|{began}|{DateTime.UtcNow.Ticks}");
+                Console.WriteLine("answer " + args[0]);
                 return 0;
             case "slowwrite":
                 // a check that outlives its window: keeps writing to the (closed) pipes, then writes its result file

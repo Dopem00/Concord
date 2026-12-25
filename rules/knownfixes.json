@@ -1,5 +1,5 @@
 {
-  "_about": "Known fixes: crash and log signatures that a published fix mod is made for. 'concord crashes' (and the session and save reports) name the fix BEFORE anything else when a signature matches. A crash matches when one 'crash' entry matches its location (module+offset as Crash Logger or Trainwreck writes it, e.g. SkyrimSE.exe+01B4D9F; a crash at an address in no module - a bad code pointer - is located at the first call-stack frame that names a module) and, when 'stack' is given, one 'stack' pattern is in the log, and every 'stack_all' pattern is too. Both search the WHOLE log text (call stack, registers, objects, the plugin list), not only the call stack: a DLL name such as SmoothCam.dll there means 'that DLL was loaded', and a frame name can also match an object line. A 'crash' entry is a pattern (any game build) or {at, runtime}: an offset of one game build (1.7.104, 1.6.1179, 1.6.1170, 1.6.640, 1.5.97, vr), matched only in a log written on that build (Crash Logger's 'Skyrim SSE v...' or Trainwreck's 'SkyrimSE v...' line), or {id, runtime}: the Address Library id Crash Logger writes behind the crash's frame ('-> 104661+0x2ED'), with the offset inside it or without ('12210': anywhere in that function). An id stays the same when an update moves the offset; runtime 'ae' is every build of 1.6 and 1.7, and 1.5.97 and vr have their own numbers, so an id always names its runtime. 'stack' takes the same three forms. Prefer an id and give {at, runtime} beside it for logs without ids (Trainwreck). 'dll' patterns match the SKSE plugin check's lines (concord dlls, verify): 'FILE: verdict basis: why' and 'Address Library: no versionlib-....bin'. 'papyrus' patterns match the Papyrus log's error groups ('Script: message'). LOOT's own fix suggestions (a message that links a page) are passed through by 'concord loot'. 'log' patterns match lines of a game or plugin log. Only what the fix's own page or a crash log we read proves; 'source' says which. 'own': made by Concord's author (said so plainly). A private rules pack's knownfixes.json adds entries; a pack setting '<id>_url' fills a link that is not public yet. 'installed_by': file names that prove the fix is installed (a DLL is looked up under SKSE/Plugins, a plugin in Data; the winning copy in the profile, whatever its mod folder is called, so an all-in-one bundle counts); without a match an enabled mod folder named like the fix counts. An installed fix is said as installed, with whether the crash came back after it, never as 'install'. 'causes': crashes whose cause is known but that no fix mod covers: the same 'match', 'mods' (each with the file that shows it is in the list) and 'say' / 'do' in plain words. It is said as 'known cause, check if you have both mods', never as a verdict.",
+  "_about": "Known fixes: crash and log signatures that a published fix mod is made for. 'concord crashes' (and the session and save reports) name the fix BEFORE anything else when a signature matches. A crash matches when one 'crash' entry matches its location (module+offset as Crash Logger or Trainwreck writes it, e.g. SkyrimSE.exe+01B4D9F; a crash at an address in no module - a bad code pointer - is located at the first call-stack frame that names a module) and, when 'stack' is given, one 'stack' pattern is in the log, and every 'stack_all' pattern is too. Both search the WHOLE log text (call stack, registers, objects, the plugin list), not only the call stack: a DLL name such as SmoothCam.dll there means 'that DLL was loaded', and a frame name can also match an object line. A 'crash' entry is a pattern (any game build) or {at, runtime}: an offset of one game build (1.7.104, 1.6.1179, 1.6.1170, 1.6.640, 1.5.97, vr), matched only in a log written on that build (Crash Logger's 'Skyrim SSE v...' or Trainwreck's 'SkyrimSE v...' line), or {id, runtime}: the Address Library id Crash Logger writes behind the crash's frame ('-> 104661+0x2ED'), with the offset inside it or without ('12210': anywhere in that function). An id stays the same when an update moves the offset; runtime 'ae' is every build of 1.6 and 1.7, and 1.5.97 and vr have their own numbers, so an id always names its runtime. 'stack' takes the same three forms. Prefer an id and give {at, runtime} beside it for logs without ids (Trainwreck). 'dll' patterns match the SKSE plugin check's lines (concord dlls, verify): 'FILE: verdict basis: why' and 'Address Library: no versionlib-....bin'. 'papyrus' patterns match the Papyrus log's error groups ('Script: message'). LOOT's own fix suggestions (a message that links a page) are passed through by 'concord loot'. 'log' patterns match lines of a game or plugin log. Only what the fix's own page or a crash log we read proves; 'source' says which. 'own': made by Concord's author (said so plainly). A private rules pack's knownfixes.json adds entries; a pack setting '<id>_url' fills a link that is not public yet. 'installed_by': file names that prove the fix is installed (a DLL is looked up under SKSE/Plugins, a plugin in Data; the winning copy in the profile, whatever its mod folder is called, so an all-in-one bundle counts); without a match an enabled mod folder named like the fix counts. 'beside': ids of other fixes that may match the same crash and work together with this one; the window then says so instead of 'use one of them, not both' (only when the page of one of them says it). An installed fix is said as installed, with whether the crash came back after it, never as 'install'. 'causes': crashes whose cause is known but that no fix mod covers: the same 'match', 'mods' (each with the file that shows it is in the list) and 'say' / 'do' in plain words. It is said as 'known cause, check if you have both mods', never as a verdict.",
   "fixes": [
     {
       "id": "papyrus-long-string",
@@ -8,7 +8,7 @@
       "own": true,
       "url": "https://www.nexusmods.com/skyrimspecialedition/mods/203904",
       "installed_by": ["PapyrusLongStringFix.dll", "DopemFixes.dll"],
-      "note": "1.1.0 adds SE 1.5.97 and VR beside AE",
+      "note": "for AE, SE 1.5.97 and VR since 1.1.0; the author has not tried VR in the game",
       "fixes": "the game cannot load a Papyrus string of 4096+ bytes from a save: the load crashes (SkyrimSE.exe+14AA7ED on 1.7.104) or the save does not load",
       "match": {
         "crash": [
@@ -31,7 +31,7 @@
       "own": true,
       "url": "https://www.nexusmods.com/skyrimspecialedition/mods/203747",
       "installed_by": ["DoorPathNullCellFix.dll", "DopemFixes.dll"],
-      "note": "1.0.2 works beside Creation Engine Tweaks' door cache",
+      "note": "since 1.0.2 it works beside Creation Engine Tweaks' door cache",
       "fixes": "an NPC's path search through a teleport door whose other side has no loaded cell: Mutex::Lock on a null cell (SkyrimSE.exe+01B4D9F on 1.7.104, TeleportDoorSearch on the stack)",
       "match": {
         "crash": [
@@ -152,7 +152,7 @@
       "author": "Yuof",
       "url": "https://www.nexusmods.com/skyrimspecialedition/mods/198155",
       "installed_by": ["CrashFixCompendium.dll"],
-      "note": "switch IsHostileToActor",
+      "note": "switch IsHostileToActor; Papyrus Tweaks NG has a fix for it too",
       "fixes": "a script calls Actor.IsHostileToActor(None)",
       "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*67984C$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*6797FB$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*68C30C$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*68C2BB$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*67BA7C$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*67BA2B$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*61FA5C$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*61FA0B$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*5E77A9$", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*5E7757$", "runtime": "1.5.97"}, {"at": "^SkyrimVR\\.exe\\+0*5EFEC9$", "runtime": "vr"}, {"at": "^SkyrimVR\\.exe\\+0*5EFE77$", "runtime": "vr"}], "stack": ["IsHostileToActor"]},
       "source": "Crash Fix Compendium's own write-up, github.com/Yuof/CrashFixCompendium docs/IsHostileToActor.md (why it crashes) and the mod's Nexus page (1.18.0), its list of addresses per game version"
@@ -605,7 +605,7 @@
       "installed_by": ["BGSWaterCollisionCrashFix.dll"],
       "note": "use it or Water Collision Crash Fix NG, not both",
       "fixes": "a waterfall's or placeable water's collision is freed when a cell unloads while a job thread still walks the water list",
-      "match": {"crash": [".+"], "stack_all": ["EXCEPTION_ACCESS_VIOLATION", "BGSWaterCollisionManager::bhk(Waterfall|PlaceableWater)"]},
+      "match": {"crash": [".+"], "stack_all": ["EXCEPTION_ACCESS_VIOLATION", "BGSWaterCollisionManager::bhk(Waterfall|PlaceableWater)", "BSJobs::JobThread"]},
       "source": "the mod's Nexus page (1.4.0): \"EXCEPTION_ACCESS_VIOLATION on a BSJobs::JobThread, object: BGSWaterCollisionManager::bhkWaterfall or ::bhkPlaceableWater\""
     },
     {
@@ -703,8 +703,8 @@
       "url": "https://www.nexusmods.com/skyrimspecialedition/mods/203356",
       "installed_by": ["KeyboardBufferCrashFix.dll"],
       "fixes": "clicking or Alt-Tabbing back into the game: the keyboard read fails and the game uses key presses it never got",
-      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*CDE0A2$", "runtime": "1.6.1170"}], "stack": ["BSWin32KeyboardDevice"]},
-      "source": "the author's README, github.com/kezc7/KeyboardBufferCrashFix (1.2.2): SkyrimSE.exe+0xCDE0A2 (ID 68782) with BSWin32KeyboardDevice; the address is AE 1.6.1170's (68782+0xF2 in Address Library)"
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*E128B2$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*CDFB52$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*CDE0A2$", "runtime": "1.6.1170"}], "stack": ["BSWin32KeyboardDevice"]},
+      "source": "the author's README, github.com/kezc7/KeyboardBufferCrashFix (1.2.2): SkyrimSE.exe+0xCDE0A2 (ID 68782) with BSWin32KeyboardDevice; the address is AE 1.6.1170's (68782+0xF2 in Address Library); 1.6.1179 and 1.7.104, which the fix supports too, have the same code there"
     },
     {
       "id": "combat-pathing-revolution-ng",
@@ -724,6 +724,183 @@
       "fixes": "a crash inside Maximum Carnage: it reaches for something that is not there",
       "match": {"crash": ["^maximum-carnage\\.dll\\+"], "stack_all": ["Tried to read memory at 0x0{6,}[0-9A-F]{1,4}\\b"]},
       "source": "the mod's Nexus page (2): an access violation inside maximum-carnage.dll that reads a near-null address; the guard covers the whole DLL"
+    },
+    {
+      "id": "ef-quit-leak-report",
+      "name": "SSE Engine Fixes (skse64 plugin)",
+      "author": "aers, Nukem and Ryan",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/17230",
+      "installed_by": ["EngineFixes.dll"],
+      "note": "take the file made for your game version; switch bGHeapLeakDetectionCrash in EngineFixes.toml, on by default",
+      "fixes": "a crash of the game's menu system, for example while the game closes: it wants to report a memory leak, and the code for that report is not in the game",
+      "match": {"crash": [{"id": "87837+0x50", "runtime": "ae"}, {"id": "87837+0x59", "runtime": "ae"}, {"at": "^SkyrimSE\\.exe\\+0*1193E50$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*1193E59$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*10EC0A0$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*10EC0A9$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*10EA550$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*10EA559$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*105DF80$", "runtime": "1.6.640"}, {"at": "^SkyrimSE\\.exe\\+0*105DF89$", "runtime": "1.6.640"}, {"id": "85757+0x50", "runtime": "1.5.97"}, {"id": "85757+0x59", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*FFFF00$", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*FFFF09$", "runtime": "1.5.97"}]},
+      "source": "the mod's source, github.com/aers/EngineFixesSkyrim64 (7.0.21), switch bGHeapLeakDetectionCrash: it takes out ID 87837 / 85757 +0x4B to +0x5B; the two instructions in there that can crash are +0x50 and +0x59 (read in the game's code)"
+    },
+    {
+      "id": "ef-no-ai-process",
+      "name": "SSE Engine Fixes (skse64 plugin)",
+      "author": "aers, Nukem and Ryan",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/17230",
+      "installed_by": ["EngineFixes.dll"],
+      "note": "take the file made for your game version; switch bNullProcessCrash in EngineFixes.toml, on by default",
+      "fixes": "the game checks the weapon of a character whose AI is not running",
+      "match": {
+        "crash": [
+          {"id": "39195+0x0", "runtime": "ae"},
+          {"at": "^SkyrimSE\\.exe\\+0*6EB4A0$", "runtime": "1.7.104"},
+          {"at": "^SkyrimSE\\.exe\\+0*6DAB20$", "runtime": "1.6.1179"},
+          {"at": "^SkyrimSE\\.exe\\+0*6D88F0$", "runtime": "1.6.1170"},
+          {"at": "^SkyrimSE\\.exe\\+0*67EAF0$", "runtime": "1.6.640"},
+          {"id": "39196+0x0", "runtime": "ae"},
+          {"at": "^SkyrimSE\\.exe\\+0*6EB4B0$", "runtime": "1.7.104"},
+          {"at": "^SkyrimSE\\.exe\\+0*6DAB30$", "runtime": "1.6.1179"},
+          {"at": "^SkyrimSE\\.exe\\+0*6D8900$", "runtime": "1.6.1170"},
+          {"at": "^SkyrimSE\\.exe\\+0*67EB00$", "runtime": "1.6.640"}
+        ],
+        "stack": [
+          {"id": "38899+0x71", "runtime": "ae"},
+          {"id": "38899+0xA1", "runtime": "ae"},
+          {"id": "47338+0x4C", "runtime": "ae"},
+          {"id": "47338+0x5B", "runtime": "ae"},
+          {"at": "SkyrimSE\\.exe\\+0*6DC911\\b", "runtime": "1.7.104"},
+          {"at": "SkyrimSE\\.exe\\+0*6DC941\\b", "runtime": "1.7.104"},
+          {"at": "SkyrimSE\\.exe\\+0*86B61C\\b", "runtime": "1.7.104"},
+          {"at": "SkyrimSE\\.exe\\+0*86B62B\\b", "runtime": "1.7.104"},
+          {"at": "SkyrimSE\\.exe\\+0*6CC051\\b", "runtime": "1.6.1179"},
+          {"at": "SkyrimSE\\.exe\\+0*6CC081\\b", "runtime": "1.6.1179"},
+          {"at": "SkyrimSE\\.exe\\+0*85867C\\b", "runtime": "1.6.1179"},
+          {"at": "SkyrimSE\\.exe\\+0*85868B\\b", "runtime": "1.6.1179"},
+          {"at": "SkyrimSE\\.exe\\+0*6C9E21\\b", "runtime": "1.6.1170"},
+          {"at": "SkyrimSE\\.exe\\+0*6C9E51\\b", "runtime": "1.6.1170"},
+          {"at": "SkyrimSE\\.exe\\+0*85644C\\b", "runtime": "1.6.1170"},
+          {"at": "SkyrimSE\\.exe\\+0*85645B\\b", "runtime": "1.6.1170"},
+          {"at": "SkyrimSE\\.exe\\+0*670021\\b", "runtime": "1.6.640"},
+          {"at": "SkyrimSE\\.exe\\+0*670051\\b", "runtime": "1.6.640"},
+          {"at": "SkyrimSE\\.exe\\+0*7FC53C\\b", "runtime": "1.6.640"},
+          {"at": "SkyrimSE\\.exe\\+0*7FC54B\\b", "runtime": "1.6.640"}
+        ],
+        "stack_all": [
+          "Tried to read memory at 0x0{6,}F[08]\\b"
+        ]
+      },
+      "source": "the mod's source, github.com/aers/EngineFixesSkyrim64 (7.0.21), switch bNullProcessCrash: the calls that return to ID 38899 +0x71 and +0xA1 and to ID 47338 +0x4C and +0x5B hand an empty AI process to ID 39195 and 39196, which use it in their first instruction (read in the game's code)"
+    },
+    {
+      "id": "ef-face-morph-no-head",
+      "name": "SSE Engine Fixes (skse64 plugin)",
+      "author": "aers, Nukem and Ryan",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/17230",
+      "installed_by": ["EngineFixes.dll"],
+      "note": "take the file made for your game version; switch bFaceGenMorphDataHeadNullPtrCrash in EngineFixes.toml, on by default",
+      "fixes": "the game shapes a face whose head is missing, possibly after a decapitation",
+      "match": {"crash": [{"id": "26918+0x4C", "runtime": "ae"}, {"at": "^SkyrimSE\\.exe\\+0*43756C$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*43031C$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*4301DC$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*3F08EC$", "runtime": "1.6.640"}, {"id": "26343+0x4C", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*3D692C$", "runtime": "1.5.97"}], "stack_all": ["Tried to read memory at 0x0{6,}24\\b"]},
+      "source": "the mod's source, github.com/aers/EngineFixesSkyrim64 (7.0.21), switch bFaceGenMorphDataHeadNullPtrCrash: ID 26918 / 26343 at +0x4C"
+    },
+    {
+      "id": "ef-hit-without-weapon",
+      "name": "SSE Engine Fixes (skse64 plugin)",
+      "author": "aers, Nukem and Ryan",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/17230",
+      "installed_by": ["EngineFixes.dll"],
+      "note": "take the file made for your game version; switch bInitializeHitDataNullPtrCrash in EngineFixes.toml, on by default",
+      "fixes": "a melee hit lands at the moment the weapon is taken off",
+      "match": {"crash": [{"id": "44001+0x64", "runtime": "ae"}, {"at": "^SkyrimSE\\.exe\\+0*7EFD04$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*7DD284$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*7DB054$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*781144$", "runtime": "1.6.640"}], "stack_all": ["Tried to read memory at 0x0{6,}1A\\b"]},
+      "source": "the mod's source, github.com/aers/EngineFixesSkyrim64 (7.0.21), switch bInitializeHitDataNullPtrCrash: the repair in ID 44001; the crash is at +0x64, the first use of the missing weapon (read in the game's code)"
+    },
+    {
+      "id": "ef-armor-node",
+      "name": "SSE Engine Fixes (skse64 plugin)",
+      "author": "aers, Nukem and Ryan",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/17230",
+      "installed_by": ["EngineFixes.dll"],
+      "note": "take the file made for your game version; switch bCreateArmorNodeNullPtrCrash in EngineFixes.toml, on by default",
+      "fixes": "a slip in the game's own code that puts armor on a character: it uses something that is not there",
+      "match": {"crash": [{"id": "15712+0x58F", "runtime": "ae"}, {"at": "^SkyrimSE\\.exe\\+0*21D6FF$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*217C4F$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*217E1F$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*1D893F$", "runtime": "1.6.640"}], "stack_all": ["Tried to read memory at 0x0{6,}130\\b"]},
+      "source": "the mod's source, github.com/aers/EngineFixesSkyrim64 (7.0.21), switch bCreateArmorNodeNullPtrCrash: the repair in ID 15712 (CreateArmorNode); the crash is at +0x58F, the first use of the empty pointer (read in the game's code)"
+    },
+    {
+      "id": "ef-texture-load",
+      "name": "SSE Engine Fixes (skse64 plugin)",
+      "author": "aers, Nukem and Ryan",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/17230",
+      "installed_by": ["EngineFixes.dll"],
+      "note": "needs its version 7.0.18 or newer, the file for Skyrim 1.5.97; EngineFixes.log then names the texture; switch bTextureLoadCrash in EngineFixes.toml, on by default",
+      "fixes": "a picture (texture) cannot be loaded, and the game crashes instead of going on without it",
+      "match": {"crash": [{"id": "75509+0x6A", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*D6DDDA$", "runtime": "1.5.97"}]},
+      "source": "the mod's source, github.com/aers/EngineFixesSkyrim64 (7.0.21), switch bTextureLoadCrash: its EngineFixes.toml names the address: D6DDDA on 1.5.97; 1.6.1170 has this repair built in"
+    },
+    {
+      "id": "ef-light-list",
+      "name": "SSE Engine Fixes (skse64 plugin)",
+      "author": "aers, Nukem and Ryan",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/17230",
+      "installed_by": ["EngineFixes.dll"],
+      "note": "take the file made for your game version; switch bShadowSceneNodeNullPtrCrash in EngineFixes.toml, on by default",
+      "fixes": "the game goes through its lights and comes to one that is already deleted and empty",
+      "match": {"crash": [{"id": "106342+0x16", "runtime": "ae"}, {"at": "^SkyrimSE\\.exe\\+0*150E416$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*14A35E6$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*14A2546$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*13DC426$", "runtime": "1.6.640"}, {"id": "99708+0x16", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*12BACB6$", "runtime": "1.5.97"}], "stack_all": ["Tried to read memory at 0x0{6,}18\\b"]},
+      "source": "the mod's source, github.com/aers/EngineFixesSkyrim64 (7.0.21), switch bShadowSceneNodeNullPtrCrash: ID 106342 / 99708 at +0x16; it repairs only an empty light (the game reads address 0x18), not one with leftovers in it"
+    },
+    {
+      "id": "shadow-scene-node-crash-fix",
+      "name": "Shadow Scene Node Crash Fix",
+      "author": "Bottle",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/193863",
+      "installed_by": ["ShadowSceneNodeCrashFix.dll"],
+      "beside": ["ef-light-list"],
+      "note": "works together with SSE Engine Fixes; its author tested it on Skyrim 1.6.1170",
+      "fixes": "likely this crash: after a change of place the game still uses a light that it has already deleted",
+      "match": {
+        "crash": [
+          {"id": "106342", "runtime": "ae"},
+          {"id": "99708", "runtime": "1.5.97"}
+        ],
+        "stack": [
+          "ShadowSceneNode"
+        ]
+      },
+      "source": "the mod's Nexus page (1.0.4): a crash log that lists ShadowSceneNode is likely this crash; its source, github.com/InTheBottle/SCN-Crash-fix, skips a deleted light before the game function ID 106342 / 99708 gets it. Engine Fixes covers one place in this function (+0x16) too"
+    },
+    {
+      "id": "thunder-crash-fix",
+      "name": "Fix - crash on thunder",
+      "author": "EvilCreator",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/202801",
+      "installed_by": ["ThunderDivideByZero.dll"],
+      "fixes": "a weather whose thunder is set up wrong: the game divides by zero when it wants to play the sound",
+      "match": {"crash": [{"id": "26235", "runtime": "ae"}, {"id": "25688", "runtime": "1.5.97"}, {"at": "^SkyrimSE\\.exe\\+0*4144F1$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*40D2B1$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*40D171$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*3CD621$", "runtime": "1.6.640"}], "stack_all": ["EXCEPTION_INT_DIVIDE_BY_ZERO"]},
+      "source": "the author's source, github.com/KonstantinLebedkov/Fix-crash-on-weather-sound (1.1.0): the division in ID 26235 / 25688; on AE it is at +0x371 (read in the game's code)"
+    },
+    {
+      "id": "block-condition-crash-fix",
+      "name": "Block Condition Freeze CTD Fix",
+      "author": "Kenny Leone",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/193168",
+      "installed_by": ["BlockingConditionFix.dll"],
+      "note": "its page does not say for which game versions it is made",
+      "fixes": "a spell or perk asks whether somebody is blocking, and there is nobody to ask",
+      "match": {"crash": [{"id": "37952+0x13", "runtime": "ae"}, {"at": "^SkyrimSE\\.exe\\+0*6AEF73$", "runtime": "1.7.104"}, {"at": "^SkyrimSE\\.exe\\+0*69E623$", "runtime": "1.6.1179"}, {"at": "^SkyrimSE\\.exe\\+0*69C3F3$", "runtime": "1.6.1170"}, {"at": "^SkyrimSE\\.exe\\+0*642603$", "runtime": "1.6.640"}], "stack_all": ["Tried to read memory at 0x0{6,}38\\b"]},
+      "source": "the mod's source, github.com/LeoneKingzz/ProjectBlockConditionFix: it answers \"not blocking\" when ID 37952 gets no character; the game reads the missing character at +0x13 (read in the game's code)"
+    },
+    {
+      "id": "precision-trail-crash-fix",
+      "name": "Precision Trail Crash Fix (PrecisionTrailFix)",
+      "author": "serval",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/204912",
+      "installed_by": ["PrecisionTrailFix.dll"],
+      "note": "for Precision 2.0.4, 2.0.5 and 2.0.6; the address in the log is known for 2.0.4",
+      "fixes": "fights with many characters and Precision's weapon trails: several swings start at once and damage the game's memory",
+      "match": {"crash": ["^Precision\\.dll\\+0*FDDC7$"]},
+      "source": "the mod's Nexus page (1.0.0): Precision.dll+FDDC7 with Precision 2.0.4, also reported in issue 7 of github.com/ersh1/Precision"
+    },
+    {
+      "id": "quest-journal-overhaul-crash-fix",
+      "name": "Quest Journal Overhaul - Crash Fix",
+      "author": "zhuabaobao123",
+      "url": "https://www.nexusmods.com/skyrimspecialedition/mods/199346",
+      "note": "tested by its author on SE 1.5.97 only; it replaces the DLL of Quest Journal Overhaul 1.2 or 1.3",
+      "fixes": "a crash after the quest log was opened and closed a few times with Quest Journal Overhaul",
+      "match": {"crash": [{"at": "^SkyrimSE\\.exe\\+0*EC825[0-9A-F]$", "runtime": "1.5.97"}], "stack_all": ["QuestJournalOverhaul\\.dll\\+0*1D745\\b"]},
+      "source": "the author's README, github.com/zhuabaobao123/skyrim-questjournal-entrylist-fix: SkyrimSE.exe+0EC825x with QuestJournalOverhaul.dll+001D745 on the stack"
     }
   ],
   "causes": [

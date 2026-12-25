@@ -6,7 +6,7 @@ using Concord.Core.Work;
 namespace Concord.Tests;
 
 /// <summary>The caches that save a command from re-reading what did not change: archive indexes (cache\bsa-index.bin)
-/// and file hashes (cache\hashes.json) - reuse, re-read after a change, and pruning of files that are gone.</summary>
+/// and file hashes (cache\file-hashes.json) - reuse, re-read after a change, and pruning of files that are gone.</summary>
 public static class ArchiveCacheTests
 {
     /// <summary>A minimal SE archive (v105, folder and file names stored) listing the given paths; contents are empty.</summary>
@@ -149,7 +149,7 @@ public static class ArchiveCacheTests
     {
         using var sb = new Sandbox();
         var ws = Workspace.Open(sb.Ws);
-        File.Delete(Path.Combine(ws.CacheDir, "hashes.json"));
+        foreach (var f in new[] { "hashes.json", "file-hashes.json" }) File.Delete(Path.Combine(ws.CacheDir, f));
         var keep = Path.Combine(sb.Root, "mods", "Config Mod", "SKSE", "Plugins", "ConfigMod.ini");
         var gone = Path.Combine(sb.Root, "mods", "Dll Mod", "SKSE", "Plugins", "DllMod.dll");
         var h = HashCache.Load(ws);

@@ -75,7 +75,9 @@ public static partial class Program
         return 0;
     }
 
-    private static void PrintPlace(PlaceAnswer a, string? asked)
+    private const int PlaceModsFew = 3, PlaceModsShown = 10;
+
+    internal static void PrintPlace(PlaceAnswer a, string? asked)
     {
         if (a.From != null) Console.WriteLine($"from {a.From}");
         if (a.Place is { } p)
@@ -85,6 +87,12 @@ public static partial class Program
         var since = a.Place == null ? null : a.Since ?? PlaceDates.Since(a, "all", null, "", now);
         if (since != null) Console.WriteLine(since.Say);
         Console.WriteLine(a.Say);
+        // many mods: all by name first, before the parts (a short answer shows only the start: McpServer.Shape). Rows are in load
+        // order and the last one wins, so it comes first
+        var who = a.Kinds.SelectMany(k => k.Rows.Where(r => r.Result != PlaceRow.Same).Reverse().Select(r => (Mod: r.Mod.Length > 0 ? r.Mod : r.Plugin, What: k.Kind + (r.Result == PlaceRow.Lost ? ", lost" : ""))))
+            .GroupBy(x => x.Mod, StringComparer.OrdinalIgnoreCase).ToList();
+        if (who.Count > PlaceModsFew)
+            Console.WriteLine($"By: {string.Join("; ", who.Take(PlaceModsShown).Select(g => $"{g.Key} ({string.Join(", ", g.Select(x => x.What).Distinct())})"))}{(who.Count > PlaceModsShown ? $"; and {who.Count - PlaceModsShown} more" : "")}.");
         foreach (var m in a.Matches.Take(PlaceMatchesShown)) Console.WriteLine($"  {m.Name}, {m.Kind}, {m.Where}: concord place {m.Ask}{(asked == null ? "" : asked.Contains(' ') ? $" --since \"{asked}\"" : $" --since {asked}")}");
         if (a.MatchCount > Math.Min(a.Matches.Count, PlaceMatchesShown)) Console.WriteLine($"  and {a.MatchCount - Math.Min(a.Matches.Count, PlaceMatchesShown)} more: type more of the name");
         foreach (var t in a.Tears) Console.WriteLine($"  {t.Say}");

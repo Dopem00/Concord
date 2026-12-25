@@ -9,8 +9,8 @@
     // a run that ended while no window watched: the host knows it ended, not how; its results are on the cards
     if (j.unwatched) return `<tr data-job="${esc(j.id)}"><td>${badge("grey", "Ended")}</td><td>${esc(j.title)}<br><span class="small muted">Its results are on the cards.</span></td><td class="muted small">${t}</td></tr>`;
     if (j.state === "done" && j.left) return `<tr data-job="${esc(j.id)}"><td>${badge("green", "Done")}</td><td>${esc(j.title)}<br><span class="small">Done without the plugin check. ${C.noHc.reason(j.left.error)}</span>
-      <details><summary class="small muted pointer">Technical detail</summary><div class="logtail detail mt6">${esc(C.errors.explain(Object.assign({ step: j.left.steps[0] }, j.left.error)).detail)}</div></details></td><td class="small">${C.noHc.button(j)}</td></tr>`;
-    if (j.state === "done") return `<tr data-job="${esc(j.id)}"><td>${badge("green", "Done")}</td><td>${esc(j.title)}</td><td class="muted small">${t}</td></tr>`;
+      <details><summary class="small muted pointer">Technical detail</summary><div class="logtail detail mt6">${esc(C.errors.explain(Object.assign({ step: j.left.steps[0] }, j.left.error)).detail)}</div></details></td><td class="small">${C.noHc.button(j)} <button class="btn ghost" data-action="copy-detail">Copy details</button></td></tr>`;
+    if (j.state === "done") return `<tr data-job="${esc(j.id)}"><td>${badge("green", "Done")}</td><td>${esc(j.title)}${j.steps.some((s) => (s.args || [])[0] === "hccheck" && s.state === "done") ? ` <a class="small" href="#card/plugins/hc">See what the plugin check found</a>` : ""}</td><td class="muted small">${t}</td></tr>`;
     if (j.state === "stopped") {
       const skipped = j.steps.filter((s) => s.state === "skipped" || s.state === "stopped").length;
       // once "the rest" was started after it, the button would only run it again (no-AI re-test 21 Dec, B14)
@@ -34,7 +34,9 @@
     // newest first, by when each ended (the kept checks of an earlier start come after this window's own in the list)
     const done = all.filter((j) => j.state !== "running" && new Date(j.ended || j.started).toDateString() === today)
       .map((j, k) => [j, k]).sort((p, q) => String(q[0].ended || q[0].started).localeCompare(String(p[0].ended || p[0].started)) || q[1] - p[1]).map(([j]) => j);
-    return `<h1>Running</h1><p class="muted">Long checks run in the background. You can keep using the window, or close it: a check that is running finishes, and the next start shows the result.</p>
+    // a check with a step that cannot go on later is not kept (runs.keep)
+    const lost = running.some((j) => j.notKept && j.steps.length > 1);
+    return `<h1>Running</h1><p class="muted">Long checks run in the background. You can keep using the window, or close it: the step that is running finishes, ${lost ? "but the steps after it do not start. Start the check again for them." : "and the next start of Concord does the steps that are missing."}</p>
       ${running.length ? running.map((j) => ui.progressRows(j, { log: true, logOpen: C.app.logOpen })).join("") : ui.emptyState({ title: "Nothing is running", body: "Check again on Home or on a card starts a check. It shows here with a bar per step." })}
       <div class="panel" data-part="finished"><h3>Finished today</h3>${done.length ? `<table><tbody>${done.map((j) => finishedRow(j, all)).join("")}</tbody></table>` : '<p class="muted small">No check has finished today.</p>'}</div>`;
   }

@@ -98,12 +98,12 @@ public static partial class TakeOut
             if (plugin == null) return null;
             return side.Records.TryGetValue(plugin, out var recs) && recs.TryGetValue(local, out var o) ? o : new Own("", "");
         }
-        static string Name(uint form, Own o) => o.Name.Length > 0 ? o.Name : form >> 24 == 0xFE ? $"xx{form & 0xFFF:X3}" : $"xx{form & 0xFFFFFF:X6}";
+        static string Id(uint form, Own o) => o.Name.Length > 0 ? o.Name : form >> 24 == 0xFE ? $"xx{form & 0xFFF:X3}" : $"xx{form & 0xFFFFFF:X6}";
         var changed = new HashSet<uint>();
-        var rows = new List<(string Sig, string Name)>();
+        var rows = new List<(string Sig, string Name, string Id)>();
         foreach (var c in f.Changes)
-            if (Of(c.Form) is { } o && changed.Add(c.Form)) rows.Add((o.Sig.Length > 0 ? o.Sig : TypeSig(c.Type), Name(c.Form, o)));
-        var pointed = f.FormIds.Distinct().Where(x => !changed.Contains(x)).Select(x => (Form: x, Own: Of(x))).Where(x => x.Own != null).Select(x => (x.Own!.Value.Sig, Name(x.Form, x.Own.Value))).ToList();
+            if (Of(c.Form) is { } o && changed.Add(c.Form)) rows.Add((o.Sig.Length > 0 ? o.Sig : TypeSig(c.Type), o.Title, Id(c.Form, o)));
+        var pointed = f.FormIds.Distinct().Where(x => !changed.Contains(x)).Select(x => (Form: x, Own: Of(x))).Where(x => x.Own != null).Select(x => (x.Own!.Value.Sig, Name: x.Own.Value.Title, Id: Id(x.Form, x.Own.Value))).ToList();
         s.Quests = Things(rows.Where(x => x.Sig == "QUST"));
         s.Items = Things(rows.Concat(pointed).Where(x => ItemKinds.Contains(x.Sig)));
         s.Changed = Things(rows.Where(x => x.Sig != "QUST" && !ItemKinds.Contains(x.Sig)));
@@ -181,9 +181,12 @@ public static partial class TakeOut
         return d;
     }
 
-    private static List<TakeOutThings> Things(IEnumerable<(string Sig, string Name)> rows) =>
+    /// <summary>The things by kind, named as the game names them; the id stands for a thing without a name, and beside the name
+    /// where two of a kind have the same one.</summary>
+    private static List<TakeOutThings> Things(IEnumerable<(string Sig, string Name, string Id)> rows) =>
         rows.GroupBy(x => Words(x.Sig)).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal)
-            .Select(g => new TakeOutThings(g.Key, g.Count(), g.Select(x => x.Name).Order(StringComparer.OrdinalIgnoreCase).Take(MaxNames).ToList())).ToList();
+            .Select(g => new TakeOutThings(g.Key, g.Count(), g.GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+                .SelectMany(same => same.Select(x => x.Name.Length == 0 ? x.Id : same.Count() == 1 ? x.Name : $"{x.Name} ({x.Id})")).Order(StringComparer.OrdinalIgnoreCase).Take(MaxNames).ToList())).ToList();
 
     /// <summary>The save's own number for a kind of record, for an id the plugin does not have.</summary>
     private static string TypeSig(byte type) => type switch

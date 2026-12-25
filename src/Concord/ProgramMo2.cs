@@ -161,20 +161,20 @@ public static partial class Program
         var md = Path.Combine(ws.StateDir, "mo2-set.md");
         if (!o.ContainsKey("apply"))
         {
-            AtomicFile.WriteAllText(md, Mo2Edit.Render(plan, false, null));
+            var kept = Kept(md, () => AtomicFile.WriteAllText(md, Mo2Edit.Render(plan, false, null)));
             if (o.ContainsKey("json")) { Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { applied = false, plan }, Json.Options)); return 0; }
             Console.WriteLine("Preview: nothing has changed yet.");
             foreach (var l in plan.Lines) Console.WriteLine("  " + l);
             foreach (var w in plan.Warnings) Console.WriteLine("  Note: " + w);
             Console.WriteLine("  run it: the same command with --apply (MO2 and the game closed). Undo works only until you open MO2 again");
-            Console.WriteLine($"-> {md}");
+            if (kept) Console.WriteLine($"-> {md}");
             return 0;
         }
         var holder = o.GetValueOrDefault("holder") ?? PrivatePack.Setting("mo2_holder") ?? Mo2Change.DefaultHolder;
         var reason = o.GetValueOrDefault("reason") is { } why ? Ledger.Clean(why, 300) : Ledger.Own(string.Join(" ", plan.Lines.Take(1)), 300);
         var s = Mo2Edit.Apply(plan, ws.StateDir, Path.Combine(ws.BackupsDir, "mo2"), Ledger.FileFor(ws.Root), profileDir, Mo2LockFile(ws, o), holder,
             reason, running, o.GetValueOrDefault("source") ?? "user", now);
-        AtomicFile.WriteAllText(md, Mo2Edit.Render(plan, true, s.Id));
+        Kept(md, () => AtomicFile.WriteAllText(md, Mo2Edit.Render(plan, true, s.Id)), "The change is made. Only its report could not be kept");
         if (o.ContainsKey("json")) { Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { applied = true, id = s.Id, backup = s.BackupDir, plan }, Json.Options)); return 0; }
         Console.WriteLine($"Done (change {s.Id}):");
         foreach (var l in plan.Lines) Console.WriteLine("  " + l);
@@ -317,7 +317,8 @@ public static partial class Program
         var plan = Mo2Edit.Plan(profileDir, "mod", mod, false, null, null, _ => null, _ => []);
         var lockFile = Mo2LockFile(ws, o);
         if (Mo2Change.Open(ws.StateDir) is { } open)
-            throw new InvalidOperationException($"nothing undone: an MO2 change is open ({open.Id}: {open.Reason}) - 'concord mo2 end' or 'concord mo2 rollback' first");
+            throw new InvalidOperationException($"nothing undone: an MO2 change is open ({open.Id}: {open.Reason}) - 'concord mo2 end' or 'concord mo2 rollback' first. {Mo2Change.HowToFinish(ws.StateDir)}");
+        Mo2Change.FreeOwn(ws.StateDir, lockFile, now);
         if (Mo2Lock.Holder(lockFile) is { } held) throw new InvalidOperationException($"nothing undone: {Mo2Lock.HeldHelp(held, lockFile)}");
         return () =>
         {

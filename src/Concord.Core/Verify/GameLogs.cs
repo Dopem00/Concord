@@ -35,6 +35,8 @@ public sealed class GameLogs
 
     private static readonly Regex Stamp = new(@"^\[(\d{2}/\d{2}/\d{4} - \d{2}:\d{2}:\d{2}[AP]M)\]\s?(.*)$");
     private static readonly Regex BridgeLine = new(@"^\[Concord bridge ([^\]]+)\] (.*)$");
+    private static readonly Regex PathLine = new(@"^plugin ([^(]*\\.+?\.dll) (?:\(|does not appear)", RegexOptions.IgnoreCase);
+    private static readonly Regex NoLoad = new(@"^couldn't load plugin (.+?\.dll) \(Error", RegexOptions.IgnoreCase);
     private static readonly Regex OurScript = new(@"\b(CB_\w+|CC_Chronicle\w*)\b", RegexOptions.IgnoreCase);
 
     /// <summary>The "My Games\Skyrim Special Edition" folder: the parent of SKSE's log folder.</summary>
@@ -44,16 +46,18 @@ public sealed class GameLogs
     {
         var g = new GameLogs { MyGames = myGames ?? DefaultMyGames() };
         ReadPapyrus(g, Path.Combine(g.MyGames, "Logs", "Script", "Papyrus.0.log"), since);
-        ReadSkse(g, Path.Combine(g.MyGames, "SKSE", "skse64.log"));
+        ReadSkse(g, SkseLog(g.MyGames) ?? Path.Combine(g.MyGames, "SKSE", "skse64.log"));
         ReadSkyrimNet(g, Path.Combine(g.MyGames, "SKSE", "SkyrimNet.log"));
         return g;
     }
 
+    private static string? SkseLog(string myGames) =>
+        new[] { "skse64.log", "sksevr.log" }.Select(f => Path.Combine(myGames, "SKSE", f)).FirstOrDefault(File.Exists);
+
     /// <summary>SKSE's log alone (the logging check: did a crash logger load), without the long Papyrus log; null = no log.</summary>
     public static GameLogs? ReadSkse(string myGames)
     {
-        var file = Path.Combine(myGames, "SKSE", "skse64.log");
-        if (!File.Exists(file)) return null;
+        if (SkseLog(myGames) is not { } file) return null;
         var g = new GameLogs { MyGames = myGames };
         ReadSkse(g, file);
         return g;
@@ -140,12 +144,18 @@ public sealed class GameLogs
                 checkedDlls.Add(Path.GetFileName(line[16..].Trim()));
                 continue;
             }
+            if (NoLoad.Match(line) is { Success: true } no) { results[Path.GetFileName(no.Groups[1].Value)] = line; continue; }
             if (!line.StartsWith("plugin ", StringComparison.OrdinalIgnoreCase)) continue;
             var dll = checkedDlls.FirstOrDefault(d => line.Length > 7 + d.Length && line.Substring(7, d.Length).Equals(d, StringComparison.OrdinalIgnoreCase) && line[7 + d.Length] == ' ');
+            // SKSE for 1.5.97 and VR names the whole path
+            if (dll == null && PathLine.Match(line) is { Success: true } m && Path.GetFileName(m.Groups[1].Value) is var name)
+                dll = checkedDlls.FirstOrDefault(d => d.Equals(name, StringComparison.OrdinalIgnoreCase));
             if (dll != null) results[dll] = line;
         }
         // "plugin X.dll (00000000 00000000) no version data 0": SKSE found no plugin exports - a helper library, not a plugin
-        var helpers = checkedDlls.Where(d => results.TryGetValue(d, out var res) && res.Contains("no version data", StringComparison.OrdinalIgnoreCase)).ToList();
+        // (SKSE for 1.5.97 and VR: "does not appear to be an SKSE plugin")
+        var helpers = checkedDlls.Where(d => results.TryGetValue(d, out var res) && (res.Contains("no version data", StringComparison.OrdinalIgnoreCase) ||
+            res.Contains("does not appear to be an SKSE plugin", StringComparison.OrdinalIgnoreCase))).ToList();
         g.SkseHelpers.AddRange(helpers);
         g.SkseChecked = checkedDlls.Count - helpers.Count;
         g.SkseDlls.AddRange(checkedDlls);

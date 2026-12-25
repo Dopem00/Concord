@@ -31,6 +31,10 @@ public sealed record KnownFix(string Id, string Name, string Author, bool Own, s
     /// Data), whatever the mod folder is called: an all-in-one bundle or a renamed folder counts too.</summary>
     public IReadOnlyList<string> InstalledBy { get; init; } = [];
 
+    /// <summary>Ids of other fixes that may match the same crash and work beside this one ("beside"): a window that shows
+    /// both does not tell the player to use only one of them.</summary>
+    public IReadOnlyList<string> Beside { get; init; } = [];
+
     /// <summary>"KNOWN FIX: name by author (page) - what it fixes (note)".</summary>
     public string Line => $"KNOWN FIX: {Name} by {Author}{(Url.Length > 0 ? $" ({Url})" : " (not on a public page yet)")} - {Fixes}{(Note.Length > 0 ? $" ({Note})" : "")}";
 }
@@ -53,8 +57,10 @@ public sealed record KnownFixRef(string Id, string Name, string Url, bool Own, s
     /// False: an archive, a match by folder name or a check without a crash; the answer then names the fix as installed
     /// and says nothing about older or newer (Grok p351 (2)).</summary>
     public bool OrderKnown { get; init; }
+    /// <summary>Ids of other fixes for the same crash that work beside this one (<see cref="KnownFix.Beside"/>); null = none named.</summary>
+    public IReadOnlyList<string>? Beside { get; init; }
 
-    public static KnownFixRef Of(KnownFix f) => new(f.Id, f.Name, f.Url, f.Own, f.Line, f.Source);
+    public static KnownFixRef Of(KnownFix f) => new(f.Id, f.Name, f.Url, f.Own, f.Line, f.Source) { Beside = f.Beside.Count > 0 ? f.Beside : null };
 
     /// <summary>With the installed check on the profile's files; lastCrash = the group's newest crash (null: not a crash).</summary>
     public static KnownFixRef Of(KnownFix f, Vfs.VirtualData? data, DateTime? lastCrash = null)
@@ -93,7 +99,7 @@ public sealed record KnownCause(KnownFix Match, string Say, string Do, IReadOnly
 public sealed record KnownCauseRef(string Id, string Title, string Say, string Do, string Source, List<CauseMod> Mods)
 {
     public static KnownCauseRef Of(KnownCause c, Vfs.VirtualData? data) => new(c.Match.Id, c.Match.Name, c.Say, c.Do, c.Match.Source,
-        c.Mods.Select(m => m with { In = data?.Winner(m.File)?.Layer }).ToList());
+        c.Mods.Select(m => m with { In = data == null ? null : KnownFixes.Provides(m.File, data)?.Layer }).ToList());
 
     /// <summary>"known cause, check if you have both mods" (or "the mod", "all 3 mods").</summary>
     public string Head => "known cause, check if you have " + Mods.Count switch { 1 => "the mod", 2 => "both mods", var n => $"all {n} mods" };
@@ -157,6 +163,7 @@ public static class KnownFixes
             {
                 Note = n["note"]?.GetValue<string>() ?? "", StackAll = R("stack_all"), Dll = R("dll"), Papyrus = R("papyrus"),
                 InstalledBy = (n["installed_by"] as JsonArray ?? []).Select(x => x?.GetValue<string>()).OfType<string>().ToList(),
+                Beside = (n["beside"] as JsonArray ?? []).Select(x => x?.GetValue<string>()).OfType<string>().ToList(),
             };
         }
         return byId.Values.ToList();
@@ -211,7 +218,7 @@ public static class KnownFixes
         {
             var rel = name.Contains('/') || name.Contains('\\') ? name
                 : Paths.Ext(name) is ".dll" ? "SKSE/Plugins/" + name : name;
-            if (data.Winner(rel) is not { } w) continue;
+            if (Provides(rel, data) is not { } w) continue;
             DateTime? at = null;
             if (w.Archive == null && File.Exists(w.FullPath))
             {
@@ -221,6 +228,50 @@ public static class KnownFixes
             return (w.Layer, rel.Replace('\\', '/'), at);
         }
         return data.LayerDirs.ContainsKey(f.Name) ? (f.Name, null, null) : null;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Vfs.VirtualData, Dictionary<string, Vfs.Provider?>> Hosted = new();
+
+    /// <summary>The mod whose copy of a file the game uses. An SKSE DLL also counts from a folder below SKSE\Plugins when a DLL the
+    /// game loads names that folder ("SKSE\Plugins\Legacy" in SKSE-Bridge.dll): such a loader starts the DLLs in it. A DLL in
+    /// any other folder there (a backup) is not used, so it does not count.</summary>
+    public static Vfs.Provider? Provides(string rel, Vfs.VirtualData data)
+    {
+        const string dir = "skse/plugins/";
+        if (data.Winner(rel) is { } w) return w;
+        var norm = Paths.Norm(rel);
+        if (!norm.StartsWith(dir, StringComparison.Ordinal) || Paths.Ext(norm) != ".dll" || norm.IndexOf('/', dir.Length) >= 0) return null;
+        var memo = Hosted.GetOrCreateValue(data);
+        lock (memo)
+        {
+            if (!memo.TryGetValue(norm, out var host)) memo[norm] = host = Find();
+            return host;
+        }
+
+        Vfs.Provider? Find()
+        {
+            var name = norm[(dir.Length - 1)..];
+            var below = data.Files.Where(f => f.Value.Count > 0 && f.Value[^1].Loose && f.Key.Length > dir.Length + name.Length - 1 &&
+                f.Key.StartsWith(dir, StringComparison.Ordinal) && f.Key.EndsWith(name, StringComparison.Ordinal)).ToList();
+            if (below.Count == 0) return null;
+            var loaders = data.Files.Where(f => f.Value.Count > 0 && f.Value[^1].Loose && f.Key.StartsWith(dir, StringComparison.Ordinal) &&
+                f.Key.EndsWith(".dll", StringComparison.Ordinal) && f.Key.IndexOf('/', dir.Length) < 0).Select(f => f.Value[^1].FullPath).ToList();
+            return below.FirstOrDefault(b => loaders.Any(l => NamesFolder(l, "plugins/" + b.Key[dir.Length..^name.Length]))).Value?[^1];
+        }
+    }
+
+    /// <summary>Whether a DLL holds this folder as text (one or two bytes a letter, either slash), and not only as the start of
+    /// a longer name.</summary>
+    private static bool NamesFolder(string dll, string folder)
+    {
+        byte[] bytes;
+        try { bytes = File.ReadAllBytes(dll); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        if (bytes.Length < 2) return false;
+        return new[] { System.Text.Encoding.Latin1, System.Text.Encoding.Unicode }.Any(enc => new[] { 0, enc.GetByteCount("a") - 1 }.Distinct().Any(skip =>
+            Regex.IsMatch(enc.GetString(bytes, skip, bytes.Length - skip),
+                Regex.Escape(folder).Replace("/", @"[\\/]{1,2}") + @"(?![\w .-])",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)));
     }
 
     /// <summary>The game build a crash log was written on ("Skyrim SSE v1.7.104" by Crash Logger, "SkyrimSE v1.6.1170" by

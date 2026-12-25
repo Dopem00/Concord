@@ -36,6 +36,14 @@ public static class XfixCommon
     public static bool IsGenerated(string plugin) =>
         GeneratedPlugins.Contains(plugin) || plugin.StartsWith("xLODGen", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The program that makes this plugin's ground from the grounds of the whole list; null for any other plugin.</summary>
+    public static string? GroundTool(string plugin) =>
+        plugin.Equals("Groundskeeper.esp", StringComparison.OrdinalIgnoreCase) ? "Groundskeeper" :
+        plugin.StartsWith("Terrain Inspector - ", StringComparison.OrdinalIgnoreCase) ? "Terrain Inspector" : null;
+
+    /// <summary>A generated plugin, or one whose ground is: no mod's wish, and to be made again after a change below it.</summary>
+    public static bool MakesGround(string plugin) => IsGenerated(plugin) || GroundTool(plugin) != null;
+
     /// <summary>The patch files a port writes (and Duke's own), never read as input.</summary>
     public static bool IsPortPatch(string plugin) =>
         plugin.StartsWith("Concord - ", StringComparison.OrdinalIgnoreCase) && plugin.Contains(" Patch", StringComparison.OrdinalIgnoreCase) ||

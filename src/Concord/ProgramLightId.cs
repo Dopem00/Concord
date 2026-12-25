@@ -12,18 +12,19 @@ public static partial class Program
 {
     private static LightIdReport RunLightIdCheck(Workspace ws, Instance inst, Profile profile, RunLog log)
     {
-        string? Page(string mod)
-        {
-            var meta = ModMeta.Read(Path.Combine(inst.ModsDir, mod));
-            return int.TryParse(meta.ModId, out var id) && id > 0
-                ? $"https://www.nexusmods.com/{(string.Equals(meta.GameName, "Skyrim", StringComparison.OrdinalIgnoreCase) ? "skyrim" : "skyrimspecialedition")}/mods/{id}"
-                : null;
-        }
-        var r = LightId.Check(LightId.Active(profile), Page);
+        var r = LightId.Check(LightId.Active(profile), m => NexusPage(inst, m));
         Json.Write(LightId.FileFor(ws.StateDir), r);
         AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "lightid.md"), LightId.Render(r));
         log.Info("light IDs: " + LightId.Headline(r));
         return r;
+    }
+
+    private static string? NexusPage(Instance inst, string mod)
+    {
+        var meta = ModMeta.Read(Path.Combine(inst.ModsDir, mod));
+        return int.TryParse(meta.ModId, out var id) && id > 0
+            ? $"https://www.nexusmods.com/{(string.Equals(meta.GameName, "Skyrim", StringComparison.OrdinalIgnoreCase) ? "skyrim" : "skyrimspecialedition")}/mods/{id}"
+            : null;
     }
 
     private static int RunLightId(Workspace ws, Dictionary<string, string> o)

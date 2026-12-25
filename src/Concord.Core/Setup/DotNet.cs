@@ -175,7 +175,7 @@ public static class DotNet
                     Put(Path.Combine(Base, f), Path.Combine(f == Hostfxr ? fxr : shared, f));
                 // not whole (a file was taken away): made again; another Concord may have made it meanwhile
                 if (Directory.Exists(root) && !Whole(root, own)) Directory.Delete(root, true);
-                if (!Directory.Exists(root)) Directory.Move(making, root);
+                if (!Directory.Exists(root)) Util.SafeMove.Patient(() => Directory.Move(making, root));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             Away(making);

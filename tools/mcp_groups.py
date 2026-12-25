@@ -185,7 +185,7 @@ r, text = s.call("concord_ship", dict(W, action="deliver install", to="Concord G
 check("no elicitation: install asks first", "Nothing was done" in text and "confirm=" in text and not r["result"]["isError"], text)
 # the caller cannot approve on its own: any confirm= but the printed token gets the question again (never run here)
 r, text = s.call("concord_ship", dict(W, action="deliver install", to="Concord Groups Check", confirm="the user, in chat"))
-check("no elicitation: a self-made confirm= is refused", "Nothing was done" in text and "only the token" in text, text)
+check("no elicitation: a self-made confirm= is refused", "Nothing was done" in text and ("only the token" in text or "does not take a yes" in text), text)
 r, text = s.call("concord_ship", dict(W, action="deliver install", to="Concord Groups Check", confirm="ok-0000000000"))
 check("no elicitation: an unknown token is refused", "Nothing was done" in text, text)
 r, text = s.call("concord_decisions", dict(W, action="ask user"))

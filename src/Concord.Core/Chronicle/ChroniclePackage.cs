@@ -99,12 +99,14 @@ public static class ChroniclePackage
     public static ChronicleBuild Build(Workspace ws, MapContext ctx, Instance inst, SnLog? log, HouseCarlClient? hc, RunLog runLog)
     {
         var b = new ChronicleBuild { Dir = StagingDir(ws) };
+        var look = LookAt(ws, ctx.Data);
         var st = SnContent.Resolve(ctx.Data);
         b.Results.AddRange(Check(ws, ctx, log, hc, selectedOnly: true, st));
         var ready = b.Results.Where(r => r.Ready).ToList();
         foreach (var d in new[] { b.Dir, HeadersDir(ws) }) if (Directory.Exists(d)) Directory.Delete(d, true);
         var records = Path.Combine(ws.StagingDir, Package.RecordsName);
         if (File.Exists(records)) File.Delete(records);
+        if (File.Exists(Package.BasisFile(ws.StagingDir))) File.Delete(Package.BasisFile(ws.StagingDir));
         Directory.CreateDirectory(b.Dir);
         if (ready.Count == 0) { b.Problems.Add("no catalogue entry is ready (concord chronicle status)"); WriteReport(b, ws); return b; }
 
@@ -117,6 +119,7 @@ public static class ChroniclePackage
                 b.Problems.Add($"{script}.{fn} is not in the installed {(script == "SkyrimNetApi" ? "SkyrimNet" : "PapyrusUtil")} - the Chronicle needs it");
         var needs = Apis.ToDictionary(x => x, _ => (HashSet<string>?)null, StringComparer.OrdinalIgnoreCase);
         var headers = PexHeaders.Build(needs, ctx.Scripts, stock, b.Problems);
+        look.Scripts(ctx.Data, headers.Keys, Package.HouseCarlFolder);
         Directory.CreateDirectory(HeadersDir(ws));
         foreach (var (name, text) in headers) Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(HeadersDir(ws), name), text, new UTF8Encoding(false));
         if (b.Problems.Count > 0) { WriteReport(b, ws); return b; }
@@ -155,8 +158,23 @@ public static class ChroniclePackage
         Put("actions/Concord_ChronicleTell.yaml", ChronicleGen.TellAction(generator));
         Put("manifest.json", ChronicleGen.Manifest(ready, PluginFile, st.BaseVersion ?? "0.25.0", generator));
         Json.Write(records, ChronicleGen.PluginRecords());
+        look.Save(Package.BasisFile(ws.StagingDir));
         WriteReport(b, ws);
         return b;
+    }
+
+    /// <summary>What a build reads first: the chosen entries and the plugins they are for. The scripts it compiles against
+    /// follow once they are known.</summary>
+    internal static FreshLook LookAt(Workspace ws, Vfs.VirtualData v)
+    {
+        var look = new FreshLook();
+        look.File("the entries you chose", ChronicleSpecs.ChosenFile(ws));
+        foreach (var (spec, file, _) in ChronicleSpecs.Selected(ws))
+        {
+            look.File("entry " + spec.Type, file);
+            if (!string.IsNullOrEmpty(spec.Plugin)) look.Data(v, spec.Plugin, Package.HouseCarlFolder);
+        }
+        return look;
     }
 
     /// <summary>The compiled runtime has what SkyrimNet and the catalogue call, with the signatures they call it with.</summary>
@@ -220,7 +238,7 @@ public static class ChroniclePackage
     }
 
     public static List<string> Install(Workspace ws, Profile profile, RunLog log) =>
-        ModPackageInstaller.Install(Package, ws.StagingDir, ws.BackupsDir, profile, BridgePackage.Generator, log);
+        ModPackageInstaller.Install(Package, ws.StagingDir, ws.BackupsDir, profile, BridgePackage.Generator, log, ws.SeenAsBuilt(profile));
 
     public static List<string> SelfTest(Workspace ws, RunLog log) => ModPackageInstaller.SelfTest(Package, ws.StagingDir, log);
 }

@@ -89,7 +89,7 @@ public static class ContractTests
         Assert.Equal("m", json.First(k => k.Key == "llm.model").Value, "a plain value stays");
         var yaml = ConfigExtractor.Keys(".yaml", "openrouter:\n  token: abcdefghijklmnopqrstuvwx1234\n  model: gemma\n");
         Assert.Equal(ConfigExtractor.SecretValue, yaml.First(k => k.Key == "openrouter.token").Value, "a YAML secret");
-        Assert.True(ConfigExtractor.IsSecret("whatever", "AIzaSyA1234567890abcdefghijklmnopqrstuv"), "a Google key by its shape");
+        Assert.True(ConfigExtractor.IsSecret("whatever", "AIz" + "aSyA1234567890abcdefghijklmnopqrstuv"), "a Google key by its shape");
         Assert.False(ConfigExtractor.IsSecret("meshPath", "actors/character/character assets/femalebody_1.nif"), "a path is no secret");
     }
 

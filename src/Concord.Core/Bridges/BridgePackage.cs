@@ -85,12 +85,14 @@ public static class BridgePackage
     public static BridgeBuild Build(Workspace ws, MapContext ctx, Instance inst, SnLog? log, HouseCarlClient? hc, RunLog runLog)
     {
         var b = new BridgeBuild { Dir = StagingDir(ws) };
+        var look = LookAt(ws, ctx.Data);
         var st = SnContent.Resolve(ctx.Data);
         b.Results.AddRange(Check(ws, ctx, log, hc, selectedOnly: true, st));
         var ready = b.Results.Where(r => r.Ready).ToList();
         foreach (var d in new[] { b.Dir, HeadersDir(ws) }) if (Directory.Exists(d)) Directory.Delete(d, true);
         var records = Path.Combine(ws.StagingDir, "bridges-plugin.json");
         if (File.Exists(records)) File.Delete(records);
+        if (File.Exists(Package.BasisFile(ws.StagingDir))) File.Delete(Package.BasisFile(ws.StagingDir));
         Directory.CreateDirectory(b.Dir);
         if (ready.Count == 0 && BridgeMigrate.Chosen(ws).Count == 0)
         {
@@ -106,6 +108,7 @@ public static class BridgePackage
             if (exe == null) b.Problems.Add($"PapyrusCompiler.exe not found in {Path.Combine(inst.GamePath, "Papyrus Compiler")} (it ships with the Creation Kit)");
             b.Problems.AddRange(stock.Problems);
             var headers = BridgeGen.Headers(ready, ctx, stock, b.Problems);
+            look.Scripts(ctx.Data, headers.Keys, Package.HouseCarlFolder);
             Directory.CreateDirectory(HeadersDir(ws));
             foreach (var (name, text) in headers) Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(HeadersDir(ws), name), text, new UTF8Encoding(false));
             if (b.Problems.Count > 0) { WriteReport(b, ws); return b; }
@@ -137,6 +140,7 @@ public static class BridgePackage
                 Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(layer, "actions", a.Name + ".yaml"), BridgeGen.ActionYaml(r, a, Generator), new UTF8Encoding(false));
             }
         b.Migrated.AddRange(BridgeMigrate.Stage(ws, ctx, st, layer, b.Notes));
+        foreach (var (l, _) in b.Migrated) look.Data(ctx.Data, SnContent.Root + l.File, Package.HouseCarlFolder);
         foreach (var (l, target) in b.Migrated)
             if (good.SelectMany(r => r.Spec.Actions).Any(a => target.Equals($"actions/{a.Name}.yaml", StringComparison.OrdinalIgnoreCase)))
                 b.Problems.Add($"migrated {BridgeMigrate.Key(l)} lands on {target}, which a bridge action also writes");
@@ -145,8 +149,24 @@ public static class BridgePackage
                 "houseCARL - " + PatchName, PluginFile, st.BaseVersion ?? "0.25.0", Generator), new UTF8Encoding(false));
         // what houseCARL writes into the plugin at install (the same op shapes as the hand-built bridges in this setup)
         Json.Write(records, PluginRecords(good));
+        look.Save(Package.BasisFile(ws.StagingDir));
         WriteReport(b, ws);
         return b;
+    }
+
+    /// <summary>What a build reads first: the chosen bridges and the plugins they are for. The scripts they call follow once
+    /// they are known.</summary>
+    internal static FreshLook LookAt(Workspace ws, Vfs.VirtualData v)
+    {
+        var look = new FreshLook();
+        look.File("the bridges you chose", BridgeSpecs.ChosenFile(ws));
+        look.File("the older files you chose", BridgeMigrate.ChosenFile(ws));
+        foreach (var (spec, file, _) in BridgeSpecs.Selected(ws))
+        {
+            look.File("bridge " + spec.Id, file);
+            if (!string.IsNullOrEmpty(spec.Plugin)) look.Data(v, spec.Plugin, Package.HouseCarlFolder);
+        }
+        return look;
     }
 
     /// <summary>The compiled script really has each Execute function with the signature the action file maps.</summary>
@@ -228,7 +248,7 @@ public static class BridgePackage
 
     /// <summary>Installs the staged bridges (ModPackageInstaller: MO2 and the game closed, backups first).</summary>
     public static List<string> Install(Workspace ws, Profile profile, RunLog log) =>
-        ModPackageInstaller.Install(Package, ws.StagingDir, ws.BackupsDir, profile, Generator, log);
+        ModPackageInstaller.Install(Package, ws.StagingDir, ws.BackupsDir, profile, Generator, log, ws.SeenAsBuilt(profile));
 
     public static List<string> SelfTest(Workspace ws, RunLog log) => ModPackageInstaller.SelfTest(Package, ws.StagingDir, log);
 

@@ -16,6 +16,8 @@ public sealed record ModPackage(string PatchName, string StageName, string Recor
 {
     public string PluginFile => PatchName + ".esp";
     public string HouseCarlFolder => "houseCARL - " + PatchName;
+    /// <summary>What the staged build was made from (FreshLook): next to the stage, not in it, so it is not installed.</summary>
+    public string BasisFile(string stagingRoot) => Path.Combine(stagingRoot, StageName + "-built-from.json");
 }
 
 /// <summary>Installs a built ModPackage (rule A5: MO2 and the game closed; modlist / plugins / loadorder and the previous
@@ -24,10 +26,15 @@ public sealed record ModPackage(string PatchName, string StageName, string Recor
 /// the build; the mod is enabled at the top and the plugin activated before generated outputs that must load last.</summary>
 public static class ModPackageInstaller
 {
-    public static List<string> Install(ModPackage p, string stagingRoot, string backupsDir, Profile profile, string author, RunLog log) =>
-        !File.Exists(Path.Combine(profile.Path, Installer.Marker))
-            ? throw new InvalidOperationException($"'{profile.Name}' was not made by Concord - Concord installs only into a profile it made (concord deliver install --to NAME)")
-            : Core(p, stagingRoot, backupsDir, profile, log, checkBlockers: true, (modDir, recordsFile, lines) =>
+    /// <param name="asBuilt">The profile read the way the build read the list (without the mods the user ignores): the fresh look
+    /// compares with it. Null = the profile itself.</param>
+    public static List<string> Install(ModPackage p, string stagingRoot, string backupsDir, Profile profile, string author, RunLog log, Profile? asBuilt = null)
+    {
+        if (!File.Exists(Path.Combine(profile.Path, Installer.Marker)))
+            throw new InvalidOperationException($"'{profile.Name}' was not made by Concord - Concord installs only into a profile it made (concord deliver install --to NAME)");
+        if (Directory.Exists(Path.Combine(stagingRoot, p.StageName)))
+            FreshLook.Demand(p.BasisFile(stagingRoot), () => Vfs.VirtualData.Build(asBuilt ?? profile, new RunLog { Quiet = true }), p.BuildCommand);
+        return Core(p, stagingRoot, backupsDir, profile, log, checkBlockers: true, (modDir, recordsFile, lines) =>
         {
             using var hc = HouseCarlClient.Start();
             if (modDir == null)
@@ -42,6 +49,7 @@ public static class ModPackageInstaller
             lines.Add("houseCARL: " + string.Join(" | ", reply.Split('\n').Where(l => l.Contains(p.QuestEditorId)).Take(2).Select(l => l.Trim())));
             return modDir;
         });
+    }
 
     /// <summary>The install-test: a throwaway MO2 instance inside the workspace's staging folder, installed into twice (a
     /// first install and a rebuild over it) with a stand-in for houseCARL, then every promise of Install is checked.</summary>

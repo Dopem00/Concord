@@ -288,7 +288,7 @@ public static partial class Program
         }
         if (found.Count == 0)
         {
-            Console.WriteLine($"no clash on '{name}' in {string.Join(", ", mods.Select(m => m.Mod))}: no other plugin has the record, or its values are the same");
+            Console.WriteLine($"'{name}' is not among the clashes of {string.Join(", ", mods.Select(m => m.Mod))}. Try the editor id or the form id.");
             return 0;
         }
         foreach (var (mod, r) in found.Take(limit))

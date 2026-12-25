@@ -80,6 +80,7 @@ public static class XfixWrite
         "udr" => "Concord - UDR Override Patch",
         "relevel" => "Concord - Relevel Gear Patch",
         Clash.ClashPatch.Port => "Concord - Record Choices Patch",   // built by Clash.ClashPatch, no port of xfix write
+        Clash.LandBack.Port => "Concord - Lost Land Patch",          // built by Clash.LandBack
         var p => throw new InvalidOperationException($"xfix write: no patch for '{p}' (one of {string.Join(", ", Titles.Keys)})"),
     };
 
@@ -164,9 +165,17 @@ public static class XfixWrite
         };
         var file = Path.Combine(SessionsDir(stateDir), s.Id + ".json");
         // one stopped before anything was written: this folder is not that one's
-        foreach (var old in Changes(stateDir).Where(o => o.Unfinished == Writing && o.Outcome == null && o.Replaces == null && !Directory.Exists(o.ModDir)))
+        foreach (var old in Changes(stateDir).Where(o => o.Unfinished == Writing && o.Outcome == null && !Directory.Exists(o.ModDir) && !Directory.Exists(o.Kept) &&
+                                                         (o.Replaces == null || replaces == null && o.ModDir.Equals(dir, StringComparison.OrdinalIgnoreCase))))
         {
             (old.Outcome, old.Unfinished, old.Pid) = (LinkFix.NeverWritten, null, null);
+            Util.Json.Write(FileOf(stateDir, old.Id), old);
+        }
+        // one whose undo was stopped after the folder moved out: it is out, and the folder made now is not that one's
+        foreach (var old in Changes(stateDir).Where(o => o.Unfinished is Writing or Undoing && o.Outcome == null && !Directory.Exists(o.ModDir) && Directory.Exists(o.Kept) &&
+                                                         o.ModDir.Equals(dir, StringComparison.OrdinalIgnoreCase)))
+        {
+            (old.Outcome, old.Unfinished, old.Pid) = ($"undone {now:s}", null, null);
             Util.Json.Write(FileOf(stateDir, old.Id), old);
         }
         Util.Json.Write(file, s);
@@ -189,9 +198,9 @@ public static class XfixWrite
         }
         try { (s.Verified, s.ReadBack) = verify(plugin); }
         catch (Exception e) when (e is InvalidOperationException or IOException or InvalidDataException) { s.ReadBack = ["not read back: " + e.Message]; }
-        var entry = Ledger.Make("patch", $"{(IsChoices(s) ? "record choices patch" : "xEdit check patch")} {s.Plugin} ({s.Title}) in the new mod folder '{p.ModName}': {s.Edits} edit(s) in {s.Records} record(s), " +
+        var entry = Ledger.Make("patch", $"{Kind(s)} {s.Plugin} ({s.Title}) in the new mod folder '{p.ModName}': {s.Edits} edit(s) in {s.Records} record(s), " +
                                          "not on in MO2 yet", now, [plugin], [null],
-            IsChoices(s) ? "the user chose to put a mod's values back" : $"Concord's {s.Title} check found records to fix", source, null);
+            s.Port == Clash.ClashPatch.Port ? "the user chose to put a mod's values back" : s.Port == Clash.LandBack.Port ? "the user put lost land back" : $"Concord's {s.Title} check found records to fix", source, null);
         Ledger.Append(ledgerFile, [entry]);
         s.LedgerId = entry.Id;
         (s.Unfinished, s.Pid) = (null, null);
@@ -205,7 +214,7 @@ public static class XfixWrite
         return s;
     }
 
-    private static bool IsChoices(XfixWriteSession s) => s.Port == Clash.ClashPatch.Port;
+    private static string Kind(XfixWriteSession s) => s.Port switch { Clash.ClashPatch.Port => "record choices patch", Clash.LandBack.Port => "lost land patch", _ => "xEdit check patch" };
 
     internal static void RefuseWhileRunning(ISet<string> running, string what)
     {
@@ -233,9 +242,13 @@ public static class XfixWrite
         return s.Unfinished switch
         {
             Writing when Whole(s) => null,   // only the last mark is missing
+            // the plugin comes to its place in one piece: another one there is the player's edit
+            Writing when s.Replaces == null && File.Exists(Path.Combine(s.ModDir, s.Plugin)) => null,
             Writing when s.Replaces != null => $"Concord was stopped while it made the patch '{mod}' anew. Undo puts the earlier one back",
             Writing when Directory.Exists(s.ModDir) => $"Concord was stopped while it wrote the patch '{mod}'. Its mod folder is there, the patch in it is not whole",
-            Undoing when !Whole(s) => $"Concord was stopped while it took back the patch '{mod}'",
+            Writing when Directory.Exists(s.Kept) => $"Concord was stopped while it took back the patch '{mod}'",
+            // with the folder still in its place it had not begun, and the player may have edited it since
+            Undoing when !Directory.Exists(s.ModDir) => $"Concord was stopped while it took back the patch '{mod}'",
             Returning => $"Concord was stopped before the earlier patch '{mod}' was back in its place",
             _ => null,
         };
@@ -252,7 +265,8 @@ public static class XfixWrite
         if (s.Unfinished == Writing && !Directory.Exists(s.ModDir)) return (false, "Concord was stopped before it wrote anything");
         var plugin = Path.Combine(s.ModDir, s.Plugin);
         if (!File.Exists(plugin)) return (false, $"{plugin} is gone (moved or removed by hand)");
-        if (Ledger.Sha256(plugin) != s.Sha) return (false, $"{s.Plugin} has changed since it was written (edited in another tool?): undo would throw that away; remove its mod folder by hand");
+        if (Ledger.Sha256(plugin) is not { } sha) return (false, $"{plugin} cannot be read now: another program has it open. Close that program first");
+        if (sha != s.Sha) return (false, $"{s.Plugin} has changed since it was written (edited in another tool?): undo would throw that away; remove its mod folder by hand");
         return (true, "the patch is as it was written");
     }
 
@@ -270,22 +284,32 @@ public static class XfixWrite
         var (ok, why) = Undoable(s, stateDir);
         if (!ok) throw new InvalidOperationException($"xfix patch {id} cannot be undone: {why}");
         if (s.Unfinished == Returning) return Return();
-        var kept = s.Unfinished == Undoing && s.Kept != null ? s.Kept : Path.Combine(keptRoot, id, Path.GetFileName(s.ModDir));
-        // stopped before the patch it replaces was out: the folder there is still that one's
+        var kept = s.Unfinished != null && s.Kept != null ? s.Kept : Path.Combine(keptRoot, id, Path.GetFileName(s.ModDir));
+        // stopped before the patch it replaces was out: the folder there is still that one's, also when a stop between two drives
+        // left its copy in the backups
         var old = s.Unfinished == Writing && s.Replaces != null ? Session(stateDir, s.Replaces) : null;
-        if (Directory.Exists(s.ModDir) && !(old is { Outcome: null } && !Directory.Exists(old.Kept)))
+        if (Directory.Exists(s.ModDir) && old is not { Outcome: null })
         {
-            (s.Unfinished, s.Pid, s.Kept) = (Undoing, Environment.ProcessId, kept);
+            kept = Util.SafeMove.Free(kept);   // a stop on the way to another drive can leave a whole copy there
+            var before = (s.Unfinished, s.Pid, s.Kept);
+            (s.Unfinished, s.Pid, s.Kept) = (s.Unfinished ?? Undoing, Environment.ProcessId, kept);   // one that was never whole stays marked so
             Util.Json.Write(file, s);
-            Util.SafeMove.Folder(s.ModDir, kept);
+            try { Util.SafeMove.Folder(s.ModDir, kept); }
+            catch when (Directory.Exists(s.ModDir) && !Directory.Exists(kept))
+            {
+                // nothing moved: marked as begun, the next undo would not look whether the player edited it since
+                (s.Unfinished, s.Pid, s.Kept) = before;
+                Util.Json.Write(file, s);
+                throw;
+            }
         }
         else if (!Directory.Exists(kept))
         {
             s.Outcome = $"undone {now:s} (it was never written)";
             return Return();
         }
-        var entry = Ledger.Make("revert", $"undo {(IsChoices(s) ? "record choices patch" : "xEdit check patch")} {id}: the mod folder '{Path.GetFileName(s.ModDir)}' ({s.Plugin}) moved out of MO2's mods into {kept}",
-            now, [Path.Combine(kept, s.Plugin)], [s.Sha], IsChoices(s) ? "undo of a Concord record choices patch" : "undo of a Concord xEdit check patch", source, kept);
+        var entry = Ledger.Make("revert", $"undo {Kind(s)} {id}: the mod folder '{Path.GetFileName(s.ModDir)}' ({s.Plugin}) moved out of MO2's mods into {kept}",
+            now, [Path.Combine(kept, s.Plugin)], [s.Sha], $"undo of a Concord {Kind(s)}", source, kept);
         Ledger.Append(ledgerFile, [entry]);
         s.Outcome = $"undone {now:s}";
         s.Kept = kept;
@@ -319,15 +343,21 @@ public static class XfixWrite
 
     private static XfixWriteSession? Session(string stateDir, string id) => Util.Json.Read<XfixWriteSession>(FileOf(stateDir, id));
 
+    /// <summary>A patch that is not on record as out is in its place. Not when its whole copy is in the backups and the folder
+    /// there is without its plugin: a stop between two drives, and somebody else's folder.</summary>
+    internal static bool NeverLeft(XfixWriteSession s) => Directory.Exists(s.ModDir) && (File.Exists(Path.Combine(s.ModDir, s.Plugin)) || !Directory.Exists(s.Kept));
+
     /// <summary>Moves a patch that another one had replaced from the backups to its place again. False when it cannot: its
     /// folder is gone from the backups, or the place is taken.</summary>
     internal static bool BringBack(string stateDir, string ledgerFile, string id, string source, DateTime now)
     {
         var file = Path.Combine(SessionsDir(stateDir), id + ".json");
         if (!File.Exists(file) || Util.Json.Read<XfixWriteSession>(file) is not { Kept: { } kept } s) return false;
-        if (Directory.Exists(kept) == Directory.Exists(s.ModDir) || Work.Workspace.Elsewhere(stateDir, s.ModDir) != null) return false;
-        // in its place already: Concord was stopped before it went out, or after it was back
-        if (Directory.Exists(kept)) Util.SafeMove.Folder(kept, s.ModDir);
+        // in its place already: Concord was stopped before it went out, or after it was back (between two drives the copy in the
+        // backups is there too). One that is not on record as out never left, so what the player changed there stays
+        var there = Whole(s) || (s.Outcome == null ? NeverLeft(s) : Directory.Exists(s.ModDir) && !Directory.Exists(kept));
+        if (!there && (!Directory.Exists(kept) || Directory.Exists(s.ModDir)) || Work.Workspace.Elsewhere(stateDir, s.ModDir) != null) return false;
+        if (!there) Util.SafeMove.Folder(kept, s.ModDir);
         var entry = Ledger.Make("patch", $"the earlier patch {id} is back: the mod folder '{Path.GetFileName(s.ModDir)}' ({s.Plugin}) moved out of the backups",
             now, [Path.Combine(s.ModDir, s.Plugin)], [s.Sha], "the patch that replaced it was undone or not written", source, null);
         Ledger.Append(ledgerFile, [entry]);

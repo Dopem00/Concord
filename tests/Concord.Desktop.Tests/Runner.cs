@@ -36,11 +36,12 @@ public static class Program
         // a child run as the fake concord.exe (or the fake window of the lifetime test)
         if (Environment.GetEnvironmentVariable(Fake.ModeVar) is { Length: > 0 } mode) return Fake.Run(mode, args);
         if (args.Length > 0 && args[0] == "smoke") return Smoke.Run(args.Skip(1).ToArray());
-        // the user's own folders point into an empty temp folder for the whole run (children inherit it): no test reads or
-        // writes the real %LOCALAPPDATA%\Concord (window settings, last-workspace.txt) or WebView2 data
+        using var temp = new TestSupport.TestTemp();
+        // the user's own folders point into an empty temp folder for the whole run (children inherit it), and PATH holds Windows
+        // and .NET only: no test reads or writes the real %LOCALAPPDATA%\Concord (window settings, last-workspace.txt) or
+        // WebView2 data, and none reaches a program of this PC
         var home = Directory.CreateTempSubdirectory("concord-desktop-home-").FullName;
-        Environment.SetEnvironmentVariable("LOCALAPPDATA", Path.Combine(home, "AppData", "Local"));
-        Environment.SetEnvironmentVariable("HouseCarl__Mo2InstanceDir", null);
+        TestSupport.Fence.Up(home);
         Environment.SetEnvironmentVariable("CONCORD_OFFLINE", null);
         // a private pack in the source tree names this PC's real MO2 write lock: a child of a test takes one of its own
         Environment.SetEnvironmentVariable("CONCORD_MO2_LOCK", Path.Combine(home, "MO2_WRITE.lock"));

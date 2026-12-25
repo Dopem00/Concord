@@ -54,6 +54,8 @@ public static partial class Program
         try
         {
             return File.Exists(f) && Json.Read<HcCheckReport>(f) is { } hc && hc.Rows.All(r => new[] { "dangling", "missing_master", "missing_masters" }.All(c => r.Open.GetValueOrDefault(c) == 0))
+                // a plugin or a family nobody checked is no clean answer
+                && !hc.Rows.Any(r => r.Open.ContainsKey(HcCheck.UnreadPlugin)) && !hc.Notes.Any(n => n.Contains("did not check"))
                 ? new LinkFixPlan { Taken = hc.Taken } : null;
         }
         catch (InvalidDataException) { return null; }
@@ -61,20 +63,29 @@ public static partial class Program
 
     /// <summary>Talks to houseCARL for 'fixit links' (tests put their own here): read (formids -> records json), dryRun
     /// (patch name, ops -> refusal or null), apply (patch name, ops -> reply), check (plugin -> read-back line),
-    /// rows (plugin -> the check's rows of it, counted by LinkFix.ReadBackLine; used instead of check).</summary>
+    /// rows (plugin -> the check's rows of it, counted by LinkFix.ReadBackLine; used instead of check), readFrom (formids, plugin ->
+    /// the records as that plugin has them), look (formids -> short records json: is a link's target there now; read is used without it).</summary>
     internal sealed record LinkFixHouseCarl(Func<IReadOnlyList<string>, JsonNode?> Read, Func<string, JsonArray, string?> DryRun,
-        Func<string, JsonArray, string> Apply, Func<string, string?> Check, IDisposable? Process, Func<string, List<HcFinding>>? Rows = null);
+        Func<string, JsonArray, string> Apply, Func<string, string?> Check, IDisposable? Process, Func<string, List<HcFinding>>? Rows = null,
+        Func<IReadOnlyList<string>, string, JsonNode?>? ReadFrom = null,
+        Func<IReadOnlyList<string>, JsonNode?>? Look = null);
 
     internal static Func<LinkFixHouseCarl> LinkFixTools = () =>
     {
         var hc = HouseCarlClient.Start();
-        return new LinkFixHouseCarl(
-            ids => JsonNode.Parse(hc.CallTool("housecarl_records", new JsonObject
+        JsonNode? Records(IReadOnlyList<string> ids, string? source)
+        {
+            var q = new JsonObject
             {
                 ["formids"] = new JsonArray(ids.Select(x => (JsonNode)x).ToArray()),
                 ["project"] = new JsonObject { ["form"] = "everything", ["depth"] = 6 },
                 ["format"] = "json", ["max_chars"] = 2_000_000, ["limit"] = LinkFix.Batch,
-            }, TimeSpan.FromMinutes(10))),
+            };
+            if (source != null) q["source"] = source;
+            return JsonNode.Parse(hc.CallTool("housecarl_records", q, TimeSpan.FromMinutes(10)));
+        }
+        return new LinkFixHouseCarl(
+            ids => Records(ids, null),
             (patch, ops) =>
             {
                 try
@@ -104,7 +115,13 @@ public static partial class Program
                 }
                 catch (IOException e) { throw new InvalidOperationException("houseCARL's answer could not be read: " + e.Message); }
                 finally { File.Delete(file); }
-            });
+            },
+            Records,
+            ids => JsonNode.Parse(hc.CallTool("housecarl_records", new JsonObject
+            {
+                ["formids"] = new JsonArray(ids.Select(x => (JsonNode)x).ToArray()),
+                ["project"] = new JsonObject { ["form"] = "summary" }, ["format"] = "json", ["max_chars"] = 200_000, ["limit"] = LinkFix.Batch,
+            }, TimeSpan.FromMinutes(10))));
     };
 
     /// <summary>A dry run's reply that says it refused (a json "refused" / "error" member), or null when it was accepted.</summary>
@@ -156,7 +173,8 @@ public static partial class Program
             // dry-run under the name the patch will get (an earlier link fix still in mods keeps its own)
             var patch = modsDir != null ? LinkFix.PatchNameFor(modsDir) : LinkFix.PatchName;
             var plan = LinkFix.Plan(findings, report.Taken, plugins, repoint, max,
-                tools != null ? tools.Read : _ => null, tools != null ? ops => tools.DryRun(patch, ops) : null, p => modOf.GetValueOrDefault(p), DateTime.Now, masters, Concord.Core.Deps.MissingMaster.Last(ws.StateDir));
+                tools != null ? tools.Read : _ => null, tools != null ? ops => tools.DryRun(patch, ops) : null, p => modOf.GetValueOrDefault(p), DateTime.Now, masters, Concord.Core.Deps.MissingMaster.Last(ws.StateDir),
+                tools?.Look ?? tools?.Read);
             plan.Notes.InsertRange(0, notes);
             var md = Path.Combine(ws.StateDir, "linkfix.md");
             if (!apply)
@@ -183,7 +201,8 @@ public static partial class Program
             {
                 Json.Write(LinkFix.PlanFile(ws), plan);
                 AtomicFile.WriteAllText(md, LinkFix.Render(plan, null));
-                return Fail($"nothing written: the plan is not the one previewed (the list or the plugin check changed since). The new preview is in {md}; look at it and run --apply again");
+                return Fail($"nothing written: the plan is not the one previewed (the list or the plugin check changed since). The new preview is in {md}; look at it and run --apply again" +
+                            string.Concat(plan.Notes.Select(n => "\n  " + n)));
             }
             var source = o.GetValueOrDefault("source") ?? "user";
             var s = LinkFix.Apply(plan, modsDir ?? new Instance(ws.Config.Instance).ModsDir, ws.StateDir, Ledger.FileFor(ws.Root), Path.Combine(ws.BackupsDir, "linkfix"), running, tools!.Apply,

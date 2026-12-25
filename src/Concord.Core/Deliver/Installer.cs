@@ -417,9 +417,9 @@ public static class Installer
             if (Directory.Exists(dir) && !IsDelivery(dir))
                 throw new InvalidOperationException($"the mod folder {dir} was not made by Concord, so nothing was installed - rename that mod in MO2 and run the install again");
         // an install stopped half way: between the two renames the earlier delivery is only in .concord-old
-        if (Directory.Exists(old) && !Directory.Exists(mod)) Directory.Move(old, mod);
+        if (Directory.Exists(old) && !Directory.Exists(mod)) Util.SafeMove.Patient(() => Directory.Move(old, mod));
         foreach (var dir in new[] { building, old })
-            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            if (Directory.Exists(dir)) Util.SafeMove.Patient(() => Directory.Delete(dir, true));
         var backup = BackupDir(backupsDir, "deliver");
         var lines = new List<string> { $"target profile '{target.Name}'" };
 
@@ -442,9 +442,9 @@ public static class Installer
             Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(building, "meta.ini"), meta, new UTF8Encoding(false));
             CopyDir(stagingMod, building);
             Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(building, "meta.ini"), meta, new UTF8Encoding(false));
-            if (replaces) Directory.Move(mod, old);
-            try { Directory.Move(building, mod); }
-            catch when (replaces) { Directory.Move(old, mod); throw; }
+            if (replaces) Util.SafeMove.Patient(() => Directory.Move(mod, old));
+            try { Util.SafeMove.Patient(() => Directory.Move(building, mod)); }
+            catch when (replaces) { Util.SafeMove.Patient(() => Directory.Move(old, mod)); throw; }
         }
         catch
         {

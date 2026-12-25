@@ -130,6 +130,8 @@ public static class WontStart
         public List<string> Active = [];
         public readonly Dictionary<string, EspHeader> Heads = new(StringComparer.OrdinalIgnoreCase);
         public Version? Game;
+        /// <summary>.NET Script Framework is there: it writes the crash logs then (games before 1.6).</summary>
+        public volatile bool NetFramework;
         /// <summary>Skyrim VR: its own SKSE and Address Library, which the checks 2, 3 and 7 do not know.</summary>
         public bool Vr;
         /// <summary>Folders Windows did not open (no rights, a link to a place that is gone), and its words.</summary>
@@ -178,6 +180,12 @@ public static class WontStart
                         {
                             if (x is FileInfo) { if (EspHeader.IsPlugin(x.FullName)) plugins.Add(x.FullName); }
                             else if (x.Name.Equals("Root", Oic)) root = x.FullName;
+                            // Overwrite keeps its logs also when the mod is gone
+                            else if (x.Name.Equals("NetScriptFramework", Oic) && places[i].Layer != VirtualData.OverwriteLayer)
+                            {
+                                // a mod with a plugin for it has the folder too
+                                if (File.Exists(Path.Combine(x.FullName, "NetScriptFramework.config.txt"))) NetFramework = true;
+                            }
                             else if (x.Name.Equals("SKSE", Oic) && Path.Combine(x.FullName, "Plugins") is var sub && Directory.Exists(sub)) skse.AddRange(Directory.EnumerateFiles(sub));
                         }
                 }
@@ -514,6 +522,7 @@ public static class WontStart
         if (why == null && log == null) why = $"There is no SKSE log ({file}). SKSE writes it at every start, so it has not started the game yet, or it did not get that far.";
         else if (log is { SkseDlls.Count: 0 }) why = "SKSE's log names no plugin at all: SKSE stopped before it looked at them, or the log is cut off.";
         else if (log != null && OtherProfile(s, File.GetLastWriteTimeUtc(file)) is { } other) why = $"SKSE's log is from the profile \"{other}\", not from \"{s.Profile.Name}\".";
+        else if (log != null && SkseDlls.OtherGame(file, s.Inst.GamePath, s.R.Game, s.R.Skse) is { } stranger) why = stranger + ".";
         if (why != null)
         {
             s.Add(7, "skse-log", Unknown, "Which SKSE plugins load", why, "Try to start the game once through Mod Organizer, then check again.");
@@ -534,7 +543,8 @@ public static class WontStart
             }
             var f = s.Add(7, "skse-dll", May, $"{dll} did not load", $"It is in {In(at.Layer)}. SKSE's log of {At(written)} " +
                 (said.TryGetValue(dll, out var reason) ? $"says: {reason}." : "has no result for it, so SKSE may have stopped there."),
-                "Get the file of that mod for your game version, or turn the mod off.", at.Layer);
+                (reason?.Contains("couldn't be loaded by Windows") == true ? "A file it needs may be missing. The mod's page says what it needs, for example the Visual C++ runtime. If that does not help, turn the mod off."
+                    : "Get the file of that mod for your game version, or turn the mod off."), at.Layer);
             if (f.Mod != null) f.Fixes.Add(new($"Turn off {f.Mod}", ["mo2", "set", "--mod", f.Mod, "--off", "--with-plugins"]));
         }
         s.Done(7, $"SKSE's log of {At(written)} names none of your SKSE plugins as failed.");
@@ -558,7 +568,11 @@ public static class WontStart
             if (newest.File == null)
             {
                 // with a crash logger no log means no crash it could write down; without one it means nothing
-                if (!s.Dlls.ContainsKey("CrashLogger.dll") && !s.Dlls.ContainsKey("Trainwreck.dll"))
+                var none = !s.Dlls.ContainsKey("CrashLogger.dll") && !s.Dlls.ContainsKey("Trainwreck.dll");
+                if (none && (s.NetFramework || s.Dlls.ContainsKey("NetScriptFramework.Runtime.dll")) && LoggingCheck.NetFrameworkFor(s.R.Game))
+                    s.Add(8, "other-crash-logger", Unknown, "Whether the game crashed", ".NET Script Framework writes the crash logs of this list, into its own folder. Concord does not read those.",
+                        @"Look into NetScriptFramework\Crash (with Mod Organizer that is in Overwrite) and open the newest file there.");
+                else if (none)
                     s.Add(8, "no-crash-logger", Unknown, "Whether the game crashed", "There is no crash log, and no crash logger is in your list, so a crash leaves nothing to read.",
                         "Install Crash Logger SSE AE VR. It writes down what crashed.", link: LoggingCheck.CrashLoggerPage);
                 s.Done(8, "Your crash logger has written no crash log.");

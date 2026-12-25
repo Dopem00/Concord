@@ -49,6 +49,9 @@ public sealed record AiApp(string Id, string Name, bool Found, List<string> Foun
     /// called added by Concord, never removed by Remove (AI re-test 21 Dec, B2).</summary>
     public string? HouseCarlAt { get; init; }
     public bool HouseCarlByConcord { get; init; }
+
+    /// <summary>Claude Code: the folder Concord's plugin was added from (<see cref="AiApps.PluginMarketplaceDir"/>).</summary>
+    public string? PluginFrom { get; init; }
 }
 
 /// <summary>M22 detection, read only: one table of places per app (DESIGN 11.2, newest place first). Nothing is started;
@@ -123,6 +126,7 @@ public static class AiApps
                 // Codex's TOML too (C28): a block that starts a Concord in an old folder is noticed, not called "added"
                 ConcordAt = File.Exists(config.Path) ? ServerCommand(config.Path, config.Key, "concord") : null,
                 HouseCarlAt = File.Exists(config.Path) ? ServerCommand(config.Path, config.Key, "housecarl") : null,
+                PluginFrom = plugin == true ? PluginMarketplaceDir(env) : null,
             });
             // ours: Claude Code by connect.json's record of the command, Codex by Concord's marker block in config.toml
             if (id == "claude-code" && apps[^1].HouseCarlAt is { } hcAt)
@@ -176,9 +180,35 @@ public static class AiApps
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or Tomlyn.TomlException or InvalidOperationException) { return null; }
     }
 
+    /// <summary>The program of a server's command line, for a text: what stands behind it can be a key.</summary>
+    public static string Shown(string commandLine) =>
+        System.Text.RegularExpressions.Regex.Match(commandLine, @"^""?(?:cmd(?:\.exe)?""? /[ck] ""?)?[A-Za-z]:[\\/][^:""]*?\.(?:exe|cmd|bat|com)(?=""|\s|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m
+            ? m.Value.Trim('"') : commandLine.Split(' ')[0];
+
     /// <summary>Does a server's command line (<see cref="AiApp.ConcordAt"/>) start this concord.exe: the command itself, or
     /// one of its words that ends in .exe (a "cmd /c ..." wrapper), as the same full path.</summary>
-    public static bool Starts(string commandLine, string concordExe)
+    public static bool Starts(string commandLine, string concordExe) =>
+        StartsExe(commandLine, concordExe) || Starter(concordExe) is { } starter && StartsExe(commandLine, starter);
+
+    /// <summary>The concord.exe above app\ that starts this one (entries made with 0.2.1 or typed by hand name it). Only of the
+    /// same version: an old one beside a new app\ was left by an unzip that skipped a file in use, and is another Concord.</summary>
+    private static string? Starter(string concordExe)
+    {
+        if (System.IO.Path.GetDirectoryName(concordExe) is not { } dir || !System.IO.Path.GetFileName(dir).Equals("app", StringComparison.OrdinalIgnoreCase)) return null;
+        var starter = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(dir)!, System.IO.Path.GetFileName(concordExe));
+        try { return VersionOf(starter) is { } v && v == VersionOf(concordExe) ? starter : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static string? VersionOf(string exe) => File.Exists(exe) ? System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).FileVersion ?? "" : null;
+
+    /// <summary>The program a server's command line starts, when its full path is written there and no file is at that place (a
+    /// Concord folder that was deleted took its tools\ along); null when it is there or the line names no full path.</summary>
+    public static string? GoneProgram(string? commandLine) =>
+        commandLine != null && System.Text.RegularExpressions.Regex.Match(commandLine, @"^""?([A-Za-z]:[\\/][^:""]+?\.exe)(?=""|\s|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m &&
+        !File.Exists(m.Groups[1].Value) ? m.Groups[1].Value : null;
+
+    private static bool StartsExe(string commandLine, string concordExe)
     {
         static string Full(string p)
         {

@@ -17,6 +17,26 @@ public static class DocsTextTests
         return Assert.NotNull(d, "the repository").FullName;
     }
 
+    /// <summary>The pictures under docs/images a text links that are not there; a picture of another website does not count. GitHub tells upper and lower case apart.</summary>
+    internal static List<string> LostPictures(string text, IReadOnlySet<string> there) =>
+        Regex.Matches(text, @"(?<!https?://(?!raw\.githubusercontent\.com/|github\.com/)[^\s""<>]*)(?<![\w-])images[/\\]([\w. %()/-]+?\.(?:png|jpe?g|gif|webp|svg|mp4))", RegexOptions.IgnoreCase)
+            .Select(m => Uri.UnescapeDataString(m.Groups[1].Value)).Where(n => !there.Contains(n)).Distinct().ToList();
+
+    /// <summary>An old release note stays online: a picture it links must stay in docs/images too.</summary>
+    [Test]
+    public static void No_text_links_a_picture_that_is_gone()
+    {
+        var there = new HashSet<string>(["new.png", "a b.png"], StringComparer.Ordinal);
+        Assert.Equal("old.png, New.png, sub/s.png", string.Join(", ", LostPictures("![x](docs/images/old.png) <img src=\"https://raw.githubusercontent.com/a/b/main/docs/images/New.png\"> ![y](images/new.png) ![z](docs/images/a%20b.png) ![s](docs/images/sub/s.png) https://example.com/images/x.png", there)), "the check finds a lost one");
+
+        var repo = Repo();
+        var images = Path.Combine(repo, "docs", "images");
+        var real = new HashSet<string>(Directory.Exists(images) ? Directory.GetFiles(images, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(images, f).Replace('\\', '/')) : [], StringComparer.Ordinal);
+        var texts = Directory.Exists(Path.Combine(repo, "docs")) ? Directory.GetFiles(Path.Combine(repo, "docs"), "*.md", SearchOption.AllDirectories) : [];
+        foreach (var file in texts.Append(Path.Combine(repo, "CHANGELOG.md")).Append(Path.Combine(repo, "README.md")))
+            Assert.Equal("", string.Join(", ", LostPictures(File.ReadAllText(file), real)), Path.GetRelativePath(repo, file) + " links pictures that are not in docs/images");
+    }
+
     private static string PublicSkills(string repo) =>
         Directory.Exists(Path.Combine(repo, "plugin", "part1")) ? Path.Combine(repo, "plugin", "part1", "skills") : Path.Combine(repo, "plugin", "skills");
 
@@ -56,7 +76,7 @@ public static class DocsTextTests
         var text = File.ReadAllText(Path.Combine(Repo(), "README.md"));
         var at = text.IndexOf("## Safety", StringComparison.Ordinal);
         var safety = text[at..text.IndexOf("\n## ", at + 5, StringComparison.Ordinal)];
-        foreach (var c in new[] { "mo2 set", "mo2 queue", "hotkeys set", "redo apply", "plugin write --in-place", "xfix write", "darkface apply", "itm apply", "fixit links", "recipe apply", "clashes fix" })
+        foreach (var c in new[] { "mo2 set", "mo2 queue", "hotkeys set", "redo apply", "plugin write --in-place", "xfix write", "darkface apply", "itm apply", "fixit links", "recipe apply", "clashes fix", "land look" })
             Assert.Contains("`" + c + "`", safety, "Safety names it");
         foreach (var old in new[] { "never edits an existing mod", "never writes it", "only reads your list" })
             Assert.False(text.Contains(old), "no longer true: " + old);

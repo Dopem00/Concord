@@ -79,7 +79,7 @@ public static class Facts
         return new ModFacts(mod, rec.Version, newest,
             ctx.Unlinked.Count(u => u.Mod.Equals(mod, StringComparison.OrdinalIgnoreCase) && u.Verdict is "broken" or "broken-if-used"),
             ctx.Unlinked.Count(u => u.Mod.Equals(mod, StringComparison.OrdinalIgnoreCase) && u.Verdict == "partial"),
-            ctx.MissingFragments.Where(m => plugins.Contains(m.Plugin)).Sum(m => m.Records.Count),
+            ctx.MissingFragments.Where(m => m.Unused == null && plugins.Contains(m.Plugin)).Sum(m => m.Records.Count),
             cat?.Animations.Count(a => a.BehaviorFilePresent == false) ?? 0,
             cat?.Configs.Count(c => !c.Wins) ?? 0,
             (ctx.FilesByMod.GetValueOrDefault(mod) ?? []).Count(f => f.Wins && ModProfiler.Category(f.Rel) == "script"),

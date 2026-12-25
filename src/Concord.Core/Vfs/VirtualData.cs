@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Text;
 using Concord.Core.Formats;
 using Concord.Core.Mo2;
 using Concord.Core.Util;
@@ -5,7 +7,20 @@ using Concord.Core.Util;
 namespace Concord.Core.Vfs;
 
 /// <summary>Where one Data-relative path comes from: a loose file in a layer, or a file inside an archive.</summary>
-public sealed record Provider(string Layer, bool Loose, string FullPath, string? Archive);
+public sealed record Provider(string Layer, bool Loose, string FullPath, string? Archive)
+{
+    // the path of a listed file is put together when somebody asks: a command needs a few of a million
+    private readonly FolderFiles? _from;
+    private readonly int _file;
+    private string? _full = FullPath;
+
+    internal Provider(string layer, FolderFiles from, int file) : this(layer, true, null!, null) => (_from, _file) = (from, file);
+
+    public string FullPath { get => _full ??= _from!.FullPath(_from.FolderOf(_file), _file); init => _full = value; }
+
+    public bool Equals(Provider? other) => other != null && Layer == other.Layer && Loose == other.Loose && Archive == other.Archive && FullPath == other.FullPath;
+    public override int GetHashCode() => HashCode.Combine(Layer, Loose, FullPath, Archive);
+}
 
 /// <summary>The virtual Data folder MO2 builds for a profile.
 /// Layers, lowest first: the game's own Data folder, every enabled mod by priority, then overwrite.
@@ -44,32 +59,15 @@ public sealed class VirtualData
         layers.AddRange(profile.EnabledModsLowToHigh().Select(m => (m, Path.Combine(inst.ModsDir, m))));
         layers.Add((OverwriteLayer, inst.OverwriteDir));
 
-        // 1. loose files: every layer's folder is listed in parallel (disk-bound), then merged low -> high, so the
-        //    providers keep their precedence order
+        // 1. loose files: every layer's folder is listed through the file index (only what changed since the last command
+        //    is read again), then merged low -> high, so the providers keep their precedence order
         var archivesByName = new Dictionary<string, (string Layer, string Path)>(StringComparer.OrdinalIgnoreCase);
-        var listed = new List<(string Key, string Full)>?[layers.Count];
-        var hidden = new List<(string Key, string Full)>?[layers.Count];
-        var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 };
+        FolderFiles?[] listed;
         using (var meter = RunLog.Counting(log, "listing the mod folders", layers.Count, "folders"))
-        Parallel.For(0, layers.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount) }, i =>
-        {
-            var (name, dir) = layers[i];
-            if (!Directory.Exists(dir)) { meter.Tick(); return; }
-            var files = new List<(string, string)>();
-            foreach (var full in Directory.EnumerateFiles(dir, "*", opts))
-            {
-                var key = Paths.Norm(Path.GetRelativePath(dir, full));
-                if (name != GameLayer && key is "meta.ini") continue;
-                if (key.EndsWith(".mohidden")) // hidden in MO2: not part of the virtual Data folder
-                {
-                    if (key.Contains("/facegendata/", StringComparison.Ordinal)) (hidden[i] ??= []).Add((key, full));
-                    continue;
-                }
-                files.Add((key, full));
-            }
-            listed[i] = files;
-            meter.Tick();
-        });
+            listed = FileIndex.List(IndexCacheDir, layers.ConvertAll(l => l.Dir), () => meter.Tick());
+        var keys = new string[layers.Count][];
+        Parallel.For(0, layers.Count, i => keys[i] = listed[i] is { } files ? Keys(files) : []);
+        v.Files.EnsureCapacity(keys.Sum(k => k.Length));
         for (var i = 0; i < layers.Count; i++)
         {
             var (name, dir) = layers[i];
@@ -79,17 +77,26 @@ public sealed class VirtualData
                 if (name != OverwriteLayer) v.Warnings.Add($"layer folder missing: {name} ({dir})");
                 continue;
             }
-            foreach (var (key, full) in hidden[i] ?? []) v.HiddenFaces.Add((key, new Provider(name, true, full, null)));
-            foreach (var (key, full) in files)
+            if (files.Unread > 0) v.Warnings.Add($"{files.Unread} folder{(files.Unread == 1 ? "" : "s")} of {name} could not be read, so files in there are missing here: Windows refused access ({dir})");
+            for (var f = 0; f < keys[i].Length; f++)
             {
-                if (!v.Files.TryGetValue(key, out var list)) v.Files[key] = list = [];
-                list.Add(new Provider(name, true, full, null));
-                if (!key.Contains('/') && key.EndsWith(".bsa")) archivesByName[key] = (name, full); // later layer wins
+                var key = keys[i][f];
+                if (name != GameLayer && key is "meta.ini") continue;
+                var file = new Provider(name, files, f);
+                if (key.EndsWith(".mohidden", StringComparison.Ordinal)) // hidden in MO2: not part of the virtual Data folder
+                {
+                    if (key.Contains("/facegendata/", StringComparison.Ordinal)) v.HiddenFaces.Add((key, file));
+                    continue;
+                }
+                ref var list = ref CollectionsMarshal.GetValueRefOrAddDefault(v.Files, key, out _);
+                (list ??= new List<Provider>(1)).Add(file); // most paths have one provider
+                if (key.EndsWith(".bsa", StringComparison.Ordinal) && !key.Contains('/')) archivesByName[key] = (name, file.FullPath); // later layer wins
             }
         }
 
         // 2. which archives load: one per active plugin ("<stem>.bsa", "<stem> - *.bsa"), plus the INI archive lists
-        var order = ArchiveOrder(IniArchives(profile), ActivePluginsInOrder(profile, v), archivesByName.Keys);
+        var active = ActivePluginsInOrder(profile, v);
+        var order = ArchiveOrder(IniArchives(profile, active, v), active, archivesByName.Keys);
 
         // 3. archived files: low -> high archive order, all of them BELOW every loose file; an archive's index comes from
         //    the workspace cache unless the archive changed
@@ -119,6 +126,25 @@ public sealed class VirtualData
         index?.Save();
         log?.Info($"virtual Data: {v.Files.Count:N0} paths, {v.LoadedArchives.Count} archives loaded");
         return v;
+    }
+
+    /// <summary>Every file's normalised path (<see cref="Paths.Norm"/>), in the order of the list.</summary>
+    private static string[] Keys(FolderFiles files)
+    {
+        var keys = new string[files.Count];
+        for (var folder = 0; folder < files.Folders.Length; folder++)
+        {
+            var start = files.Folders[folder].Length == 0 ? "" : Paths.Norm(files.Folders[folder]) + "/";
+            for (var f = files.First[folder]; f < files.First[folder + 1]; f++)
+                keys[f] = files.Names == null && Ascii.IsValid(files.Utf8(f))
+                    ? string.Create(start.Length + files.Utf8(f).Length, (start, files, f), static (to, x) =>
+                    {
+                        x.start.CopyTo(to);
+                        Ascii.ToLower(x.files.Utf8(x.f), to[x.start.Length..], out _);
+                    })
+                    : start + files.Name(f).ToLowerInvariant();
+        }
+        return keys;
     }
 
     /// <summary>The archives that load, in order: the INI archive lists first, then per active plugin "&lt;stem&gt;.bsa" and
@@ -185,24 +211,33 @@ public sealed class VirtualData
         return result;
     }
 
-    /// <summary>sResourceArchiveList / sResourceArchiveList2 from the profile's (or the game's) Skyrim.ini.</summary>
-    private static List<string> IniArchives(Profile profile)
+    /// <summary>sResourceArchiveList / sResourceArchiveList2 from the profile's (or the game's) Skyrim.ini; a SkyrimCustom.ini
+    /// beside it wins. What the loose INI of an active plugin names comes on top: whether it replaces the list is not proven.</summary>
+    private static List<string> IniArchives(Profile profile, List<string> active, VirtualData v)
     {
         var candidates = new[]
         {
             Path.Combine(profile.Path, "skyrim.ini"),
             Path.Combine(Util.UserFolders.MyGames(), "Skyrim.ini"),
         };
-        var ini = candidates.FirstOrDefault(File.Exists);
+        // a profile without INI files of its own can still have old ones lying about
+        var settings = Path.Combine(profile.Path, "settings.ini");
+        var shared = string.Equals(Read(settings)?.Get("General", "LocalSettings"), "false", StringComparison.OrdinalIgnoreCase);
+        var ini = (shared ? candidates.Reverse() : candidates).FirstOrDefault(File.Exists);
         var list = new List<string>();
+        string[] keys = ["sResourceArchiveList", "sResourceArchiveList2"];
+        // these add to the list; one that another program holds open must not end the look
+        static IniFile? Read(string file)
+        {
+            try { return File.Exists(file) ? IniFile.Load(file) : null; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        }
+        static string[] Names(string? val) => (val ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         if (ini != null)
         {
             var f = IniFile.Load(ini);
-            foreach (var key in new[] { "sResourceArchiveList", "sResourceArchiveList2" })
-            {
-                var val = f.Get("Archive", key);
-                if (val != null) list.AddRange(val.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
-            }
+            var own = Read(Path.Combine(Path.GetDirectoryName(ini)!, "SkyrimCustom.ini"));
+            foreach (var key in keys) list.AddRange(Names(own?.Get("Archive", key) ?? f.Get("Archive", key)));
         }
         if (list.Count == 0)
             list.AddRange(["Skyrim - Misc.bsa", "Skyrim - Shaders.bsa", "Skyrim - Interface.bsa", "Skyrim - Animations.bsa",
@@ -210,6 +245,9 @@ public sealed class VirtualData
                 "Skyrim - Textures0.bsa", "Skyrim - Textures1.bsa", "Skyrim - Textures2.bsa", "Skyrim - Textures3.bsa",
                 "Skyrim - Textures4.bsa", "Skyrim - Textures5.bsa", "Skyrim - Textures6.bsa", "Skyrim - Textures7.bsa",
                 "Skyrim - Textures8.bsa", "Skyrim - Patch.bsa"]);
+        foreach (var plugin in active)
+            if (v.Winner(Path.ChangeExtension(plugin, ".ini")) is { Loose: true } w && Read(w.FullPath) is { } more)
+                foreach (var key in keys) list.AddRange(Names(more.Get("Archive", key)));
         return list;
     }
 }

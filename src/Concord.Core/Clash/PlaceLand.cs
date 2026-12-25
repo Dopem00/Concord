@@ -57,13 +57,21 @@ internal sealed class PlaceLand(PlaceIndex index, PlaceFind find)
                 if (h.Sig == Land && !h.Deleted)
                 {
                     var link = new ClashLink(v.Plugin, h);
-                    var heights = index.Read(link)?.Sub(Vhgt) is { } d ? Heights(d.Span) : null;
+                    if (index.Read(link) is not { } r) continue; // the index says which record it could not read
+                    var heights = r.Sub(Vhgt) is { } d ? Heights(d.Span) : null;
                     // most plugins hold a copy: keep one array for all of them
                     if (heights != null && found.FirstOrDefault(g => g.Heights != null && Same(g.Heights, heights)) is { } twin) heights = twin.Heights;
                     found.Add(new Ground(v.Plugin, link, heights));
                 }
         return _known[(world, x, y)] = found;
     }
+
+    /// <summary>The plugins that delete the ground on this grid square, in load order.</summary>
+    public List<int> DeletedBy(ulong world, int x, int y) =>
+        [.. find.OnGrid(world, x, y).SelectMany(c => c.Versions).Where(v => index.Kids(v.Plugin, v.Cell).Any(h => h.Sig == Land && h.Deleted)).Select(v => v.Plugin).Distinct().Order()];
+
+    /// <summary>The ground that is drawn: the last one. Null when that one has no heights, whatever an earlier one has.</summary>
+    public static Ground? Drawn(IEnumerable<Ground> all) => all.LastOrDefault() is { Heights: not null } g ? g : null;
 
     /// <summary>VHGT: a start height, then 33 x 33 steps. The first step of a row counts from the first point of the row below,
     /// the others from the point before.</summary>
@@ -100,7 +108,7 @@ internal sealed class PlaceLand(PlaceIndex index, PlaceFind find)
 
     /// <summary>Which quarters of the ground are not drawn (a mod hides them under a cave mouth or a city): bits south-west,
     /// south-east, north-west, north-east.</summary>
-    private int Hidden(ulong world, int x, int y, bool game)
+    internal int Hidden(ulong world, int x, int y, bool game)
     {
         if (_hidden.TryGetValue((world, x, y, game), out var known)) return known;
         var bits = 0;
@@ -111,14 +119,14 @@ internal sealed class PlaceLand(PlaceIndex index, PlaceFind find)
     }
 
     /// <summary>Point i of an edge is drawn: one of the quarters it borders is.</summary>
-    private static bool Drawn(int hidden, int side, int i)
+    internal static bool Drawn(int hidden, int side, int i)
     {
         // the two quarters along the edge, from west to east or from south to north
         var (first, second) = side switch { 0 => (4, 8), 1 => (2, 8), 2 => (1, 2), _ => (1, 4) };
         return i <= Side / 2 && (hidden & first) == 0 || i >= Side / 2 && (hidden & second) == 0;
     }
 
-    private static float Edge(float[] h, int side, int i) => side switch
+    internal static float Edge(float[] h, int side, int i) => side switch
     {
         0 => h[(Side - 1) * Side + i],
         1 => h[i * Side + Side - 1],
@@ -131,7 +139,7 @@ internal sealed class PlaceLand(PlaceIndex index, PlaceFind find)
     private (int Points, float Most, Ground Next)? Tear(float[] mine, ulong world, int x, int y, int side, bool game = false)
     {
         var (nx, ny) = (x + Sides[side].X, y + Sides[side].Y);
-        if (At(world, nx, ny).LastOrDefault(g => g.Heights != null && (!game || IsGame(g.Plugin))) is not { } next) return null;
+        if (Drawn(At(world, nx, ny).Where(g => !game || IsGame(g.Plugin))) is not { } next) return null;
         var (points, most) = (0, 0f);
         for (var i = 0; i < Side; i++)
             if (MathF.Abs(Edge(mine, side, i) - Edge(next.Heights!, (side + 2) % 4, i)) is var gap && gap >= Gap &&
@@ -152,8 +160,8 @@ internal sealed class PlaceLand(PlaceIndex index, PlaceFind find)
     {
         var found = new List<(int, int, float, bool, Ground, Ground)>();
         var all = At(world, x, y);
-        if (all.LastOrDefault(g => g.Heights != null) is not { } used) return found;
-        var old = all.LastOrDefault(g => g.Heights != null && IsGame(g.Plugin));
+        if (Drawn(all) is not { } used) return found;
+        var old = Drawn(all.Where(g => IsGame(g.Plugin)));
         for (var s = 0; s < 4; s++)
         {
             if (Tear(used.Heights!, world, x, y, s) is not { Points: > 0 } t) continue;
@@ -167,7 +175,7 @@ internal sealed class PlaceLand(PlaceIndex index, PlaceFind find)
     /// <summary>The edges that would open, or open wider, with these heights instead of the drawn ones.</summary>
     public int NewTears(float[] instead, ulong world, int x, int y)
     {
-        if (At(world, x, y).LastOrDefault(g => g.Heights != null) is not { } used) return 0;
+        if (Drawn(At(world, x, y)) is not { } used) return 0;
         var open = 0;
         for (var s = 0; s < 4; s++)
             if (Tear(instead, world, x, y, s) is { Points: > 0 } t && !(Tear(used.Heights!, world, x, y, s) is { Points: > 0 } now && now.Most + SameHeight > t.Most)) open++;

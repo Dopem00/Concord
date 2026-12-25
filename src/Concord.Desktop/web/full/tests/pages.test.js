@@ -10,8 +10,8 @@ const SCRIPTS = ["_local/util.js", "_local/fake-adapter.js", "../js/core/errors.
   "history/ledger.js", "whichwins/page.js", "hotkeys/page.js", "hotkeys/keys.js", "allsettings/page.js", "changes/page.js", "history/page.js", "tips/tips.js", "tips/page.js",
   "install/page.js", "codex/page.js", "devbench/page.js", "perf/page.js", "steward/sample.js", "steward/common.js", "steward/patches.js",
   "steward/pages.js", "steward/search.js", "steward/age.js", "steward/installs.js", "steward/author.js", "steward/tracking.js", "steward/tools.js",
-  "switch/sample.js", "wontstart/sample.js", "takeout/sample.js", "fixit/sample.js", "fixit/files-sample.js", "fixit/symptom-sample.js", "findpatches/sample.js", "findpatches/page.js", "fixit/files.js", "fixit/symptom.js", "fixit/page.js", "switch/page.js", "wontstart/page.js", "takeout/page.js", "maintain/sample.js", "maintain/page.js", "maintain/writers.js", "navmesh/sample.js", "navmesh/page.js",
-  "recordclashes/sample.js", "recordclashes/page.js", "place/sample.js", "place/page.js"];
+  "switch/sample.js", "wontstart/sample.js", "takeout/sample.js", "fixit/sample.js", "fixit/files-sample.js", "fixit/symptom-sample.js", "findpatches/sample.js", "findpatches/page.js", "fixit/files.js", "fixit/symptom.js", "fixit/page.js", "patches/sample.js", "patches/page.js", "switch/page.js", "wontstart/page.js", "takeout/page.js", "maintain/sample.js", "maintain/page.js", "maintain/writers.js", "navmesh/sample.js", "navmesh/page.js",
+  "recordclashes/sample.js", "recordclashes/page.js", "place/sample.js", "place/page.js", "landback/sample.js", "landback/page.js"];
 
 // the scripts listed in preview.html must be exactly these (plus start.js), so the test covers what the page loads
 const html = fs.readFileSync(path.join(ROOT, "preview.html"), "utf8");
@@ -36,8 +36,8 @@ const strip = (h) => h.replace(/<[^>]+>/g, " "); // text only: attribute values 
 const ROUTES = ["card/conflicts", "card/conflicts/scripts%2Fski_configbase.pex", "card/conflicts/nothing%2Fhere.nif", "card/conflicts//riverwood",
   "card/hotkeys", "full/allsettings", "card/changes", "history", "history/decisions", "history/edits", "full/tips", "full/tips/open", "install", "full/codex",
   "full/devbench", "full/perf", "card/patches", "card/pages", "card/pages/9200", "card/pages/search/Armour", "card/search", "card/age", "card/installs",
-  "card/author", "card/tracking", "full/fixit", "full/findpatches", "full/switch", "full/wontstart", "full/takeout", "full/maintain", "full/navmesh",
-  "card/recordclashes", "card/recordclashes/AI%20Overhaul%20SSE", "card/recordclashes/AI%20Overhaul%20SSE%7CSome%20Unread%20Mod", "card/place", "card/place/Riverwood"];
+  "card/author", "card/tracking", "full/fixit", "full/findpatches", "full/patches", "full/switch", "full/wontstart", "full/takeout", "full/maintain", "full/navmesh",
+  "card/recordclashes", "card/recordclashes/AI%20Overhaul%20SSE", "card/recordclashes/AI%20Overhaul%20SSE%7CSome%20Unread%20Mod", "card/place", "card/place/Riverwood", "card/landback"];
 const SCEN = ["normal", "nohc", "empty", "old", "override"];
 
 (async () => {
@@ -73,6 +73,8 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   const s = F.whichwins.summarise(rows);
   ok(s.paths === 7 && s.real === 4 && s.identical === 2 && s.unknown === 1, "conflict counts from rows", JSON.stringify(s));
   ok(s.pairs[0].winner === "Better Hearth Lighting" && s.pairs[0].loser === "Riverwood Expanded" && s.pairs[0].n === 2, "biggest pair from rows", JSON.stringify(s.pairs));
+  const mk = F.whichwins.summarise([{ copies: [{ layer: "Dress" }, { layer: "BodySlide Output" }], real: true, made: true }]);
+  ok(mk.real === 0 && mk.made.length === 1 && mk.made[0].mod === "BodySlide Output" && mk.made[0].paths === 1, "files made by a tool are no conflict, and are still counted from rows", JSON.stringify(mk));
   // the lookup falls back to --out on a Concord without `which --json`
   const old = new C.FullFakeAdapter({ scenario: "old" });
   const w = await F.whichwins.lookup(old, "scripts/ski_configbase.pex");
@@ -163,6 +165,11 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   const ib = new C.FullFakeAdapter({});
   const jw = await F.write({ adapter: ib }, "Install houseCARL", ["tools", "install", A.good.file, "--name", "housecarl", "--json"], { id: "install" });
   const done = F.read.install(F.lastJson(jw.stdout), "houseCARL");
+  // ffmpeg tells no version: the update dialog is a sentence without the numbers too
+  const upd = (o) => F.install.state(F.read.install(Object.assign({ format: "concord-tools-install/1", state: "needs-update", name: "ffmpeg", label: "ffmpeg", archive: { path: "ffmpeg.zip" } }, o)), "ask").slice(0, 2).join(" ").replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+  const noNr = upd({});
+  ok(/^Update ffmpeg\? /.test(noNr) && /Your copy is moved aside/.test(noNr) && /The new one moves in/.test(noNr) && /the new one is taken out, your copy is put back/.test(noNr) && !/the installed copy/.test(noNr), "install: an update without version numbers reads right", noNr);
+  ok(/^Update ffmpeg to 7\.1\? /.test(upd({ version: "7.1" })) && /^Update ffmpeg 7\.0 to 7\.1\? .*Your 7\.0 is moved aside.*7\.1 is taken out, 7\.0 is put back/.test(upd({ version: "7.1", old_version: "7.0" })), "install: with the numbers it names them", upd({ version: "7.1" }));
   ok(!/answered \(/.test(F.install.state(Object.assign({}, done, { profile: "it answered (houseCARL 2.2.3), and it reads your Mod Organizer (Default)" }), "ask")[1].replace("it answered (houseCARL", "")), "the installed line says once that it answered");
   ok(jw.state === "done" && done.state === "done" && /answered/.test(F.install.state(done, "ask")[1]), "install through F.write: done, it answered", JSON.stringify(done).slice(0, 200));
   // review C22: Stop in the Installing dialog stops the run (the host's stop for its job), and the end dialog says it stopped
@@ -314,6 +321,12 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   const oth = (more) => strip(F.install.state(F.read.install(Object.assign({ format: "concord-tools-install/1", state: "other", name: "resaver", label: "ReSaver++", found_tool: "housecarl", found_label: "houseCARL", archive: { path: "a.zip" }, notes: [] }, more || {}), "ReSaver++"), "ask")[1]);
   ok(/server\/housecarl-mcp\.exe\s+is inside/.test(oth({ found_program: "server/housecarl-mcp.exe" })), "install: the program found inside", oth({ found_program: "server/housecarl-mcp.exe" }));
   ok(/housecarl-mcp\.exe\s+is inside/.test(oth()), "install: the program found inside, older concord.exe", oth());
+  // toolupd024: every answer of tools update / back has its own calm dialog
+  for (const [st, re] of [["done", /houseCARL 2\.2\.4 is ready/], ["none", /Nothing to change/], ["busy", /is in use/], ["yours", /does not change this copy/], ["rollback", /2\.2\.4 did not start, so yours stays/],
+    ["failed", /was not changed/], ["offline", /was not changed/], ["stopped", /was stopped/]]) {
+    const [t, body, btns] = F.install.state({ state: "switched", cli_state: st, tool: "houseCARL", to: "2.2.4", message: "Words of concord.exe", notes: ["A note"] }, "ask");
+    ok(re.test(t) && /Words of concord\.exe\.</.test(body) && /A note/.test(body) && /Try again/.test(btns) === (st === "busy") && !BAD.test(strip(t + body + btns)), `update: ${st} draws`, strip(t + " | " + body));
+  }
   // unpacking says how far it is
   const up = F.install.state({ state: "unpack", tool: "ffmpeg", files: 3 }, "ask")[1];
   ok(/data-getbar/.test(up) && /data-getsay/.test(up), "install: the Unpacking dialog has a bar and a line that move");
@@ -343,6 +356,13 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     ok(/Biggest: B over A \(5 files\)/.test(tile), "which mod wins tile: the biggest pair of two mods", tile.slice(0, 600));
     const pg = JSON.stringify(await F.pages.find((p) => p.route.test("card/conflicts")).render({ adapter: a }, ["card", "conflicts"]));
     ok(/the game(&#39;|')s own files/.test(pg) && /MO2(&#39;|')s Overwrite/.test(pg) && !/game Data|&lt;overwrite/.test(pg), "which mod wins: the game and Overwrite in words");
+    ok(!/as intended|own archive/.test(pg), "which mod wins: the summary of an older Concord says nothing of tools");
+    sum.made = [{ mod: "BodySlide Output", paths: 40 }]; sum.own_archive = [{ mod: "Lic", paths: 2637 }];
+    sum.notes = ["Some files a tool made are older than the mod's file they hide: BodySlide Output (3).", "archive budget of 1024 MB used up: 4 path(s) not compared"];
+    const pt = JSON.stringify(await F.pages.find((p) => p.route.test("card/conflicts")).render({ adapter: a }, ["card", "conflicts"]));
+    ok(/40 \(as intended\)/.test(pt) && /BodySlide Output: a tool made these files/.test(pt) && /2,637 \(no conflict\)/.test(pt), "which mod wins: a tool's files and a mod over its own archive are counted apart", pt.slice(0, 900));
+    ok(/run the tool again/.test(pt) && /cannot always see/.test(pt), "which mod wins: what Concord cannot see about a tool's files is said");
+    ok(/are older than the mod(&#39;|')s file they hide/.test(pt) && !/archive budget/.test(pt), "which mod wins: old tool files are named");
   }
   ok(RC.real === 1 && RC.identical === 1 && RC.pairs[0].n === 1 && RC.pairs[0].winner === "Overlap B", "real conflicts summary", JSON.stringify(RC));
   const RH = F.read.hotkeys({ format: "concord-hotkeys-summary/1", bindings: 4, keys: 3, clash_candidates: 2, settled: 0, free_keys: [{ code: 2, name: "1" }],
@@ -845,6 +865,88 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     F.start = startWas; P.here = hereWas;
   }
 
+  // My Concord patches (lane refreshall): the states, what a refresh does, the confirm dialogs, the undo
+  {
+    const patchPage = (ctx) => F.pages.find((p) => p.route.test("full/patches")).render(ctx, ["full", "patches"]);
+    const pa = new C.FullFakeAdapter({}), pv = await patchPage({ adapter: pa });
+    ok(["Still right", "Out of date", "Not needed any more", "Needs your answer", "Not as Concord wrote it", "Loads too early"].every((t) => pv.includes(t)), "patches: every state is named");
+    ok(/data-refresh="2"/.test(pv) && /2 patches need a look from you\. One patch is not as Concord wrote it\. Refresh leaves them alone/.test(pv), "patches: what Refresh does and what it leaves");
+    ok(/data-undo-refresh="20261222-200000-f6a7"/.test(pv) && /Not checked:<\/b> Concord - FaceGen Fixes/.test(pv) && /#card\/recordclashes/.test(pv), "patches: the undo, what was not checked, where to answer");
+    ok(pv.indexOf("Record Choices Patch") < pv.indexOf("NPC Gear Duplicates Patch"), "patches: the ones that need you come first");
+    const pe = await patchPage({ adapter: new C.FullFakeAdapter({ scenario: "empty" }) });
+    ok(/Not checked since the last refresh or undo/.test(pe) && /data-check-patches>Check my patches</.test(pe) && !/data-refresh=/.test(pe), "patches: not checked since, no Refresh button");
+    // not sure: what the page says when not all of it was looked at, and when a refresh was stopped in the middle
+    const ptSays = async (change) => {
+      const ad = new C.FullFakeAdapter({}), read = ad.read.bind(ad), call = ad.call.bind(ad), r = JSON.parse(JSON.stringify(await read("state\\patch-refresh.json"))), c = JSON.parse((await call(["patches", "changes", "--json"])).stdout);
+      change(r, c.changes);
+      ad.read = async (f) => /patch-refresh\.json$/.test(f) ? r : read(f);
+      ad.call = async (a) => a[0] === "patches" && a[1] === "changes" ? { exit_code: 0, stdout: JSON.stringify(c) } : call(a);
+      return patchPage({ adapter: ad });
+    };
+    let ptRefused = false;
+    try { await pa.run({ title: "x", steps: [{ id: "patches", label: "x", args: ["patches", "refresh", "--apply"] }] }, {}); } catch (e) { ptRefused = e.code === "no-token"; }
+    ok(ptRefused, "patches: a refresh needs the dialog's token");
+    const patchRuns = () => pa.log.filter((l) => l.run && l.run.steps[0].args[0] === "patches").map((l) => l.run.steps[0].args.join(" "));
+    ok(/Nothing to refresh\. One patch is not as Concord wrote it\./.test(await ptSays((r) => { r.patches = r.patches.filter((p) => p.state === "changed by you"); })), "patches: one the player changed is not something to do");
+    const before = patchRuns().length, ptShown = [];
+    await F.myPatches.refresh({ adapter: pa, openModal: async (h) => { ptShown.push(h); return null; } }, 2);
+    ok(patchRuns().length === before && /Refresh 2 patches\?/.test(ptShown[0]) && /MO2 and the game must be closed/.test(ptShown[0]), "patches: Cancel writes nothing");
+    const ptYes = { adapter: pa, openModal: async (h) => { ptShown.push(h); return "ok"; } };
+    await F.myPatches.refresh(ptYes, 2);
+    ok(patchRuns().pop() === "patches refresh --apply" && /written again/.test(ptShown[ptShown.length - 1]) && !BAD.test(strip(ptShown.join(" "))), "patches: one confirm, one write, the result in words", ptShown[ptShown.length - 1]);
+    await F.myPatches.refresh(ptYes, 2, [], "0123456789abcdef");
+    ok(patchRuns().pop() === "patches refresh --apply --shown 0123456789abcdef", "patches: Refresh says which check the page showed");
+    ok(/data-key="0123456789abcdef"/.test(await ptSays((r) => { r.key = "0123456789abcdef"; })), "patches: and the button knows it");
+    await F.myPatches.undo(ptYes, "20261222-200000-f6a7", 2);
+    ok(patchRuns().pop() === "patches undo 20261222-200000-f6a7 --apply" && /The 2 patches go back/.test(ptShown[ptShown.length - 2]), "patches: one undo for all of them");
+    await F.myPatches.check({ adapter: pa });
+    ok(patchRuns().pop() === "patches refresh", "patches: Check runs the preview");
+    const ptRight = (r) => { r.patches = r.patches.filter((p) => p.state === "right"); };
+    ok(/All your Concord patches still fit your list/.test(await ptSays((r) => { ptRight(r); r.not_checked = []; r.notes = []; })), "patches: all is said when all were checked");
+    for (const [why, less] of [["a patch it cannot check", (r) => { r.not_checked = ["Concord - FaceGen Fixes"]; r.notes = []; }], ["a damaged record", (r) => { r.not_checked = []; r.notes = ["the record cannot be read"]; }]]) {
+      const pl = await ptSays((r) => { ptRight(r); less(r); });
+      ok(!/All your Concord patches/.test(pl) && /patch(es)? Concord checked still fits? your list/.test(pl), `patches: not "all" with ${why}`);
+    }
+    const landRow = { id: "20261225-120000-aa11", kind: "land", mod: "Concord - Lost Land Patch", enabled: true, state: "not checked", action: "none", blocked: null, ask: [], items: [],
+      why: "it holds ground, and this page does not check ground", notes: ["press Look again and write the patch once more ('concord land look --yes')"] };
+    const plOne = await ptSays((r) => { ptRight(r); r.not_checked = []; r.notes = []; r.patches.push(landRow); });
+    ok(!/All your Concord patches|needs? a look/.test(plOne) && /The patch Concord checked still fits your list\. Not everything was checked/.test(plOne), "patches: the lost land patch is named, not judged");
+    ok(/href="#card\/landback">Open Put lost land back/.test(plOne) && !/concord land look/.test(plOne), "patches: where the lost land patch is renewed");
+    ok(/One patch needs a look from you/.test(await ptSays((r) => { ptRight(r); r.patches.push(Object.assign({}, landRow, { blocked: "take it out first" })); })), "patches: a half written lost land patch needs a look");
+    const plOnly = await ptSays((r) => { r.not_checked = []; r.notes = []; r.patches = [landRow]; });
+    ok(!/checked still fit|All your Concord/.test(plOnly) && /Not everything was checked/.test(plOnly), "patches: only a lost land patch: nothing is called right");
+    const px = await ptSays((r) => { ptRight(r); r.not_checked = []; r.notes = []; r.patches[0].plugin_only = true; });
+    ok(!/All your Concord patches/.test(px) && /data-check-xedit>Check cleaned plugins with xEdit too/.test(px) && !/data-check-xedit/.test(pv), "patches: a cleaned copy compared without xEdit is not called right, and xEdit can be asked");
+    await F.myPatches.check({ adapter: pa }, ["patches", "refresh", "--run-xedit"]);
+    ok(patchRuns().pop() === "patches refresh --run-xedit", "patches: the check with xEdit");
+    const pb = await ptSays((r) => { r.patches.find((p) => p.action === "rebuild").other_profiles = ["Second <b>"]; });
+    ok(/data-profiles="\[&quot;Second &lt;b&gt;&quot;\]"/.test(pb), "patches: the button knows the other profiles");
+    await F.myPatches.refresh({ adapter: pa, openModal: async (h) => { ptShown.push(h); return null; } }, 1, ["Second <b>"]);
+    ok(/changes your other profile too:<\/b> Second &lt;b&gt;\./.test(ptShown[ptShown.length - 1]) && !/other profile/.test(ptShown[0]), "patches: the dialog names them");
+    const pw = await ptSays((r) => { r.patches[0].blocked = "take it out first: press Undo beside it, on the page Maintenance ('concord xfix undo 1 --apply')"; r.patches.find((p) => p.state === "right").other_profiles = ["Third <b>"]; });
+    ok(/on the page Maintenance\.<\/p>/.test(pw) && !/concord xfix undo/.test(pw), "patches: no command in the window's sentence");
+    ok(/Another profile uses some of these patches too: Third &lt;b&gt;\. To check there, change the profile in Settings\./.test(pw) && !/Another profile uses/.test(pv), "patches: a right patch another profile uses is said");
+    const ph = await ptSays((r, c) => { c[0].half_done = "Concord was stopped while it wrote the patches again"; c[0].can_undo = true; });
+    ok(/data-part="half"/.test(ph) && ph.indexOf('data-part="half"') < ph.indexOf("data-check-patches") && /was stopped/.test(ph), "patches: a refresh that was stopped stands on top");
+    ok(/result from before the refresh stopped/.test(ph) && !/Refresh writes it again|then, check again\./.test(ph) && /Refresh writes it again/.test(pv) && !/before the refresh stopped/.test(pv), "patches: an old result is called one");
+    ok(/data-undo-refresh/.test(ph.slice(ph.indexOf('data-part="half"'), ph.indexOf("data-check-patches"))), "patches: with its Undo");
+    ok(!/data-part="half"/.test(pv), "patches: and only then");
+    ok(!/data-refresh=/.test(ph) && /data-check-patches disabled/.test(ph) && /First press Undo above/.test(ph) && !/data-check-patches disabled/.test(pv), "patches: nothing to press that can only fail");
+    const pn = await ptSays((r, c) => { c[0].half_done = "Concord was stopped"; c[0].can_undo = false; c[0].why = "your mods <are> elsewhere"; });
+    ok(!/data-undo-refresh/.test(pn.slice(pn.indexOf('data-part="half"'), pn.indexOf("data-check-patches"))) && /Your mods &lt;are&gt; elsewhere\./.test(pn), "patches: a stopped one that cannot go back says why");
+    ok(/data-look-again>Look again/.test(pn) && /then press Look again/.test(pn) && !/First press Undo/.test(pn), "patches: and what to press then");
+    const pg = await ptSays((r, c) => { c[0].half_done = null; c[0].can_undo = false; c[0].outcome = "undone 2026-12-22T21:05:33"; });
+    ok(/Undone 22 Dec[^<]*21:05\./.test(pg) && !/2026-12-22T21/.test(pg), "patches: when it was undone, as people write it");
+    const pm = await ptSays((r, c) => { c[0].half_done = "Concord was stopped"; c[0].can_undo = true; c[0].why = "something is in the <way>"; });
+    ok(/Something is in the &lt;way&gt;\./.test(pm) && /data-stopped>Undo/.test(pm), "patches: what the player has to move stands beside Undo");
+    await F.myPatches.undo({ adapter: pa, openModal: async (h) => { ptShown.push(h); return null; } }, "1", 2, true);
+    ok(/One you changed or made again since stays as it is/.test(ptShown[ptShown.length - 1]) && !/stops and changes nothing/.test(ptShown[ptShown.length - 1]) && /stops and changes nothing/.test(ptShown.join(" ")), "patches: the undo of a stopped one says what it leaves");
+    const writeWas = F.write;
+    F.write = async () => ({ state: "failed", stdout: "", error: { first_line: "a refresh was not finished ('concord patches undo 1 --apply')" } });
+    try { await F.myPatches.undo({ adapter: pa, openModal: async (h) => { ptShown.push(h); return "ok"; } }, "1", 1); } finally { F.write = writeWas; }
+    ok(/Not done/.test(ptShown[ptShown.length - 1]) && /a refresh was not finished/.test(ptShown[ptShown.length - 1]) && !/concord patches undo/.test(ptShown[ptShown.length - 1]), "patches: a refused step is said, without a command");
+  }
+
   // the exact file of each step (lane fix022): the button, the read that fills the page, the two links
   const fixitPage = (ad) => F.pages.find((p) => p.route.test("full/fixit")).render({ adapter: ad }, ["full", "fixit"]);
   ok(/data-find-files="first"/.test(fx) && /look at 3 pages/.test(fx) && !/data-part="fix-file"/.test(fx), "fixit files: the button, and no file before it was pressed");
@@ -893,15 +995,81 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   // the shipped words, not the sample's
   Y.now.all = JSON.parse(fs.readFileSync(path.join(__dirname, "../../../../../rules/symptoms.json"), "utf8")).symptoms;
   for (const w of ["won't attack", "npcs dont attack", "h" + "e won't attack", "NPCs won’t fight", "wont fight back", "enemies just stand there", "bandits don't hit me", "nobody attacks me", "followers not attacking", "they stopped fighting", "enemy doesnt swing", "guards are doing nothing", "standing still in combat", "combat ai broken", "stuck in combat stance", "no one attacks", "npc wont attack!", "npcs not hitting me", "enemies stopped swinging", "enemies circle me and never strike"])
-    ok(Y.find(Y.now.all, w).length === 1, "symptom: found by a player's own words: " + w);
-  for (const w of ["att", "won", "fighti", "npcs do", "npcs don't att", "the", ""]) ok(Y.find(Y.now.all, w).length === 1, "symptom: stays while it is typed: " + w);
-  for (const w of ["dragons fly backwards", "followers dont follow me", "npcs dont talk", "combat music wont stop", "my horse is gone", "doors dont open"]) ok(Y.find(Y.now.all, w).length === 0, "symptom: other words find nothing: " + w);
+    ok(Y.find(Y.now.all, w).some((s) => s.id === "npc-no-attack"), "symptom: found by a player's own words: " + w);
+  for (const w of ["att", "won", "fighti", "npcs do", "npcs don't att", "the", ""]) ok(Y.find(Y.now.all, w).some((s) => s.id === "npc-no-attack"), "symptom: stays while it is typed: " + w);
+  for (const w of ["dragons fly backwards", "combat music wont stop", "my horse is gone", "doors dont open"]) ok(Y.find(Y.now.all, w).length === 0, "symptom: other words find nothing: " + w);
+  for (const [w, id] of [["followers dont follow me", "follower-trouble"], ["npcs dont talk", "no-voices"], ["skyrim wont start", "no-start"], ["everything is purple", "purple"], ["infinite loading", "endless-loading"], ["t pose", "t-pose"], ["too dark", "sky-water"], ["naked npcs", "invisible-parts"], ["keeps crashing", "no-start"], ["no cursor", "mouse-dead"], ["npc talks too fast", "dialogue-too-fast"], ["purple sky", "purple"]])
+    ok(Y.find(Y.now.all, w).some((s) => s.id === id), "symptom: the others are found too: " + w);
+  // five made-up beginners who type what they see; the same list as in SymptomMoreTests.cs, so both searches answer alike
+  for (const [w, ids] of [
+    ["my lydia is standing there and bandits kill me and she does nothing", "follower-trouble"],
+    ["the bandits just stare at me", "npc-no-attack"],
+    ["everyone has a black face", "dark-face"],
+    ["whiterun is pink", "purple"],
+    ["hair is missing on my npcs", "invisible-parts"],
+    ["game crashes while playing", "no-start"],
+    ["ctd when fast traveling", "no-start"],
+    ["it freezes when i go into a house", "endless-loading stutter"],
+    ["stuck on the loading screen with the fog", "endless-loading no-start"],
+    ["skyrim closes when i press play", "no-start save-not-loading"],
+    ["my cape does not wobble", "smp-still"],
+    ["sword is floating behind my back", "weapon-place follower-trouble"],
+    ["boobs dont jiggle", "smp-still"],
+    ["there is a line between head and body", "neck-seam invisible-parts"],
+    ["my armor is see through", "invisible-parts purple neck-seam"],
+    ["I hear nothing when people talk", "no-voices"],
+    ["skyui settings page is empty", "mod-menu-missing"],
+    ["there are weird words with dollar in the menu", "dollar-words"],
+    ["E key doesnt open doors", "keys-wrong"],
+    ["ps4 pad is not recognized", "controller-dead"],
+    ["plates and cups explode when i enter a room", "physics-wild"],
+    ["my fps is really bad in riften", "stutter"],
+    ["spells take 10 seconds to work", "scripts-late"],
+    ["people walk without moving their feet", "t-pose"],
+    ["the save says missing content and wont open", "save-not-loading"],
+    ["ground is bare no plants", "no-grass"],
+    ["cart ride at the start goes crazy", "physics-wild"],
+    ["big red ! in the air", "red-mark smp-still"],
+    ["water has squares", "sky-water"],
+    ["quest marker for the new mod never came", "mod-dialogue-missing red-mark"],
+    ["achievement didnt pop", "no-achievements"],
+    ["crash", "no-start"],
+    ["npc wont fight", "npc-no-attack"],
+    ["enemies dont hit me", "npc-no-attack"],
+    ["they circle around me but never swing", "npc-no-attack"],
+    ["skyrim wont open", "no-start"],
+    ["game wont open", "no-start"],
+    ["skyrim doesnt open", "no-start"],
+    ["rain is falling inside houses", "sky-water"],
+    ["npcs dont talk, only subtitles", "no-voices"],
+    ["serana wont come with me", "follower-trouble physics-wild"],
+    ["wolves run at me and then do nothing", "npc-no-attack dialogue-too-fast"],
+    ["draugr just walk around me", "t-pose npc-no-attack"],
+    ["menu says $SKI_something", "dollar-words"],
+    ["mcm wont open", "mod-menu-missing"],
+    ["the mod menu doesnt open", "no-start mod-menu-missing"],
+    ["game does not open", "no-start"],
+    ["weather mod not working", "sky-water"],
+  ]) { const fit = Y.find(Y.now.all, w); ok((fit.length ? fit : Y.near(Y.now.all, w)).map((s) => s.id).join(" ") === ids, "symptom: a beginner's sentence: " + w); }
   const yr = await Y.look(fa, "npc-no-attack"), yh = Y.panel();
   const yo = ["symptom-found", "symptom-possible", "symptom-fine", "symptom-unseen"].map((p) => yh.indexOf(`data-part="${p}"`));
   ok(yr && yo.every((x, i) => x > (i ? yo[i - 1] : 0)), "symptom: found, possible, fine, unseen, in this order");
   ok(yh.includes("Old Combat Pack") && yh.includes("meshes\\animationdatasinglefile.txt") && /5 attack animations/.test(yh) && /What to do:/.test(yh), "symptom: the mod, the file, the proof and what to do");
   ok(/data-ext[^>]*>GitHub/.test(yh) && !/this is the cause/i.test(yh), "symptom: the source is a link, and no text says it is the cause");
   ok(/Not proven/.test(yh) && /Look again: NPCs/.test(yh) && !/<b>Heavy<\/b>/.test(yh), "symptom: possible says so, and a mod's name is text");
+  // a check that was not made or was stopped stands above "fine", and then nothing found is no all-clear
+  ok(/None of these|If not, Concord has no check/.test((Y.now.q = "serana wont come with me", Y.panel())) && (Y.now.q = "", true), "symptom: near ones are only an offer");
+  Object.assign(Y.now, { answer: { ...yr, found: [], possible: [], unchecked: [{ rule: "face-files", text: "Faces: not looked at to the end." }] } });
+  const yu = Y.panel();
+  ok(yu.indexOf('data-part="symptom-unchecked"') > yu.indexOf('data-part="symptom-possible"') && yu.indexOf('data-part="symptom-unchecked"') < yu.indexOf('data-part="symptom-fine"') &&
+    (yu.match(/not looked at to the end/g) || []).length === 1 && /No file Concord could read shows a fault that fits/.test(yu) && /Nothing in what Concord could read is worth a try/.test(yu), "symptom: what was not looked at is said before what is fine");
+  Y.now.answer = { ...yr, unchecked: [] };
+  ok(!/symptom-unchecked|could read/.test(Y.panel()), "symptom: all looked at, so no such part");
+  Object.assign(Y.now, { answer: yr, id: "purple" });
+  const parts = {};
+  Y.redraw({ querySelector: (s) => (parts[s] = parts[s] || {}) });
+  ok(/symptom purple/.test(parts["#sy-cmd"].innerHTML) && /symptom-found/.test(parts["#sy-answer"].innerHTML) && parts["#sy-hits"].innerHTML, "symptom: the command line is that of the symptom picked last");
+  Y.now.id = "npc-no-attack";
   const ye = await Y.look({ call: async () => ({ exit_code: 1, stdout: "", stderr: "error: no workspace here" }) }, "npc-no-attack");
   ok(ye === null && /Not done/.test(Y.panel()) && /no workspace here/.test(Y.panel()) && !/symptom-found/.test(Y.panel()), "symptom: a check that failed says so and shows no old answer");
   let answerNow;
@@ -1584,6 +1752,21 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
       ok(/data-part="hk-keys"/.test(hv) && !/data-part="hk-all"/.test(hv) && !/data-part="hk-changes"/.test(hv) && !/data-part="hk-stale"/.test(hv), "hotkeys: every key listed; no changes yet");
       ok(/Esc &gt; Mod Configuration &gt; Quiet Camp Followers &gt; Keys &gt; Command menu/.test(hv) && /data-act="copy" data-text="Quiet Camp Followers, Command menu: Concord Companion can set it/.test(hv), "hotkeys: a menu key says where in the game, with a copy button");
       ok(/right-click Overwrite in MO2 and choose Create Mod/.test(hv), "hotkeys: a copy in Overwrite is named");
+      // the calmer page (bug report of 25 Dec: "to confusing to be useful"): what surely clashes, then the free keys, the rest folded
+      const part = (h, p) => { const i = h.indexOf(`data-part="${p}"`); return i < 0 ? "" : h.slice(i, h.indexOf("data-part=", i + 10) > 0 ? h.indexOf("data-part=", i + 10) : undefined); };
+      ok(/1 key does two things/.test(part(hv, "hk-clash")) && /Northern Roads Overhaul: Show map/.test(part(hv, "hk-clash")) && !/Toggle hood/.test(part(hv, "hk-clash")), "hotkeys: the first panel holds only sure clashes");
+      ok(/^data-part="hk-maybe"><summary>/.test(part(hv, "hk-maybe")) && /Toggle hood/.test(part(hv, "hk-maybe")), "hotkeys: the keys Concord is not sure about are folded, not called a clash");
+      ok(["hk-clash", "hk-maybe", "hk-free", "hk-keys", "hk-apart"].map((p) => hv.indexOf(`data-part="${p}"`)).every((x, i, all) => x > 0 && (!i || x > all[i - 1])), "hotkeys: clashes, not sure, free keys, every key, no clash, in this order");
+      ok(/^data-part="hk-keys"><summary>/.test(part(hv, "hk-keys")), "hotkeys: the long list is folded");
+      const card = strip(await F.homeCards.find((c) => c.id === "hotkeys").render({ adapter: ka }));
+      ok(/1 clash/.test(card) && !/2 clashes/.test(card) && /1 more key to try in the game/.test(card), "hotkeys card: counts only sure clashes as clashes", card);
+      const menus = new C.FullFakeAdapter({});
+      menus.files[SUMF].sources = { ...menus.files[SUMF].sources, mcm_menus: false };
+      const bare = strip(await F.homeCards.find((c) => c.id === "hotkeys").render({ adapter: menus }));
+      ok(/1 clash among them/.test(bare) && /1 more key to try in the game/.test(bare), "hotkeys card without the menus: the same count", bare);
+      const calm = new C.FullFakeAdapter({});
+      calm.files[SUMF].clashes = calm.files[SUMF].clashes.filter((c) => c.verdict !== "clash");
+      ok(/data-part="hk-maybe" open>/.test(await hview(calm)) && /No key surely does two things/.test(await hview(calm)), "hotkeys: nothing sure, a few to try: those are open");
       // a concord.exe before the verdicts (0.2.1): the same page as before
       const v21 = new C.FullFakeAdapter({});
       v21.files[SUMF].all.forEach((b) => Object.keys(b).filter((k) => /^verdict|^see$/.test(k)).forEach((k) => delete b[k]));
@@ -1604,7 +1787,7 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
       ok(/F7<\/b> \(code 65\): no mod Concord can read uses it/.test(await at("", "f7")) && /Skyrim uses it for the journal by default/.test(await at("", "J")), "keys: a key nobody uses is free, with Skyrim's own use");
       ok(/1 key fits the search under All/.test(await at("fixed", "winter")) && /No key fits &quot;zzzz&quot;|No key fits "zzzz"/.test(await at("", "zzzz")), "keys: no hit says so");
       ok(/data-hk-see="mcmhelper:FrostArmour\|iEquipKey:Controls"/.test(await at("unsure", "")), "keys: a copied key leads to the menu's own");
-      ok(/data-hk-change="mcmhelper:WinterCamps\|FireKey">Set a key/.test(await at("here", "winter")), "keys: a key that is not set can be set");
+      ok(/data-hk-change="mcmhelper:WinterCamps\|FireKey" aria-label="Set a key: [^"]+">Set a key/.test(await at("here", "winter")), "keys: a key that is not set can be set");
       ok(/data-hk-verdict="helper" aria-pressed="true">Requires Concord Companion \(\d+\)/.test(await at("helper", "")), "keys: the chosen answer is marked, with its count");
       ok(/data-part="hk-free"/.test(hv) && /F7<\/b> <span class="muted">code 65/.test(hv) && /number of 1 key\./.test(hv), "keys: the free keys with their codes, and what may still be taken");
       const kset = wctx(ka = new C.FullFakeAdapter({}), ["ok"]);
@@ -1687,7 +1870,7 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
       const shellH = F.shell;
       F.shell = { allowed: () => false };
       const hold = await hview(new C.FullFakeAdapter({}));
-      ok(!/data-hk-change|Change it in the game|data-part="hk-changes"/.test(hold) && /Change one of them in its MCM menu/.test(hold), "hotkeys: without hotkeys-set the page shows the clashes only");
+      ok(!/data-hk-change|Change it in the game|data-part="hk-changes"/.test(hold) && /Change one of the mods in its MCM menu/.test(hold), "hotkeys: without hotkeys-set the page shows the clashes only");
       ok((await HK.changeKey(wctx(new C.FullFakeAdapter({}), ["ok"]), NRO, 65)) === null, "change key: the flow does nothing without it");
       F.shell = shellH;
       const na2 = new C.FullFakeAdapter({});
@@ -1858,7 +2041,7 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     ok(/1 solved/.test(xt) && /1 came back/.test(xt) && /1 not known yet/.test(xt), "crash loop: the verdict counts");
     ok((xh.match(/data-part="crash-fix"/g) || []).length === 3 && /1 older fix replaced by a later one/.test(xt), "crash loop: a replaced fix is folded away, not listed");
     ok(/Installed Door Path Null Cell Fix/.test(xt) && /3 game sessions without it since then/.test(xt), "crash loop: a resolved fix with its clean runs");
-    ok(/It came back 1 time, last on 2026-12-21 20:41/.test(xt) && /1 other crash since/.test(xt), "crash loop: a recurred fix says when, and other crashes apart");
+    ok(/It came back 1 time, last: 21 Dec 20:41/.test(xt) && /1 other crash since/.test(xt), "crash loop: a recurred fix says when, and other crashes apart");
     ok(/SnowyPaths\.dll\+0003A10/.test(xt) && /Address Library id 11045/.test(xt), "crash loop: the crash fingerprint");
     ok(xh.indexOf("Turned Lantern Patch.esp off") > 0 && xh.indexOf("Turned Lantern Patch.esp off") < xh.indexOf("Updated Snowy Paths"), "crash loop: newest fix first");
     ok(/data-args='\["crash","loop","verify","--json"\]'/.test(xh) && /data-crash="checkin"/.test(xh), "crash loop: Did it come back? (verify) and the clean-run button");
@@ -2011,6 +2194,20 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
       const x = C.errors.explain({ exit_code: 2, error_key: "refused", first_line: "--x is not a catalog option" });
       ok(x.id === "refused" && /did not do this/.test(x.title) && x.body === "--x is not a catalog option", "B3: a refusal on Running says what was refused");
       ok(C.errors.explain({ exit_code: 2, first_line: "REFUSED: no plugin Frost.esp" }).body === "no plugin Frost.esp", "B3: a REFUSED line too");
+      // Nexus 25 Dec: "This check stopped. houseCARL housecarl_records failed: records form=fields source=winner."
+      const HEAD = "records  form=fields  source=winner", WHY = "plugin 'Old <b>.esp' was excluded from this session: Mutagen could not read it through";
+      const hc = (first, tail) => C.errors.explain({ exit_code: 1, first_line: `houseCARL housecarl_records failed: ${first}`, tail });
+      const said = hc(WHY, ["error: houseCARL housecarl_records failed: " + WHY, HEAD, "error: " + WHY]);
+      ok(said.id === "housecarl-plugin" && /<b>Old &lt;b&gt;\.esp<\/b>/.test(said.body) && !/form=fields/.test(said.body), "hc error: names the plugin, not the heading", said.body);
+      ok(said.detail.includes(HEAD) && said.detail.includes("Mutagen could not read it through"), "hc error: houseCARL's own words under Technical detail");
+      ok(hc(HEAD, ["error: houseCARL housecarl_records failed: " + HEAD, "error: " + WHY]).id === "housecarl-plugin", "hc error: a check kept by an older Concord is read the same way");
+      const other = hc("where= names no field 'X' of <INFO>", []);
+      ok(other.id === "housecarl-refused" && /names no field/.test(other.body) && /&lt;INFO&gt;/.test(other.body) && /Copy details/.test(other.body), "hc error: any other refusal says houseCARL's reason", other.body);
+      ok(!/form=fields/.test(hc(HEAD, []).body), "hc error: no reason at all is said so, never the heading");
+      ok(hc("the file is being used by another process", []).id === "housecarl-refused", "hc error: a held file is not 'the game writes this save'");
+      ok(/cannot read one of your plugins/.test(C.noHc.reason({ first_line: "houseCARL housecarl_records failed: " + WHY })), "hc error: Home says it too");
+      ok(hc("the facegen sweep could not finish — ArgumentException: " + WHY, []).id === "housecarl-plugin", "hc error: the faces' own wording names the plugin too");
+
       ok(C.errors.explain({ exit_code: 1, first_line: "error: x" }).id === "other", "B3: any other failure keeps its words");
     }
     F.start = sw; F.ctx = cw;
@@ -2147,6 +2344,12 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     W.S.data = null; W.S.at = 0;
     await W.load(ad); await T.loadSaves(ctxOf([]));
     ok(T.reportHtml() === "" && /Your newest save/.test(T.savesHtml()) && /Save 211 - Lydia\.ess/.test(T.savesHtml()) && /only the list/.test(T.savesHtml()), "take out: before a look there is no answer, and your saves are offered");
+    // a save Concord could not read is named, so a player does not look for it in the list
+    const half = { read: async () => ({ saves: [{ file: "Save 211 - Lydia.ess" }], problems: ["Save 9 - Broken.ess: no header"] }), call: async () => ({ exit_code: 0 }) };
+    await T.loadSaves({ adapter: half }, true);
+    ok(/Concord could not read 1 save: Save 9 - Broken\.ess\./.test(at(T.view())), "take out: a save that cannot be read is named");
+    await T.loadSaves(ctxOf([]), true);
+    ok(!/Concord could not read/.test(at(T.view())), "take out: with every save read there is no such sentence");
     const r0 = runs();
     await look("  ");
     ok(runs() === r0, "take out: no name, no look");
@@ -2311,7 +2514,7 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   }
 
   { // Home, Fix it: with nothing to install the card counts what the fix plan on the page still lists, no green tick beside it
-    const at = (items, actions) => ({ read: async (f) => { if (/fixit\.json$/.test(f)) return { taken: "2026-12-23T08:44:00", items }; if (/health-plan\.json$/.test(f) && actions) return { taken: "2026-12-23T10:26:00", actions }; throw new Error("no file"); } });
+    const at = (items, actions) => ({ read: async (f) => { if (/fixit\.json$/.test(f)) return { taken: "2026-12-23T08:44:00", runtime: "1.6.1170.0", items }; if (/health-plan\.json$/.test(f) && actions) return { taken: "2026-12-23T10:26:00", actions }; throw new Error("no file"); } });
     const fx = (a) => F.homeCards.find((c) => c.id === "fixit").render({ adapter: a });
     let h = await fx(at([], [{ severity: "Warning" }, { severity: "Advisory" }, { severity: "Info" }]));
     ok(/2 to fix/.test(h) && /has 2 things to fix/.test(strip(h)) && !/card good/.test(h), "fixit card: counts the open steps of the fix plan");
@@ -2322,21 +2525,56 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     // what stops the start comes from fixit.json alone too, and "nothing" is said only when every check ran on the list as it is (25 Dec)
     const card = (r, actions) => F.homeCards.find((c) => c.id === "fixit").render({ adapter: { read: async (f) => { if (/fixit\.json$/.test(f)) return Object.assign({ taken: "2026-12-23T08:44:00", items: [] }, r); if (actions) return { taken: "2026-12-23T10:26:00", actions }; throw new Error("no file"); } } });
     const lost = { kind: "masters", do: "Install Snow.esp (needed by Patch.esp), or turn Patch.esp off.", plugin: "Patch.esp", needs: "Snow.esp" };
-    h = await card({ items: [lost, { kind: "dll", do: "Get the file" }] }); ok(/card urgent/.test(h) && /The game will not start: Patch\.esp needs Snow\.esp\./.test(strip(h)) && /2 to fix/.test(h) && /Then: Get the file/.test(strip(h)), "fixit card: the missing master, without a plan", strip(h));
+    h = await card({ rules: 1, items: [lost, { kind: "dll", do: "Get the file" }] }); ok(/card urgent/.test(h) && /The game will not start: Patch\.esp needs Snow\.esp\./.test(strip(h)) && /2 to fix/.test(h) && /Then: Get the file/.test(strip(h)), "fixit card: the missing master, without a plan", strip(h));
     h = await card({ items: [lost] }, [{ id: "fixit-masters", severity: "Critical", title: "1 plugin needs a master" }]); ok(/1 to fix/.test(h) && /1 plugin needs a master\./.test(strip(h)) && !/Then:/.test(strip(h)), "fixit card: said once, not again under Then", strip(h));
     h = await card({ items: [lost], old: ["x"] }); ok(/Your list has changed since this check/.test(strip(h)), "fixit card: an old answer is named as one");
-    h = await card({ missing: ["a", "b"] }); ok(!/card good/.test(h) && /Not all checked yet/.test(h) && /2 checks have not run yet/.test(strip(h)), "fixit card: no green tick while checks are open", strip(h));
+    h = await card({ rules: 1, missing: ["a", "b"] }); ok(!/card good/.test(h) && /Not all checked yet/.test(h) && /2 checks have not run yet/.test(strip(h)), "fixit card: no green tick while checks are open", strip(h));
     h = await card({ old: ["x"] }); ok(!/card good/.test(h) && /changed since the last check/.test(strip(h)), "fixit card: nor on another list than the one checked", strip(h));
 
     const page = async (r, plan, links) => { const a = new C.FullFakeAdapter({}); a.files["state\\fixit.json"] = Object.assign({ taken: "2026-12-23T08:44:00", runtime: "1.6.1170.0", items: [] }, r); a.files["state\\health-plan.json"] = { taken: "2026-12-23T10:26:00", sources: [], actions: plan || [] };
       a.files["state\\linkfix.json"] = { records: [], missing_masters: links || [] }; return strip(await F.pages.find((p) => p.route.test("full/fixit")).render({ adapter: a }, ["full", "fixit"])).replace(/\s+/g, " "); };
     const both = [{ plugin: "Patch.esp", masters: ["Snow.esp"], get: "install Snow.esp" }], step = { id: "fixit-masters", severity: "Critical", tier: "PreviewRequired", title: "1 plugin needs a master", steps: ["Patch.esp needs Snow.esp (not active): install the master"] };
     let t = await page({ items: [lost] }, [], both); ok((t.match(/Snow\.esp/g) || []).length === 1 && /Missing master/.test(t), "fixit page: a master both checks miss stands there once", t.match(/.{40}Snow\.esp.{40}/g));
-    t = await page({ items: [lost] }, [step], both); ok((t.match(/Snow\.esp/g) || []).length === 1 && /Patch\.esp needs Snow\.esp\. Install it/.test(t), "fixit page: and only in the plan, when the plan has it", t.match(/.{40}Snow\.esp.{40}/g));
+    t = await page({ items: [lost] }, [step], both); ok((t.match(/Snow\.esp/g) || []).length === 1 && /Patch\.esp needs Snow\.esp\. You do not have it/.test(t), "fixit page: and only in the plan, when the plan has it", t.match(/.{40}Snow\.esp.{40}/g));
     t = await page({ items: [] }, [], both); ok(/A needed file is missing Patch\.esp needs Snow\.esp\. Install Snow\.esp/.test(t), "fixit page: what only the plugin check found still stands with the links");
     t = await page({ missing: ["The crash check has not run yet (concord crashes): no crash fixes."] }); ok(!/All your SKSE mods fit/.test(t) && /Nothing found so far/.test(t) && /The crash check has not run yet/.test(t), "fixit page: no praise for what nobody looked at", t);
     t = await page({ old: ["Your list has changed since the check for missing masters (2026-12-24 21:10). Run it again: concord deps"] }); ok(/Older than your list Your list has changed since the check for missing masters \(2026-12-24 21:10\)\. Run it again\. /.test(t) && /Nothing found so far/.test(t), "fixit page: an old answer is marked", t);
     t = await page({ missing: ["The broken-link plan has not been made yet (concord fixit links, after the plugin check): no patch for broken links."] }); ok(/All your SKSE mods fit/.test(t), "fixit page: the links have a panel of their own");
+  }
+
+  // a list and a plan 0.2.3 left on 1.5.97 or VR: its "wrong file" steps were judged by the rules of 1.6 (joinrev024_1225)
+  {
+    const wrong = { kind: "dll", do: "Install the file of True Walk made for your game version 1.5.97.0: TrueWalk.dll is built only for 1.6.1170.0.", mod: "True Walk", file: "SKSE/Plugins/TrueWalk.dll" };
+    const act = { id: "skse-dlls", severity: "Critical", tier: "ExternalTool", title: "Get the right file for 1 SKSE plugin or fix", steps: [wrong.do] };
+    const src = [{ name: "skse-dlls", state: "fresh", checked: "2026-12-20T10:00:00", command: "concord dlls" }];
+    const both = async (o) => { const a = new C.FullFakeAdapter({});
+      a.files["state\\fixit.json"] = Object.assign({ taken: "2026-12-20T10:00:00", items: [wrong], missing: [] }, o); a.files["state\\health-plan.json"] = Object.assign({ taken: "2026-12-20T10:00:00", sources: src, actions: [act] }, o);
+      a.files["state\\linkfix.json"] = { records: [] };
+      return [strip(await F.homeCards.find((c) => c.id === "fixit").render({ adapter: a })), strip(await F.pages.find((p) => p.route.test("full/fixit")).render({ adapter: a }, ["full", "fixit"]))].map((x) => x.replace(/\s+/g, " ")); };
+    for (const runtime of ["1.5.97.0", null]) { const [card, page] = await both({ runtime });
+      ok(!/True ?Walk|to fix|Get the right file/.test(card) && /Not all checked yet/.test(card), `fixit card: an older Concord's wrong refusal is not repeated (${runtime})`, card);
+      ok(!/True ?Walk|Get the right file|All your SKSE mods fit/.test(page) && /An older Concord checked your SKSE plugins/.test(page) && !/Nothing to fix|text file/.test(page) && /Nothing found so far/.test(page) && /Not looked at yet the SKSE mods/.test(page), `fixit page: nor there, and it says to check again (${runtime})`, page.slice(0, 1500)); }
+    // it found nothing: that was said by the same rules
+    { const [card, page] = await both({ runtime: "1.5.97.0", items: [], actions: [] });
+      ok(!/Nothing to install/.test(card) && !/All your SKSE mods fit|Nothing to fix/.test(page) && /An older Concord checked your SKSE plugins/.test(page), "fixit: an older Concord's all-clear on 1.5.97 does not count", card + page.slice(0, 900)); }
+    for (const o of [{ runtime: "1.5.97.0", rules: 1 }, { runtime: "1.6.1170.0" }]) { const [card, page] = await both(o);
+      ok(/True Walk/.test(card) && /True Walk/.test(page) && !/An older Concord/.test(page), "fixit: a right refusal stays: " + JSON.stringify(o), card); }
+  }
+
+  // no game version found: no "all your SKSE mods fit"
+  {
+    const a = new C.FullFakeAdapter({}); a.files["state\\fixit.json"] = { taken: "2026-12-25T10:00:00", rules: 1, items: [], missing: [] };
+    const card = await F.homeCards.find((c) => c.id === "fixit").render({ adapter: a }), t = strip(await F.pages.find((p) => p.route.test("full/fixit")).render({ adapter: a }, ["full", "fixit"]));
+    ok(!/card good/.test(card) && !/All your SKSE mods fit/.test(t) && /did not find your game version/.test(t), "fixit: no praise without a game version");
+  }
+
+  // the link repair names what houseCARL could not look at, instead of a green tick (joinrev024_1225)
+  {
+    const links = async (notes) => { const a = new C.FullFakeAdapter({}); a.files["state\\fixit.json"] = { taken: "2026-12-25T10:00:00", runtime: "1.6.1170.0", rules: 1, items: [] }; a.files["state\\linkfix.json"] = { records: [], notes };
+      return strip(await F.pages.find((p) => p.route.test("full/fixit")).render({ adapter: a }, ["full", "fixit"])).replace(/\s+/g, " "); };
+    ok(/Nothing Concord can repair/.test(await links([])), "links: nothing to repair when all was read");
+    for (const n of ["houseCARL could not read 1 plugin, so its links were not looked at: Odd.esp", "houseCARL did not check this for a part of the list. errors: x"]) { const t = await links([n]);
+      ok(!/Nothing Concord can repair/.test(t) && /could not look at every plugin/.test(t), "links: no green tick over what houseCARL did not read", t.slice(-900)); }
   }
 
   // "I checked it" pressed after the comparison shown: page and card say so, and do not call it unchecked (24 Dec)
@@ -2466,7 +2704,10 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     const rows = h.split('<div class="row">').slice(1), row = (f) => rows.find((x) => x.includes(`data-off="${f}"`)) || "";
     ok(/^<a class="btn" href="#full\/switch">Go to Mods on or off<\/a><button class="btn ghost" data-off="Lamp\.esp"/.test(row("Lamp.esp")) && /Go to Mods on or off/.test(row("Doors.esp")), "missing master: turning it on is the first button, turning the plugin off the second", row("Lamp.esp"));
     ok(/^<button class="btn" data-off="Rug\.esp"/.test(row("Rug.esp")), "missing master: not here: only the off button", row("Rug.esp"));
-    ok(/Doors\.esp needs Gone\.esm\. Install it\./.test(t) && /Rug\.esp needs Wool\.esm\. Install it\./.test(t), "missing master: not here: install it", t);
+    ok(/Doors\.esp needs Gone\.esm\. You do not have it\./.test(t) && /Rug\.esp needs Wool\.esm\. You do not have it\./.test(t), "missing master: not here", t);
+    ok((t.match(/Where do you get it\? Open the Nexus page of the mod that needs it and look under Requirements/g) || []).length === 1, "missing master: where it comes from, said once", t);
+    ok(/href="#full\/maintain"/.test(F.fixit.healthPanel({ taken: plan.taken, actions: [{ id: "navmesh-patch-stale", severity: "Warning", title: "t", steps: [] }] })), "an old navmesh patch: the button opens Maintenance, where its panel is");
+    ok(!/Where do you get it/.test(strip(F.fixit.healthPanel(Object.assign({}, plan, { actions: [Object.assign({}, plan.actions[0], { steps: plan.actions[0].steps.slice(0, 1) })] })))), "missing master: all here: nothing to get");
     ok(/Lamp\.esp needs Oil\.esm\. You already have it, in the mod "Oil & Co", but that mod is switched off\. Turn it on/.test(t), "missing master: here, in a mod that is off: turn it on", t);
     ok((h.match(/data-off="?[^>]*Doors\.esp/g) || []).length === 1 && (h.match(/data-off="?[^>]*Lamp\.esp/g) || []).length === 1, "missing master: one off button per plugin", h.match(/data-off[^>]*/g));
 

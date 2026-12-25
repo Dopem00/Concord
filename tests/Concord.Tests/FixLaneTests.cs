@@ -209,10 +209,12 @@ public static class FixLaneTests
     {
         using var sb = new Sandbox();
         sb.Write("skse64.log", "plugin DynDOLOD.DLL (00000001 DynDOLOD 030002B0) loaded correctly (handle 5)\n" +
-                               "plugin po3_Tweaks.dll (00000001 po3_Tweaks 00010600) loaded correctly (handle 6)\n");
+                               "plugin po3_Tweaks.dll (00000001 po3_Tweaks 00010600) loaded correctly (handle 6)\n" +
+                               "plugin Old.dll (00000001 Old 00000001) disabled, incompatible with current version of the game 0 (handle 0)\n");
         var log = Concord.Core.Deps.SkseDlls.ReadLog(Path.Combine(sb.Root, "skse64.log"));
         Assert.Equal("loaded correctly", log.GetValueOrDefault("dyndolod.dll") ?? "none", "upper-case .DLL read");
-        Assert.Equal(2, log.Count, "both lines");
+        Assert.Equal("disabled, incompatible with current version of the game", log.GetValueOrDefault("old.dll") ?? "none", "SKSE's error number 0 is no part of the sentence");
+        Assert.Equal(3, log.Count, "all lines");
     }
 
     [Test]

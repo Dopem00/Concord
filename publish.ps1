@@ -6,9 +6,9 @@
 # install first): concord.exe (the MCP server is concord.exe mcp) and ConcordDesktop.exe, both published --self-contained
 # for -Runtime (win-x64 by default; another one is in the zip's name) into ONE folder, so the .NET files are there once
 # (about 50 MB zipped; with a copy for each it was 86), the licences of .NET in licenses\dotnet\, the Claude Code plugin
-# and skills, the window's readme, README, LICENSE, CHANGELOG and THIRD-PARTY-NOTICES, and companion\ with
-# release\ConcordCompanion-<version>.zip. No .pdb files. Everything sits in one Concord\ folder at the top of the zip.
-# In that folder a person sees the two programs, the texts and plugin\, companion\, tools\ and licenses\. The other files
+# and skills, the window's readme, README, LICENSE, CHANGELOG and THIRD-PARTY-NOTICES.
+# No .pdb files and no archive (tools\check-package.ps1: Nexus locked 0.2.3 for the zip inside). Everything sits in one Concord\ folder at the top of the zip.
+# In that folder a person sees the two programs, the texts and plugin\, tools\ and licenses\. The other files
 # (about 240) are in app\, with both programs once more: they start each other from there. The two at the top are the same
 # starters, told to load app\concord.dll and app\ConcordDesktop.dll.
 # The .NET inside is the runtime pack of the SDK that builds it: a .NET security fix reaches users with a new build.
@@ -17,8 +17,9 @@
 # dist\ is the framework-dependent build either way: the MCP server there runs on this PC's own .NET.
 # The companion: when its build root is there (-BuildRoot, else CONCORD_BUILD_ROOT, else a "Build" folder beside this
 # repository, holding build_plugin.ps1), -Package builds release\ConcordCompanion-<version>.zip first with
-# tools\package-companion.ps1 (as 0.1.x did), and a failed build stops the package. Without a build root it says so and the
-# package goes without it; -RequireCompanion makes that an error (the release pages name the companion zip: Grok p369).
+# tools\package-companion.ps1 (as 0.1.x did), and a failed build stops the package. It stays in release\ as a download of its
+# own and never goes into Concord's zip. Without a build root it says so; -RequireCompanion makes that an error (the release
+# pages name the companion zip: Grok p369).
 # Concord Capture (companion-mo2) is not in it: it has not run in a real Mod Organizer yet (guifix2_1221).
 # The button for Mod Organizer is (mo2-plugin\concord, from companion-mo2\concord): `concord connect mo2` copies it.
 # -Desktop is kept for old command lines: the window is in the one download now, so it only says so.
@@ -135,7 +136,7 @@ if ($Package) {
     }
     Remove-Item -Recurse -Force $dstage
     # Concord Companion's MO2 archive: built here when the build root is there (a failed build throws), else only with
-    # -RequireCompanion an error; it rides along as companion\, checked again, and stays in release\ as its own download
+    # -RequireCompanion an error; checked again, and it stays in release\ as its own download, never inside Concord's zip
     $companion = Join-Path $release "ConcordCompanion-$version.zip"
     if (-not $BuildRoot) { $BuildRoot = Join-Path (Split-Path $root) "Build" }
     if (Test-Path (Join-Path $BuildRoot "build_plugin.ps1")) {
@@ -149,13 +150,12 @@ if ($Package) {
     if (Test-Path $companion) {
         dotnet (Join-Path $stage "concord.dll") companion check $companion --repo $root | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "$companion fails its check (concord companion check shows why)" }
-        New-Item -ItemType Directory -Force (Join-Path $pack "companion") | Out-Null
-        Copy-Item $companion (Join-Path $pack "companion")
-    } else { Write-Output "no $companion - the package goes without the companion" }
+        Write-Output "$companion is a download of its own: upload it beside Concord's zip"
+    } else { Write-Output "no $companion - there is no companion to upload beside this package" }
     if (-not $NoRuntime) {
         $app = Join-Path $pack "app"
         New-Item -ItemType Directory -Force $app | Out-Null
-        $onTop = @("app", "plugin", "companion", "tools", "licenses", "README.md", "README-Desktop.txt", "REMOVE.txt", "LICENSE", "NOTICE", "CHANGELOG.md", "THIRD-PARTY-NOTICES.md")
+        $onTop = @("app", "plugin", "tools", "licenses", "README.md", "README-Desktop.txt", "REMOVE.txt", "LICENSE", "NOTICE", "CHANGELOG.md", "THIRD-PARTY-NOTICES.md")
         Get-ChildItem $pack | Where-Object { $_.Name -notin $onTop } | Move-Item -Destination $app
         # a starter holds the name of the file it loads, with room for a longer one (the SDK writes it the same way)
         $latin = [System.Text.Encoding]::GetEncoding(28591)
@@ -172,6 +172,9 @@ if ($Package) {
         & (Join-Path $pack "concord.exe") help | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "the concord.exe at the top of the package does not start app\concord.dll" }
     }
+    $check = Join-Path $root "tools\check-package.ps1"
+    & $check $pack
+    if ($LASTEXITCODE -ne 0) { throw "the package holds an archive (named above): nothing was zipped" }
     if (Test-Path $zip) { Remove-Item -Force $zip }
     # entry by entry with "/" separators: Windows PowerShell 5 (Compress-Archive, ZipFile) writes "\" into entry names,
     # which the zip format does not allow
@@ -184,6 +187,8 @@ if ($Package) {
         [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $f.FullName, $entry, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
     }
     $archive.Dispose(); $stream.Dispose()
+    & $check $zip
+    if ($LASTEXITCODE -ne 0) { Remove-Item -Force $zip; throw "the zip failed its check (named above) and was removed" }
     Remove-Item -Recurse -Force $pack
     Write-Output "packaged $zip ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB)"
 }

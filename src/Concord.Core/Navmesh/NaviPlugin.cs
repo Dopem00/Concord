@@ -82,7 +82,8 @@ public sealed class NaviPlugin
         return p;
     }
 
-    private void Walk(byte[] b, int pos, int end)
+    /// <summary>world: the worldspace whose group this is in, top: directly in it, cell: where its cell's record begins.</summary>
+    private void Walk(byte[] b, int pos, int end, uint world = 0, int cell = -1, bool top = false)
     {
         while (pos < end)
         {
@@ -92,7 +93,8 @@ public sealed class NaviPlugin
             if (sig == NaviSig.Grup)
             {
                 if (size < 24 || pos + (long)size > end) { Errors.Add($"group at offset {pos} says {size} bytes, past its parent"); return; }
-                Walk(b, pos + 24, pos + (int)size);
+                var ofWorld = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(pos + 12)) == 1;
+                Walk(b, pos + 24, pos + (int)size, ofWorld ? BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(pos + 8)) : world, cell, ofWorld);
                 pos += (int)size;
                 continue;
             }
@@ -100,9 +102,14 @@ public sealed class NaviPlugin
             var flags = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(pos + 8));
             var fid = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(pos + 12));
             var raw = b.AsSpan(pos + 24, (int)size);
+            if (sig == NaviSig.Of("CELL")) cell = top ? -1 : pos;               // the worldspace's persistent cell lies on no square
             try
             {
-                if (sig == NaviSig.Navm) ReadNavm(raw, flags, fid);
+                if (sig == NaviSig.Navm)
+                {
+                    ReadNavm(raw, flags, fid);
+                    if (world != 0 && Navms[^1].Head is { World: 0 } h) (h.World, h.CellRef) = (world, Square(b, cell, h.Centre));
+                }
                 else if (sig == NaviSig.Navi)
                 {
                     NaviVersion = BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(pos + 20));
@@ -116,6 +123,24 @@ public sealed class NaviPlugin
             }
             pos += 24 + (int)size;
         }
+    }
+
+    /// <summary>The square of an outdoor cell the way an entry has it. Some navmeshes outdoors name their cell alone, as one
+    /// indoors does (75 of 20,203 on a big list), but the entries of all of them have worldspace and square: the game looks for
+    /// them there. Taken from the cell's record, else from the navmesh's middle.</summary>
+    private static byte[] Square(byte[] b, int cell, NaviVec middle)
+    {
+        var (x, y) = ((int)Math.Floor(middle.X / 4096), (int)Math.Floor(middle.Y / 4096));
+        if (cell >= 0)
+        {
+            var raw = b.AsSpan(cell + 24, (int)BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(cell + 4)));
+            var at = NaviFraming.Read(NaviFraming.Body(raw, BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(cell + 8))), out _).FirstOrDefault(s => s.Sig == NaviSig.Of("XCLC"))?.Data;
+            if (at is { Length: >= 8 }) (x, y) = (BinaryPrimitives.ReadInt32LittleEndian(at), BinaryPrimitives.ReadInt32LittleEndian(at.AsSpan(4)));
+        }
+        var square = new byte[4];
+        BinaryPrimitives.WriteInt16LittleEndian(square, (short)y);
+        BinaryPrimitives.WriteInt16LittleEndian(square.AsSpan(2), (short)x);
+        return square;
     }
 
     private void ReadNavm(ReadOnlySpan<byte> raw, uint flags, uint fid)

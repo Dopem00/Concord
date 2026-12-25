@@ -178,6 +178,7 @@ public static class ToolChecks
             var w = Steward.Wham.Wham.Locate();
             Add("wham", "WHAM nexus-api-tool", "ok", $"{w.Path} (found in {w.Where})" + string.Concat(w.Notes.Select(n => $"; {n}")),
                 "`concord patches wham`: archives holding an exact file name, mods that depend on a mod", null);
+            checks[^1] = checks[^1] with { Update = ToolNewer.RowFor(ToolFinder.Get("wham"), w.Path) };
         }
         catch (Steward.Wham.WhamRefusal e)
         {

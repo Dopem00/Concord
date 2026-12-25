@@ -119,7 +119,7 @@ public static partial class DarkFaceTests
     }
 
     /// <summary>A head mesh: a NIF of nothing but its shapes, by name. The label is its author, so two heads differ.</summary>
-    private static string Head(string label, params string[] shapes)
+    internal static string Head(string label, params string[] shapes)
     {
         if (shapes.Length == 0) shapes = ["Hair"];
         byte[] U(int n) => BitConverter.GetBytes(n);
@@ -131,9 +131,25 @@ public static partial class DarkFaceTests
             .. shapes.SelectMany(S), .. U(0), .. shapes.SelectMany((_, i) => U(i))]);
     }
 
+    /// <summary>A head mesh whose shapes have points, so that two heads can have the same face and other hair.</summary>
+    private static string Baked(params (string Shape, float[] Points)[] shapes)
+    {
+        byte[] U(int n) => BitConverter.GetBytes(n);
+        byte[] S(string t) => [.. U(t.Length), .. Encoding.ASCII.GetBytes(t)];
+        byte[] Block(int name, float[] points)
+        {
+            var dots = points.SelectMany(p => (byte[])[.. BitConverter.GetBytes(p), .. new byte[12]]).ToArray();   // x of each point
+            return [.. U(name), .. new byte[104], 0, 0, .. BitConverter.GetBytes((ushort)points.Length), .. new byte[124], .. U(dots.Length), .. dots];   // the file is written as text: a size below 256 could not be
+        }
+        var blocks = shapes.Select((x, i) => Block(i, x.Points)).ToList();
+        return Encoding.ASCII.GetString([.. "Gamebryo File Format, Version 20.2.0.7\n"u8, .. U(0x14020007), 1, .. U(12), .. U(shapes.Length), .. U(100),
+            1, 0, 1, 0, 1, 0, 1, 0, .. S("BSDynamicTriShape"), .. shapes.SelectMany(_ => new byte[2]), .. blocks.SelectMany(b => U(b.Length)),
+            .. U(shapes.Length), .. U(shapes.Max(x => x.Shape.Length)), .. shapes.SelectMany(x => S(x.Shape)), .. U(0), .. blocks.SelectMany(b => b)]);
+    }
+
     /// <summary>A plugin with a race, the head parts, and a record of each NPC (of its master, or its own when master is null)
     /// that asks for all of them.</summary>
-    private static byte[] FacePlugin(string? master, string[] parts, params string[] npcs)
+    internal static byte[] FacePlugin(string? master, string[] parts, params string[] npcs)
     {
         var own = master == null ? 0u : 0x01000000u;
         byte[] Group(string sig, byte[] body) =>
@@ -245,6 +261,43 @@ public static partial class DarkFaceTests
         Assert.Contains("Ctrl+F4", K("Nobody").Fix, "and what to do instead");
         Assert.Contains("cannot tell which head", K("Unknown").Fix, "no record read: not certain, nothing copied");
         Assert.Equal("Shown Loses Nobody Unknown", string.Join(" ", DarkFace.Plan(r, Path.Combine(w.Mods, "x"), false, []).Left!.Select(l => l.EditorId).OrderBy(n => "SLNU".IndexOf(n![0]))), "the page gets them by name");
+    }
+
+    /// <summary>Madesi, Talen-Jei and nine others of a real list: a hair mod's head has the parts and the face of the patch's
+    /// head, only the hair is another mesh. The plan put the old hair back.</summary>
+    [Test]
+    public static void A_head_with_only_other_hair_is_meant_to_win_and_one_with_another_face_is_still_repaired()
+    {
+        string[] ids = ["000801", "000802", "000803", "000804", "000805", "000806"];
+        (string, float[])[] patch = [("Face", [2f, 2.5f]), ("Hair", [2f])];
+        using var w = new World("Patch", "Other Skin", "Hair Mod", "Skin Two", "Skin Three");
+        w.Records("Patch", "Overhaul.esp", "Skyrim.esm", ["Face", "Hair"], ids);
+        foreach (var id in ids)
+        {
+            w.Loose("Patch", Mesh("Skyrim.esm", id), Baked(patch));
+            w.Loose("Patch", Tint("Skyrim.esm", id), "tint");
+        }
+        w.Loose("Other Skin", Tint("Skyrim.esm", "000804"), "another tint");
+        w.Loose("Hair Mod", Mesh("Skyrim.esm", "000801"), Baked(("Hair", [2f, 2f, 2f]), ("Face", [2f, 2.5f])));
+        // real: another face shape, a head without the record's parts, the skin of a third mod, a face Concord cannot read
+        w.Loose("Hair Mod", Mesh("Skyrim.esm", "000802"), Baked(("Hair", [2f, 2f, 2f]), ("Face", [2f, 3f])));
+        w.Loose("Hair Mod", Mesh("Skyrim.esm", "000803"), Baked(("ManHair", [2f]), ("Face", [2f, 2.5f])));
+        w.Loose("Hair Mod", Mesh("Skyrim.esm", "000804"), Baked(("Hair", [2f, 2f, 2f]), ("Face", [2f, 2.5f])));
+        w.Loose("Hair Mod", Mesh("Skyrim.esm", "000805"), Head("hair", "Face", "Hair"));
+        // two other skins above the hair mod
+        w.Loose("Hair Mod", Mesh("Skyrim.esm", "000806"), Baked(("Hair", [2f, 2f, 2f]), ("Face", [2f, 2.5f])));
+        w.Loose("Skin Two", Tint("Skyrim.esm", "000806"), "a second tint");
+        w.Loose("Skin Three", Tint("Skyrim.esm", "000806"), "a third tint");
+        var r = DarkFace.Analyze(Rows([.. ids.Select(id => Row("split_bake", id + ":Skyrim.esm", "N" + id[5], "Overhaul.esp"))]), w.V, Order);
+        DarkFaceCase K(int n) => r.Cases.Single(c => c.EditorId == "N" + n);
+        Assert.True(K(1) is { Advisory: true, Copy: null }, "the hair mod's head stays: " + K(1).Fix);
+        Assert.Contains("the same face", K(1).Diagnosis, "why it is no dark face");
+        Assert.Contains("hide " + Mesh("Skyrim.esm", "000801"), K(1).Fix.Replace('\\', '/'), "and what to do if it is dark after all");
+        foreach (var n in new[] { 2, 3, 5 }) Assert.True(K(n) is { Advisory: false, CopyFrom: "Patch" }, $"N{n} is repaired: {K(n).Fix}");
+        Assert.True(K(4) is { Advisory: false, Copy: null, FixKind: "reorder" }, "only the skin is wrong, so the head is not replaced: " + K(4).Fix);
+        Assert.Contains("move Patch below Other Skin", K(4).Fix, "what to do");
+        Assert.Contains("in Skin Two and in Skin Three", K(6).Fix, "every skin that wins over the right one is hidden, not only the first");
+        Assert.Equal("N2 N3 N5", string.Join(" ", DarkFace.Plan(r, Path.Combine(w.Mods, "x"), false, []).Items.Select(i => i.EditorId).Distinct().Order()), "the plan");
     }
 
     [Test]

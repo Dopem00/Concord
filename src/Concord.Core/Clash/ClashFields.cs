@@ -550,13 +550,14 @@ public sealed class ClashFields(IClashSource source)
 
     private static uint Word(byte[] d, int offset) => BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(offset));
 
-    /// <summary>Equal as decimals: -0 is 0, and a rounding difference of one part in 10,000 is none.</summary>
+    /// <summary>Equal as decimals: -0 is 0, and a rounding difference of one part in 10,000 is none, up to 0.1: at the
+    /// edge of the map an object moved by 15 units is a change too.</summary>
     private static bool Near(uint a, uint b)
     {
         if (a == b || ((a | b) & 0x7FFFFFFF) == 0) return true;
         float x = BitConverter.UInt32BitsToSingle(a), y = BitConverter.UInt32BitsToSingle(b);
         float ax = MathF.Abs(x), ay = MathF.Abs(y);
-        return ax > 1e-6f && ay > 1e-6f && ax < 1e7f && ay < 1e7f && MathF.Abs(x - y) <= 1e-4f * MathF.Max(1, MathF.Max(ax, ay));
+        return ax > 1e-6f && ay > 1e-6f && ax < 1e7f && ay < 1e7f && MathF.Abs(x - y) <= MathF.Min(0.1f, 1e-4f * MathF.Max(1, MathF.Max(ax, ay)));
     }
 
     /// <summary>One 4-byte word of plugin p against one of plugin q. fid: whether it is a FormID (null: not known, then it is

@@ -17,14 +17,15 @@ window.Concord = window.Concord || {};
 
   // the summary object, or the same numbers counted from the rows (older Concord)
   function summarise(rows) {
-    const real = rows.filter((r) => r.real), pairs = new Map();
+    const real = rows.filter((r) => r.real && !r.made), pairs = new Map(), made = new Map();
+    rows.filter((r) => r.real && r.made).forEach((r) => made.set(winnerOf(r).layer, (made.get(winnerOf(r).layer) || 0) + 1));
     real.forEach((r) => {
       const w = winnerOf(r).layer;
       r.copies.slice(0, -1).forEach((c) => { if (c.layer !== w && !c.same_as_winner) { const k = w + "\u0000" + c.layer; pairs.set(k, (pairs.get(k) || 0) + 1); } });
     });
     return {
       paths: rows.length, real: real.length, unknown: rows.filter((r) => r.unknown).length,
-      identical: rows.filter((r) => !r.real && !r.unknown).length, counted_here: true,
+      identical: rows.filter((r) => !r.real && !r.unknown).length, made: [...made].map(([mod, paths]) => ({ mod, paths })).sort((a, b) => b.paths - a.paths), own: 0, counted_here: true,
       pairs: [...pairs].map(([k, v]) => ({ winner: k.split("\u0000")[0], loser: k.split("\u0000")[1], n: v })).sort((a, b) => b.n - a.n).slice(0, 10)
     };
   }
@@ -83,7 +84,7 @@ window.Concord = window.Concord || {};
     if (!d) return F.detail({ title: "Which mod wins", args: ["which", "--conflicts"], what: "<p>Where two or more mods ship the same file, the one lower in MO2's left pane wins.</p>",
       why: "<p>When the wrong copy wins, a patch or a fix does nothing.</p>", todo: "<p>Press Check again to compare your mods' files. It takes about a minute on a big list.</p>",
       body: `${lookupForm(q)}${lookupResult(w)}<div class="panel"><h3>Not compared yet</h3><p class="muted">Concord has no comparison for this list yet. The lookup above still works.</p></div>` });
-    const s = d.sum, real = (d.rows || []).filter((r) => r.real);
+    const s = d.sum, real = (d.rows || []).filter((r) => r.real && !r.made);
     const shown = (filter ? real.filter((r) => r.path.includes(filter.toLowerCase()) || r.copies.some((c) => named(c.layer).toLowerCase().includes(filter.toLowerCase()))) : real).slice(0, 25);
     const copy = `Which mod wins (Concord): ${s.paths} files with 2+ copies, ${s.real} really differ, ${s.identical} identical, ${s.unknown} not compared.\n`
       + s.pairs.slice(0, 5).map((p) => `- ${named(p.winner)} over ${named(p.loser)}: ${p.n} files`).join("\n");
@@ -93,7 +94,9 @@ window.Concord = window.Concord || {};
       todo: `<p>Look up a file to see who wins. If the wrong mod wins, move it in MO2. Concord does not reorder for you.</p>`,
       body: `${lookupForm(q)}${lookupResult(w)}
       <div class="grid2"><div class="panel"><h3>Who overrides whom most</h3>${s.pairs.length ? `<table><thead><tr><th>Wins</th><th>Over</th><th>Files</th></tr></thead><tbody>${s.pairs.map((p) => `<tr><td>${esc(named(p.winner))}</td><td>${esc(named(p.loser))}</td><td>${n(p.n)}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No mod overrides another with different files.</p>`}</div>
-      <div class="panel"><h3>Counts</h3><dl class="kv"><dt>Files with 2+ copies</dt><dd>${n(s.paths)}</dd><dt>Really differ</dt><dd>${n(s.real)}</dd><dt>Identical copies</dt><dd>${n(s.identical)} (no conflict)</dd><dt>Not compared</dt><dd>${n(s.unknown)} (too big for the time budget)</dd></dl>
+      <div class="panel"><h3>Counts</h3><dl class="kv"><dt>Files with 2+ copies</dt><dd>${n(s.paths)}</dd><dt>Really differ</dt><dd>${n(s.real)}</dd>${(s.made || []).length ? `<dt>Made by a tool</dt><dd>${n(s.made.reduce((t, x) => t + x.paths, 0))} (as intended)</dd>` : ""}${s.own ? `<dt>A mod over its own archive</dt><dd>${n(s.own)} (no conflict)</dd>` : ""}<dt>Identical copies</dt><dd>${n(s.identical)} (no conflict)</dd><dt>Not compared</dt><dd>${n(s.unknown)} (too big for the time budget)</dd></dl>
+        ${(s.made || []).length ? `<p class="small muted" data-part="made">${esc(s.made.slice(0, 4).map((x) => x.mod).join(", "))}${s.made.length > 4 ? ` and ${n(s.made.length - 4)} more` : ""}: a tool made these files from your mods, so they are meant to win. Did you switch on, move or update a mod after that? Then run the tool again: Concord cannot always see it.</p>` : ""}
+        ${(s.notes || []).map((t) => `<p class="small" data-part="conflict-note">${esc(t)}</p>`).join("")}
         ${s.counted_here ? `<p class="small muted">Counted by this window from the rows file: this Concord writes no summary yet.</p>` : ""}</div></div>
       <div class="panel"><div class="row" data-fs="jc-space-between"><h3>Files where mods differ</h3>
         <form class="row" data-filter role="search"><label class="small muted" for="wwf">Filter by file or mod</label><input id="wwf" type="text" value="${esc(filter)}" data-fs="width-220px"><button class="btn ghost">Filter</button></form></div>

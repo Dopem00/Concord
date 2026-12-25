@@ -12,7 +12,8 @@ public static partial class Program
     /// newest without --save); writes only state\takeout\MOD.json and .md. The switch itself is "mo2 set".</summary>
     private static int RunTakeOut(Workspace ws, List<string> a, Dictionary<string, string> o)
     {
-        if (a.Count != 1) return Fail("name one mod: concord takeout MOD [--save NAME] [--json]  (a name with spaces in quotes)");
+        if (a.Count == 0 && o.TryGetValue("mod", out var named)) a = [named];
+        if (a.Count != 1) return Fail("name one mod: concord takeout MOD [--save NAME] [--json]  (a name with spaces in quotes; one that begins with -- as --mod=\"--NAME\")");
         var profile = ws.OpenProfile(new Instance(ws.Config.Instance));
         string? save = null, noSave = null;
         if (!o.ContainsKey("no-save"))
@@ -36,17 +37,16 @@ public static partial class Program
         if (noSave != null) r.NotRead.Add(noSave);
 
         var dir = Path.Combine(ws.StateDir, "takeout");
-        Directory.CreateDirectory(dir);
         var file = Path.Combine(dir, Core.Update.Baselines.SafeName(r.Mod) + ".json");
-        AtomicFile.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(r, Json.Options));
         var md = Path.ChangeExtension(file, null) + ".md";
-        AtomicFile.WriteAllText(md, r.Render());
+        // not kept is an error at the end too: the window draws the file, and must not draw an older one
+        var kept = Kept(file, () => { AtomicFile.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(r, Json.Options)); AtomicFile.WriteAllText(md, r.Render()); });
         if (o.ContainsKey("json"))
         {
             var canClean = ReSaver.Find(o.GetValueOrDefault("resaver"), ws.Config.Instance) != null;
             Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { mod = r.Mod, enabled = r.Enabled, answer = r.Answer, answer_line = r.AnswerLine, blockers = r.Blockers,
-                save = r.Save?.File, made_without = r.Save?.MadeWithout, not_read = r.NotRead.Count, can_clean = canClean, file }, Json.Options));
-            return 0;
+                save = r.Save?.File, made_without = r.Save?.MadeWithout, not_read = r.NotRead.Count, can_clean = canClean, file = kept ? file : null }, Json.Options));
+            return kept ? 0 : 1;
         }
         Console.WriteLine($"{r.Mod}: {r.AnswerLine}");
         foreach (var b in r.Blockers) Console.WriteLine("  " + b);
@@ -64,8 +64,8 @@ public static partial class Program
         foreach (var x in r.NotRead.Take(5)) Console.WriteLine("  not read: " + x);
         if (r.NotRead.Count > 5) Console.WriteLine($"  not read: {r.NotRead.Count - 5} more");
         if (r.Enabled) Console.WriteLine($"  nothing was changed. The switch: concord mo2 set --mod \"{r.Mod}\" --off --with-plugins  (a preview; --apply does it)");
-        Console.WriteLine($"-> {md}");
-        return 0;
+        if (kept) Console.WriteLine($"-> {md}");
+        return kept ? 0 : 1;
     }
 
     /// <summary>Up to three mods whose name holds what was typed.</summary>

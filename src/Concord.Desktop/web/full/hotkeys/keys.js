@@ -69,11 +69,11 @@ window.Concord = window.Concord || {};
   const chips = (s) => [["", "All"]].concat(ORDER.map((v) => [v, (H.rowsOf(s).find((b) => b.verdict === v) || {}).verdict_name])).filter((c) => c[1])
     .map(([v, name]) => `<button type="button" class="btn${st.verdict === v ? "" : " ghost"}" data-hk-verdict="${v}" aria-pressed="${st.verdict === v}">${esc(name)} (${n(matches(s, v, "").length)})</button>`).join("");
 
-  const panel = (s) => (last = s, `<div class="panel" data-part="hk-keys"><h3>Every key, and how to change it</h3>
+  const panel = (s) => (last = s, `<details class="item" data-part="hk-keys"${st.text || st.verdict ? " open" : ""}><summary><span class="t">Find a mod or a key, and change it (${n(H.rowsOf(s).length)})</span></summary><div class="body">
       <p class="small"><label>Find a mod or a key: <input type="text" data-hk-find value="${esc(st.text)}" placeholder="F7, or part of a mod's name" autocomplete="off" spellcheck="false"></label></p>
       <div class="keychips" role="group" aria-label="Show keys by how they can be changed">${chips(s)}</div>
       <div data-hk-list>${list(s)}</div>
-      ${s.not_known ? `<p class="small muted">${plural(s.not_known, "key is", "keys are")} on a number that only the save game or a script knows. Concord lists them without a key.</p>` : ""}</div>`);
+      ${s.not_known ? `<p class="small muted">${plural(s.not_known, "key is", "keys are")} on a number that only the save game or a script knows. Concord lists them without a key.</p>` : ""}</div></details>`);
 
   function bind(root, ctx) {
     const p = root.querySelector('[data-part="hk-keys"]'), s = last;
@@ -101,10 +101,17 @@ window.Concord = window.Concord || {};
     wire();
   }
 
-  // the free keys by name, with the code a mod's ini file asks for
-  const freePanel = (s) => !s.free ? "" : `<div class="panel small" data-part="hk-free"><h3>Free keys</h3>
-      ${s.free.length ? `<div class="keychips">${s.free.map((k) => `<span class="chip"><b class="mono">${esc(k.key_name)}</b> <span class="muted">code ${k.code}${k.game ? `, Skyrim: ${esc(k.game)}` : ""}</span></span>`).join("")}</div>` : `<p class="muted">Every key is in use.</p>`}
-      ${s.not_known ? `<p class="muted">Concord cannot read the number of ${plural(s.not_known, "key")}. One of these may be taken, so try it in the game.</p>` : ""}</div>`;
+  // the free keys by name; the ones Skyrim itself uses, and the codes a mod's ini file asks for, one click away
+  const chip = (k, more) => `<span class="chip"><b class="mono">${esc(k.key_name)}</b>${more ? ` <span class="muted">${more}</span>` : ""}</span>`;
+  const freePanel = (s) => {
+    if (!s.free) return "";
+    const own = s.free.filter((k) => k.game), free = s.free.filter((k) => !k.game);
+    return `<div class="panel small" data-part="hk-free"><h3>${free.length ? plural(free.length, "free key") : "No free key"}</h3>
+      ${free.length ? `<div class="keychips">${free.map((k) => chip(k)).join("")}</div>` : `<p class="muted">Every key is in use, by a mod or by Skyrim itself.</p>`}
+      ${own.length ? `<p class="mt10">No mod uses these, but Skyrim does:</p><div class="keychips">${own.map((k) => chip(k, esc(k.game))).join("")}</div>` : ""}
+      ${s.not_known ? `<p class="muted">Concord cannot read the number of ${plural(s.not_known, "key")}. One of these may be taken, so try it in the game.</p>` : ""}
+      ${s.free.length ? `<details class="muted"><summary>The codes of these keys, for a mod's ini file</summary><p>${s.free.map((k) => `<b class="mono">${esc(k.key_name)}</b> <span class="muted">code ${k.code}</span>`).join(", ")}</p></details>` : ""}</div>`;
+  };
 
   Object.assign(H, { has, codeOf, matches, how, panel, freePanel, bindKeys: bind, search: st });
 })(window.Concord);

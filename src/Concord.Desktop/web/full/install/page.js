@@ -44,6 +44,8 @@ window.Concord = window.Concord || {};
       : skip(`Not compared with Nexus: your Internet setting is "Ask me each time". <button class="btn ghost" data-fingerprint>Compare with Nexus</button>`);
     // houseCARL's setup program is not for Concord (LEAD_NOTE_1); the zip holds it, so the dialog says it too
     const hc = v.tool === "houseCARL" && v.mode !== "ai" ? `<p data-part="hc-note"><b>Do not run houseCARL-Setup.exe. It is only for AI apps.</b> Concord does the rest.</p>` : "";
+    // the version of the copy that is there; not every program tells one
+    const hasNr = (x) => !!x.old && x.old.version !== "the installed copy";
     const S = {
       // Install it for me: what comes, from where, to where, before anything is loaded (tools get --dry-run)
       get: () => [`Install ${esc(v.tool)} ${esc(v.get.version)}?`, `<table class="b-gettable"><tbody><tr><td>What</td><td><b>${esc(v.tool)} ${esc(v.get.version)}</b>, ${esc(v.get.mb)}</td></tr>
@@ -54,6 +56,16 @@ window.Concord = window.Concord || {};
       getting: () => [`Installing ${esc(v.tool)}`, `<div class="bar" data-fs="m-8px-0" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Downloading"><i data-pct="0" data-getbar></i></div><p class="small muted" data-getsay></p>
         <p class="small">Downloading ${esc(v.get.mb)}, checking it, unpacking it. If you stop or the connection breaks, nothing is left behind.</p>`,
         `<button class="btn ghost" id="no" data-close="stop">Stop</button>`],
+      // a newer version, and the version before (tools update / back, concord-tools-update/1)
+      updating: () => [v.back ? `Going back to ${esc(v.tool)}${v.to ? " " + esc(v.to) : ""}` : `Updating ${esc(v.tool)}${v.to ? " to " + esc(v.to) : ""}`, `<div class="bar" data-fs="m-8px-0" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="${v.back ? "Going back" : "Updating"}"><i data-pct="0" data-getbar></i></div><p class="small muted" data-getsay></p>
+        <p class="small">${v.back ? "Concord tries the kept copy once" : "Concord downloads the file, checks it and tries it once"} beside the one you use. Only when it starts does it take its place.</p>`,
+        `<button class="btn ghost" id="no" data-close="stop">Stop</button>`],
+      switched: () => [{ done: `${esc(v.tool)}${v.to ? " " + esc(v.to) : ""} is ready`, none: "Nothing to change", busy: `${esc(v.tool)} is in use`, yours: "Concord does not change this copy",
+          rollback: `${esc(v.tool)}${v.to ? " " + esc(v.to) : ""} did not start, so yours stays`, stopped: `Changing ${esc(v.tool)} was stopped` }[v.cli_state] || `${esc(v.tool)} was not changed`,
+        `<p data-part="switched" data-state="${esc(v.cli_state)}">${esc(String(v.message || "Concord gave no answer.").replace(/[.\s]+$/, ""))}.</p>${v.notes && v.notes.length ? `<ul class="small">${v.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}`,
+        `${v.page ? `<a class="btn ghost" href="${esc(v.page)}" data-ext="1">Its page &#x2197;</a>` : ""}${v.cli_state === "busy" ? `<button class="btn ghost" id="no" data-close>Close</button><button class="btn primary" data-close="retry">Try again</button>` : `<button class="btn primary" id="no" data-close>OK</button>`}`],
+      asknewer: () => [`Look for newer versions?`, `<p>Concord asks github.com which version of your helper programs is the newest. Sent: only the names of those programs' pages. Nothing is downloaded.</p>`,
+        `<button class="btn ghost" id="no" data-close>Not now</button><button class="btn primary" data-close="look">Look now</button>`],
       offline: () => [`Concord may not use the internet`, `<p>Your Internet setting is Never, so Concord did not download ${esc(v.tool)}. Download the zip yourself and drop it on this window, or change the setting.</p>`,
         `<a class="btn ghost" href="#settings" data-close>Settings</a><button class="btn primary" id="no" data-close>OK</button>`],
       // a big zip takes a while to look into
@@ -72,8 +84,8 @@ window.Concord = window.Concord || {};
         <p>It goes into <span class="mono">${esc(v.dest)}</span>.${v.zone === false ? "" : ` The files keep Windows' "downloaded from the internet" mark, as if you had unzipped it yourself.`}</p>
         ${fp.state !== "match" ? `<p class="small muted">The other checks are enough to install. The Nexus comparison only adds "this is the file the author uploaded".</p>` : ""}`,
         `<button class="btn ghost" id="no" data-close>Cancel</button><button class="btn primary" data-close="install">Install</button>`],
-      update: () => [`Update ${esc(v.tool)} ${esc(v.old.version)} to ${esc(v.version)}?`, `<ul class="checks">${ok(`The ${v.format === "folder" ? "folder" : "zip"} is ${esc(v.tool)} ${esc(v.version)} (the same checks as a new install).`)}${fpRow}</ul>
-        <ol class="small" data-fs="m-6px-0-8px-18px"><li>Concord stops the ${esc(v.tool)} it started (if one runs).</li><li>Your ${esc(v.old.version)} is moved aside to <span class="mono">${esc(v.old.kept_as)}</span>, not deleted.</li><li>${esc(v.version)} moves in, and Concord starts it once to check it answers.</li><li>It works: the old copy goes to the Recycle Bin (a drive without one: it stays beside the new one). It does not: ${esc(v.version)} is taken out, ${esc(v.old.version)} is put back, and you are told why.</li></ol>`,
+      update: () => [`Update ${esc(v.tool)}${hasNr(v) ? " " + esc(v.old.version) : ""}${v.version ? " to " + esc(v.version) : ""}?`, `<ul class="checks">${ok(`The ${v.format === "folder" ? "folder" : "zip"} is ${esc(v.tool)}${v.version ? " " + esc(v.version) : ""} (the same checks as a new install).`)}${fpRow}</ul>
+        <ol class="small" data-fs="m-6px-0-8px-18px"><li>Concord stops the ${esc(v.tool)} it started (if one runs).</li><li>Your ${hasNr(v) ? esc(v.old.version) : "copy"} is moved aside to <span class="mono">${esc(v.old.kept_as)}</span>, not deleted.</li><li>${esc(v.version || "The new one")} moves in, and Concord starts it once to check it answers.</li><li>It works: the old copy goes to the Recycle Bin (a drive without one: it stays beside the new one). It does not: ${esc(v.version || "the new one")} is taken out, ${hasNr(v) ? esc(v.old.version) : "your copy"} is put back, and you are told why.</li></ol>`,
         `<button class="btn ghost" id="no" data-close>Cancel</button><button class="btn primary" data-close="install">Update</button>`],
       wrong: () => [`This doesn't look like ${esc(v.tool)}`, `<div class="pathbox">${esc(leaf(v.file))}</div>
         <ul class="checks">${no(`There is no <span class="mono">${esc(leaf(v.expect))}</span> in it.`)}</ul>
@@ -212,11 +224,38 @@ window.Concord = window.Concord || {};
     const say = document.querySelector("[data-getsay]");
     if (say) say.textContent = progressWords(s);
   }
+  // Update and Go back (0.2.4): the press is the yes, also for this one download when the setting asks each time
+  async function change(ctx, tool, back) {
+    const s = await ctx.adapter.settings(), sub = back ? "back" : "update";
+    if (!back && s.internet === "never") { await ctx.openModal(dialogHtml({ state: "offline", tool }, s.internet)); return null; }
+    const row = (((C.app && C.app.setup) || {}).checks || []).find((r) => r.id === nameOf(tool)), u = (row && row.update) || {};
+    const to = back ? u.before : u.newer && u.newer.version;
+    for (;;) {
+      const r = await runInstall(ctx, tool, ["tools", sub, nameOf(tool), "--json"], {}, s.internet, { state: "updating", tool, back, to },
+        { id: sub, online: !back, title: (back ? "Go back: " : "Update ") + tool, read: (j) => readChange(j, tool) });
+      if (r !== "retry") return r;
+    }
+  }
+  const readChange = (j, tool) => ({ state: "switched", cli_state: j.state, tool, to: j.version_after || "", message: j.message, notes: j.notes || [], page: j.state === "yours" ? j.page : null });
+  // Look for newer versions: Never asks nobody, Ask means one yes, and concord.exe asks at most once a day
+  async function lookNewer(ctx) {
+    const s = await ctx.adapter.settings();
+    if (s.internet === "never") return null;
+    if (s.internet === "ask" && await ctx.openModal(dialogHtml({ state: "asknewer" }, s.internet)) !== "look") return null;
+    F.toast("Concord asks github.com&hellip;");
+    let r = null;
+    try { r = await ctx.adapter.call(["tools", "newer", "--json"], { online: true }); } catch (e) { r = { stdout: "", stderr: (e && e.message) || String(e) }; }
+    const j = F.lastJson(r.stdout);
+    F.toast(esc(j ? String(j.message || "").replace(/[.\s]+$/, "") + "." : F.firstLine(r) || "Concord gave no answer."));
+    if (j && C.B.takeNewer) C.B.takeNewer(j);
+    if (j && ctx.rerender) ctx.rerender();
+    return j;
+  }
   async function runInstall(ctx, tool, args, v, internet, busy, opts) {
     let id = null, stopAsked = false;
     const closed = ctx.openModal(dialogHtml(busy, internet), null, true);
     Promise.resolve(closed).then((r) => { if (r === "stop") { stopAsked = true; if (id) ctx.adapter.stop(id); } });
-    const started = await F.write(ctx, "Install " + tool, args, { ...opts, wait: false });
+    const started = await F.write(ctx, opts.title || "Install " + tool, args, { ...opts, wait: false });
     if (!started) { ctx.closeModal(); return null; }
     id = started.id;
     if (stopAsked) ctx.adapter.stop(id);
@@ -224,11 +263,13 @@ window.Concord = window.Concord || {};
     const j = await F.ended(ctx, id);
     off();
     const res = F.lastJson(j.stdout);
-    const out = res ? F.read.install(res, tool) : j.state === "stopped" ? { state: "stopped", tool }
+    const out = opts.read ? res ? opts.read(res) : { state: "switched", tool, cli_state: j.state === "stopped" ? "stopped" : "failed",
+        message: j.state === "stopped" ? "You stopped it before it finished. If your version was already moved aside, Concord puts it back when it looks at your tools again, which it does now" : (j.error && j.error.first_line) || "The change did not finish" }
+      : res ? F.read.install(res, tool) : j.state === "stopped" ? { state: "stopped", tool }
       : { state: "failed", tool, message: (j.error && j.error.first_line) || "The install did not finish.", notes: (j.error && j.error.tail) || [] };
     if (out.state === "rollback" && v.old) out.old = v.old;
     ctx.closeModal();
-    return ctx.openModal(dialogHtml(Object.assign({ tool }, out), internet), (m) => bindOpenTools(m, ctx), true).then(() => again(ctx));
+    return ctx.openModal(dialogHtml(Object.assign({ tool }, out), internet), (m) => bindOpenTools(m, ctx), true).then((r) => { again(ctx); return r; });
   }
   // the page the dialog stands on is drawn again: a tool row's own page (toolways.js), else the full page's
   function again(ctx) {
@@ -334,5 +375,5 @@ window.Concord = window.Concord || {};
       if (st) ctx.openModal(dialogHtml(st.v, st.internet || "ask"), (m) => bindOpenTools(m, ctx));
     }
   });
-  F.install = { dropZone, state, open, get, install, remove, openTools, bindDrops, onDrop, checkArchive, progressWords, nameOf, labelOf };
+  F.install = { dropZone, state, open, get, install, remove, update: (ctx, tool) => change(ctx, tool), back: (ctx, tool) => change(ctx, tool, true), lookNewer, openTools, bindDrops, onDrop, checkArchive, progressWords, nameOf, labelOf };
 })(window.Concord);

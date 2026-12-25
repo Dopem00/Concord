@@ -151,4 +151,14 @@ window.Concord = window.Concord || {};
     return () => { on = false; off(); };
   }
   C.util = { onJob, esc, n, day, when, toDate, plural, badge, cmd, ext, $, $$, joinPath, stamp, secs, about, houseCarlGone, share, noteProgress, partTime };
+  // a check's steps by their name in the window, never by Concord's command
+  C.STEP_LABEL = { inventory: "Your mods and files", deps: "Missing masters and LOOT's notes", extract: "Reading the list (mods, files, archives)",
+    records: "Plugin records through houseCARL", hccheck: "Every plugin checked (houseCARL)", lost: "Script settings a later plugin has emptied", crashes: "Crashes and known fixes", dlls: "SKSE plugins for your game version",
+    saves: "Newest save", cosave: "Its co-save against your profile", loot: "LOOT's notes", menus: "MCM menus", nexus: "Nexus facts on your mods", conflicts: "Which mod wins",
+    fixit: "What to install (Fix it)", "health-plan": "Your fix plan" };
+  C.stepLabel = (argv) => {
+    const a = (argv || []).filter((x) => x !== "--json");
+    const id = a[0] === "which" && a[1] === "--conflicts" ? "conflicts" : a[0] === "health" && a[1] === "plan" ? "health-plan" : a[0] === "saves" && a[1] && !a[1].startsWith("--") ? "" : a[0];
+    return C.STEP_LABEL[id] || (a[0] === "saves" ? "One save" : "A check");
+  };
 })(window.Concord);

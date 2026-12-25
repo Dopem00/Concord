@@ -72,13 +72,18 @@ public static partial class Program
                 if (got == null) nexus = "silent";
                 // half an answer does not replace a whole one from before
                 else if (got.Partial && facts is { Partial: false }) nexus = "silent";
-                else Json.Write(cache, facts = got);
+                else
+                {
+                    facts = got;
+                    Kept(cache, () => Json.Write(cache, got), "The answers of Nexus could not be kept for the next search");
+                }
             }
         }
         var r = FindPatches.Build(pc, mods, facts, nexus, Concord.Core.Deps.SkseDlls.Versions(inst).Runtime, now);
         var file = FindPatches.FileFor(ws);
-        Json.Write(file, r);
-        if (o.ContainsKey("json")) { Console.WriteLine(JsonSerializer.Serialize(r, Json.Options)); return 0; }
+        // not kept is an error at the end too: the window draws the file, and must not draw an older one
+        var kept = Kept(file, () => Json.Write(file, r));
+        if (o.ContainsKey("json")) { Console.WriteLine(JsonSerializer.Serialize(r, Json.Options)); return kept ? 0 : 1; }
 
         Console.WriteLine(r.Say);
         var n = 0;
@@ -99,8 +104,8 @@ public static partial class Program
         if (facts != null) Console.WriteLine($"Nexus answers from {r.Asked?.Replace('T', ' ')}.");
         if (nexus == "ask") Console.WriteLine("Nexus was not asked. Ask the user; after a yes run it again with --online (a yes for this one search).");
         if (nexus == "silent") Console.WriteLine("Nexus did not answer. Try again later.");
-        Console.WriteLine($"Concord downloads and turns on nothing: get a file on its page. -> {file}");
-        return 0;
+        Console.WriteLine($"Concord downloads and turns on nothing: get a file on its page.{(kept ? $" -> {file}" : "")}");
+        return kept ? 0 : 1;
     }
 
     /// <summary>concord patches hand MODID FILEID: gives one Nexus file to the Mod Organizer of this list. Switched off

@@ -234,11 +234,11 @@ public static class ToolsCheckTests
     public static void The_window_data_file_is_generated_from_tools_json()
     {
         var root = Repo();
-        var psi = new System.Diagnostics.ProcessStartInfo("python", ["-I", Path.Combine(root, "tools", "gen_tools_json.py"), "--check"])
+        var psi = new System.Diagnostics.ProcessStartInfo(TestSupport.Fence.Python ?? "python", ["-I", Path.Combine(root, "tools", "gen_tools_json.py"), "--check"])
             { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         System.Diagnostics.Process? p;
         try { p = System.Diagnostics.Process.Start(psi); }
-        catch (System.ComponentModel.Win32Exception) { return; } // no Python on this PC: the web tests read the data file too
+        catch (System.ComponentModel.Win32Exception) { Console.WriteLine("note: no Python on this PC, so tools.data.js was not compared here (the web tests read it too)"); return; }
         using (p)
         {
             var o = p!.StandardOutput.ReadToEnd();

@@ -72,9 +72,31 @@ public static class Seam023Tests
         var file = Path.Combine(UserFolders.LocalAppData(), "Concord", "lists.txt");
         Assert.True(file.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase), "the tests' own home, not the user's: " + file);
         var names = Enumerable.Range(0, 100).Select(i => Path.Combine(root, "list " + i)).ToList();
-        Parallel.ForEach(names, n => OwnData.Remember(n));
+        // a few at once, 100 in all: the waits of one command stay far below its 2 seconds, on a busy PC too
+        Parallel.ForEach(names, new ParallelOptions { MaxDegreeOfParallelism = 8 }, n => OwnData.Remember(n));
         var lost = names.Except(File.ReadAllLines(file)).Count();
         Assert.Equal(0, lost, "lists of 100 that are not in the note");
+        // eight commands note the same list at once: it stands there once
+        foreach (var n in Enumerable.Range(0, 30).Select(i => Path.Combine(root, "same " + i)))
+        {
+            Parallel.For(0, 8, new ParallelOptions { MaxDegreeOfParallelism = 8 }, _ => OwnData.Remember(n));
+            Assert.Equal(1, File.ReadAllLines(file).Count(l => l == n), "lines for one list");
+        }
+        // another program (a virus scanner, a backup) holds the note for more than a second
+        using (var held = new ManualResetEventSlim())
+        {
+            var other = new Thread(() =>
+            {
+                using var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None);
+                held.Set();
+                Thread.Sleep(1300);
+            });
+            other.Start();
+            held.Wait();
+            OwnData.Remember(Path.Combine(root, "held"));
+            other.Join();
+            Assert.Equal(Path.Combine(root, "held"), File.ReadAllLines(file)[^1], "it waited for the other program");
+        }
         // the PC went off in the middle of a line: the next list gets a line of its own
         File.AppendAllText(file, Path.Combine(root, "cut o"));
         OwnData.Remember(Path.Combine(root, "after"));

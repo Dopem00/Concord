@@ -191,6 +191,16 @@ window.Concord = window.Concord || {};
       ],
       missing: [], errors: []
     },
+    // LostSettings.cs LostReport (concord lost)
+    "state\\lost.json": {
+      format: "concord-lost 1", taken: "2026-12-20T09:14:10", plugins: 1031, records: 9120, seconds: 6.2,
+      look: { emptied: 1, oldpatch: 1 }, quiet: { emptied: 1 },
+      rows: [
+        { kind: "emptied", look: true, what: "quest LanternQuest: the setting Keeper", say: "Lanterns.esp fills it with the person LanternKeeper. Old Lanterns Patch.esp loads later and leaves it empty. The script still uses it, so that part of the quest does nothing.", todo: "Look for a newer version of Old Lanterns Patch. If there is none, tell its author.", plugin: "Old Lanterns Patch.esp", mod: "Old Lanterns Patch", url: "https://www.nexusmods.com/skyrimspecialedition/mods/900004", other: "Lanterns.esp", other_mod: "Lanterns", record: "000D62:Lanterns.esp", script: "LanternQuestScript", more: [], meant: "unknown" },
+        { kind: "oldpatch", look: true, what: "Old Lanterns Patch.esp is older than Lanterns.esp", say: "Lanterns.esp is newer and has details that the patch's copies lack.", todo: "Look for a version of the patch made for the Lanterns you have.", plugin: "Old Lanterns Patch.esp", mod: "Old Lanterns Patch", other: "Lanterns.esp", other_mod: "Lanterns", more: ["placed object LanternPost"] }
+      ],
+      not_checked: []
+    },
     // DependencyGraph.cs Health (concord deps)
     "state\\health.json": { missing_masters: ["Old Map Markers - Patch.esp needs OldMapMarkers.esm (not active)"], unlinked_scripts: [], unreadable_files: [], orphan_events: [] },
     // Loot.cs LootReport (concord loot)

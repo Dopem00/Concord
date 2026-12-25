@@ -23,7 +23,7 @@ public static class Later021Tests
             ToolFinder.ConcordDirOverride = Path.Combine(root, "Concord");
             Directory.CreateDirectory(ToolFinder.ToolsDir);
             foreach (var t in ToolFinder.Known) ToolFinder.Forget(t.Name);
-            ToolInstall.Recycle = p => Directory.Delete(p, true);
+            ToolInstall.Recycle = p => TestSupport.Fence.Recycle(root, p);
             ToolInstall.NoBin = _ => @"E:\ has no Recycle Bin (a removable drive)";
             ToolInstall.ProbeOverride = (_, exe) => (File.Exists(exe), "it answered (test)");
             body(root);

@@ -44,6 +44,10 @@ public static class LoggingCheck
     /// in stacks), profiling.</summary>
     public static readonly string[] PapyrusKeys = ["bEnableLogging", "bEnableTrace", "bLoadDebugInformation", "bEnableProfiling"];
 
+    /// <summary>.NET Script Framework writes crash logs too; it exists only for the game before 1.6. One of its files is enough.</summary>
+    public static readonly string[] NetFramework = ["NetScriptFramework/NetScriptFramework.config.txt", "SKSE/Plugins/NetScriptFramework.Runtime.dll", "DLLPlugins/NetScriptFramework.Runtime.dll"];
+    public static bool NetFrameworkFor(string? game) => game == null || Deps.SkseDlls.Cmp(game, "1.6.0") < 0;
+
     private static bool On(string? v) => v != null && v.Trim() is "1" or "true" or "True";
 
     /// <param name="papyrus">The [Papyrus] values as the game's INI files resolve them (GameInis), key -> value and the file
@@ -51,7 +55,7 @@ public static class LoggingCheck
     /// <param name="iniFile">The Skyrim.ini the game reads (null: not known).</param>
     /// <param name="staleDays">SKSE's log older than this is called stale.</param>
     public static LoggingReport Run(VirtualData data, GameFolders.Place place, IReadOnlyDictionary<string, (string Value, string From)> papyrus,
-        string? iniFile, DateTime now, int staleDays = 30)
+        string? iniFile, DateTime now, int staleDays = 30, Deps.SkseDlls.LastStart? start = null, string? game = null)
     {
         var r = new LoggingReport { Taken = now.ToString("s"), MyGames = place.MyGames, Why = place.Why, IniFile = iniFile };
         var skseDir = Path.Combine(place.MyGames, "SKSE");
@@ -59,7 +63,11 @@ public static class LoggingCheck
         // 1. a crash logger: installed, one of them, loading
         var loggers = new[] { ("Crash Logger", "CrashLogger.dll"), ("Trainwreck", "Trainwreck.dll") }
             .Select(x => (x.Item1, x.Item2, W: data.Winner($"skse/plugins/{x.Item2}"))).Where(x => x.W != null).ToList();
-        if (loggers.Count == 0)
+        if (loggers.Count == 0 && NetFrameworkFor(game) && NetFramework.Any(f => data.Winner(f) != null))
+            r.Findings.Add(new("crash-logger", "ok", ".NET Script Framework is installed",
+                @"It writes the crash logs of this list into its own folder, NetScriptFramework\Crash (with Mod Organizer that is in Overwrite). Concord does not read those.",
+                Do: "After a crash, open the newest file there in a text editor."));
+        else if (loggers.Count == 0)
             r.Findings.Add(new("crash-logger", "needs", "No crash logger",
                 "Neither Crash Logger nor Trainwreck is in this profile, so a crash leaves no log and nobody can tell what crashed.",
                 Do: "Install Crash Logger SSE AE VR through Mod Organizer, like your other mods.", Link: CrashLoggerPage));
@@ -69,11 +77,38 @@ public static class LoggingCheck
                 Do: "Keep one: untick the other mod in Mod Organizer."));
         else r.Findings.Add(new("crash-logger", "ok", $"{loggers[0].Item1} is installed", $"From the mod {loggers[0].W!.Layer}."));
         var skse = GameLogs.ReadSkse(place.MyGames);
-        if (skse != null)
-            foreach (var (name, dll, _) in loggers)
-                if (skse.SkseIssues.FirstOrDefault(i => i.Dll.Equals(dll, StringComparison.OrdinalIgnoreCase)) is { } issue)
+        var skseLog = new[] { "skse64.log", "sksevr.log" }.Select(f => Path.Combine(skseDir, f)).FirstOrDefault(File.Exists);
+        // a file put in after that start is not the one SKSE's log speaks of
+        var started = skseLog != null ? Deps.SkseDlls.Started(skseLog) : default;
+        bool Newer(Provider w) => skseLog != null && w.Loose && File.Exists(w.FullPath) && (Stale(w.FullPath) ||
+            File.GetLastWriteTimeUtc(w.FullPath) > started || File.GetCreationTimeUtc(w.FullPath) > started);
+        bool Stale(string file)
+        {
+            var stale = false;
+            start?.Of("skse/plugins/" + Path.GetFileName(file), null, out stale);
+            return stale;
+        }
+        // what SKSE's log says against it; null = nothing. A file SKSE passes by ("no version data", "does not appear to be an SKSE plugin") is for another game version
+        string? Against(string dll) => skse?.SkseHelpers.Contains(dll, StringComparer.OrdinalIgnoreCase) == true
+            ? "it is no SKSE plugin for this game version, so it was most likely made for another game version"
+            : skse?.SkseIssues.FirstOrDefault(i => i.Dll.Equals(dll, StringComparison.OrdinalIgnoreCase))?.Line;
+        // a log of another copy or version of the game says nothing about today
+        var failed = loggers.Where(l => start?.Stranger == null && Against(l.Item2) != null).ToList();
+        if (failed.Count > 0 && failed.Count < loggers.Count)
+        {
+            // the other one runs, so a crash does leave a log
+            var two = r.Findings.FindIndex(f => f.Id == "crash-logger");
+            if (!Newer(failed[0].W!)) r.Findings[two] = r.Findings[two] with { Say = r.Findings[two].Say + $" {failed[0].Item1} did not load at the last start.", Do = $"Keep the other one: untick the mod of {failed[0].Item1} in Mod Organizer." };
+        }
+        else
+            foreach (var (name, dll, w) in failed)
+                if (Newer(w!))
+                    r.Findings.Add(new("crash-logger-new", "look", $"{name} is new since the last start",
+                        $"{name} did not load at the last start, but its file is newer than that.",
+                        Do: "Start the game once through SKSE, then press Check again: SKSE's log then says whether it loads."));
+                else
                     r.Findings.Add(new("crash-logger-load", "needs", $"{name} did not load",
-                        $"SKSE's log of the last start says: {issue.Line}. Until it loads, crashes leave no log.",
+                        $"SKSE's log of the last start says: {Against(dll)}. Until it loads, crashes leave no log.",
                         Do: $"Get the {name} file for your game version from its page.", Link: name == "Crash Logger" ? CrashLoggerPage : null));
         // Crash Logger's own folder setting: logs written somewhere else than the SKSE folder Concord reads
         if (data.Winner("skse/plugins/crashlogger.ini") is { Loose: true } ini && File.Exists(ini.FullPath))
@@ -90,7 +125,6 @@ public static class LoggingCheck
             r.Findings.Add(new("logs-folder", "look", "Logs in more than one place",
                 $"{withLogs} game folders in My Games have logs. Concord reads {place.MyGames} ({place.Why}).",
                 Do: "If that is not the game you play, set the right folder: concord tools set logs <folder>, or Settings in the window."));
-        var skseLog = new[] { "skse64.log", "sksevr.log" }.Select(f => Path.Combine(skseDir, f)).FirstOrDefault(File.Exists);
         if (skseLog == null)
             r.Findings.Add(new("skse-log", "needs", "No SKSE log",
                 $"There is no SKSE log in {skseDir}. Either the game has not started through SKSE yet, or it writes its logs somewhere else.",

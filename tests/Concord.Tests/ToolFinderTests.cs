@@ -50,6 +50,24 @@ public static class ToolFinderTests
         HouseCarlClient.Locate(Path.Combine(root, "home"), null, Path.Combine(root, "cwd"));
 
     [Test]
+    public static void HouseCarl_installed_like_a_mod_is_found_last()
+    {
+        With(root =>
+        {
+            var mods = Directory.CreateDirectory(Path.Combine(root, "mods")).FullName;
+            ToolFinder.Found Look() => HouseCarlClient.Locate(Path.Combine(root, "home"), null, Path.Combine(root, "cwd"), mods);
+            Touch(Path.Combine(mods, "Deep", "a", "b", "c", "housecarl-mcp.exe"));
+            Assert.Null(Look().Path, "a mod is not searched through");
+            var other = Touch(Path.Combine(mods, "Some name", "housecarl", "server", "housecarl-mcp.exe"));
+            Assert.Equal(other, Look().Path, "its usual place in a mod with any name");
+            var named = Touch(Path.Combine(mods, "houseCARL 2.2.3", "housecarl", "server", "housecarl-mcp.exe"));
+            Assert.Equal(named, Look().Path, "a mod with its name first");
+            var claude = Touch(Path.Combine(root, "home", ".claude", "skills", "housecarl", "server", "housecarl-mcp.exe"));
+            Assert.Equal(claude, Look().Path, "every other place comes before the mods folder");
+        });
+    }
+
+    [Test]
     public static void HouseCarl_search_order_set_path_tools_folder_beside_Claude_Code_Codex()
     {
         With(root =>
@@ -304,7 +322,7 @@ public static class ToolFinderTests
     public static void Version_comes_from_one_place()
     {
         var program = typeof(Concord.Cli.Program).Assembly.GetName().Version?.ToString(3);
-        Assert.Equal("0.2.3", program, "Concord.csproj <Version>");
+        Assert.Equal("0.2.4", program, "Concord.csproj <Version>");
         var repo = Concord.Core.Live.CompanionPackage.Repo();
         if (repo == null) return;
         var plugin = JsonNode.Parse(File.ReadAllText(Path.Combine(repo, "plugin", ".claude-plugin", "plugin.json")))?["version"]?.GetValue<string>();

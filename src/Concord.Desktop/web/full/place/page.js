@@ -65,6 +65,20 @@ window.Concord = window.Concord || {};
     if (m) { const t = new Date(+m[1], +m[2] - 1, +m[3]); return { from: t, name: day(t, now) }; }
     return { from: null, name: "" };
   }
+  // a day as a player types it: "24 Dec", "24 Dec 2026", "2026-12-24" or "24.12.2026", as YYYY-MM-DD; "" when it is none of
+  // these (11/12 is a day in December for one and in November for another). Without a year it is the last such day
+  function dayOf(text, now) {
+    const t = String(text || "").trim().toLowerCase(), word = (w) => MONTHS.findIndex((m) => w.length > 2 && w.startsWith(m.toLowerCase())) + 1;
+    let m, at;
+    if ((m = /^(\d{4})-(\d\d?)-(\d\d?)$/.exec(t))) at = [+m[1], +m[2], +m[3]];
+    else if ((m = /^(\d\d?)\.\s*(\d\d?)\.\s*(\d{4})$/.exec(t))) at = [+m[3], +m[2], +m[1]];
+    else if ((m = /^(\d\d?)\.?\s+([a-z]+)\.?(?:,?\s+(\d{4}))?$/.exec(t))) at = [+m[3] || 0, word(m[2]), +m[1]];
+    else if ((m = /^([a-z]+)\.?\s+(\d\d?)(?:,?\s+(\d{4}))?$/.exec(t))) at = [+m[3] || 0, word(m[1]), +m[2]];
+    if (!at) return "";
+    if (!at[0]) at[0] = now.getFullYear() - (new Date(now.getFullYear(), at[1] - 1, at[2]) > now ? 1 : 0);
+    const d = new Date(at[0], at[1] - 1, at[2]), two = (x) => String(x).padStart(2, "0");
+    return d.getFullYear() === at[0] && d.getMonth() === at[1] - 1 && d.getDate() === at[2] ? `${at[0]}-${two(at[1])}-${two(at[2])}` : "";
+  }
   function sinceOf(d, choice, now) {
     const { from, name } = fromOf(choice, d, now), found = new Map();
     for (const r of (d.kinds || []).flatMap((k) => k.rows || [])) if (r.result !== "same") {
@@ -97,10 +111,10 @@ window.Concord = window.Concord || {};
   }
   function sinceHtml(d, s) {
     const button = (value, text) => `<button class="btn ghost" data-place-since="${value}" aria-pressed="${choice === value}">${choice === value ? "&#x2713; " : ""}${text}</button>`;
-    const date = /^\d/.test(choice) ? choice : "";
+    const date = /^\d/.test(choice) ? day(fromOf(choice, d, new Date()).from, new Date(0)) : "";
     return `<div class="panel" role="status" data-place-dates><h3>${esc(s.say)}</h3>
       <div class="row" data-fs="m-8px-0"><span class="small muted">Show changes since</span>${button("all", "All")}${button("yesterday", "Yesterday")}${d.last_played ? button("played", "I last played") : ""}
-        <label for="placesince" class="small muted">${date ? "&#x2713; " : ""}a date</label><input id="placesince" type="date" value="${esc(date)}"></div>
+        <label for="placesince" class="small muted">${date ? "&#x2713; " : ""}a date</label><input id="placesince" type="text" maxlength="20" size="12" autocomplete="off" value="${esc(date)}" placeholder="24 Dec 2026"></div>
       ${d.last_played ? "" : `<p class="small muted">No save and no game log was found, so Concord cannot say when you last played.</p>`}
       ${[...s.notes, ...(d.date_notes || [])].map((t) => `<p class="small muted">${esc(t)}</p>`).join("")}</div>`;
   }
@@ -123,7 +137,8 @@ window.Concord = window.Concord || {};
       ${hidden ? `<p class="small muted">${n(hidden)} ${real.length ? "more " : ""}${hidden === 1 ? "plugin has" : "plugins have"} no known change since then. Choose All to see ${hidden === 1 ? "it" : "them"}.</p>` : ""}
       ${rest.length ? `<details class="small"><summary>Show ${n(rest.length)} more</summary>${table(rest, s, now)}</details>` : ""}
       ${copies.length ? `<details class="small muted"><summary>${n(copies.length)} ${copies.length === 1 ? "plugin holds a copy and changes" : "plugins hold a copy and change"} nothing here</summary><p>${copies.map((r) => esc(r.plugin)).join(", ")}</p></details>` : ""}
-      ${swaps.length ? `<details class="small"><summary>What if a lost shape of the ground was used instead?</summary><ul>${swaps.map((s) => `<li>${esc(s.say)}</li>`).join("")}</ul></details>` : ""}</div>`;
+      ${swaps.length ? `<details class="small"><summary>What if a lost shape of the ground was used instead?</summary><ul>${swaps.map((s) => `<li>${esc(s.say)}</li>`).join("")}</ul></details>` : ""}
+      ${k.kind === "land" && real.some((r) => r.result === "lost") ? `<p class="small"><a href="#card/landback">Put lost land back</a> looks if this ground can come back.</p>` : ""}</div>`;
   }
 
   const spot = (p, comma) => p.x == null ? "" : ` ${p.x}${comma}${p.y}`;   // a cell without grid numbers has none
@@ -159,9 +174,15 @@ window.Concord = window.Concord || {};
       ...((d.not_checked || []).length ? ["", "Not checked:", ...d.not_checked.map((t) => "- " + t)] : [])].join("\n");
   }
 
-  const form = (q) => `<form class="lookup" data-place-form role="search"><label for="placeq" data-fs="color-var-text-font-weight-600">Place</label>
-      <input id="placeq" type="text" maxlength="100" value="${esc(q.newest ? "" : q.ask)}" placeholder="for example Riverwood, or 5,-3">
-      <label for="placew" class="small muted">World, for grid numbers</label><input id="placew" type="text" maxlength="100" value="${esc(q.world)}" placeholder="Skyrim">
+  // what stands in the fields: what was asked, or the place that the newest crash log or save gave
+  function fields(q, d) {
+    if (!q.newest) return q;
+    const p = d && d.place;
+    return p ? p.x == null ? { ask: p.name || "", world: "" } : { ask: `${p.x},${p.y}`, world: p.world || "" } : { ask: (d && d.asked) || "", world: "" };
+  }
+  const form = (q, at) => `<form class="lookup" data-place-form role="search"><label for="placeq" data-fs="color-var-text-font-weight-600">Place</label>
+      <input id="placeq" type="text" maxlength="100" value="${esc(at.ask)}" placeholder="for example 4,-12 (that is Riverwood)">
+      <label for="placew" class="small muted">World, for grid numbers</label><input id="placew" type="text" maxlength="100" value="${esc(at.world)}" placeholder="Skyrim">
       <button class="btn">Look up</button></form>
     <div class="row" data-fs="m-8px-0"><span class="small muted">Or take the place from the</span><button class="btn ghost" data-place-newest="${CRASH}">${CRASH}</button><button class="btn ghost" data-place-newest="${SAVE}">${SAVE}</button></div>
     ${cmd(q.ask ? argsOf(q).join(" ").replace(/ --json$/, choice === "all" ? " --json" : ` --since ${choice} --json`) : "place <name or X,Y> --json")}`;
@@ -171,8 +192,8 @@ window.Concord = window.Concord || {};
     return F.detail({ title: "What changed this place", copy: copyText(d),
       what: "<p>Every mod that changes one place: the land, the objects, the navmesh (where people can walk), and the light and weather. Concord reads your plugins; the game stays closed.</p>",
       why: "<p>When two mods change the same thing, the one loaded later is used and the other is lost. Floating trees, holes in the ground and buried houses often come from that.</p>",
-      todo: "<p>Type a place, the name of a cell, or its grid numbers. The first look reads all plugins and can take half a minute. Concord changes nothing here: to fix a place, look for a patch between the two mods (<a href=\"#full/findpatches\">Find patches</a>), or change their order.</p>",
-      body: `${form(q)}${!q.ask && d ? `<p class="small muted" data-fs="mt-8px">Your last look: ${esc(d.from || d.asked)}. Your list may have changed since.</p>` : ""}${answerHtml(d)}
+      todo: "<p>Type a place, the name of a cell, or its grid numbers. The first look reads all plugins and can take half a minute. Concord changes nothing here. Lost ground can often come back with <a href=\"#card/landback\">Put lost land back</a>. For the rest, look for a patch between the two mods (<a href=\"#full/findpatches\">Find patches</a>), or change their order.</p>",
+      body: `${form(q, fields(q, d))}${!q.ask && d ? `<p class="small muted" data-fs="mt-8px">Your last look: ${esc(d.from || d.asked)}. Your list may have changed since.</p>` : ""}${answerHtml(d)}
       <p class="small muted" data-fs="mt-8px">Not looked at: models and textures that one mod replaces for another, objects that scripts or SKSE plugins place while you play, and distant land (LOD). For files, see <a href="#card/conflicts">Which mod wins</a>.</p>` });
   }
 
@@ -184,7 +205,7 @@ window.Concord = window.Concord || {};
       if (f) f.addEventListener("submit", (e) => {
         e.preventDefault();
         const v = $("#placeq", root).value.trim(), w = $("#placew", root).value.trim();
-        if (!v) return F.toast("&#x2716; Type a place first, for example Riverwood.");
+        if (!v) return F.toast("&#x2716; Type a place first, for example 4,-12 (that is Riverwood).");
         if ([v, w].some((t) => t.startsWith("--"))) return F.toast("&#x2716; A place cannot start with two dashes.");
         go(link(v, w), $("button", f));
       });
@@ -193,11 +214,12 @@ window.Concord = window.Concord || {};
       root.querySelectorAll("[data-place-since]").forEach((b) => b.addEventListener("click", () => since(b.dataset.placeSince)));
       const date = $("#placesince", root);
       if (date) date.addEventListener("change", () => {
-        const f = fromOf(date.value, {}, new Date()).from;
+        const typed = dayOf(date.value, new Date()), f = fromOf(typed, {}, new Date()).from;
+        if (!f && date.value.trim()) return F.toast("&#x2716; Type a day like 24 Dec or 24 Dec 2026.");
         if (f && f > new Date()) return F.toast("&#x2716; That day has not come yet.");
-        since(f ? date.value : "all");
+        since(f ? typed : "all");
       });
     }
   });
-  F.place = { asked, argsOf, sorted, copyText, answerHtml, sayDate, sinceOf, since: (value) => { choice = value; } };
+  F.place = { asked, argsOf, sorted, copyText, answerHtml, sayDate, dayOf, sinceOf, since: (value) => { choice = value; } };
 })(window.Concord);

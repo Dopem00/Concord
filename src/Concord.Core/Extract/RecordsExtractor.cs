@@ -43,8 +43,22 @@ public sealed record PluginCensus(string Plugin, Dictionary<string, int> Defined
     public int OverridesTotal => Overrides.Values.Sum();
 }
 
-/// <summary>A fragment script that dialogue lines or quest stages name but no layer provides.</summary>
-public sealed record MissingFragment(string Script, string Plugin, List<string> Records, List<string> SourceShipped);
+/// <summary>A fragment script that dialogue lines or quest stages name but no layer provides.
+/// Unused: why nobody misses it (a line that never plays, a script its author marked for deletion); null = a fault.</summary>
+public sealed record MissingFragment(string Script, string Plugin, List<string> Records, List<string> SourceShipped, string? Unused = null)
+{
+    /// <summary>Whether its author gave the script a name that says it is to be deleted ("DELETE_ME_TIF__05968AB0").</summary>
+    public static bool Marked(string script) => script.StartsWith("DELETE_ME", StringComparison.OrdinalIgnoreCase) || script.StartsWith("DELETEME", StringComparison.OrdinalIgnoreCase);
+
+    /// <param name="infos">The dialogue lines that name the script.</param>
+    /// <param name="stages">How many quests name it.</param>
+    /// <param name="behind">The lines that are never reached, with the line that answers instead (LineOrder).</param>
+    public static string? WhyUnused(string script, IReadOnlyList<string> infos, int stages, IReadOnlyDictionary<string, string> behind) =>
+        Marked(script) ? "its author marked it for deletion by its name"
+        : stages == 0 && infos.Count > 0 && infos.All(behind.ContainsKey)
+            ? $"the line never plays: {string.Join(", ", infos.Select(i => behind[i]).Distinct())} stands before it and answers every time this one could"
+            : null;
+}
 
 public sealed record RecordsResult(List<QuestRecord> Quests, List<DialogueRecord> Dialogue, List<ScriptAttachment> Attachments,
     SortedSet<string> MissingFragmentScripts, List<PluginCensus> Census, List<string> Notes);
@@ -71,11 +85,23 @@ public static class RecordsExtractor
     /// rows they win are dropped here (and counted in the log).</param>
     /// <param name="reuse">The load-order key and each plugin's content hash (LoadOrderKey): reads whose inputs did not
     /// change since the last run are reused instead of asked again. Null asks houseCARL for everything.</param>
+    /// <param name="allPlugins">Every active plugin: a read of the whole order that fails is asked in parts by them.</param>
     public static RecordsResult Run(VirtualData v, ScriptStore scripts, IReadOnlyList<string> modPlugins,
-        IReadOnlySet<string> ignoredPlugins, string workDir, RunLog log, RecordsReuse? reuse = null)
+        IReadOnlySet<string> ignoredPlugins, string workDir, RunLog log, RecordsReuse? reuse = null, IReadOnlyList<string>? allPlugins = null)
     {
         Directory.CreateDirectory(workDir);
-        HouseCarlClient.Retried = log.Warn;
+        (HouseCarlClient.Retried, HouseCarlClient.Waiting) = (log.Warn, log.Info);
+        // the plugins houseCARL cannot read, with its reason: left out of every read (HouseCarlClient.CallTool) and named in the notes
+        var unread = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var passing = false;
+        void Skip(string plugin, string why)
+        {
+            if (HouseCarlClient.MayPass(why)) passing = true; // asked again next time
+            if (unread.TryAdd(plugin, why)) log.Warn($"houseCARL cannot read {plugin}, the check goes on without it ({why})");
+        }
+        HouseCarlClient.LeftOut = Skip;
+        // the plugins it stopped over: perhaps not next time, so nothing read without them is kept for the next run
+        var stopped = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         // a line at least every RunLog.HeartbeatEvery: what records is doing (the reads below run for minutes)
         var stage = "reading the plugin files";
         using var beat = log.Heartbeat(() => $"still {stage}");
@@ -86,6 +112,7 @@ public static class RecordsExtractor
         var aliasFile = Path.Combine(workDir, "hc_alias_scripts.jsonl");
         var keyFile = Path.Combine(workDir, "hc_reads.key");
         var censusFile = Path.Combine(workDir, "hc_census.json");
+        var unreadFile = Path.Combine(workDir, "hc_unread.json");
         var pluginList = Path.Combine(workDir, "mod-plugins.txt");
         Concord.Core.Util.AtomicFile.WriteAllLines(pluginList, modPlugins);
         var aliasFields = Enumerable.Range(0, AliasScriptsRead).Select(i => $"VirtualMachineAdapter.Aliases[*].Scripts[{i}].Name");
@@ -116,6 +143,7 @@ public static class RecordsExtractor
         censusTodo = censusTodo.Where(p => !native.ContainsKey(p)).ToList();
         var capped = bulkReused ? Capped(attachFile) : [];
         if (bulkReused) log.Info("houseCARL: the load order is unchanged since its last read - quests, dialogue and attachments reused");
+        if (bulkReused) foreach (var (plugin, why) in Json.Read<Dictionary<string, string>>(unreadFile) ?? []) Skip(plugin, why);
         if (bulkReused && censusTodo.Count == 0 && native.Count == 0) log.Info("houseCARL: no plugin changed - every plugin's record census reused");
         if (!bulkReused)
         {
@@ -190,27 +218,103 @@ public static class RecordsExtractor
             var room = Util.FreeMemory.Readers(reads.Count, ReadMemory, KeepFree, Util.FreeMemory.Now());
             if (room < reads.Count) log.Info($"little memory is free: {room} of the {reads.Count} reads at a time");
             using var turns = new SemaphoreSlim(room);
-            WaitAllPlain(reads.Select(r => Task.Run(() =>
+            var again = new System.Collections.Concurrent.ConcurrentQueue<(int Read, Exception Why)>();
+            WaitAllPlain(reads.Select((r, i) => Task.Run(() =>
             {
                 turns.Wait();
                 using var turn = new Released(turns);
                 using var one = HouseCarlClient.Start();
                 if (Interlocked.Exchange(ref connected, 1) == 0) log.Info(one.Started);
-                one.CallTool("housecarl_records", r.Request, r.Timeout);
+                try { one.CallTool("housecarl_records", r.Request, r.Timeout, goOn: true); }
+                catch (HouseCarlUnreadException) { Empty(r.Request["to_file"]!.GetValue<string>()); }
+                catch (Exception e) when (HouseCarlClient.PartsMayWork(e))
+                {
+                    again.Enqueue((i, e));
+                    return;
+                }
+                Done(r.Done, r.Request, one);
+            })).ToArray());
+            // one failed read does not cost the others: asked again with nothing beside it, then in smaller parts
+            foreach (var (i, why) in again.OrderBy(a => a.Read))
+            {
+                HouseCarlClient? hc = null;
+                try
+                {
+                    InParts(reads[i].Request, reads[i].Timeout, why, ref hc);
+                    Done(reads[i].Done, reads[i].Request, hc);
+                }
+                finally { hc?.Dispose(); }
+            }
+            void Done(string done, JsonObject request, HouseCarlClient? one)
+            {
                 meter.Tick();
-                log.Info("houseCARL: " + r.Done);
+                log.Info("houseCARL: " + done);
                 // aliases that reached the read cap: re-read those quests whole (rows form lists every script of every alias)
-                if (r.Request["to_file"]?.GetValue<string>() != attachFile) return;
+                if (request["to_file"]?.GetValue<string>() != attachFile) return;
                 capped = Capped(attachFile);
                 if (capped.Count == 0) return;
-                one.CallTool("housecarl_records", new JsonObject
+                using var own = one == null ? HouseCarlClient.Start() : null;
+                try
                 {
-                    ["formids"] = new JsonArray(capped.Select(x => (JsonNode)x).ToArray()),
-                    ["project"] = new JsonObject { ["form"] = "rows", ["fields"] = new JsonArray("VirtualMachineAdapter.Aliases"), ["depth"] = 5 },
-                    ["to_file"] = aliasFile,
+                    (one ?? own)!.CallTool("housecarl_records", new JsonObject
+                    {
+                        ["formids"] = new JsonArray(capped.Select(x => (JsonNode)x).ToArray()),
+                        ["project"] = new JsonObject { ["form"] = "rows", ["fields"] = new JsonArray("VirtualMachineAdapter.Aliases"), ["depth"] = 5 },
+                        ["to_file"] = aliasFile,
+                    });
+                    log.Info($"houseCARL: {capped.Count} quest(s) with {AliasScriptsRead}+ scripts on an alias re-read in full");
+                }
+                // the first AliasScriptsRead scripts of each alias are there; a note says the rest is not
+                catch (Exception e) when (HouseCarlClient.PartsMayWork(e))
+                {
+                    log.Warn($"houseCARL: the re-read of {capped.Count} quest(s) with many alias scripts failed ({HouseCarlParts.Said(e)})");
+                    if (File.Exists(aliasFile)) File.Delete(aliasFile);
+                }
+            }
+        }
+        // a failed read: once more whole when its process ended (nothing runs beside it now), then in halves of its plugins.
+        // Their answers joined are the whole answer; a plugin that fails alone is left out and named
+        void InParts(JsonObject request, TimeSpan timeout, Exception why, ref HouseCarlClient? hc)
+        {
+            var file = request["to_file"]!.GetValue<string>();
+            if (HouseCarlClient.HasDied(why))
+            {
+                log.Warn($"{HouseCarlParts.Said(why)} - {Path.GetFileName(file)} is asked again");
+                try { HouseCarlClient.CallOnce(ref hc, "housecarl_records", request, timeout, goOn: true); return; }
+                catch (HouseCarlUnreadException) { Empty(file); return; }
+                catch (Exception e) when (HouseCarlClient.PartsMayWork(e)) { why = e; }
+            }
+            var names = request["plugins"] != null ? modPlugins : allPlugins ?? [];
+            log.Warn($"{HouseCarlParts.Said(why)} - {Path.GetFileName(file)} is asked in smaller parts, to go on without what fails");
+            var answers = new List<(int At, string File)>();
+            var client = hc;
+            hc = null;
+            try
+            {
+                var alone = HouseCarlParts.Ask(names, why, (at, part) =>
+                {
+                    var (list, answer) = ($"{file}.list.txt", $"{file}.{at}-{part.Count}.jsonl");
+                    Concord.Core.Util.AtomicFile.WriteAllLines(list, part);
+                    var r = (JsonObject)request.DeepClone();
+                    r["plugins"] = new JsonObject { ["names"] = new JsonArray("@" + list) };
+                    // a read of the whole order gives the winner's values, as the mod plugins' lines ask for
+                    if (request["plugins"] == null) r["fields_source"] = "winner";
+                    r["to_file"] = answer;
+                    try { HouseCarlClient.CallOnce(ref client, "housecarl_records", r, timeout, goOn: true); }
+                    catch { File.Delete(answer); throw; }
+                    finally { File.Delete(list); }
+                    answers.Add((at, answer));
                 });
-                log.Info($"houseCARL: {capped.Count} quest(s) with {AliasScriptsRead}+ scripts on an alias re-read in full");
-            })).ToArray());
+                // without fields_source a record two plugins touch has the values of the one that loads later
+                JoinParts(answers.OrderBy(a => a.At).Select(a => a.File).ToList(), file, lastWins: request["plugins"] != null && request["fields_source"] == null);
+                foreach (var (plugin, reason) in alone)
+                    if (stopped.TryAdd(plugin, reason)) log.Warn($"houseCARL fails over {plugin}, the check goes on without it ({reason})");
+            }
+            finally
+            {
+                hc = client;
+                foreach (var (_, f) in answers) File.Delete(f);
+            }
         }
         // one parallel read's houseCARL refusal (or no houseCARL at all) is an error line, not "a bug in Concord"
         static void WaitAllPlain(Task[] tasks)
@@ -221,34 +325,45 @@ public static class RecordsExtractor
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw();
             }
         }
+        censusTodo = censusTodo.Where(p => !unread.ContainsKey(p) && !stopped.ContainsKey(p)).ToList();
+        HouseCarlClient? counter = null;
         if (censusTodo.Count > 0)
-        using (var hc = HouseCarlClient.Start())
-        using (var meter = log.Part("counting records through houseCARL", censusTodo.Count, "plugins"))
+        try
         {
+            using var meter = log.Part("counting records through houseCARL", censusTodo.Count, "plugins");
+            var died = 0;
             foreach (var plugin in censusTodo)
             {
                 stage = "counting records through houseCARL";
                 Dictionary<string, int> Count(bool definedIn)
                 {
-                    var text = hc.CallTool("housecarl_records", new JsonObject
+                    var text = HouseCarlClient.CallOnce(ref counter, "housecarl_records", new JsonObject
                     {
                         ["plugins"] = new JsonObject { ["names"] = new JsonArray(plugin), ["defined_in"] = definedIn },
                         ["project"] = new JsonObject { ["form"] = "aggregate", ["group_by"] = "type" },
                         ["format"] = "json",
-                    });
+                    }, TimeSpan.FromMinutes(20), goOn: true);
                     var d = new Dictionary<string, int>(StringComparer.Ordinal);
                     if (JsonNode.Parse(text)?["groups"] is JsonArray groups)
                         foreach (var g in groups)
                             if (g?["key"]?.GetValue<string>() is { } k) d[k] = g["count"]?.GetValue<int>() ?? 0;
                     return d;
                 }
-                var defined = Count(true);
-                censusCache[plugin] = new CensusEntry(pluginHash[plugin] ?? "", defined, Overrides(defined, Count(false)));
+                try
+                {
+                    var defined = Count(true);
+                    censusCache[plugin] = new CensusEntry(pluginHash[plugin] ?? "", defined, Overrides(defined, Count(false)));
+                }
+                catch (HouseCarlUnreadException) { } // Skip has it
+                catch (Exception e) when (HouseCarlClient.PartsMayWork(e) && !(HouseCarlClient.HasDied(e) && ++died > 3))
+                {
+                    if (stopped.TryAdd(plugin, HouseCarlParts.Said(e))) log.Warn($"houseCARL fails over {plugin}, the check goes on without it ({HouseCarlParts.Said(e)})");
+                }
                 meter.Tick();
             }
-            if (censusTodo.Count > 0)
-                log.Info($"houseCARL: record census of {censusTodo.Count} plugin(s) the file walk could not read: {string.Join(", ", censusTodo.Take(10))}");
+            log.Info($"houseCARL: record census of {censusTodo.Count} plugin(s) the file walk could not read: {string.Join(", ", censusTodo.Take(10))}");
         }
+        finally { counter?.Dispose(); }
         Json.Write(censusFile, modPlugins.Distinct(StringComparer.OrdinalIgnoreCase).Where(censusCache.ContainsKey)
             .ToDictionary(p => p, p => censusCache[p], StringComparer.OrdinalIgnoreCase));
         var census = modPlugins.Distinct(StringComparer.OrdinalIgnoreCase).Where(censusCache.ContainsKey)
@@ -256,6 +371,10 @@ public static class RecordsExtractor
 
         stage = "joining houseCARL's answers with the scripts";
         var notes = new List<string>();
+        if (!unread.IsEmpty)
+            notes.Add($"houseCARL cannot read {unread.Count} plugin(s), so this check knows nothing about their records: {string.Join(", ", unread.Keys.Order(StringComparer.OrdinalIgnoreCase))}");
+        if (stopped.Count > 0)
+            notes.Add($"houseCARL: incomplete, it failed over {stopped.Count} plugin(s) and this check knows nothing about their records: {string.Join(", ", stopped.Keys.Order(StringComparer.OrdinalIgnoreCase).Take(20))}{(stopped.Count > 20 ? $" and {stopped.Count - 20} more (the log names them)" : "")}");
         foreach (var file in new[] { questFile, infoFile, infoModFile, attachFile })
         {
             var m = Manifest(file);
@@ -367,8 +486,11 @@ public static class RecordsExtractor
         log.Info($"records: {quests.Count:N0} quests, {dialogue.Count:N0} dialogue lines ({scripted.Count:N0} with fragments), " +
                  $"{attachments.Count:N0} script attachments; {fragmentMissing.Count} fragment scripts not found");
         // a complete fresh read is reusable until the load order changes; an incomplete one is asked again next time
-        if (reuse != null && !bulkReused && !notes.Any(n => n.Contains("incomplete") || n.StartsWith("alias re-read")))
+        if (reuse != null && !bulkReused && !passing && !notes.Any(n => n.Contains("incomplete") || n.StartsWith("alias re-read")))
+        {
+            Json.Write(unreadFile, new Dictionary<string, string>(unread));
             Concord.Core.Util.AtomicFile.WriteAllText(keyFile, reuse.Key);
+        }
         return new RecordsResult(quests, dialogue, attachments, fragmentMissing, census, notes);
     }
 
@@ -384,6 +506,41 @@ public static class RecordsExtractor
     private static Dictionary<string, int> Overrides(Dictionary<string, int> defined, Dictionary<string, int> touched) =>
         touched.Select(kv => (kv.Key, N: kv.Value - defined.GetValueOrDefault(kv.Key)))
             .Where(x => x.N > 0).ToDictionary(x => x.Key, x => x.N, StringComparer.Ordinal);
+
+    /// <summary>An answer file with no rows: every plugin the read named is one houseCARL cannot read.</summary>
+    private static void Empty(string file) =>
+        Concord.Core.Util.AtomicFile.WriteAllLines(file, ["{\"housecarl_artifact\":1,\"tool\":\"housecarl_records\",\"total\":0,\"row_count\":0}"]);
+
+    /// <summary>One read's file from its parts: a record two parts' plugins touch once (its row is the winner's in both),
+    /// the first part's manifest with the counts and the parts' notes.</summary>
+    internal static void JoinParts(List<string> parts, string file, bool lastWins = false)
+    {
+        var seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var rows = new List<string>();
+        var notes = new JsonArray();
+        JsonObject? m = null;
+        var missing = 0;
+        static int Number(JsonObject? o, string key) => o?[key] is JsonValue v && v.TryGetValue<int>(out var n) ? n : 0;
+        foreach (var part in parts)
+        {
+            var pm = Manifest(part) as JsonObject;
+            m ??= pm?.DeepClone() as JsonObject;
+            if (pm?["notes"] is JsonArray said) foreach (var n in said) notes.Add(n?.DeepClone());
+            missing += Math.Max(0, Number(pm, "total") - Number(pm, "row_count"));
+            foreach (var line in File.ReadLines(part).Skip(1))
+            {
+                if (line.Length == 0) continue;
+                var id = JsonNode.Parse(line)?["formid"]?.ToString() ?? line;
+                if (seen.TryAdd(id, rows.Count)) rows.Add(line);
+                else if (lastWins) rows[seen[id]] = line;
+            }
+        }
+        m ??= new JsonObject();
+        (m["total"], m["row_count"]) = (rows.Count + missing, rows.Count);
+        m.Remove("notes");
+        if (notes.Count > 0) m["notes"] = notes;
+        Concord.Core.Util.AtomicFile.WriteAllLines(file, rows.Prepend(m.ToJsonString()));
+    }
 
     private static JsonNode? Manifest(string file)
     {

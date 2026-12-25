@@ -153,23 +153,25 @@ public sealed class PatchFacts
         var pairs = (from a in Enumerable.Range(0, mods.Count) from b in Enumerable.Range(a + 1, mods.Count - a - 1) select (a, b)).ToList();
         var candidates = new Dictionary<long, int>();   // page -> how much speaks for it
         void Add(long id, int points) { if (id > 0) candidates[id] = candidates.GetValueOrDefault(id) + points; }
-        var named = One("the names of pages on Nexus", plain.Select((n, i) => $"o{i}:{ModsField(NameFilter(n, false), RowsAPage)}")
-            .Concat(pairs.Select(p => $"n{p.a}_{p.b}:{ModsField(NameFilter(plain[p.a], true) + "," + NameFilter(plain[p.b], true), 40)}")));
+        // a name without a word would ask with an empty filter: Nexus then answers with any page
+        var byName = plain.Select((n, i) => (n, i)).Where(x => x.n.HasWords).Select(x => $"o{x.i}:{ModsField(NameFilter(x.n, false), RowsAPage)}")
+            .Concat(pairs.Where(p => plain[p.a].HasWords && plain[p.b].HasWords).Select(p => $"n{p.a}_{p.b}:{ModsField(NameFilter(plain[p.a], true) + "," + NameFilter(plain[p.b], true), 40)}")).ToList();
+        var named = byName.Count == 0 ? new JsonObject() : One("the names of pages on Nexus", byName);
         if (named != null)
         {
             f.Others = plain.SelectMany((_, i) => Nodes(named[$"o{i}"])).Select(n => Text(n["name"])).Distinct().ToList();
             foreach (var n in pairs.SelectMany(p => Nodes(named[$"n{p.a}_{p.b}"]))) Add(Number(n["modId"]), 4);
-            f.Searched.Add("Nexus pages with two of the mods in their name");
+            if (byName.Any(q => q[0] == 'n')) f.Searched.Add("Nexus pages with two of the mods in their name");
         }
         else if (stopped && f.Requests == 1) return null;
         else if (!stopped) Refused("Nexus pages with two of the mods in their name");
         var names = FindPatches.Names(mods, f, list);
 
         // 3. plugins inside uploaded files: named after two of the mods, or after one on the page of the other
-        var inside = pairs.Select(p => $"c{p.a}_{p.b}:{ContentsField(null, WordFilter(names[p.a]) + "," + WordFilter(names[p.b]))}").ToList();
+        var inside = pairs.Where(p => names[p.a].HasWords && names[p.b].HasWords).Select(p => $"c{p.a}_{p.b}:{ContentsField(null, WordFilter(names[p.a]) + "," + WordFilter(names[p.b]))}").ToList();
         foreach (var a in known)
             for (var b = 0; b < mods.Count; b++)
-                if (mods[b] != a) inside.Add($"i{a.ModId}_{b}:{ContentsField(a.ModId, WordFilter(names[b]))}");
+                if (mods[b] != a && names[b].HasWords) inside.Add($"i{a.ModId}_{b}:{ContentsField(a.ModId, WordFilter(names[b]))}");
         var whole = true;
         var cut = false;
         foreach (var part in inside.Chunk(6))
@@ -185,7 +187,7 @@ public sealed class PatchFacts
         f.Hits = f.Hits.Distinct().Where(h => known.Any(m => m.ModId == h.ModId) || names.Count(n => n.In(Path.GetFileNameWithoutExtension(h.Path)) == Named.Full) >= 2).ToList();
         foreach (var id in f.Hits.Select(h => h.ModId).Distinct()) Add(id, 3);
         if (!whole && !stopped) Refused("Plugins inside files on Nexus");
-        if (whole) f.Searched.Add("Plugins inside files on Nexus" + (cut ? $" (the newest {RowsAPage} of each question)" : ""));
+        if (whole && inside.Count > 0) f.Searched.Add("Plugins inside files on Nexus" + (cut ? $" (the newest {RowsAPage} of each question)" : ""));
 
         // 4. the rest of the lists of who needs them: the newest pages when a list is too long to read
         foreach (var m in known)
@@ -218,11 +220,11 @@ public sealed class PatchFacts
     private void Read(JsonObject? data, long id)
     {
         if (data?[$"m{id}"] is not JsonObject mod) return;
-        var p = new PatchPage { ModId = id, Name = Text(mod["name"]), Author = Text(mod["author"]) is { Length: > 0 } a ? a : Text(mod["uploader"]?["name"]) };
+        var p = new PatchPage { ModId = id, Name = Line(mod["name"]), Author = Line(mod["author"]) is { Length: > 0 } a ? a : Line(mod["uploader"]?["name"]) };
         p.Gone = Text(mod["status"]) is { Length: > 0 } s && s != "published";
         p.Needs = (mod["modRequirements"]?["nexusRequirements"]?["nodes"] as JsonArray ?? []).OfType<JsonObject>()
             .Where(n => Text(n["gameId"]) is "" or GameText).Select(n => Number(n["modId"])).Where(n => n > 0).Distinct().ToList();
-        p.Files = (data[$"f{id}"] as JsonArray ?? []).OfType<JsonObject>().Select(x => new PageFile(Number(x["fileId"]), Text(x["name"]), Text(x["version"]), Text(x["category"]),
+        p.Files = (data[$"f{id}"] as JsonArray ?? []).OfType<JsonObject>().Select(x => new PageFile(Number(x["fileId"]), Line(x["name"]), Line(x["version"]), Text(x["category"]),
             Number(x["date"]), Number(x["size"]), Text(x["description"]))).ToList();
         Pages[id] = p;
     }
@@ -275,6 +277,9 @@ public sealed class PatchFacts
     private static IEnumerable<JsonObject> Nodes(JsonNode? page) => ((page as JsonObject)?["nodes"] as JsonArray ?? []).OfType<JsonObject>();
 
     private static string Text(JsonNode? n) => n is JsonValue v ? v.ToString() : "";
+
+    /// <summary>A text that is shown: a control sign in a name would move the cursor of the console or clear it.</summary>
+    private static string Line(JsonNode? n) => string.Concat(Text(n).Select(c => char.IsControl(c) ? ' ' : c)).Trim();
 
     private static long Number(JsonNode? n) => long.TryParse(Text(n), NumberStyles.Integer, CultureInfo.InvariantCulture, out var l) ? l : 0;
 }

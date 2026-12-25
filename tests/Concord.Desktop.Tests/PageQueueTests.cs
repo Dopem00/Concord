@@ -19,9 +19,9 @@ public static class PageQueueTests
         public Loop() => Queue = new PageQueue(() =>
         {
             if (Interlocked.Decrement(ref Refuse) >= 0) return false;
+            Interlocked.Increment(ref Woken);   // before Open: that lets Run go on, and end, at once
             var open = Interlocked.Increment(ref Open);
             lock (Got) Most = Math.Max(Most, open);
-            Interlocked.Increment(ref Woken);
             return true;
         }, s => { if (Fails?.Invoke(s) == true) throw new InvalidOperationException(s); Got.Add(s); });
 
@@ -150,7 +150,7 @@ public static class PageQueueTests
             w.CreateControl();
             w.Window = w.Handle;
             ready.Set();
-            flooded.Wait(20_000);   // busy: nothing is taken out of Windows' queue
+            flooded.Wait(120_000);   // busy: nothing is taken out of Windows' queue
             using var limit = new System.Windows.Forms.Timer { Interval = 20_000 };
             limit.Tick += (_, _) => Application.ExitThread();
             limit.Start();
@@ -159,7 +159,7 @@ public static class PageQueueTests
         });
         t.SetApartmentState(ApartmentState.STA);
         t.Start();
-        ready.Wait(20_000);
+        ready.Wait(120_000);   // a busy PC can take long to start a thread with a window
         for (var i = 0; i < Hidden.All; i++)
         {
             var n = i;

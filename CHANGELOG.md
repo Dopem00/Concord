@@ -1,5 +1,84 @@
 # Changelog
 
+## 0.2.4 - December 2026
+
+### What is new
+
+- **What do you see in the game?** Pick what is wrong from 29 things on the page Fix it, or type it in your own words: purple things, red marks, dark faces, invisible armour, no sound, a mod menu that is missing, a loading screen that never ends and more. Concord looks for the cause in your files. It says "Found" only when a file itself shows the fault. Everything else is called "Possible" and comes with a step to try. It also names what no file can show. A look can take a few minutes on a big list and stops after 5.
+- **Lost script settings.** Two mods change the same quest, line or object, and the later one leaves a script setting empty that the earlier one had filled. The quest can then stop, or a reward never comes, and often no log says why. Concord finds these places, names both mods and says what you can do. When it cannot know whether the author meant it, it says so.
+- **Four smaller checks beside it.** Patches older than the mod they copy from. Two mods that use one script name for different scripts. Plugins that need a newer game version than they say. Settings the game refused in your last session, read from its own script log (Papyrus log).
+- **Put lost land back.** Two mods change the ground at the same place, and the one that loads last brings an old copy: the hill, the path or the grass of the other mod is gone. Concord finds these places and can put the lost ground back with one small patch. The patch is a mod of its own. It stays off until you turn it on, and you can undo it. When Concord is not sure, it asks you, or it leaves the place alone and says so. Nobody has walked over these places in the game yet, so look at two or three yourself.
+- **My Concord patches.** A patch holds a copy of what a mod said on the day it was made. After an update of that mod it can bring old values back. This page shows which of the patches Concord made for you no longer fit. One button writes those again, all of them or none, and one Undo takes that back. A patch you edited yourself is left alone. The page covers the xEdit fixes, "Put mine back", link repairs and cleaned plugins. It does not check your lost land patch, dark face, recipe, plugin update, setting and hotkey mods yet.
+- **Update helper programs with one press.** When a newer houseCARL or WHAM is out, one line says so, and "Update" gets it. The new one is started once beside yours before it takes over. If it does not start, yours stays. "Go back to the version before" puts the old one back. This is only for programs Concord installed; a copy you put somewhere yourself is never changed. If an older Concord installed yours, drop the new zip on the window once. After that, the button works. An update may be newer than the version Concord was tested with.
+- **Close the window during a check.** The next start goes on with what was missing. If your list changed or the check is older than 12 hours, it starts from the first step again.
+
+### What is better
+
+- **Faster from the second time on.** Commands that look at all your mod files remember the list and ask Windows what changed since. The first one after a restart of the PC still looks through every folder. This works on normal drives inside the PC (NTFS), not on USB drives and not when Concord is started from Mod Organizer.
+- **More crashes with a known fix.** 79 signatures from 26 fix mods (before: 67 from 20). New are SSE Engine Fixes, Shadow Scene Node Crash Fix, Fix - crash on thunder, Block Condition Freeze CTD Fix, Precision Trail Crash Fix and Quest Journal Overhaul - Crash Fix. Keyboard Buffer Crash fix is now also named on Skyrim 1.6.1179 and 1.7.104. Most crashes still have no ready fix.
+- **After a crash, the next step first.** One sentence at the top of the page Crashes says what to do now: install the fix, look at the mod the log names, or get a crash logger. When Concord knows no fix, it says so. Without a crash log, the page leads you to "Skyrim won't start" and Fix it.
+- **What your crashes have in common.** When the same SKSE plugin stands near several of your crashes, the page Crashes names its mod (up to three), in how many crash logs it stands, and what to try first. This is a lead, no proof: some mods stand in many logs only because they work all the time.
+- **Crash logs without a name for the error are read.** Before, Concord counted such a log as one it could not read. Now it shows where the game crashed.
+- **Old crashes stand apart.** Crashes from another game version have a group of their own, below the others.
+- **Fewer false alarms about broken links.** A link that another plugin already repairs is not counted any more, and the same missing thing counts once. The Plugin check page says how many it left out, and why.
+- **Fewer false file conflicts.** A mod over its own archive, and files a tool made from your mods, are no longer counted. Files Concord did not compare are called "not compared", not "different".
+- **Fewer false alarms elsewhere.** This is about keys that are only held together with another key, LOOT's note about two plugins when only one of them is ticked, DLLs that another DLL loads by itself, and dialogue nobody can reach.
+- **A calmer page for hotkeys.** First come the keys that surely do two things, one line for each mod, with the button to change the key. Then the free keys. The keys Concord is not sure about and the long list are folded.
+- **Home says what houseCARL found.** houseCARL has no window of its own, so it was hard to see that it did anything. Home and the end of the full check now say at how many mod plugins it looked and what it found, or that it has not looked yet.
+- **Dark faces.** The repair never puts back hair that a hair mod chose.
+- **A slow houseCARL.** Concord says so now, and a button gives it more time. If it stays silent, Concord says after a minute that it still waits.
+- **houseCARL is found in more places.** Also when you installed it through Mod Organizer like a mod. The first check and Home notice at once when it was installed.
+- **An install does not give up at once.** When a virus scanner holds a file for a moment, Concord waits a few seconds and goes on.
+- **Closed the window and opened it again at once?** Now and then it came up empty with a message about WebView2. Concord now tries again for about ten seconds.
+- **Portable Mod Organizer.** Concord inside its folder finds that Mod Organizer by itself.
+- **Take a mod out.** It shows quests and items by the name you know from the game.
+- **What changed this place.** It also names a mod that deletes the ground, finds places with accents (Cafe finds Café), and says when a mod could not be read.
+- **Start fresh keeps the dates of your mods.** "Since when?" still knows them.
+- **Unread folders are named.** When Windows does not let Concord read a folder of a mod, Concord says so. Before, those files were missing without a word.
+- **Nexus did not answer at all?** Home says so, and the next check asks again.
+- **A new Concord over the old one.** Your AI apps are told where it is, and Concord says so when houseCARL was in the old folder and is gone with it. What you added to the entry in Claude Code by hand is kept.
+- **Shorter answers for your AI app.** The result stands in the first lines. "Skyrim won't start" and "Take a mod out" can be asked by an AI app too.
+- **Concord Companion.** It is a download of its own on every site. It is no longer inside Concord's zip. Most people do not need it.
+- **For SkyrimNet users: nothing is installed from old knowledge.** deliver install, bridge install and chronicle install stop when a file they were built from has changed. Something you built with an older Concord must be built once more before you can install it.
+
+### What was repaired
+
+- The navmesh patch of Concord 0.2.3 or older could list some outdoor ground in the wrong place, so people might not find their way there. Such a patch was only possible on the command line, with concord navmesh nvpp patch. If you have one, turn it off in Mod Organizer. Then run your command again with 0.2.4, but give the patch a new file name in a new mod folder, and leave the old patch out of the plugin list. Turn the new one on and let it load last. If you never typed that command, you have nothing to do.
+- SKSE plugins on Skyrim 1.5.97 and VR: Concord used the rules of newer game versions there. It could say "Will not load" about a plugin that works, or "fits" about one it had not really checked. Now it uses the rules of your game version. (Skyrim VR itself is still not tested.)
+- The old answers about SKSE plugins on 1.5.97 and VR are not shown any more after the update. Concord asks you to press Check again.
+- SKSE plugins on every game version: when SKSE's own log says that a plugin was loaded, Concord believes it. Before, it could say "Will not load" about one that works. What Concord cannot know is called "Not sure".
+- One plugin that houseCARL could not read stopped the check of the whole list. Now Concord leaves that plugin out, checks all the others, and names the plugin with houseCARL's reason. It never says "nothing found" about a plugin it did not check.
+- When houseCARL stops with an error, Technical detail now shows all of its words, not only the first line.
+- Cleaning a plugin with xEdit: each time xEdit opened with "A message from the developer", and the cleaning waited for your click. It does not wait any more.
+- .NET Script Framework (Skyrim 1.5.97) and a crash logger in Mod Organizer's Overwrite folder now count as a crash logger.
+- The number of missing masters on Home did not always fit the names behind it.
+- Home and Updates could show different numbers of updates.
+- A full disk in the middle of a change: Concord now says whether your lists were changed and how to go on.
+- After Concord was closed in the first moment of a change, the next change was refused.
+- After Concord had to open a stuck page again, the page did not show the result of the check until you left it.
+- A check that ended while a question was open on the screen: the page now shows the result when you close the question.
+- The Concord button in Mod Organizer could be called old when it was not.
+- A list could be missing in Remove Concord's data when two commands ran at once on a busy PC.
+- The window read too many things at the same time on slow disks.
+- Set up Concord: "Skip" is remembered now, for each list on its own, and "Bring it back" undoes it.
+- Updates: "Copy the download list" is now called "Copy the list of updates", because it copies text and downloads nothing.
+- Settings: "Ask me each time" now says what it does not cover. On the command line and through your AI app a check still asks Nexus without this question. "Never" stops that too.
+- When you deleted one of Concord's help texts for Codex, it came back. Now it stays deleted.
+- A setting you changed in the file yourself could be written back to its old value by the settings set command.
+- Repairing links leaves a link alone when what it points to is back.
+- Two commands at once: a command with an option before its second word did not wait for another Concord that was writing.
+- Concord Capture (only in the source on GitHub) wrote an error into Mod Organizer's log each minute after Mod Organizer restarted itself.
+
+### Not tried yet
+
+- Put lost land back: Concord compared the ground by its numbers. Nobody has walked over the places in the game yet.
+- The steps that "What do you see in the game?" suggests: we have not tried them in the game.
+- The quests behind lost script settings: Concord reads this from the files, we did not play them.
+- My Concord patches: tried with the real houseCARL and the real xEdit, but only on a small made-up list.
+- The update button: tried with the real houseCARL on an earlier build (from 2.2.2 to 2.2.3 and back), not again on the final one. It was never tried with the real WHAM.
+- Skyrim 1.5.97: the new rules for SKSE plugins were checked with made-up files, not in a real 1.5.97 game.
+- Still open from 0.2.2 and 0.2.3: nobody has pressed the button in a running Mod Organizer, changed settings were not looked at in the running game, the page "Skyrim won't start" was not tried on a real list that does not open, nobody has played on after Take a mod out, and the new parts of Concord Companion have not run in the game.
+
 ## 0.2.3 - December 2026
 
 **In short.** Four new pages: one that finds out why Skyrim won't start, Take a mod out, What changed this place, and Find

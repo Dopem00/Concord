@@ -171,6 +171,11 @@ public static class SetupGuiTests
 
             File.WriteAllText(Path.Combine(la, "ModOrganizer", "nxmhandler.ini"), "\u0001\u0002garbage[[[\nsize=x");
             Directory.Delete(saved, true);
+            var inside = Path.Combine(t, "Portable MO2 b");
+            Directory.CreateDirectory(Path.Combine(inside, "tools", "Concord"));
+            File.WriteAllText(Path.Combine(inside, "ModOrganizer.ini"), "[General]\ngameName=Skyrim Special Edition\n");
+            var around = InstanceHints.Find(la, program: Path.Combine(inside, "tools", "Concord") + "\\");
+            Assert.True(around.Instances.Any(i => FolderCheck.Same(i.Path, inside) && i.FoundBy.Contains("around")), "Concord unpacked inside a portable Mod Organizer sees it");
             list = InstanceHints.Find(la);
             Assert.Equal(2, list.Instances.Count, "a garbled hint file adds no rows and no error");
             Assert.Equal(0, InstanceHints.Find(Path.Combine(t, "nothing")).Instances.Count, "nothing there: an empty list");
@@ -416,9 +421,16 @@ public static class SetupGuiTests
             var saved = (Environment.GetEnvironmentVariable("USERPROFILE"), Environment.GetEnvironmentVariable("APPDATA"));
             Environment.SetEnvironmentVariable("USERPROFILE", env.Home);
             Environment.SetEnvironmentVariable("APPDATA", env.AppData);
+            // toolupd024: setup puts a cut-off tool update right before it looks (the window asks setup after a Stop)
+            var concord = ToolFinder.ConcordDirOverride;
+            ToolFinder.ConcordDirOverride = Path.Combine(t, "Concord");
+            Assert.True(ToolFinder.ToolsDir.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase), "a made-up tools folder");
+            Directory.CreateDirectory(Path.Combine(ToolFinder.ToolsDir, "ffmpeg.old-20260101-120000"));
             try
             {
                 var (code, text) = Cli("setup", "--json", "--mode", "solo", "--workspace", sb.Ws);
+                Assert.True(Directory.Exists(Path.Combine(ToolFinder.ToolsDir, "ffmpeg")), "the old copy is back");
+                Directory.Delete(Path.Combine(ToolFinder.ToolsDir, "ffmpeg"));
                 Assert.Equal(2, code, "blocked: exit 2");
                 var j = JsonNode.Parse(text)!;
                 Assert.Equal("solo", j["mode"]!.GetValue<string>(), "mode");
@@ -440,6 +452,7 @@ public static class SetupGuiTests
             }
             finally
             {
+                ToolFinder.ConcordDirOverride = concord;
                 Environment.SetEnvironmentVariable("USERPROFILE", saved.Item1);
                 Environment.SetEnvironmentVariable("APPDATA", saved.Item2);
             }
@@ -737,7 +750,7 @@ public static class SetupGuiTests
             Touch(Path.Combine(env.Home, ".claude.json"), """{"mcpServers":{"concord":{"type":"stdio","command":"C:\\Tools\\OtherConcord\\concord.exe","args":["mcp"]}}}""");
             var add = Cc();
             Assert.Equal("exists-outside", add.State, "not 'already'");
-            Assert.Contains(@"C:\Tools\OtherConcord\concord.exe mcp", add.Message, "says what is there");
+            Assert.Contains(@"C:\Tools\OtherConcord\concord.exe)", add.Message, "says what is there, not what stands behind the program");
             Assert.Contains("--replace", add.Message, "and asks");
             var undo = Cc(undo: true);
             Assert.Equal("exists-outside", undo.State, "undo leaves it");

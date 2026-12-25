@@ -78,6 +78,9 @@ public sealed partial class PatchNames
                 if (set.Count >= 3) _initials.Add(string.Concat(set.Select(t => t[0])));
     }
 
+    /// <summary>False for a name of signs only ("★★★"): no text can be compared with it, and Nexus cannot be asked for it.</summary>
+    public bool HasWords => _main.Count > 0;
+
     private static bool Says(string t) => !Noise.Contains(t) && !t.All(char.IsDigit);
 
     /// <summary>The name without a label in front and without its subtitle: "[Lights] Lux - Even Brighter" is Lux.</summary>
@@ -103,12 +106,14 @@ public sealed partial class PatchNames
         if (PatchWord().IsMatch(name) || raw.IndexOf("and") > 0 || raw.IndexOf("for") > 0 || raw.IndexOf("with") > 0) return;
         var t = raw.Where(x => !Noise.Contains(x)).ToList();
         var own = _bare ? _start! : _main;
+        if (own.Count == 0) return;
         if (t.Count <= own.Count || !t.Take(own.Count).SequenceEqual(own) || About.Contains(t[own.Count]) || !Says(t[own.Count])) return;
         if (!_others.Any(o => o.SequenceEqual(t))) _others.Add(t);
     }
 
     public Named In(string? text)
     {
+        if (!HasWords) return Named.No;
         var all = Tokens(text);
         var plain = all.Where(t => !Noise.Contains(t)).ToList();
         foreach (var o in _others.OrderByDescending(o => o.Count))

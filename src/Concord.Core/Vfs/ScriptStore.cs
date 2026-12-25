@@ -23,6 +23,9 @@ public sealed class ScriptStore(VirtualData v, int keep = 4096)
 
     public bool Exists(string name) => v.Winner($"scripts/{name}.pex") != null;
 
+    /// <summary>Whether a mod has the script's source text, compiled or not.</summary>
+    public bool HasSource(string name) => v.Winner($"scripts/source/{name}.psc") != null || v.Winner($"source/scripts/{name}.psc") != null;
+
     public PexScript? Get(string name)
     {
         if (_cache.TryGetValue(name, out var known))

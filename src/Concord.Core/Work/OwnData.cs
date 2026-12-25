@@ -80,7 +80,7 @@ public static partial class OwnData
         ["baseline"] = ("the list as it was when it worked, to compare with", "history"),
         [Installs] = ("install history: which archive went into which mod. It cannot be made again", "history"),
         ["ledger"] = ("history of the changes made with Concord", "undo"),
-        ["backups"] = ("copies of files from before a change", "undo"),
+        ["backups"] = ("copies of files from before a change, and everything else that lies in that folder", "undo"),
         ["answers"] = ("your answers", "decisions"),
         ["decisions"] = ("your decisions", "decisions"),
         ["rules"] = ("your own rules", "decisions"),
@@ -92,6 +92,7 @@ public static partial class OwnData
     private const string Marker = "workspace.json";
     private const string Readme = "README.txt";
     private const string Installs = "installs";
+    private const string Dates = "list-history";
     private const string SharedWhy = "all profiles of this Mod Organizer use it";
 
     /// <summary>In state\: the records Undo reads.</summary>
@@ -142,9 +143,9 @@ public static partial class OwnData
         }
         if (Workspace.OwnInstance(root) is { } mo2) return (new Own(root, mo2, profile), null);
         // a folder the user picked: when anything else lies in it, none of it is taken. A folder of one of the names that
-        // was there before the workspace is the user's too
-        DateTime? made = DateTime.TryParse(created, System.Globalization.CultureInfo.InvariantCulture, out var c) ? c.AddMinutes(-1) : null;
-        var other = Directory.EnumerateFileSystemEntries(root).FirstOrDefault(e => !IsOwn(e) || made != null && Directory.Exists(e) && Directory.GetCreationTime(e) < made);
+        // was there before the workspace is the user's too. A note of 0.2.3 and older has the clock's words without the zone
+        DateTime? made = DateTime.TryParse(created, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var c) ? c.ToUniversalTime().AddMinutes(-1) : null;
+        var other = Directory.EnumerateFileSystemEntries(root).FirstOrDefault(e => !IsOwn(e) || made != null && Directory.Exists(e) && Directory.GetCreationTimeUtc(e) < made);
         return other == null ? (new Own(root, instance, profile), null) : (null, $"it also holds something that is not Concord's ({Path.GetFileName(other)})");
     }
 
@@ -264,6 +265,8 @@ public static partial class OwnData
     {
         // which archive went into which mod is true for every profile, and Concord reads it for all of them
         var installs = plan.Scope == "fresh" && Path.Combine(own.Root, Installs) is var h && Directory.Exists(h) && Directory.EnumerateFileSystemEntries(h).Any();
+        // the kept copies of the mod list say when a mod was turned on or moved: no scan can make them again
+        var dates = plan.Scope == "fresh" && Path.Combine(own.Root, "state", Dates) is var ld && Directory.Exists(ld) && !Link(ld) && Directory.EnumerateFileSystemEntries(ld).Any();
         foreach (var path in Directory.EnumerateFileSystemEntries(own.Root).Order(StringComparer.OrdinalIgnoreCase))
         {
             var name = Path.GetFileName(path);
@@ -277,21 +280,22 @@ public static partial class OwnData
                 continue;
             }
             // what stays needs the note that says whose it is
-            if ((Same(name, Marker) || Same(name, Readme)) && (keepUndo || !decisions || installs)) continue;
-            if (keepUndo && Same(name, "state") && !Link(path)) State(plan, path, k.What, k.Group);
+            if ((Same(name, Marker) || Same(name, Readme)) && (keepUndo || !decisions || installs || dates)) continue;
+            if ((keepUndo || dates) && Same(name, "state") && !Link(path)) State(plan, path, k.What, k.Group, keepUndo, dates);
             else Take(plan, path, k.What, k.Group);
         }
     }
 
-    /// <summary>state\ without the records Undo needs.</summary>
-    private static void State(OwnPlan plan, string state, string what, string group)
+    /// <summary>state\ without the records Undo needs (undo) and the kept copies of the mod list (dates).</summary>
+    private static void State(OwnPlan plan, string state, string what, string group, bool undo, bool dates)
     {
-        plan.Stays.Add(new(state, "the undo list", ForUndo));
+        if (undo) plan.Stays.Add(new(state, "the undo list", ForUndo));
+        if (dates) plan.Stays.Add(new(Path.Combine(state, Dates), "when each mod was turned on, off or moved", "it cannot be made again"));
         foreach (var path in Directory.EnumerateFileSystemEntries(state).Order(StringComparer.OrdinalIgnoreCase))
         {
             var name = Path.GetFileName(path);
-            if (UndoNames.Contains(name) || name.StartsWith('.') && (name.EndsWith(".lock", StringComparison.Ordinal) || name.EndsWith(".who", StringComparison.Ordinal))) continue;
-            if (Same(name, "live") && Directory.Exists(path) && !Link(path))
+            if (undo && UndoNames.Contains(name) || dates && Same(name, Dates) || name.StartsWith('.') && (name.EndsWith(".lock", StringComparison.Ordinal) || name.EndsWith(".who", StringComparison.Ordinal))) continue;
+            if (undo && Same(name, "live") && Directory.Exists(path) && !Link(path))
                 foreach (var l in Directory.EnumerateFileSystemEntries(path).Where(l => !l.EndsWith(".undo.json", StringComparison.OrdinalIgnoreCase))) Take(plan, l, what, group);
             else Take(plan, path, what, group);
         }
@@ -332,7 +336,7 @@ public static partial class OwnData
         foreach (var g in plan.Goes.Where(g => g.Group == "pc")) One(g.Path, g.What, r);
         r.State = r.Left.Count > 0 ? "partly" : "done";
         r.Message = (r.Gone.Count > 0 ? $"Concord forgot what it knew about {plan.Profile}{(plan.KeepUndo ? ", and kept the undo list" : "")}. The old data is in the Recycle Bin."
-            : $"There was nothing to forget about {plan.Profile}.") + (plan.Stays.Any(s => Same(s.Path, Path.Combine(plan.Workspace!, Installs))) ? " The install history stays: all profiles use it." : "") + (r.Left.Count > 0 ? $" {r.Left.Count} {(r.Left.Count == 1 ? "thing is" : "things are")} still there. The reason is beside each." : "");
+            : $"There was nothing to forget about {plan.Profile}.") + (plan.Stays.Any(s => Same(s.Path, Path.Combine(plan.Workspace!, Installs))) ? " The install history stays: all profiles use it." : "") + (plan.Stays.Any(s => Same(Path.GetFileName(s.Path), Dates)) ? " The dates of your mods stay too." : "") + (r.Left.Count > 0 ? $" {r.Left.Count} {(r.Left.Count == 1 ? "thing is" : "things are")} still there. The reason is beside each." : "");
         return r;
     }
 

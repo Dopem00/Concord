@@ -2,7 +2,9 @@
 adapter, from web/index.html on disk in headless Edge. usage: python -I shoot.py OUTDIR [name-filter] (a shot already in OUTDIR is kept; delete it to take it again)
 Each shot: name, query (scenario / set / speed / do steps of harness.js), route, height. Edge runs with a throwaway
 profile folder; only the process this script started is waited on (never killed by name)."""
+import atexit
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -65,6 +67,7 @@ def main():
     flt = sys.argv[2] if len(sys.argv) > 2 else ""
     os.makedirs(out_dir, exist_ok=True)
     prof = tempfile.mkdtemp(prefix="edgea_")
+    atexit.register(shutil.rmtree, prof, ignore_errors=True)
     for name, query, route, h in SHOTS:
         if flt and flt not in name:
             continue

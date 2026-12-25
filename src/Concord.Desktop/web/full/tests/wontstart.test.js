@@ -18,6 +18,9 @@ module.exports = async (C, ok) => {
   ok(/Could not check/.test(W.restHtml()) && /May stop it/.test(W.restHtml()), "wontstart: the other two words");
   ok((W.checksHtml().match(/<tr>/g) || []).length === 8 && /What Concord did not check/.test(W.checksHtml()) && /\(not there\)/.test(W.checksHtml()), "wontstart: eight checks, the logs, what was not checked");
 
+  ok(!/\d{4}-\d\d-\d\d \d\d:\d\d/.test(W.checksHtml()) && /Checked (today|\d+ [A-Z][a-z]+)/.test(W.checksHtml()), "wontstart: a time is written as on the other pages", (W.checksHtml().match(/Checked [^<]*/) || [""])[0]);
+  ok(/<a href="#home">Home<\/a> &rsaquo; Skyrim won't start/.test(page) || /Home<\/a> &rsaquo; Skyrim won&#39;t start/.test(page), "wontstart: the path has no page the menu does not have", page.slice(0, 200));
+
   const c0 = ctxOf([null]), r0 = runs();
   await W.fix(c0, 0, 0);
   ok(c0.modals.length === 1 && runs() === r0, "wontstart: Cancel changes nothing");

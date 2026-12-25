@@ -53,8 +53,11 @@ public static class Mo2Button
         if (Record(env, folder) is not { } rec) return there ? "theirs" : "none";
         if (!there) return "none";
         if (rec.Files.Any(f => Changed(f))) return "edited";
-        return Plan(folder, source, windowExe).All(p => File.Exists(p.To) && Connect.Sha(File.ReadAllBytes(p.To)) == Connect.Sha(p.Bytes)) ? "ok" : "old";
+        return Plan(folder, source, windowExe).All(p => File.Exists(p.To) && Even(File.ReadAllBytes(p.To)).SequenceEqual(Even(p.Bytes))) ? "ok" : "old";
     }
+
+    /// <summary>With the same line ends: the zip and a build of one's own differ in nothing else.</summary>
+    private static byte[] Even(byte[] text) => [.. text.Where((b, i) => b != '\r' || i + 1 == text.Length || text[i + 1] != '\n')];
 
     private static bool Changed(string[] f) => File.Exists(f[0]) && !f[1..].Contains(Connect.Sha(File.ReadAllBytes(f[0])));
 

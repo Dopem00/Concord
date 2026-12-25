@@ -25,11 +25,19 @@ public sealed record FixItem(string Kind, string Do, string? Url, string Why, st
     public string? Needs { get; init; }
 }
 
-public sealed class FixItReport
+public sealed class FixItReport : System.Text.Json.Serialization.IJsonOnDeserialized
 {
+    void System.Text.Json.Serialization.IJsonOnDeserialized.OnDeserialized()
+    {
+        if (Rules < 1 && Items != null && (Runtime == null || Deps.SkseDlls.Cmp(Runtime, "1.6.0") < 0)) Items.RemoveAll(i => i.Kind is "dll" or "skse");
+    }
+
     public string Taken { get; set; } = "";
     public string? Runtime { get; set; }
     public string? Skse { get; set; }
+    /// <summary>1: the SKSE plugins were judged by the rules of the game they are for (0.2.4). A list without it is from an
+    /// older Concord: on 1.5.97 and VR its "wrong file" steps do not count, and are left out when it is read (the window does the same).</summary>
+    public int Rules { get; set; }
     public List<FixItem> Items { get; set; } = [];
     /// <summary>What was not read (a check that has not run yet), in plain words.</summary>
     public List<string> Missing { get; set; } = [];
@@ -60,10 +68,11 @@ public static partial class FixIt
     public static FixItReport Build(SkseDllReport? dlls, CrashReport? crashes, Func<string, (string? Url, string? Version)> pageOf, DateTime now,
         (string File, string Written, ReSaverReport Report)? save = null, LinkFixPlan? links = null, MasterCheck? masters = null, bool hasSaves = false)
     {
-        var r = new FixItReport { Taken = now.ToString("s"), Runtime = dlls?.Runtime, Skse = dlls?.Skse };
+        var r = new FixItReport { Taken = now.ToString("s"), Runtime = dlls?.Runtime, Skse = dlls?.Skse, Rules = 1 };
         if (masters == null) r.Missing.Add("The check for missing masters has not run yet (concord deps): a plugin that stops the game at its start is not named here.");
         else if (masters.Old) r.Old.Add($"Your list has changed since the check for missing masters ({masters.When:yyyy-MM-dd HH:mm}). Run it again: concord deps");
         if (dlls == null) r.Missing.Add("The SKSE plugin check has not run yet (concord dlls): no DLL advice.");
+        else if (dlls.OldJudged > 0) r.Missing.Add("An older Concord checked your SKSE plugins by the wrong rules for your game. Check them again (concord dlls).");
         if (crashes == null) r.Missing.Add("The crash check has not run yet (concord crashes): no crash fixes.");
         if (dlls != null)
         {
@@ -87,6 +96,9 @@ public static partial class FixIt
                 var mod = $"\"{d.Mod}\"";
                 var step = d.Basis switch
                 {
+                    // the other way round before game 1.6: that file is too new, not too old
+                    "SE API" when dlls.Runtime != null && SkseDlls.Cmp(dlls.Runtime, "1.6.0") < 0 =>
+                        $"Install the file of {mod} made for game {dlls.Runtime}: {file} is built only for game 1.6 and newer.",
                     "SE API" => $"Install the AE build of {mod} (the file on its page for game {dlls.Runtime ?? "1.6 or newer"}): {file} is an SE-only build that SKSE for AE does not load.",
                     "Address Library" => $"Install a newer build of {mod} (one made after May 2025): SKSE {dlls.Skse ?? ""} refuses {file} as built for the old Address Library.",
                     "runtime list" => $"Install the file of {mod} made for your game version {dlls.Runtime ?? "?"}: {file} is built only for " +
@@ -101,9 +113,10 @@ public static partial class FixIt
         }
         if (crashes != null)
         {
-            // one item per fix, however many crash groups it is made for; harmless / fixed groups and other profiles' left out
+            // one item per fix, however many crash groups it is made for; harmless / fixed groups, other profiles' and those of another
+            // game version left out
             var byFix = new Dictionary<string, (KnownFixRef Fix, int Crashes, List<string> Where, bool Since)>(StringComparer.OrdinalIgnoreCase);
-            foreach (var g in crashes.Groups.Where(g => !g.OtherProfileOnly && !(g.Verdict is "harmless" or "fixed" && !g.Reopened)))
+            foreach (var g in crashes.Groups.Where(g => !g.OtherProfileOnly && g.OldGame == null && !(g.Verdict is "harmless" or "fixed" && !g.Reopened)))
                 foreach (var k in g.KnownFixes)
                 {
                     var had = byFix.GetValueOrDefault(k.Id, (k, 0, [], false));
@@ -116,7 +129,7 @@ public static partial class FixIt
                 if (fix.InstalledIn == null)
                     r.Items.Add(new FixItem("known-fix", $"Install \"{fix.Name}\".", NullIfEmpty(fix.Url), $"{at}. {Strip(fix.Line)}") { Crashes = n });
                 else if (since)
-                    r.Items.Add(new FixItem("check", $"Update \"{fix.Name}\" to the newest file on its page and check its SKSE log: the game crashed this way after it was installed.",
+                    r.Items.Add(new FixItem("check", $"Update \"{fix.Name}\" to the newest file for your game version on its page and check its SKSE log: the game crashed this way after it was installed.",
                         NullIfEmpty(fix.Url), $"{at}; installed in the mod \"{fix.InstalledIn}\"{(fix.InstalledAt != null ? $" since about {fix.InstalledAt[..10]}" : "")}.",
                         fix.InstalledIn, fix.InstalledFile) { Crashes = n });
             }

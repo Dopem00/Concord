@@ -28,6 +28,32 @@ internal static class Stops
         finally { Directory.Delete(shots, true); }
     }
 
+    /// <summary>The disk is full from the first file on, then from the second on, and so on until the change needs no more
+    /// files than there is room for. change runs with the disk full and returns what the player read (null: it worked); check
+    /// runs with room on it again.
+    /// The folder is put back before each. Returns how many times it was full.</summary>
+    public static int FullDisk(string folder, Func<string?> change, Action<int, string> check)
+    {
+        var shot = Directory.CreateTempSubdirectory("concord-full-").FullName;
+        try
+        {
+            CopyAll(folder, shot);
+            for (var room = 0; ; room++)
+            {
+                Empty(folder);
+                CopyAll(shot, folder);
+                var n = 0;
+                string? hit;
+                AtomicFile.WritingForTest = () => { if (n++ >= room) throw new IOException("There is not enough space on the disk.", unchecked((int)0x80070070)); };
+                try { hit = change(); }
+                finally { AtomicFile.WritingForTest = null; }
+                if (hit == null) return room;
+                check(room, hit);
+            }
+        }
+        finally { Directory.Delete(shot, true); }
+    }
+
     private static void Empty(string folder)
     {
         foreach (var d in Directory.GetDirectories(folder)) Directory.Delete(d, true);

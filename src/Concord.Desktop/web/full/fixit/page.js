@@ -29,17 +29,30 @@ window.Concord = window.Concord || {};
     save: ["amber", "Save"], links: ["amber", "Broken links"], masters: ["red", "Missing master"] };
   const LINKS = "state\\linkfix.json";
 
+  // A list and a plan of a Concord before 0.2.4 (no "rules") on 1.5.97 or VR: it judged the SKSE plugins by the rules of
+  // newer games (Nexus 25 Dec: three that work). Its "wrong file" steps are left out until the next check.
+  const oldJudge = (x) => !!x && !x.rules;
+  function counted(r, plan) {
+    if (r && r.runtime && !/^1\.[0-5]\./.test(r.runtime)) return [r, plan];
+    const wrong = (i) => i.kind === "dll" || i.kind === "skse", never = /SKSE plugin check has not run/.test(((r || {}).missing || []).join(" "));
+    // its "fits" counts as little as its "wrong file"; a check that never ran is named as that already
+    const bad = oldJudge(r) && !never, judged = (plan && plan.actions || []).some((q) => q.id === "skse-dlls");
+    return [bad ? Object.assign({}, r, { older: true, items: (r.items || []).filter((i) => !wrong(i)), missing: (r.missing || []).concat("An older Concord checked your SKSE plugins by the wrong rules for your game. Press Check for problems again.") }) : r,
+      oldJudge(plan) && (judged || bad) ? Object.assign({}, plan, { older: true, actions: (plan.actions || []).filter((q) => q.id !== "skse-dlls"),
+        sources: (plan.sources || []).map((s) => s.name === "skse-dlls" ? Object.assign({}, s, { state: "stale" }) : s) }) : plan];
+  }
+
   F.homeCards.push({
     id: "fixit", order: 15,
     async render(ctx) {
-      const r = await ctx.adapter.read(FILE).catch(() => null);
+      const [r, plan] = counted(await ctx.adapter.read(FILE).catch(() => null), await ctx.adapter.read(PLAN).catch(() => null));
       if (!r) return `<a class="card" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${badge("grey", "Not checked yet")}</div>
         <div class="big">What to install for the problems Concord found.</div><div class="small muted">Reads the SKSE plugin check and the crash check.</div>
         <div class="foot"><span>Fix it</span><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("fixit")}</a>`;
       const items = r.items || [];
       const stop = items.filter((i) => i.kind === "masters"), rest = items.filter((i) => i.kind !== "masters"), gaps = (r.missing || []).length, old = (r.old || []).length;
       // nothing to install, but the fix plan on the page has steps: the card says so instead of a green tick
-      const plan = await ctx.adapter.read(PLAN).catch(() => null), todo = ((plan || {}).actions || []).filter((q) => q.severity !== "Info").length;
+      const todo = ((plan || {}).actions || []).filter((q) => q.severity !== "Info").length;
       // a missing master stops the game at its start: it comes before a mod to install
       const first = ((plan || {}).actions || []).find((q) => q.id === "fixit-masters");
       if (first || stop.length) return `<a class="card urgent" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${badge("red", `${n(todo || items.length)} to fix`)}</div>
@@ -50,7 +63,7 @@ window.Concord = window.Concord || {};
         <div class="big">Your fix plan has ${plural(todo, "thing")} to fix.</div><div class="small muted">Plan made ${esc(day(plan.taken))}.</div>
         <div class="foot"><span>Fix it</span><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("fixit")}</a>`;
       // "nothing to install" only when every check has run on the list as it is
-      if (!items.length && gaps + old) return `<a class="card" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${badge("grey", "Not all checked yet")}</div>
+      if (!items.length && (gaps + old || !r.runtime)) return `<a class="card" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${badge("grey", "Not all checked yet")}</div>
         <div class="big">Nothing found so far.</div><div class="small muted">${gaps ? `${plural(gaps, "check has", "checks have")} not run yet. ` : ""}${old ? "Your list has changed since the last check. " : ""}Checked ${esc(day(r.taken))}.</div>
         <div class="foot"><span>Fix it</span><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("fixit")}</a>`;
       return `<a class="card ${items.length ? "warn" : "good"}" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${items.length ? badge("amber", plural(items.length, "step")) : badge("green", "Nothing to install")}</div>
@@ -122,6 +135,8 @@ window.Concord = window.Concord || {};
   function linksPanel(p, written, done, told) {
     const recs = (p && p.records) || [];
     const ok = recs.filter((r) => !r.skip), out = recs.filter((r) => r.skip), masters = (!told && p && p.missing_masters) || [];
+    // plugins or a whole kind of check houseCARL did not answer for (LinkFix.Findings notes them)
+    const unseen = ((p && p.notes) || []).some((t) => /^houseCARL (could not read|did not check)/.test(t));
     const per = {};
     ok.forEach((r) => { per[r.plugin] = (per[r.plugin] || 0) + 1; });
     const mods = Object.keys(per).sort((x, y) => per[y] - per[x]);
@@ -134,8 +149,9 @@ window.Concord = window.Concord || {};
     return `<div class="panel" data-part="links" id="links"><h3>Broken links</h3>
       <p class="small">Some mods point to an item, a person or a spell that is in none of your mods. The game finds nothing there. Often you never notice; sometimes a thing is missing, or the game crashes at that spot. Concord can write the repairs into <b>one new small mod</b>. Your own mods stay as they are, and Undo takes the new mod out again.</p>
       ${!p ? `<p class="small muted">No preview yet. The preview changes nothing: it shows what Concord would repair.</p>`
-        : `<p>${ok.length ? `${badge("amber", plural(ok.length, "thing") + " to repair")} in ${mods.slice(0, 5).map((x) => `${esc(x)} (${n(per[x])})`).join(", ")}${mods.length > 5 ? ` and ${plural(mods.length - 5, "more mod")}` : ""}.` : badge("green", "Nothing Concord can repair")}
+        : `<p>${ok.length ? `${badge("amber", plural(ok.length, "thing") + " to repair")} in ${mods.slice(0, 5).map((x) => `${esc(x)} (${n(per[x])})`).join(", ")}${mods.length > 5 ? ` and ${plural(mods.length - 5, "more mod")}` : ""}.` : unseen ? badge("grey", "Nothing found so far") : badge("green", "Nothing Concord can repair")}
            ${out.length ? ` <span class="small muted">${plural(out.length, "other")} left out: a repair could change how that mod works.</span>` : ""}</p>
+           ${unseen ? `<p class="small" data-part="unseen">houseCARL could not look at every plugin, so more links may be broken. <a href="#card/plugins">Open Plugin check</a> to see which.</p>` : ""}
            ${masters.map((m) => `<div class="panel" role="alert">${badge("red", "A needed file is missing")} ${esc(m.plugin)} needs ${esc((m.masters || []).join(", "))}. ${masterDo(m)}, or turn ${esc(m.plugin)} off. ${offButton("plugin", m.plugin, done)}</div>`).join("")}`}
       <div class="row">${ok.length ? `<button class="btn primary" data-links="apply">Write the repair mod&hellip;</button>` : ""}<button class="btn${ok.length ? " ghost" : ""}" data-links="preview">${p ? "Look again" : "See what Concord would repair"}</button></div>
       ${had ? `<h4>Repair mods Concord wrote</h4><ul class="small">${had}</ul>` : ""}
@@ -149,7 +165,7 @@ window.Concord = window.Concord || {};
   const can = (cap) => !F.shell || !F.shell.allowed || F.shell.allowed([cap]);
   const VERDICT = { Resolved: ["green", "It did not come back"], Recurred: ["red", "It came back"],
     PendingVerification: ["amber", "Not known yet"], Superseded: ["grey", "Replaced by a later fix"] };
-  const when = (t) => esc(String(t || "").replace("T", " ").slice(0, 16));
+  const when = (t) => esc(C.util.when(t, C.app && C.app.now ? C.app.now() : new Date()));
 
   async function crashLoop(a) {
     const r = await a.call(["crash", "loop", "status", "--json"]).catch((e) => ({ exit_code: 1, stderr: (e && e.message) || "" }));
@@ -178,7 +194,7 @@ window.Concord = window.Concord || {};
       const back = f.recurrences || [], other = f.other_crashes || [];
       return `<li data-part="crash-fix">${badge(...(VERDICT[f.status] || ["grey", f.status]))} <b>${esc(f.cause)}</b>
         <div class="small">Fix: ${esc(f.fix)} <span class="muted">(since ${when(f.tracked_at)})</span></div>
-        <div class="small">${f.status === "Recurred" && back.length ? `It came back ${plural(back.length, "time")}, last on ${when(back[back.length - 1].at)}.`
+        <div class="small">${f.status === "Recurred" && back.length ? `It came back ${plural(back.length, "time")}, last: ${when(back[back.length - 1].at)}.`
           : `${plural(f.clean_runs || 0, "game session")} without it since then.`}${other.length ? ` ${plural(other.length, "other crash", "other crashes")} since, at another spot.` : ""}${f.checked_at ? ` <span class="muted">Checked ${when(f.checked_at)}.</span>` : ""}</div></li>`;
     });
     return `<div class="panel" data-part="crash-loop">${head}
@@ -242,15 +258,16 @@ window.Concord = window.Concord || {};
       act: (x, m) => m.links ? jump("links", "Show the repair") : `<div class="row"><button class="btn" data-links="preview">See what Concord would repair</button></div>`,
       undo: "The repairs go into one new mod. An Undo button for it then appears on this page." },
     "fixit-masters": { why: "The game does not start while a file that a plugin needs is missing. Turn on what you have, install what you do not have, or turn the plugin off.",
-      act: (x, m) => (x.steps || []).map((t) => String(t).match(/^(.+?\.es[pml])\b.*?needs (.+?)(?: \(not active: (?:the )?(.+?) has it, but (that mod|the plugin) is switched off\).*| \(not active\).*|: install.*|$)/i)).filter(Boolean).slice(0, 10)
-        .map((t, k, all) => `<p class="small"><b>${esc(t[1])}</b> needs ${esc(t[2])}.${t[3] ? ` You already have it, in ${esc(/^mod "/.test(t[3]) ? `the ${t[3]}` : t[3])}, but ${esc(t[4])} is switched off. Turn it on.` : " Install it."}</p>${all.slice(k + 1).some((o) => o[1] === t[1]) ? "" : offButton("plugin", t[1], m.done, all.some((o) => o[1] === t[1] && o[3]))}`).join("") },
+      act: (x, m) => (x.steps || []).map((t) => String(t).match(/^(.+?\.es[pml](?= needs )|.+?\.es[pml])\b.*?needs (.+?\.es[pml]|.+?)(?: \(not active: (?:the )?(.+?) has it, but (that mod|the plugin) is switched off\).*| \(not active\).*|: install.*|$)/i)).filter(Boolean).slice(0, 10)
+        .map((t, k, all) => `<p class="small"><b>${esc(t[1])}</b> needs ${esc(t[2])}.${t[3] ? ` You already have it, in ${esc(/^mod "/.test(t[3]) ? `the ${t[3]}` : t[3])}, but ${esc(t[4])} is switched off. Turn it on.` : " You do not have it."}</p>${all.slice(k + 1).some((o) => o[1] === t[1]) ? "" : offButton("plugin", t[1], m.done, all.some((o) => o[1] === t[1] && o[3]))}${k === all.length - 1 && all.some((o) => !o[3]) ? `<p class="small"><b>Where do you get it?</b> Open the Nexus page of the mod that needs it and look under Requirements: the missing file comes with one of the mods listed there. Install that mod in MO2. If you cannot find it, turn off the plugin that needs it.</p>` : ""}`).join("") },
     "darkface-plan": { why: "Their head comes from one mod and their skin colour from another. Often that is fine: a hair mod changes only the head. Sometimes the face looks dark or grey. Do this only if you saw such a face in the game. Concord then copies a head and a skin colour that belong together into a new mod. The catch: if a hair mod gave this person a new hair, that hair is lost and the old one comes back. You see the names first, then you decide. Afterwards you open MO2 and turn the new mod on in the left list.",
       act: () => `<div class="row"><button class="btn" data-face="plan">Show me these faces&hellip;</button></div>`, undo: "Do you want the old faces back? The Maintenance page has an Undo for it." },
     "itm-stale": { title: (x) => `${(String(x.title || "").match(/^\d+/) || ["Some"])[0]} cleaned plugin copies need a look`, why: "You cleaned these plugins earlier. The mods behind them have changed since, so the cleaned copy may hide an update.", act: () => go("#full/maintain", "Open Maintenance") },
     "eslifier-slots": { why: "Skyrim takes only a limited number of plugins. ESLifier makes room for more.", act: () => go("#full/maintain", "Open Maintenance") },
     "eslifier-check": { title: () => "ESLifier did not finish its work", why: "Some files it should have written are missing. Run ESLifier again.", act: () => go("#full/maintain", "Open Maintenance") },
     "navmesh-doctor": { title: () => "Some paths people walk on are damaged", why: "People in the game may stop, or take strange ways, at these places.", act: () => go("#full/navmesh", "Open Navmesh") },
-    "navmesh-patch-stale": { title: () => "Your patch for walking paths is out of date", why: "The mods it was made from have changed since.", act: () => go("#full/navmesh", "Open Navmesh") },
+    "navmesh-lists": { act: () => go("#full/navmesh", "Open Navmesh") },
+    "navmesh-patch-stale": { title: () => "Your patch for walking paths is out of date", why: "The mods it was made from have changed since.", act: () => go("#full/maintain", "Open Maintenance") },
   };
   const LOGS = { act: () => go("#card/crashes", "Open Crashes, Your logs") };
 
@@ -284,14 +301,14 @@ window.Concord = window.Concord || {};
     const acts = (p.actions || []).slice().sort((q, r) => (RANK[q.severity] ?? 9) - (RANK[r.severity] ?? 9));
     const main = acts.filter((q) => q.severity !== "Info"), info = acts.filter((q) => q.severity === "Info");
     const gaps = (p.sources || []).filter((s) => s.state === "never" || s.state === "stale" || s.state === "damaged");
-    const steps = gapSteps(gaps), open = [...new Set(gaps.map((g) => GAP[g.name]).filter(Boolean))];
+    const steps = gapSteps(gaps).concat(p.older ? [["fixit"]] : []), open = [...new Set(gaps.map((g) => GAP[g.name]).filter(Boolean))];
     return `<div class="panel" data-part="health-plan">${head}${failed}
-      <p>${main.length ? `<b>${plural(main.length, "thing")} to fix.</b>` : badge("green", "Nothing to fix")} <span class="small muted">Made ${esc(day(p.taken))}.</span></p>
+      <p>${main.length ? `<b>${plural(main.length, "thing")} to fix.</b>` : open.length ? badge("grey", "Nothing found so far") : badge("green", "Nothing to fix")} <span class="small muted">Made ${esc(day(p.taken))}.</span></p>
       ${main.length ? `<ul class="plan">${main.slice(0, 12).map((q, k) => actionHtml(q, k, x)).join("")}</ul>${main.length > 12 ? `<p class="small muted">${plural(main.length - 12, "more step")} after these.</p>` : ""}` : ""}
       ${info.length ? `<details class="item"><summary><span class="t">Good to know (${n(info.length)})</span></summary><div class="body"><ul class="small">${info.map((q) => `<li>${esc(plain(q.title))}</li>`).join("")}</ul></div></details>` : ""}
       ${wait}${steps.length && open.length ? `<p class="small" data-part="gaps">${badge("amber", "Not looked at yet")} ${esc(open.join(", "))}.</p>` : ""}
       <div class="row">${steps.length && open.length && !x.busy ? planButton("Check these too, then make the plan again", steps, false) : planButton("Make the plan again", [], x.busy)}</div>
-      ${authors(`<p>From: ${(p.sources || []).filter((s) => s.checked).map((s) => `${esc(s.name)} (${esc(s.checked)})`).join(", ") || "no check yet"}.</p><div class="row"><button class="btn ghost" data-act="report" data-path="state\\health-plan.md">Full plan as a text file</button></div>`)}</div>`;
+      ${authors(`<p>From: ${(p.sources || []).filter((s) => s.checked).map((s) => `${esc(s.name)} (${esc(s.checked)})`).join(", ") || "no check yet"}.</p>${p.older ? "" : `<div class="row"><button class="btn ghost" data-act="report" data-path="state\\health-plan.md">Full plan as a text file</button></div>`}`)}</div>`;
   }
 
   // ---------- by hand: pick a mod or plugin from MO2's own lists ----------
@@ -334,9 +351,10 @@ window.Concord = window.Concord || {};
   F.forgets.push(() => { lists = null; planError = ""; Object.assign(hand, { q: "", name: "", q2: "", other: "" }); });
   async function view(ctx) {
     const a = ctx.adapter;
-    const [r, done, lp, written, cl, hp, jobs, ml, found] = await Promise.all([a.read(FILE).catch(() => null), changes(a), a.read(LINKS).catch(() => null), patches(a),
+    const [list, done, lp, written, cl, plan, jobs, ml, found] = await Promise.all([a.read(FILE).catch(() => null), changes(a), a.read(LINKS).catch(() => null), patches(a),
       can("crash-loop-json") ? crashLoop(a) : null, can("health-plan-json") ? a.read(PLAN).catch(() => null) : null, Promise.resolve(a.jobs ? a.jobs() : []).catch(() => []), can("mo2-list") ? modList(a) : null,
       can("fixit-files") ? F.fixitFiles.load(a) : null, can("symptom") ? F.symptom.load(a) : null]);
+    const [r, hp] = counted(list, plan);
     lists = ml;
     // files found for another game version are no longer the right ones
     const files = found && r && found.runtime === r.runtime ? found : null;
@@ -350,10 +368,11 @@ window.Concord = window.Concord || {};
     const inst = `<div class="panel" data-part="install"><h3>What to install</h3>${!r
       ? `<p role="status">${badge("grey", "Not checked yet")} Press Check for problems again. Concord looks at your SKSE mods and your crash logs, then says what to install.</p>`
       : `${can("fixit-files") ? F.fixitFiles.panel(files, items) : ""}${items.length ? `<p class="small">Get each file from its page and install it with MO2 as usual. Concord installs nothing by itself.</p>${items.map((i) => itemHtml(i, files, done)).join("")}`
+        : !r.runtime && !missing.length ? `<p role="status">${badge("grey", "Nothing found so far")} Concord did not find your game version, so it cannot say which SKSE mods fit.</p>`
         : missing.length + old.length ? `<p role="status">${badge("grey", "Nothing found so far")} Not everything has been looked at yet:</p>`
         : `<p role="status">${badge("green", "Nothing to install")} All your SKSE mods fit your game version${game ? ` (${esc(game)})` : ""}. Every crash fix Concord knows for you is installed.</p>`}
          ${old.map((t) => `<p class="small" data-part="old">${badge("amber", "Older than your list")} ${esc(t)}</p>`).join("")}${missing.map((t) => `<p class="small muted">${esc(t)}</p>`).join("")}`}
-      ${r ? authors(`<button class="btn ghost" data-act="report" data-path="state\\fixit.md">Full report as a text file</button>`) : ""}</div>`;
+      ${r && !r.older ? authors(`<button class="btn ghost" data-act="report" data-path="state\\fixit.md">Full report as a text file</button>`) : ""}</div>`;
     return F.detail({ title: "Fix it", again: "Check for problems again", steps: [["deps"], ["dlls"], ["crashes"], ["fixit"]].concat(can("health-plan-json") ? [PLAN_ARGS] : []),
       what: `<p>What Concord found wrong in your list, and how to put it right.</p>`,
       why: `<p>Some faults you see in the game, like a dark face. Others show up only later, as a crash. Concord looks for both.</p>`,

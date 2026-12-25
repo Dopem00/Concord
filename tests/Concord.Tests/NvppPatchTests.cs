@@ -340,6 +340,41 @@ public static class NvppPatchTests
         finally { Clean(dir); }
     }
 
+    // ---- what the game's own table said (round 1b, 25 Dec) ------------------------------------------------------------
+    [Test]
+    public static void A_navmesh_outdoors_that_names_only_its_cell_stays_on_its_square()
+    {
+        // XCLC in the cell's record; no XCLC, the navmesh's middle counts; the persistent cell says 0, 0 and lies on no square
+        foreach (var (known, persistent) in new[] { (true, false), (false, false), (true, true) })
+        {
+            var cell = Rec("CELL", 0x200, 0, [Sub("DATA", [2, 0]), .. known ? new[] { Sub("XCLC", [.. BitConverter.GetBytes(persistent ? 0 : -5), .. BitConverter.GetBytes(persistent ? 0 : -4), .. new byte[4]]) } : []]);
+            const float x = -5 * 4096 + 50, y = -4 * 4096 + 50;
+            var floor = Grup("CELL", 6, Grup("CELL", 9, Navm(A, 0, BitConverter.GetBytes(0x200u), [], 0, [(x, y, 0), (x + 100, y, 0), (x, y + 100, 0)])));
+            NaviPlugin With(params NvmiEntry[] entries) => NaviPlugin.Read(Plugin([],
+                Grup("NAVI", 0, Rec("NAVI", NaviSig.NaviObjectId, 0, [Sub("NVER", BitConverter.GetBytes(12u)), .. entries.Select(e => Sub("NVMI", e.Encode()))])),
+                Grup("WRLD", 0, Rec("WRLD", W, 0), Grup("\x74\x0D\0\0", 1, persistent ? [cell, floor] : [Grup("\0\0\0\0", 4, Grup("\0\0\0\0", 5, cell, floor))]))), "Skyrim.esm");
+            Assert.Equal(0, NaviAnalysis.Run([With(Ext(A, Grid(-5, -4)))]).Defects.Count(d => d.Code == "nvmi.parent_mismatch"), "its entry is right as it is");
+            var made = NaviPlugin.Read(NaviPatchBuilder.Build(NaviAnalysis.Run([With()]), true).Encode(), "P.esp").Nvmi.Single(n => n.Entry!.Nav == A).Entry!;
+            Assert.True(made.World == W && made.Parent.SequenceEqual(Grid(-5, -4)), "and a new one says the same");
+        }
+    }
+
+    /// <summary>Concord 0.2.0 to 0.2.3 wrote the cell into them, and the game looked for them in vain.</summary>
+    [Test]
+    public static void A_patch_with_an_outdoor_navmesh_in_a_cell_is_told_to_be_written_again()
+    {
+        var game = NaviPlugin.Read(Plugin([], Grup("NAVI", 0, Rec("NAVI", NaviSig.NaviObjectId, 0, Sub("NVER", BitConverter.GetBytes(12u)), Sub("NVMI", Ext(A, Grid(0, 0)).Encode()))),
+            Grup("WRLD", 0, Rec("WRLD", W, 0), Grup("\x74\x0D\0\0", 1, Navm(A, 0, BitConverter.GetBytes(0x200u), [])))), "Skyrim.esm");
+        var old = Plugin(["Skyrim.esm"], Grup("NAVI", 0, Rec("NAVI", NaviSig.NaviObjectId, 0, Sub("NVER", BitConverter.GetBytes(12u)),
+            Sub("NVMI", new NvmiEntry { Nav = A, Crc = Crc, World = 0, Parent = BitConverter.GetBytes(0x200u) }.Encode()))));
+        Assert.Contains("write this patch again", string.Join("; ", NaviVerifier.Verify(old, "P.esp", [game]).Problems), "the check says so");
+        Assert.Contains("Name the plugins this patch was made from with --plugins (whole paths)", string.Join("; ", NaviVerifier.Verify(old, "P.esp").Warnings), "without the plugins it says what it did not check");
+        // and a plugin that has taken such an entry over is put right
+        var made = NaviPatchBuilder.Build(NaviAnalysis.Run([game, NaviPlugin.Read(old, "Merged.esp")]), true).Encode();
+        Assert.Equal(W, NaviPlugin.Read(made, "P.esp").Nvmi.Single(n => n.Entry!.Nav == A).Entry!.World, "back on its square");
+        Assert.False(string.Join("; ", NaviVerifier.Verify(made, "P.esp", [game]).Problems).Contains("again"), "a new patch is not told so");
+    }
+
     [Test]
     public static void Verifier_catches_corruption()
     {

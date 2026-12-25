@@ -99,6 +99,9 @@ public static class AtomicFile
     /// where a crash or a power cut could stop a change half way.</summary>
     [ThreadStatic] internal static Action? WrittenForTest;
 
+    /// <summary>Tests only: called before each file is written, on the same thread: a full disk throws here.</summary>
+    [ThreadStatic] internal static Action? WritingForTest;
+
     /// <summary>A workspace the running command only reads (nobody named it): a write under it is refused.</summary>
     public static string? ReadOnlyRoot { get; set; }
 
@@ -115,6 +118,7 @@ public static class AtomicFile
         {
             using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16))
             {
+                WritingForTest?.Invoke();
                 fill(fs);
                 fs.Flush(flushToDisk: true);
             }

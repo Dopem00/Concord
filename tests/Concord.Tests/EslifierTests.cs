@@ -202,7 +202,7 @@ public static class EslifierTests
 
     /// <summary>An uncompressed save (.ess) with these plugin lists and an empty Papyrus section, enough for
     /// SaveList.Read(plugins: true).</summary>
-    private static byte[] Ess(int number, string[] plugins, string[] light)
+    internal static byte[] Ess(int number, string[] plugins, string[] light)
     {
         var cp = Encoding.Latin1;
         void W(BinaryWriter w, string t) { w.Write((ushort)t.Length); w.Write(cp.GetBytes(t)); }

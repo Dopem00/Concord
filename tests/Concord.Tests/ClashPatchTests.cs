@@ -148,6 +148,19 @@ public static class ClashPatchTests
         Assert.True(r.Fields[0].Old.Contains("10") && r.Fields[0].New.Contains("25"), $"old and new: {r.Fields[0].Old} -> {r.Fields[0].New}");
     }
 
+    /// <summary>The land patch holds copies of cells, with the choices in them. It is not a mod that has the player's value.</summary>
+    [Test]
+    public static void Clash_fix_keeps_a_choice_that_the_land_patch_copied()
+    {
+        using var t = new Bench();
+        byte[] M(uint value) => All(Id("Cup"), Full("Cup"), Sub("DATA", All(U(value), F(1))));
+        t.Three("MISC", M(1), M(5), M(1));
+        Assert.Equal(1, t.Choose(), "one choice");
+        t.Save("Concord - " + LandBack.Title + " Patch.esp", [Base], b => b.Top("MISC", EspBuilder.Record("MISC", 0x801, M(5))));
+        Assert.True(LandBack.IsOurs("Concord - " + LandBack.Title + " Patch.esp"), "the name of the land patch");
+        Assert.Equal(1, t.Good("with the land patch on").Records.Count, "the choice is written again");
+    }
+
     [Test]
     public static void Clash_fix_armor()
     {

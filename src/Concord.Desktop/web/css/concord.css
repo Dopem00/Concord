@@ -273,7 +273,6 @@ tr:last-child td { border-bottom: 0; }
 table.ck td:first-child { width: 110px; }
 table.ck td:nth-child(3) { width: 30%; }
 table.ck tr.need td { background: var(--rose-16-a45); }
-table.ck tr.skipped td { opacity: .5; }
 .doit { margin-top: 6px; padding: 6px 10px; border-left: 3px solid var(--red); background: var(--rose-10); border-radius: 4px; font-size: 13px; }
 .doit.note { border-left-color: var(--gold); background: var(--gold-10); }
 .card.gone { background: var(--navy-12); border-style: dashed; box-shadow: none; color: var(--navy-82); }

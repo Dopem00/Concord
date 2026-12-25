@@ -151,6 +151,28 @@ public static class InsightTests
         var (code, text) = s.Run("settings", "find", "fChance");
         Assert.Equal(0, code, text);
         Assert.Contains("find-fchance.md", text, "the file pointer");
+        Assert.Contains("to change it, its name is config:skse/plugins/configmod.ini#", text, "the whole id 'change' asks for");
+        Assert.False(text.Contains("engine default"), "nothing about game settings beside a hit in a file: " + text);
+    }
+
+    [Test]
+    public static void Answers_an_ai_app_can_go_on_with()
+    {
+        using var s = Box();
+        var (_, text) = s.Run("which", "configmod.ini");
+        Assert.Contains("Give the path with its folders: skse/plugins/configmod.ini", text, "a bare name");
+        Assert.Contains("nor in a folder of it", s.Run("which", "nosuch.ini").Item2, "a name nothing has");
+        Assert.Contains("no mod, archive or the game provides it", s.Run("which", "meshes/nosuch.nif").Item2, "a whole path");
+        int code;
+        (code, text) = s.Run("ledger", "since", "yesterday");
+        Assert.Equal(0, code, text);
+        Assert.Contains("The ledger has only what Concord wrote", text, "an empty ledger is no proof that nothing changed");
+        var calls = Concord.Cli.McpServer.Calls("error: no setting 'fHarvestChance' in this list ('concord settings page' names each one; after a mod changed, run 'concord sheet' first)");
+        Assert.Equal("error: 'fHarvestChance' is no setting id. concord_look action=sheet mods=[MOD] shows them (config:FILE#Section.Key)", calls, "change");
+        Assert.Equal("error: no workspace: concord_workspace action=init instance=FOLDER", Concord.Cli.McpServer.Calls("error: no workspace: run 'concord init --instance DIR' first"), "init");
+        Assert.Equal("error: first run concord_look action=sheet", Concord.Cli.McpServer.Calls("error: no sheets - run 'concord sheet' first"), "sheet");
+        var own = new System.Text.Json.Nodes.JsonObject { ["action"] = "change", ["name"] = "config:a.ini#A.b", ["value"] = "4", ["apply"] = true };
+        Assert.Contains("in Concord's own mod 'Concord - Settings', which the user then turns on in MO2", Concord.Cli.McpServer.OutsideWrite("settings", own) ?? "", "the question names the true place");
     }
 
     [Test]

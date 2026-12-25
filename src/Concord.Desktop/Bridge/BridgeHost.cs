@@ -26,6 +26,8 @@ public sealed class BridgeOptions
     public IReadOnlyList<string>? LeadingArgs { get; init; }
     public string? SettingsPath { get; init; }
     public TimeSpan StopGrace { get; init; } = TimeSpan.FromSeconds(10);
+    /// <summary>A command that only reads and takes longer gives its turn to the next one; it goes on itself.</summary>
+    public TimeSpan SlowRead { get; init; } = TimeSpan.FromMinutes(10);
     public string AppVersion { get; init; } = "0.1.0";
     /// <summary>What the window was started to show (Mod Organizer's Concord button), or null.</summary>
     public OpenRequest? Open { get; init; }
@@ -70,6 +72,24 @@ public sealed partial class BridgeHost : IDisposable
         public bool Busy => Turn.CurrentCount == 0;
         public string Waiting => $"waiting for {Holder ?? "the check before this one"} to finish";
     }
+    /// <summary>The commands that only read (track false: status, instances, ...) have no lane. At most this many run at the same
+    /// time, and one of each kind: a page that asks again while the first answer is still to come once had 355 'concord
+    /// status' running (live023).</summary>
+    internal const int MostReading = 6;
+    private readonly SemaphoreSlim _readTurns = new(MostReading, MostReading);
+    private readonly Dictionary<string, Asked> _asked = new(StringComparer.Ordinal);
+    /// <summary>One kind of question: its turn, how many hold or want it, and the run that waits for the turn with the
+    /// runs that get the same answer.</summary>
+    private sealed class Asked
+    {
+        public readonly SemaphoreSlim Turn = new(1, 1);
+        public int Users;
+        public string? Next;
+    }
+    /// <summary>The runs that were asked the same while one waited: they hear all that the one says.</summary>
+    private readonly ConcurrentDictionary<string, List<string>> _listeners = new();
+    /// <summary>The reads that have not started: Stop takes them out. With _asked's lock.</summary>
+    private readonly Dictionary<string, (Asked Asked, StepRun Kept)> _waitingReads = [];
     /// <summary>False on a small PC (4 cores or 16 GB, or less): the plugin check waits its turn like every other check.
     /// The CLI has the same rule (Concord.Core's SmallPc).</summary>
     internal bool SideBySide = Environment.ProcessorCount > 4 && GC.GetGCMemoryInfo().TotalAvailableMemoryBytes > 20_000_000_000;
@@ -240,6 +260,7 @@ public sealed partial class BridgeHost : IDisposable
         ["workspace"] = Protocol.ToNode(Settings.Workspace),
         ["pickedFolders"] = new JsonArray(Settings.PickedFolders.Select(p => (JsonNode)p!).ToArray()),
         ["aiApps"] = new JsonArray(Settings.AiApps.Select(p => (JsonNode)p!).ToArray()),
+        ["skipped"] = new JsonArray(Settings.Skipped.Select(p => (JsonNode)p!).ToArray()),
         ["file"] = _o.SettingsPath ?? WindowSettings.DefaultPath,
     };
 
@@ -352,26 +373,32 @@ public sealed partial class BridgeHost : IDisposable
         Settings.Workspace = choice;
         SaveSettings();
         (_cli as ConcordCli)?.ForgetCapabilities();
-        OpenWorkspace();
-        return new JsonObject { ["workspace"] = Protocol.ToNode(choice), ["running"] = Protocol.ToNode(Current()), ["known"] = TakeKnown() };
+        var left = OpenWorkspace();
+        return new JsonObject { ["workspace"] = Protocol.ToNode(choice), ["running"] = Protocol.ToNode(Current()), ["jobs"] = left, ["known"] = TakeKnown() };
     }
 
     /// <summary>The chosen workspace: a check that outlived the last window is found again (running.json), and the
-    /// watcher follows its folders. A workspace that does not exist yet (before init) is watched after its first run.</summary>
-    private void OpenWorkspace()
+    /// watcher follows its folders. A workspace that does not exist yet (before init) is watched after its first run.
+    /// The answer: the checks of an earlier window that go on in this one.</summary>
+    private JsonArray OpenWorkspace()
     {
         _watcher?.Dispose();
         _watcher = null;
         lock (_adoptedGate) _adopted = [];
-        if (Settings.Workspace is not { } w || !Directory.Exists(w.Root)) return;
+        if (Settings.Workspace is not { } w || !Directory.Exists(w.Root)) return [];
+        var left = new JsonArray();
         try
         {
-            var adopted = new[] { true, false }.Select(p => RunningFile.Adopt(w.Root, p)).OfType<RunningInfo>().ToList();
+            // what ended as a step of a check that goes on is told there, not as a check that ended unwatched
+            var steps = LeftChecks.Read(w.Root).SelectMany(c => c.Steps).Select(s => s.RunId).ToHashSet();
+            var adopted = new[] { true, false }.Select(p => RunningFile.Adopt(w.Root, p, i => steps.Contains(i.RunId) ? "ended-in-a-kept-check" : null)).OfType<RunningInfo>().ToList();
             lock (_adoptedGate) _adopted = adopted;
+            left = TakeLeft(w.Root, adopted);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         try { _watcher = new WorkspaceWatcher(w.Root, paths => _ui.Post(Protocol.Event("files.changed", new { paths }))); }
         catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { }
+        return left;
     }
 
     // ---- runs ----
@@ -447,6 +474,7 @@ public sealed partial class BridgeHost : IDisposable
         // the command line first: a refused one (no list yet, ...) does not use up the confirm (Grok p327 note 2)
         var ctx = await ContextAsync(r).ConfigureAwait(false);
         var (argv, env) = CommandPolicy.Build(args, ctx);
+        if (r.Bool("patient")) env["CONCORD_HC_WAIT_S"] = "3600";
         if (write && !_tokens.Consume(r.Str("token"), args))
             throw new BridgeError("needs-confirm", $"'concord {args[0]}' changes something; it runs only from its confirm dialog");
         var track = r.Bool("track") || write;
@@ -465,11 +493,110 @@ public sealed partial class BridgeHost : IDisposable
         };
         var waiting = lanes.FirstOrDefault(l => l.Busy)?.Waiting;
         var kept = new StepRun { RunId = runId, Argv = argv, Online = ctx.Online, Waiting = waiting };
+        if (key != null && r.Body["step"] is JsonValue at && at.TryGetValue<int>(out var number)) kept.Of = (r.Str("job")!, number);
         // the page before and the new one asked at the same moment: one run
         if (key != null && !_steps.TryAdd(key, kept)) return _steps[key].Again();
         if (track) _waiting[runId] = new CancellationTokenSource();
+        else return Ask(kept, env, root);
         _ = Task.Run(() => DriveAsync(runId, argv, env, root, track, lanes, CommandPolicy.NameOf(args), steps, kept));
         return new { runId, argv, online = ctx.Online, queued = waiting != null, waiting };
+    }
+
+    /// <summary>A command that only reads. The same question as one that still waits gets that one's answer; the same as one
+    /// that runs waits for it and is asked once more, because the files may have changed since that one read them.</summary>
+    private object Ask(StepRun kept, Dictionary<string, string?> env, string? root)
+    {
+        var kind = string.Join('\n', kept.Argv) + "\n\n" + string.Join('\n', env.OrderBy(e => e.Key, StringComparer.Ordinal).Select(e => $"{e.Key}={e.Value}"));
+        Asked asked;
+        lock (_asked)
+        {
+            if (!_asked.TryGetValue(kind, out asked!)) _asked[kind] = asked = new Asked();
+            if (asked.Next is { } next)
+            {
+                _listeners.GetOrAdd(next, _ => []).Add(kept.RunId);
+                _waitingReads[kept.RunId] = (asked, kept);
+                kept.Waiting = SameAsked;
+            }
+            else
+            {
+                asked.Users++;
+                asked.Next = kept.RunId;
+                _waitingReads[kept.RunId] = (asked, kept);
+                kept.Waiting = asked.Users > 1 ? SameAsked : _readTurns.CurrentCount == 0 ? ManyAsked : null;
+                _ = Task.Run(() => AskAsync(kind, asked, kept, env, root));
+            }
+        }
+        return new { runId = kept.RunId, argv = kept.Argv, online = kept.Online, queued = kept.Waiting != null, waiting = kept.Waiting };
+    }
+
+    private const string SameAsked = "waiting for the same question asked before";
+    private static readonly string ManyAsked = $"waiting: Concord answers {MostReading} questions at the same time";
+
+    private async Task AskAsync(string kind, Asked asked, StepRun kept, Dictionary<string, string?> env, string? root)
+    {
+        var (mine, turn) = (false, false);
+        try
+        {
+            async Task Get(SemaphoreSlim s, string why)
+            {
+                if (await s.WaitAsync(0).ConfigureAwait(false)) return;
+                PostToAll(kept.RunId, id => Protocol.Event("run.waiting", new { runId = id, reason = "queued", line = why }));
+                await s.WaitAsync().ConfigureAwait(false);
+            }
+            await Get(asked.Turn, SameAsked).ConfigureAwait(false);
+            mine = true;
+            await Get(_readTurns, ManyAsked).ConfigureAwait(false);
+            turn = true;
+            // from here on it reads the files: who asks now is asked for anew
+            lock (_asked)
+            {
+                if (!_waitingReads.Remove(kept.RunId)) return;
+                if (_listeners.TryGetValue(kept.RunId, out var same)) foreach (var id in same) _waitingReads.Remove(id);
+                asked.Next = null;
+            }
+            await DriveAsync(kept.RunId, kept.Argv, env, root, false, [], "", [], kept).WaitAsync(_o.SlowRead).ConfigureAwait(false);
+        }
+        catch (TimeoutException) { } // it still runs and says its end itself; the others need not wait for it
+        finally
+        {
+            if (turn) _readTurns.Release();
+            if (mine) asked.Turn.Release();
+            lock (_asked)
+            {
+                if (asked.Next == kept.RunId) asked.Next = null;
+                if (--asked.Users == 0) _asked.Remove(kind);
+            }
+        }
+    }
+
+    /// <summary>Stops a read that has not started. One whose answer others wait for too is asked all the same.</summary>
+    private bool StopWaitingRead(string id)
+    {
+        StepRun kept;
+        lock (_asked)
+        {
+            if (!_waitingReads.TryGetValue(id, out var w)) return false;
+            if (w.Asked.Next == id)
+            {
+                if (_listeners.TryGetValue(id, out var same) && same.Count > 0) return false;
+                w.Asked.Next = null;
+            }
+            else if (w.Asked.Next is { } next && _listeners.TryGetValue(next, out var with)) with.Remove(id);
+            _waitingReads.Remove(id);
+            kept = w.Kept;
+        }
+        PostStoppedBeforeStart(kept);
+        return true;
+    }
+
+    /// <summary>One event for a run and for every run that gets the same answer; the last one ends the listening.</summary>
+    private void PostToAll(string runId, Func<string, string> make, bool last = false)
+    {
+        _ui.Post(make(runId));
+        if (!(last ? _listeners.TryRemove(runId, out var more) : _listeners.TryGetValue(runId, out more))) return;
+        string[] ids;
+        lock (_asked) ids = [.. more];
+        foreach (var id in ids) _ui.Post(make(id));
     }
 
     private async Task DriveAsync(string runId, List<string> argv, Dictionary<string, string?> env, string? root, bool track, Lane[] lanes, string name, List<string> steps, StepRun kept)
@@ -519,26 +646,30 @@ public sealed partial class BridgeHost : IDisposable
                         return;
                     }
                 }
+                var began = DateTime.UtcNow;
                 try { h = _runner.Start(argv, env, root, OnRunEvent, runId); }
                 catch (BridgeError e)
                 {
                     kept.End = new { runId, code = -1, outcome = Outcome.Failed, errorKey = e.Code, errorLine = e.Message };
-                    _ui.Post(Protocol.Event("run.exit", kept.End));
+                    PostToAll(runId, id => Protocol.Event("run.exit", new { runId = id, code = -1, outcome = Outcome.Failed, errorKey = e.Code, errorLine = e.Message }), last: true);
                     return;
                 }
                 _runs[runId] = (h, track, steps);
                 kept.Clock = Stopwatch.StartNew();
+                if (LeftIn(kept) is { } at) LeftChecks.Started(at.Root, at.Key, at.Step, runId, began);
             }
-            _ui.Post(Protocol.Event("run.started", new { runId, pid = h.Pid, argv }));
+            PostToAll(runId, id => Protocol.Event("run.started", new { runId = id, pid = h.Pid, argv }));
             if (track && root != null)
                 TryWriteRunning(root, new RunningInfo { RunId = runId, Pid = h.Pid, StartTicks = h.StartTicks, Argv = argv, Steps = steps, Started = DateTime.Now.ToString("s") });
             var res = await h.Completion.ConfigureAwait(false);
             // the same fields as the event run.exit
             kept.End = new { runId, code = res.Code, outcome = res.Outcome, errorKey = res.ErrorKey, errorLine = res.ErrorLine, seconds = Math.Round(res.Took.TotalSeconds, 1), tail = res.Tail ?? [] };
+            if (res.Outcome is Outcome.Ok or Outcome.Warnings && LeftIn(kept) is { } done) LeftChecks.Done(done.Root, done.Key, done.Step, res.Took.TotalSeconds);
+            else if (res.Outcome == Outcome.Failed && LeftIn(kept) is { } ended) LeftChecks.Failed(ended.Root, ended.Key, ended.Step);
             if (track && root != null && RunningFile.Of(root, runId) is { } info)
                 try { RunningFile.Finish(root, info, res.Outcome, res.Code); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             // init made the workspace: watch it from now on
-            if (_watcher == null && root != null && Directory.Exists(root)) OpenWorkspace();
+            if (_watcher == null && root != null && Directory.Exists(root)) HandOver(OpenWorkspace());
         }
         finally
         {
@@ -573,6 +704,10 @@ public sealed partial class BridgeHost : IDisposable
         public bool Online;
         public volatile string? Waiting;
         public volatile Stopwatch? Clock;
+        /// <summary>The check it is a step of, and which.</summary>
+        public (string Job, int Step)? Of;
+        /// <summary>How long it had run when this window opened.</summary>
+        public double Before;
         /// <summary>What the event run.exit said; null while it waits or runs.</summary>
         public volatile object? End;
 
@@ -583,14 +718,14 @@ public sealed partial class BridgeHost : IDisposable
             return new
             {
                 runId = RunId, argv = Argv, online = Online, queued, waiting = queued ? Waiting : null,
-                was = new { state = end != null ? "ended" : queued ? "queued" : "running", seconds = Math.Round(clock?.Elapsed.TotalSeconds ?? 0, 1), end },
+                was = new { state = end != null ? "ended" : queued ? "queued" : "running", seconds = Math.Round(Before + (clock?.Elapsed.TotalSeconds ?? 0), 1), end },
             };
         }
     }
 
     private readonly ConcurrentDictionary<string, StepRun> _steps = new();
     /// <summary>The checks that are not over, as the page started them; oldest first.</summary>
-    private readonly List<(string Key, JsonObject Job)> _jobs = [];
+    private readonly List<(string Key, JsonObject Job, string? Left)> _jobs = [];
 
     private static string StepKey(string job, string? step) => job + "\n" + step;
 
@@ -598,14 +733,124 @@ public sealed partial class BridgeHost : IDisposable
     private object KeepJob(Request r)
     {
         var key = r.Need("key");
+        var kept = false;
         lock (_jobs)
         {
+            if (r.Bool("over")) foreach (var j in _jobs) if (j.Key == key && j.Left != null) LeftChecks.Over(j.Left, key);
             _jobs.RemoveAll(j => j.Key == key);
             if (!r.Bool("over"))
-                _jobs.Add((key, new JsonObject { ["key"] = key, ["job"] = r.Body["job"]?.DeepClone(), ["online"] = r.Bool("online"), ["tokens"] = r.Body["tokens"]?.DeepClone() }));
+            {
+                var w = r.Body["tokens"] == null && !Removed ? Settings.Workspace : null;
+                kept = w != null && LeftChecks.Keep(w.Root, key, r.Body["job"] as JsonObject, LeftChecks.ListOf(w));
+                _jobs.Add((key, new JsonObject { ["key"] = key, ["job"] = r.Body["job"]?.DeepClone(), ["online"] = r.Bool("online"), ["tokens"] = r.Body["tokens"]?.DeepClone() },
+                    kept ? w!.Root : null));
+            }
             else foreach (var k in _steps.Keys.Where(k => k.StartsWith(key + "\n", StringComparison.Ordinal))) _steps.TryRemove(k, out _);
         }
-        return new { };
+        return new { kept };
+    }
+
+    /// <summary>Where the step's check is kept for the next start; null when it is not.</summary>
+    private (string Root, string Key, int Step)? LeftIn(StepRun run)
+    {
+        if (run.Of is not { } of) return null;
+        lock (_jobs) return _jobs.FirstOrDefault(j => j.Key == of.Job).Left is { } root ? (root, of.Job, of.Step) : null;
+    }
+
+    // ---- a check whose window was closed: the next one goes on with it, the same way a new page does ----
+
+    /// <summary>The runs an earlier window started as steps of such a check, by their id; true once Stop was pressed.</summary>
+    private readonly ConcurrentDictionary<string, bool> _leftRuns = new();
+
+    /// <summary>The checks this list's last window did not see the end of become checks of this one: a step that is done is
+    /// answered at once, one that still runs is waited for, and the others start when the page asks for them. When the list
+    /// changed since, every step is missing. They ask
+    /// Nexus nothing unless the Internet setting allows it: the yes was given to the earlier window.</summary>
+    private JsonArray TakeLeft(string root, IReadOnlyList<RunningInfo> running)
+    {
+        var taken = new JsonArray();
+        lock (_jobs)
+        {
+            var list = Settings.Workspace is { } here ? LeftChecks.ListOf(here) : null;
+            foreach (var check in LeftChecks.Read(root))
+            {
+                if (_jobs.Any(j => j.Key == check.Key) || LeftChecks.DrivenElsewhere(check)) continue;
+                var old = LeftChecks.Old(check, list);
+                var now = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fff") + "Z";
+                var job = (JsonObject)check.Job.DeepClone();
+                var key = $"{job["id"]}|{now}";
+                job["started"] = now;
+                job["offline"] = Settings.Internet != "allow";
+                var missing = new JsonArray();
+                for (var i = 0; i < check.Steps.Count; i++)
+                {
+                    var s = check.Steps[i];
+                    var info = s.Done ? null : running.FirstOrDefault(a => a.RunId == s.RunId);
+                    if (info != null)
+                    {
+                        var kept = new StepRun { RunId = info.RunId, Argv = info.Argv, Of = (key, i), Clock = Stopwatch.StartNew(), Before = (DateTime.UtcNow - (s.Started ?? DateTime.UtcNow)).TotalSeconds };
+                        _leftRuns[info.RunId] = false;
+                        _steps[StepKey(key, i.ToString())] = kept;
+                        _ = Task.Run(() => WaitLeftAsync(kept, info, root, s, old));
+                        // what it writes is about the list before, also for the start after this one
+                        if (old) check.Steps[i] = s with { Started = null };
+                    }
+                    else if (old && (s.Done || LeftChecks.Made(root, s) is not null)) check.Steps[i] = new LeftChecks.Step(s.Args, null, null, false, 0);
+                    else if (s.Done || LeftChecks.Made(root, s) is not null)
+                    {
+                        var took = s.Done ? s.Seconds : (LeftChecks.Made(root, s)!.Value - s.Started!.Value).TotalSeconds;
+                        check.Steps[i] = s with { Done = true, Seconds = took };
+                        var id = s.RunId ?? ConcordRunner.NewId();
+                        _steps[StepKey(key, i.ToString())] = new StepRun { RunId = id, Argv = s.Args, Of = (key, i), End = LeftEnd(id, Outcome.Ok, took) };
+                        continue;
+                    }
+                    else if (!old && s.Tries >= LeftChecks.TriesAlone)
+                    {
+                        var id = s.RunId ?? ConcordRunner.NewId();
+                        _steps[StepKey(key, i.ToString())] = new StepRun { RunId = id, Argv = s.Args, Of = (key, i), End = LeftEnd(id, Outcome.Failed, 0) };
+                    }
+                    else if (old) check.Steps[i] = s with { Started = null, Tries = 0 };
+                    missing.Add(i);
+                }
+                job["left"] = null;
+                job["resumed"] = missing;
+                LeftChecks.Replace(root, check.Key, check with { Key = key, Owner = LeftChecks.Me(), List = list });
+                var entry = new JsonObject { ["key"] = key, ["job"] = job, ["online"] = false, ["tokens"] = null };
+                _jobs.Add((key, entry, root));
+                taken.Add(entry.DeepClone());
+            }
+        }
+        return taken;
+    }
+
+    /// <summary>again: the page asks for the step once more, and it starts anew.</summary>
+    private static object LeftEnd(string runId, string outcome, double seconds, bool again = false) => new
+    {
+        runId, code = outcome == Outcome.Ok ? 0 : 1, outcome, errorKey = again ? "again" : outcome == Outcome.Failed ? "started-twice" : null,
+        errorLine = outcome == Outcome.Failed ? "This step was started twice and ended without a result. Press Try again to start it once more." : null,
+        seconds = Math.Round(seconds, 1), tail = Array.Empty<string>(),
+    };
+
+    /// <summary>A step an earlier window started: nothing of it can be heard, so its result files say how it ended.</summary>
+    private async Task WaitLeftAsync(StepRun kept, RunningInfo info, string root, LeftChecks.Step step, bool old)
+    {
+        using (var p = RunningFile.Find(info))
+            if (p != null) await p.WaitForExitAsync().ConfigureAwait(false);
+        var outcome = _leftRuns.GetValueOrDefault(info.RunId) ? Outcome.Stopped : !old && LeftChecks.Made(root, step) != null ? Outcome.Ok : Outcome.Failed;
+        var took = kept.Before + kept.Clock!.Elapsed.TotalSeconds;
+        if (outcome == Outcome.Ok && LeftIn(kept) is { } at) LeftChecks.Done(at.Root, at.Key, at.Step, took);
+        if (RunningFile.Of(root, info.RunId) is { } file)
+            try { RunningFile.Finish(root, file, outcome, null); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        var again = outcome == Outcome.Failed && (old || step.Tries < LeftChecks.TriesAlone);
+        if (again && kept.Of is { } of) _steps.TryRemove(StepKey(of.Job, of.Step.ToString()), out _);
+        kept.End = LeftEnd(info.RunId, outcome, took, again);
+        PostToAll(info.RunId, _ => Protocol.Event("run.exit", kept.End), last: true);
+    }
+
+    /// <summary>The list was opened again without a question of the page's: it is told of the checks that go on.</summary>
+    private void HandOver(JsonArray left)
+    {
+        if (left.Count > 0) _ui.Post(Protocol.Event("jobs.left", new { jobs = left }));
     }
 
     private JsonArray KeptJobs()
@@ -623,30 +868,37 @@ public sealed partial class BridgeHost : IDisposable
         switch (e)
         {
             case RunEvent.Output o:
-                _ui.Post(Protocol.Event("run.output", new { runId = o.RunId, stream = o.Stream, line = o.Line }));
+                PostToAll(o.RunId, id => Protocol.Event("run.output", new { runId = id, stream = o.Stream, line = o.Line }));
                 break;
             case RunEvent.Progressed p:
-                _ui.Post(Protocol.Event("run.progress", new { runId = p.RunId, step = p.Line.Step, done = p.Line.Done, total = p.Line.Total, elapsedS = p.Line.ElapsedS, part = p.Line.Part, etaS = p.Line.EtaS }));
+                PostToAll(p.RunId, id => Protocol.Event("run.progress", new { runId = id, step = p.Line.Step, done = p.Line.Done, total = p.Line.Total, elapsedS = p.Line.ElapsedS, part = p.Line.Part, etaS = p.Line.EtaS }));
                 if (_runs.TryGetValue(p.RunId, out var run) && run.Track && run.Handle.WorkspaceRoot is { } root &&
                     RunningFile.Of(root, p.RunId) is { } info && info.Step != p.Line.Step)
                     TryWriteRunning(root, info with { Step = p.Line.Step });
                 break;
             case RunEvent.Waiting w:
-                _ui.Post(Protocol.Event("run.waiting", new { runId = w.RunId, reason = "workspace-lock", line = w.Line }));
+                PostToAll(w.RunId, id => Protocol.Event("run.waiting", new { runId = id, reason = "workspace-lock", line = w.Line }));
                 break;
             case RunEvent.Exited x:
-                _ui.Post(Protocol.Event("run.exit", new
+                PostToAll(x.RunId, id => Protocol.Event("run.exit", new
                 {
-                    runId = x.RunId, code = x.Result.Code, outcome = x.Result.Outcome, errorKey = x.Result.ErrorKey,
+                    runId = id, code = x.Result.Code, outcome = x.Result.Outcome, errorKey = x.Result.ErrorKey,
                     errorLine = x.Result.ErrorLine, seconds = Math.Round(x.Result.Took.TotalSeconds, 1), tail = x.Result.Tail ?? [],
-                }));
+                }), last: true);
                 break;
         }
     }
 
+    /// <summary>How long Stop waits before it ends the program by force. A helper program that is just being changed over
+    /// comes to its end first (ToolUpdate holds Stop back for that moment: a test start, then a few renames).</summary>
+    internal static TimeSpan Grace(IReadOnlyList<string> argv, TimeSpan usual) =>
+        argv.Count > 1 && argv[0] == "tools" && argv[1] is "update" or "back" ? usual * 12 : usual;
+
     private async Task<object> StopAsync(Request r)
     {
         var id = r.Need("runId");
+        // a stopped check does not come back, also when the window is closed before the step has ended
+        if (_steps.Values.FirstOrDefault(s => s.RunId == id) is { } step && LeftIn(step) is { } left) LeftChecks.Over(left.Root, left.Key);
         (RunHandle Handle, bool Track, List<string> Steps) run;
         lock (_handover)
         {
@@ -657,10 +909,12 @@ public sealed partial class BridgeHost : IDisposable
             }
             if (!_runs.TryGetValue(id, out run)) run = default;
         }
-        if (run.Handle != null) return new { runId = id, result = await run.Handle.StopAsync(_o.StopGrace).ConfigureAwait(false) };
+        if (StopWaitingRead(id)) return new { runId = id, result = "dequeued" };
+        if (run.Handle != null) return new { runId = id, result = await run.Handle.StopAsync(Grace(run.Handle.Argv, _o.StopGrace)).ConfigureAwait(false) };
         if (_adopted.FirstOrDefault(x => x.RunId == id) is { } a && Settings.Workspace is { } w)
         {
-            var result = await RunningFile.StopAdoptedAsync(w.Root, a, _o.StopGrace).ConfigureAwait(false);
+            _leftRuns.TryUpdate(id, true, false);
+            var result = await RunningFile.StopAdoptedAsync(w.Root, a, Grace(a.Argv, _o.StopGrace)).ConfigureAwait(false);
             Drop(a);
             return new { runId = id, result };
         }
@@ -684,6 +938,7 @@ public sealed partial class BridgeHost : IDisposable
     {
         foreach (var a in _adopted)
         {
+            if (_leftRuns.ContainsKey(a.RunId)) continue;   // a step of a check that goes on (TakeLeft)
             if (RunningFile.IsAlive(a)) return a;
             if (Settings.Workspace is { } w && RunningFile.Of(w.Root, a.RunId) is { } info)
                 try { RunningFile.Finish(w.Root, info, null, null); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

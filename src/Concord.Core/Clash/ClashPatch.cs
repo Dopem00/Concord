@@ -613,8 +613,8 @@ public static class ClashPatch
     public static string NotesFile(string stateDir, string id) => Path.Combine(stateDir, "record-clashes.patches", id + ".notes.json");
 
     /// <summary>Is this Concord's own patch? Leave it out of the list the index is opened with: an answer is judged by what the
-    /// other plugins say, and the file must be free to be replaced.</summary>
-    public static bool IsOurs(string plugin) => plugin.StartsWith(PatchName, StringComparison.OrdinalIgnoreCase);
+    /// other plugins say, and the file must be free to be replaced. The land patch too: it holds copies of what was chosen here.</summary>
+    public static bool IsOurs(string plugin) => plugin.StartsWith(PatchName, StringComparison.OrdinalIgnoreCase) || LandBack.IsOurs(plugin);
 
     /// <summary>The program that makes a generated plugin, to be run again after the patch.</summary>
     internal static string? ToolOf(string plugin) =>
@@ -707,7 +707,7 @@ public static class ClashPatch
 
         var patch = plan.Patch;
         patch.PlannedEdits = drafts.Sum(d => d.Edits.Count);
-        XfixPatchWriter.Finish(lo, patch, drafts, "Put it back", say, (p, id) => ClashMerge.TextOf(index, p, id), skipGenerated: true);
+        XfixPatchWriter.Finish(lo, patch, drafts, "Put it back", say, (p, id) => ClashMerge.TextOf(index, p, id), skip: XfixCommon.MakesGround);
         foreach (var s in patch.Skipped)
         {
             foreach (var c in wanted.Where(c => c.Record.Equals(index.Id(s.Record), StringComparison.OrdinalIgnoreCase) && plan.Skipped.All(x => x.Id != c.Id))) Skip(c, Sentence(s.Why));

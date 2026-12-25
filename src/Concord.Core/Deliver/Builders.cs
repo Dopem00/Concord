@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Concord.Core.Decide;
 using Concord.Core.Extract;
 using Concord.Core.SkyrimNet;
+using Concord.Core.Util;
 using Concord.Core.Vfs;
 
 namespace Concord.Core.Deliver;
@@ -39,6 +40,29 @@ public static class Builders
     };
 
     // ------------------------------------------------------------------ MCM Memory
+    private static List<McmMemProfile> Own(McmMemoryState mem) =>
+        mem.Profiles.Where(p => !p.Name.StartsWith("Concord", StringComparison.OrdinalIgnoreCase)).ToList();
+
+    /// <summary>The player's MCM Memory profile the delivery starts from: the active one, else the fullest.</summary>
+    private static McmMemProfile? Basis(McmMemoryState mem)
+    {
+        var user = Own(mem);
+        return user.FirstOrDefault(p => p.Name.Equals(mem.Active, StringComparison.OrdinalIgnoreCase))
+               ?? user.OrderByDescending(p => p.Entries.Count).FirstOrDefault();
+    }
+
+    /// <summary>Every live file these items are built from, looked at before the builders read them ('install' looks again).</summary>
+    public static void LookAt(FreshLook look, VirtualData v, McmMemoryState mem, List<DeliveryItem> items, DeliveryOptions opt,
+        IEnumerable<string> removals, string iniFolder)
+    {
+        foreach (var rel in items.Where(i => i.Route == "config").Select(i => i.S.Row.File!).Concat(removals)) look.Data(v, rel, opt.ConfigModName);
+        foreach (var ini in items.Where(i => i.Route == "game-ini").Select(i => i.S.Row.File!)) look.File(ini, Path.Combine(iniFolder, ini));
+        if (!opt.UseMcmMemory || !items.Any(i => i.Route == "mcm-memory")) return;
+        look.Data(v, McmMemoryState.SettingsRel, opt.ConfigModName);
+        // the one it starts from, and the others: an option it lacks is copied from them
+        foreach (var p in Own(mem)) look.File($"MCM Memory profile '{p.Name}'", p.FullPath);
+    }
+
     /// <summary>A NEW MCM Memory profile = a deep copy of the user's live profile (the active one, else the fullest of
     /// theirs) with only the decided values changed. Entries the base lacks but another of the user's profiles captured
     /// are copied in (identity exact). Default / Optimized / every existing profile stay untouched. Also writes
@@ -47,9 +71,7 @@ public static class Builders
     {
         var res = new BuildResult();
         var work = items.Where(i => i.Route == "mcm-memory").ToList();
-        var user = mem.Profiles.Where(p => !p.Name.StartsWith("Concord", StringComparison.OrdinalIgnoreCase)).ToList();
-        var basis = user.FirstOrDefault(p => p.Name.Equals(mem.Active, StringComparison.OrdinalIgnoreCase))
-                    ?? user.OrderByDescending(p => p.Entries.Count).FirstOrDefault();
+        var basis = Basis(mem);
         if (basis == null)
         {
             foreach (var w in work) res.Failed.Add((w, "no MCM Memory profile of the user to build from"));
@@ -89,7 +111,7 @@ public static class Builders
             if (found.Count == 0)
             {
                 // captured in another of the user's profiles: copy its entries (and its mod registration) in
-                var src = user.Where(p => p != basis).Select(p => (P: p, E: FindIn(p.Entries, r))).FirstOrDefault(x => x.E.Count > 0);
+                var src = Own(mem).Where(p => p != basis).Select(p => (P: p, E: FindIn(p.Entries, r))).FirstOrDefault(x => x.E.Count > 0);
                 if (src.E == null || src.E.Count == 0) { res.Failed.Add((item, "no MCM Memory entry for this option in any of the user's profiles")); continue; }
                 foreach (var se in src.E)
                 {

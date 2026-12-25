@@ -29,8 +29,8 @@ are not listed any more: do not use them. `action=help topic=X` gives that comma
 | Tool | Actions |
 |---|---|
 | concord_workspace | init, status, setup, ignore, profile; jobs / cancel (this server's background jobs) |
-| concord_scan | extract, records, hccheck (background jobs by default), menus, inventory, deps, loot, dlls, audio, nexus, lookup, eslifier (check only), navmesh, lightid |
-| concord_look | which, clashes (which records of a mod another plugin changes), dossier, refs, pex, keys, strings, controls, facts, sheet, hotkeys, deadkeys, report, papyrus lint, assets |
+| concord_scan | extract, records, hccheck (background jobs by default), menus, inventory, deps, loot, dlls, audio, nexus, lookup, eslifier (check only), navmesh, lightid, lost |
+| concord_look | wontstart (why Skyrim does not start), takeout (what needs a mod, before it is turned off), which, clashes (which records of a mod another plugin changes), place (what changed a place), symptom, dossier, refs, pex, keys, strings, controls, facts, sheet, hotkeys, deadkeys, report, papyrus lint, assets |
 | concord_logs | session, crashes, papyrus, saves, cosave, hooks, bisect, ledger, verify, logging, fixit (what to install or do for the problems found) |
 | concord_skyrimnet | the skyrimnet actions (layers ... audit), budget |
 | concord_decisions | ask, settings, decide, rules, live; ask user (asks the user directly) |

@@ -120,6 +120,21 @@ public sealed class PexScript
     /// name; a property set on self, e.g. a parent's "Pages = new String[3]"). An unbound property in this set is filled
     /// at runtime, not forgotten (Verify.HcCheck).</summary>
     public SortedSet<string> Assigned { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Script variables and properties this script's code reads (an auto property by its own name; a parent's as the
+    /// child reads it on self), each with the functions that do. A property in no script's list is never missed when empty
+    /// (Verify.LostSettings).</summary>
+    public Dictionary<string, SortedSet<string>> Reads { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Of Reads, the functions that also ask whether the value is there at all ("if Reward").</summary>
+    public Dictionary<string, SortedSet<string>> Asks { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Of Reads, the functions that call something on the object, or hand it to a call on another object (not to the script's
+    /// own or a static function, which may take nothing for an answer), before the first jump and before they look whether it is there or fill it.</summary>
+    public Dictionary<string, SortedSet<string>> UsesAtOnce { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Of Assigned, what some function fills that does not use it before (UsesAtOnce).</summary>
+    public SortedSet<string> FillsFirst { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Properties this script reads on other objects: the name and the type of the object (null = not known).</summary>
+    public HashSet<(string Name, string? Type)> OuterReads { get; } = [];
+    /// <summary>The value each script variable starts with (an auto property's by the property's name).</summary>
+    public Dictionary<string, PexValue> Defaults { get; } = new(StringComparer.OrdinalIgnoreCase);
     public SortedSet<string> Strings { get; } = new(StringComparer.Ordinal);
     /// <summary>Every string literal per function ("state.function" or "function"), in instruction order. Used to read
     /// things like an MCM's page list (string array filled in OnConfigInit) without a decompiler.</summary>
@@ -183,7 +198,20 @@ public static partial class Pex
 
     public static PexScript Read(string path) => Parse(File.ReadAllBytes(path));
 
-    public static PexScript Parse(byte[] data)
+    public static PexScript Parse(byte[] data) => Parse(data, null);
+
+    /// <summary>What the script does, as one hash: two copies with the same one run the same code. When it was compiled, by
+    /// whom, line numbers, the order things are listed in and the spelling of names in upper or lower case do not count.</summary>
+    public static string Fingerprint(byte[] data)
+    {
+        var text = new StringBuilder();
+        Parse(data, text);
+        var blocks = text.ToString().Split('\f');
+        Array.Sort(blocks, StringComparer.Ordinal);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\f', blocks))))[..32];
+    }
+
+    private static PexScript Parse(byte[] data, StringBuilder? print)
     {
         var r = new Reader(data);
         if (r.U32() != 0xFA57C0DE) throw new InvalidDataException("not a Skyrim pex");
@@ -238,6 +266,76 @@ public static partial class Pex
             }
         }
 
+        void Print(PexValue v) => print!.Append(' ').Append(v.Kind).Append(':')
+            .Append(v.Kind == "id" ? ((string)v.Value!).ToLowerInvariant() : Convert.ToString(v.Value, System.Globalization.CultureInfo.InvariantCulture));
+
+        // which of its own variables and properties a function reads, and which properties of other objects
+        void ReadBy(string fname, List<(string Name, string Type)> pars, Dictionary<string, string> locals,
+            List<(int Op, PexValue[] A, List<PexValue> X)> code)
+        {
+            void Put(Dictionary<string, SortedSet<string>> to, string name)
+            {
+                if (!to.TryGetValue(name, out var by)) to[name] = by = new SortedSet<string>(Cmp);
+                by.Add(fname);
+            }
+            void Add(string name) => Put(s.Reads, name);
+            var straight = true;
+            var settled = new HashSet<string>(Cmp);      // asked for or filled so far
+            var held = new Dictionary<string, string>(Cmp);   // a local -> the own variable it was copied or cast from
+            string? Own(PexValue v) => v is not { Kind: "id", Value: string n } ? null : locals.ContainsKey(n) ? held.GetValueOrDefault(n) : vars.TryGetValue(n, out var its) && !Prims.Contains(its) ? Norm(n) : null;
+            var used = new HashSet<string>(Cmp);
+            void AtOnce(PexValue v)
+            {
+                if (straight && Own(v) is { } n && !settled.Contains(n) && used.Add(n)) Put(s.UsesAtOnce, n);
+            }
+            void Fills(string name)
+            {
+                settled.Add(name);
+                if (!used.Contains(name)) s.FillsFirst.Add(name);
+            }
+            foreach (var (op, a, x) in code)
+            {
+                // the operands that are names of functions, classes and properties, and the one the result goes to
+                var (skip, dest) = op switch
+                {
+                    OpCallMethod => (1, 2), OpCallStatic => (2, 2), OpCallParent => (1, 1), OpPropGet => (1, 2), OpPropSet => (1, -1),
+                    34 or 35 => (0, 1), 33 => (0, -1), >= 1 and <= 19 or 27 or 30 or 31 or 32 => (0, 0), _ => (0, -1),
+                };
+                for (var i = skip; i < a.Length; i++)
+                    if (i != dest && a[i].Kind == "id" && a[i].Value is string n && vars.ContainsKey(n) && !locals.ContainsKey(n)) Add(Norm(n));
+                foreach (var v in x)
+                    if (v.Kind == "id" && v.Value is string n && vars.ContainsKey(n) && !locals.ContainsKey(n)) Add(Norm(n));
+                // "if Reward": a jump on it, "not" of it, a cast to a yes or no, or a comparison with None
+                var asked = op switch
+                {
+                    21 or 22 => a[0],
+                    10 => a[1],
+                    14 when a[0].Value is string to && locals.GetValueOrDefault(to) is { } t && t.Equals("bool", StringComparison.OrdinalIgnoreCase) => a[1],
+                    15 => a[1].Kind == "none" ? a[2] : a[2].Kind == "none" ? a[1] : null,
+                    _ => null,
+                };
+                if (asked is { Kind: "id", Value: string q } && vars.ContainsKey(q) && !locals.ContainsKey(q)) Put(s.Asks, Norm(q));
+                if (op == OpCallMethod)
+                {
+                    AtOnce(a[1]);
+                    if (a[1].Value is not string to3 || !to3.Equals("self", StringComparison.OrdinalIgnoreCase)) x.ForEach(AtOnce);
+                }
+                if (asked != null && Own(asked) is { } looked) settled.Add(looked);
+                if (op is OpJmp or OpJmpT or OpJmpF) straight = false;
+                if (DestOf(op, a) is { } to2)
+                {
+                    if (locals.ContainsKey(to2)) { if (op is 13 or 14 && Own(a[1]) is { } from) held[to2] = from; else held.Remove(to2); }
+                    else if (op != 33 && vars.ContainsKey(to2)) Fills(Norm(to2));   // 33 sets one element: that makes no list
+                }
+                if (op == OpPropSet && a[1].Value is string me && me.Equals("self", StringComparison.OrdinalIgnoreCase)) Fills(a[0].Value as string ?? "");
+                if (op != OpPropGet || a[0].Value is not string prop || a[1].Value is not string on) continue;
+                if (on.Equals("self", StringComparison.OrdinalIgnoreCase)) { Add(prop); continue; }
+                var type = locals.TryGetValue(on, out var lt) ? lt : pars.FirstOrDefault(p => p.Name.Equals(on, StringComparison.OrdinalIgnoreCase)).Type
+                    ?? vars.GetValueOrDefault(on);
+                s.OuterReads.Add((prop, type));
+            }
+        }
+
         void Function(string? state, string fname)
         {
             var key = string.IsNullOrEmpty(state) ? fname : state + "." + fname;
@@ -246,8 +344,9 @@ public static partial class Pex
             var ret = Type(r.U16());
             r.U16(); r.U32();
             var fl = r.U8();
+            print?.Append($"\ffn {key} {ret} {fl}".ToLowerInvariant());
             var pars = new List<(string, string)>();
-            for (int i = 0, n = r.U16(); i < n; i++) { var pn = st[r.U16()]; pars.Add((pn, Type(r.U16()))); }
+            for (int i = 0, n = r.U16(); i < n; i++) { var pn = st[r.U16()]; pars.Add((pn, Type(r.U16()))); print?.Append($" {pars[^1]}".ToLowerInvariant()); }
             var locals = new Dictionary<string, string>(Cmp);
             for (int i = 0, n = r.U16(); i < n; i++) { var ln = st[r.U16()]; locals[ln] = Type(r.U16()); }
             var code = new List<(int Op, PexValue[] A, List<PexValue> X)>();
@@ -259,12 +358,14 @@ public static partial class Pex
                 if (op >= Args.Length) throw new InvalidDataException($"unknown opcode {op}");
                 var a = new PexValue[Args[op]];
                 for (var j = 0; j < a.Length; j++) a[j] = Val();
+                if (print != null) { print.Append($"\n{op}"); foreach (var v in a) Print(v); }
                 foreach (var v in a) if (v.Kind == "str") fstrings.Add((string)v.Value!);
                 if (op is not (OpCallMethod or OpCallParent or OpCallStatic)) { code.Add((op, a, [])); Made(made, locals, op, a, []); continue; }
                 var cnt = Val();
                 var extra = new List<PexValue>();
                 var m = cnt.Kind == "int" ? (int)cnt.Value! : 0;
                 for (var j = 0; j < m; j++) extra.Add(Val());
+                if (print != null) foreach (var v in extra) Print(v);
                 code.Add((op, a, extra));
                 foreach (var v in extra) if (v.Kind == "str") fstrings.Add((string)v.Value!);
                 var shown = extra.Select(v => v.Kind == "id" && v.Value is string t && made.TryGetValue(t, out var e) ? e : null).ToList();
@@ -288,6 +389,7 @@ public static partial class Pex
             s.Functions.Add(new PexFunction(state, fname, ret, pars, (fl & 2) != 0, (fl & 1) != 0));
             ParamTests(s, pars, code, firstCall, elements);
             Trace(state, fname, pars, locals, code);
+            ReadBy(fname, pars, locals, code);
             if (keyScript) KeySteps(s, state, fname, pars, locals, vars, code);
         }
 
@@ -709,13 +811,17 @@ public static partial class Pex
             var parent = st[r.U16()];
             s.Parent = parent.Length > 0 ? parent : null;
             if (s.Parent != null) s.Needs.Add(s.Parent);
-            r.U16(); r.U32(); r.U16();
+            r.U16(); r.U32(); var auto = st[r.U16()];
+            print?.Append($"\fscript {s.Name} {parent} {auto}".ToLowerInvariant());
             for (int i = 0, n = r.U16(); i < n; i++)
             {
                 var vn = st[r.U16()];
                 vars[vn] = Type(r.U16());
                 s.Variables.Add((Norm(vn), vars[vn]));
-                r.U32(); Val();
+                r.U32();
+                var start = Val();
+                s.Defaults[Norm(vn)] = start;
+                if (print != null) { print.Append($"\fvar {vn} {vars[vn]}".ToLowerInvariant()); Print(start); }
             }
             for (int i = 0, n = r.U16(); i < n; i++)
             {
@@ -724,6 +830,7 @@ public static partial class Pex
                 r.U16(); r.U32();
                 var fl = r.U8();
                 s.Properties.Add((pn, pt));
+                print?.Append($"\fprop {pn} {pt} {fl}".ToLowerInvariant());
                 if ((fl & 4) != 0) r.U16();
                 else
                 {

@@ -371,8 +371,20 @@ public static partial class Mo2Edit
             Mo2Change.Rollback(stateDir, ledgerFile, s, running, source, now);
             throw new InvalidOperationException("not changed (the lists are back as they were): " + string.Join("; ", d.Errors));
         }
-        Mo2Change.End(stateDir, ledgerFile, s, running, source, false, now, p.Files);
+        Finish(stateDir, () => Mo2Change.End(stateDir, ledgerFile, s, running, source, false, now, p.Files));
         return s;
+    }
+
+    /// <summary>The end of a change whose lists are written: when its record cannot be written (a full disk), the words say
+    /// that the lists are changed, and how to go on.</summary>
+    private static void Finish(string stateDir, Action end)
+    {
+        try { end(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException($"The lists are changed, but Concord could not write down that it is done ({e.Message.TrimEnd('.')}). " +
+                                  (Mo2Change.Open(stateDir) != null ? "Once that is solved: " + Mo2Change.HowToFinish(stateDir) + ". When the second one refuses because many mods are off now, add --accept to it" : "Nothing more is to do"), e);
+        }
     }
 
     private static void RefuseWhileRunning(ISet<string> running, string what)
@@ -389,7 +401,7 @@ public static partial class Mo2Edit
         var dir = Path.Combine(stateDir, "mo2-changes");
         if (!Directory.Exists(dir)) return [];
         var rows = new List<Mo2ChangeRow>();
-        foreach (var f in Directory.GetFiles(dir, "*.json").OrderByDescending(x => x, StringComparer.Ordinal))
+        foreach (var f in NewestFirst(stateDir, Directory.GetFiles(dir, "*.json")))
         {
             Mo2ChangeSession? s;
             try { s = Util.Json.Read<Mo2ChangeSession>(f); }
@@ -399,6 +411,20 @@ public static partial class Mo2Edit
             rows.Add(new Mo2ChangeRow(s.Id, s.Started, s.Reason, s.Holder, s.Outcome, s.BackupDir, ok, why));
         }
         return rows;
+    }
+
+    /// <summary>The changes' files, the last made first. Their names are clock times, so after the clock was set back the ledger
+    /// (written line after line) gives the order; a change it does not name keeps the place its name has.</summary>
+    private static List<string> NewestFirst(string stateDir, string[] files)
+    {
+        var l = files.OrderByDescending(x => x, StringComparer.Ordinal).ToList();
+        var made = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var e in Ledger.Read(Ledger.FileFor(Path.GetDirectoryName(Path.GetFullPath(stateDir))!), raw: true))
+            if (e.Kind == "mo2" && e.Backup is { Length: > 0 } b) made[Path.GetFileName(b)] = made.Count;
+        int At(string f) => made.GetValueOrDefault(Path.GetFileNameWithoutExtension(f), -1);
+        var slots = Enumerable.Range(0, l.Count).Where(i => At(l[i]) >= 0).ToList();
+        foreach (var (slot, f) in slots.Zip(slots.Select(i => l[i]).OrderByDescending(At).ToList())) l[slot] = f;
+        return l;
     }
 
     /// <summary>Can this finished change be undone now: it changed something, its backup is whole, and the lists still
@@ -448,6 +474,8 @@ public static partial class Mo2Edit
         var restored = new List<string>();
         try
         {
+            // on record first what is about to be written: a rollback after a stop knows its own lists again
+            Mo2Change.Saw(stateDir, u, Mo2Change.Lists.Where(f => s.Sha.GetValueOrDefault(f) != null).ToDictionary(f => f, f => File.ReadAllBytes(Path.Combine(s.BackupDir, f))));
             foreach (var f in Mo2Change.Lists)
             {
                 if (s.Sha.GetValueOrDefault(f) == null) continue;
@@ -465,9 +493,9 @@ public static partial class Mo2Edit
         }
         var d = Mo2Change.Check(u, running);
         // an undo puts back what the user had: a drop or a short list is what they had before, so it ends over them
-        Mo2Change.End(stateDir, ledgerFile, u, running, source, accept: d.Errors.Count > 0, now);
+        Finish(stateDir, () => Mo2Change.End(stateDir, ledgerFile, u, running, source, accept: d.Errors.Count > 0, now));
         s.Outcome = $"undone ({u.Id})";
-        Util.Json.Write(file, s);
+        Finish(stateDir, () => Util.Json.Write(file, s));
         return (u, restored);
     }
 }

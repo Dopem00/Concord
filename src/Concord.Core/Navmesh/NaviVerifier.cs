@@ -153,6 +153,7 @@ public static class NaviVerifier
         }
 
         var seenNav = new Dictionary<uint, int>();
+        var indoors = 0;
         var nvmiOk = true;
         foreach (var s in subs.Where(s => s.Sig == NaviSig.Nvmi))
         {
@@ -164,6 +165,7 @@ public static class NaviVerifier
             seenNav[e.Nav] = seenNav.GetValueOrDefault(e.Nav) + 1;
             var w = $"NVMI {e.Nav:X8}";
             Ref(e.Nav, w, true);
+            if (e.World == 0 && a != null && a.NavmWin.TryGetValue(res.Key(e.Nav), out var floor) && floor.M.Head is { World: not 0 }) indoors++;
             foreach (var m in e.Merged) Ref(m, w + " merged-to", true);
             foreach (var p in e.Preferred) Ref(p, w + " preferred-merges", true);
             foreach (var (_, d) in e.Doors) Ref(d, w + " door", false, true);
@@ -171,6 +173,10 @@ public static class NaviVerifier
             if (!e.Exterior) Ref(e.ParentCell, w + " cell", false);
         }
         if (nvmiOk && r.Nvmi > 0) r.Passed.Add($"{r.Nvmi} NVMI entries read and re-encode byte for byte");
+        if (indoors > 0)
+            r.Problems.Add($"{indoors} outdoor navmesh(es) are listed in the wrong cell. Concord before 0.2.4 did that with some navmeshes outdoors: write this patch again");
+        if (a == null && r.Nvmi > 0)
+            r.Warnings.Add("not checked: outdoor navmeshes listed in the wrong cell. Name the plugins this patch was made from with --plugins (whole paths) to check that too");
         var dups = seenNav.Where(kv => kv.Value > 1).ToList();
         if (dups.Count > 0) r.Problems.Add($"{dups.Count} navmesh(es) with more than one NVMI entry: {string.Join(", ", dups.Take(5).Select(d => $"{d.Key:X8} x{d.Value}"))}");
         else r.Passed.Add("no duplicate NVMI entries");

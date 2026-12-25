@@ -14,7 +14,7 @@ window.Concord = window.Concord || {};
     candidate: ["amber", "Maybe", "Concord could not prove when each key works. Try the key in game."],
     apart: ["grey", "No clash", "They work at different moments (for example one only in a menu)."]
   };
-  const CONTEXT = { always: "always", scene: "in a scene", menu: "in a menu", dialogue: "in dialogue" };
+  const CONTEXT = { always: "always", scene: "in a scene", menu: "in a menu", dialogue: "in dialogue", camera: "with the free camera", modifier: "only held with another key" };
 
   function fromList(list) {
     const byCode = new Map();
@@ -33,6 +33,9 @@ window.Concord = window.Concord || {};
     if (s && !s.sources && hc) s.sources = { mcm_menus: !C.util.houseCarlGone(hc), config_files: true };
     return s;
   }
+  // any key of a mod: Skyrim's own controls alone are nothing to give an all-clear for
+  const some = (s) => s.all ? rowsOf(s).some((b) => b.kind !== "game") : s.bindings > 0;
+  const NONE = "Concord found no key in your mods' menus or config files.", CALM = "No key Concord could read is used by two mods at the same moment.";
   const real = (s) => s.clashes.filter((c) => c.state !== "apart");
   // `concord hotkeys` reads the settings sheets, which `concord sheet` writes; the first check does not run it, so Check
   // again runs both (no-AI re-test 21 Dec, B1: it failed at once with "no sheets"). A failed run keeps a line here.
@@ -46,15 +49,15 @@ window.Concord = window.Concord || {};
       if (!s) return `<a class="card" href="#card/hotkeys"><div class="head"><span aria-hidden="true">&#x2328;</span><h3>Hotkeys</h3>${badge("grey", "Not checked yet")}</div>
         <div class="big">Concord has not read your hotkeys yet.</div><div class="small muted">Open the card and press Check again to read them.</div><div class="foot"><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("hotkeys")}</a>`;
       const r = real(s), noMcm = s.sources && s.sources.mcm_menus === false;
+      const sure = r.filter((c) => c.state === "clash"), left = r.length - sure.length, first = sure[0] || r[0];
       if (noMcm) return `<a class="card gone" href="#card/hotkeys">
         <div class="head"><span aria-hidden="true">&#x2328;</span><h3>Hotkeys</h3>${badge("grey", "Needs houseCARL")}</div>
         <div class="big">Needs houseCARL to read the keys set in your MCM menus.</div>
-        <div class="small">Still here without it: keys from config files (${n(s.bindings)} bindings), and ${plural(r.length, "clash", "clashes")} among them.</div>
+        <div class="small">Still here without it: keys from config files (${n(s.bindings)} bindings), and ${plural(sure.length, "clash", "clashes")} among them.${left ? ` ${plural(left, "more key", "more keys")} to try in the game.` : ""}</div>
         <div class="foot"><span>houseCARL: Settings &gt; Tools</span><span class="sp"></span><span class="go">Open what works &#x2192;</span></div></a>`;
-      const first = r[0];
-      return `<a class="card${r.length ? " warn" : " good"}" href="#card/hotkeys">
-        <div class="head"><span aria-hidden="true">&#x2328;</span><h3>Hotkeys</h3>${r.length ? badge("amber", plural(r.length, "clash", "clashes")) : badge("green", "No clashes")}</div>
-        <div class="big">${r.length ? `${plural(r.length, "key is", "keys are")} used by more than one mod.` : "No key is used by two mods at the same moment."}</div>
+      return `<a class="card${r.length ? " warn" : some(s) ? " good" : ""}" href="#card/hotkeys">
+        <div class="head"><span aria-hidden="true">&#x2328;</span><h3>Hotkeys</h3>${r.length ? badge("amber", sure.length ? plural(sure.length, "clash", "clashes") : "Not sure") : some(s) ? badge("green", "No clashes") : badge("grey", "No hotkeys found")}</div>
+        <div class="big">${sure.length ? `${plural(sure.length, "key does two things", "keys do two things")} at once.${left ? ` ${plural(left, "more key", "more keys")} to try in the game.` : ""}` : r.length ? `${plural(r.length, "key is", "keys are")} used by more than one mod. Concord is not sure that they clash.` : some(s) ? CALM : NONE}</div>
         <div class="small muted">${first ? `${esc(first.key_name)}: ${first.bindings.map((b) => esc(b.mod)).join(" and ")}. ` : ""}${n(s.bindings)} bindings on ${n(s.keys)} keys in total.</div>
         <div class="foot"><span>From MCM menus and config files</span><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("hotkeys")}</a>`;
     }
@@ -239,11 +242,14 @@ window.Concord = window.Concord || {};
     return r && r.exit_code === 0 ? F.lastJson(r.stdout) : null;
   }
 
+  // many buttons with one text: a screen reader hears whose key it is
+  const named = (b) => `aria-label="${b.code || b.pending ? "Change key" : "Set a key"}: ${esc(b.mod)}, ${esc(b.label)}${b.code || b.pending ? ` (${esc(nowOn(b))})` : ""}"`;
+
   // for a row with a verdict: the wait note, then Change key or the text to copy
   function button(b, mod) {
     if (!canSet()) return "";
     const wait = b.pending ? `<div class="small">${badge("amber", "Waiting")} It moves to <b class="mono">${esc(b.pending)}</b> once ${esc(mod || "Concord - Hotkeys")} is on in MO2.</div>` : "";
-    return wait + (b.verdict === "here" ? `<button class="btn" data-hk-change="${esc(b.setting)}">${b.code || b.pending ? "Change key" : "Set a key"}&hellip;</button>`
+    return wait + (b.verdict === "here" ? `<button class="btn" data-hk-change="${esc(b.setting)}" ${named(b)}>${b.code || b.pending ? "Change key" : "Set a key"}&hellip;</button>`
       : `<button class="btn ghost" data-act="copy" data-text="${esc(`${b.mod}, ${b.label}: ${b.verdict_do}`)}">&#x2398; Copy</button>`);
   }
 
@@ -253,7 +259,7 @@ window.Concord = window.Concord || {};
     if (!b || !canSet()) return "";
     if (b.verdict) return (b.verdict === "here" ? "" : `<div class="small">${badge("grey", b.verdict_name)} ${esc(b.verdict_do)}</div>`) + button(b, (s.mod || {}).name);
     const wait = b.pending ? `<div class="small">${badge("amber", "Waiting")} It moves to <b class="mono">${esc(b.pending)}</b> once ${esc((s.mod || {}).name || "Concord - Hotkeys")} is on in MO2.</div>` : "";
-    if (b.can_change && !b.blocked) return `${wait}<button class="btn" data-hk-change="${esc(b.setting)}">Change key&hellip;</button>`;
+    if (b.can_change && !b.blocked) return `${wait}<button class="btn" data-hk-change="${esc(b.setting)}" ${named(b)}>Change key&hellip;</button>`;
     return `<div class="small">${esc(b.blocked || b.how)}</div><button class="btn ghost" data-act="copy" data-text="${esc(b.blocked || `${b.mod}, ${b.label}: ${b.how}`)}">&#x2398; Copy</button>
       ${b.blocked ? "" : `<details class="small muted"><summary>Why not from here?</summary>${esc(b.why)}</details>`}`;
   }
@@ -286,26 +292,53 @@ window.Concord = window.Concord || {};
     const r = real(s), apart = s.clashes.filter((c) => c.state === "apart");
     const whyOf = (c) => c.bindings.map((b) => b.why).filter(Boolean)[0];
     const noMcm = s.sources && s.sources.mcm_menus === false;
-    const row = (c) => `<tr><td><b class="mono">${esc(c.key_name)}</b></td><td>${badge(STATE[c.state][0], c.probably ? "Probably no clash" : STATE[c.state][1])}<div class="small muted">${whyOf(c) ? esc(whyOf(c)) : STATE[c.state][2]}</div></td>
-      <td>${c.bindings.map((b) => `${esc(b.mod)}: ${esc(b.label)}${b.context ? ` <span class="small muted">(${esc(CONTEXT[b.context] || b.context)}${b.proven ? ", from its script" : ""})</span>` : ""}${b.user_set ? ` ${badge("grey", "set by you")}` : ""}<br><span class="small muted">${where(b)}</span>${act(s, b) ? `<div data-fs="mt-6px">${act(s, b)}</div>` : ""}`).join(set ? `<hr data-fs="hr-line">` : "<br>")}</td></tr>`;
+    // one line per mod: what it does and the button; where the key is kept, and how it is changed in the game, one click away
+    // (bug report of 25 Dec: "i find the hotkey screen layout to confusing to be useful")
+    const use = (b) => {
+      const a = act(s, b), here = /data-hk-change=/.test(a);
+      return `<div class="hk-use"><div>${esc(b.mod)}: ${esc(b.label)}${b.context && b.context !== "always" ? ` <span class="small muted">(${esc(CONTEXT[b.context] || b.context)})</span>` : ""}${b.user_set ? ` ${badge("grey", "set by you")}` : ""}
+        <details class="small muted"><summary>${here || !a ? "Where it is set" : "Where to change it"}</summary>${where(b)}${here ? "" : a}</details></div>${here ? `<div>${a}</div>` : ""}</div>`;
+    };
+    const row = (c) => `<tr><td><b class="mono">${esc(c.key_name)}</b></td><td>${c.bindings.map(use).join("")}${whyOf(c) ? `<div class="small muted">${c.probably ? "Probably no clash: " : ""}${esc(whyOf(c))}</div>` : ""}</td></tr>`;
+    const table = (cs) => `<table class="hk-shared"><thead><tr><th>Key</th><th>Used by</th></tr></thead><tbody>${cs.map(row).join("")}</tbody></table>`;
+    const sure = r.filter((c) => c.state === "clash"), maybe = r.filter((c) => c.state !== "clash");
+    const fold = (part, title, cs, say, open) => !cs.length ? "" : `<details class="item" data-part="${part}"${open ? " open" : ""}><summary><span class="t">${title}</span></summary><div class="body"><p class="small muted">${say}</p>${table(cs)}</div></details>`;
     const copy = `Hotkeys (Concord): ${s.bindings} bindings on ${s.keys} keys.\n` + r.map((c) => `- ${c.key_name}: ${c.bindings.map((b) => b.mod + " (" + b.label + ")").join(" / ")} [${STATE[c.state][1]}]`).join("\n");
     return F.detail({ title: "Hotkeys", steps: STEPS, report: "state\\hotkeys.md", copy, what, why,
-      todo: set ? `<p>Press Change key next to one of them and pick a free key. Some keys can only be changed in the game: the page says where.</p>` : `<p>Change one of them in its MCM menu. The free keys below show what is left.</p>`,
+      todo: `<p>${!some(s) ? "Nothing to change here. Did you add a mod with a hotkey since? Then press Check again."
+        : !r.length ? `No key clashes, so no key has to change.${set ? ` To change one anyway, open the list ${F.hotkeys.has(s) ? "Find a mod or a key" : "of all key bindings"} below.` : ""}`
+        : (sure.length ? "" : "Try the keys below in the game first. If one does two things: ") + (set ? "Press Change key next to one of the mods on it and pick a free key. No button there? Open the line below that mod: it says how to change the key."
+          : "Change one of the mods in its MCM menu. The free keys below show what is left.")}</p>`,
       body: `${notDone()}${noMcm ? `<div class="panel small" role="status">${F.noHcBadge()} Only the keys from config files are here. The keys set in MCM menus need houseCARL to read the menus. ${F.needsHouseCarl()}</div>` : ""}
       ${changesPanel(s, ch)}
-      <div class="panel"><h3>${r.length ? plural(r.length, "key used by two mods", "keys used by two mods") : "No clashes"}</h3>
-        ${r.length ? `<table><thead><tr><th>Key</th><th>Concord's verdict</th><th>Used by</th></tr></thead><tbody>${r.map(row).join("")}</tbody></table>` : `<p class="muted">No key is used by two mods at the same moment.</p>`}
-        ${s.counted_here ? `<p class="small muted" data-fs="mt-8px">This Concord writes no verdicts yet, so every shared key shows as Maybe. The full report has Concord's reading of each one.</p>` : ""}</div>
-      ${apart.length ? `<details class="item"><summary><span class="t">${plural(apart.length, "shared key that is no clash", "shared keys that are no clash")}</span></summary><div class="body"><table><tbody>${apart.map(row).join("")}</tbody></table></div></details>` : ""}
-      ${F.hotkeys.has(s) ? F.hotkeys.panel(s) + F.hotkeys.freePanel(s) : `${allPanel(s)}
-      <div class="panel small">${s.free ? `<b>Free keys:</b> ${s.free.slice(0, 40).map((k) => esc(k.key_name)).join(", ")}${s.free.length > 40 ? " &hellip;" : ""}` : `<span class="muted">The free keys are listed in the full report.</span>`}</div>`}` });
+      <div class="panel" data-part="hk-clash"><h3>${sure.length ? plural(sure.length, "key does two things", "keys do two things") : maybe.length ? "No key surely does two things" : some(s) ? "No clashes" : "No hotkeys found"}</h3>
+        ${sure.length ? `<p class="small muted">${STATE.clash[2]} ${sure.some((c) => c.bindings.length > 2) ? "Leave one mod on the key and give the others another one." : "Give one of the two mods another key."}</p>${table(sure)}` : maybe.length ? `<p class="muted">Concord is not sure about ${plural(maybe.length, "key", "keys")}: see below.</p>` : `<p class="muted">${some(s) ? CALM : NONE}</p>`}
+        ${s.counted_here ? `<p class="small muted" data-fs="mt-8px">This Concord writes no verdicts yet, so every shared key shows as not sure. The full report has Concord's reading of each one.</p>` : ""}</div>
+      ${fold("hk-maybe", plural(maybe.length, "key to try in the game", "keys to try in the game"), maybe, "More than one mod uses the key. Concord could not prove that they work at the same moment. Does the key do what you want? Then leave it.", !sure.length && maybe.length < 6)}
+      ${F.hotkeys.has(s) ? F.hotkeys.freePanel(s) : ""}
+      ${F.hotkeys.has(s) ? F.hotkeys.panel(s) : `${allPanel(s)}
+      <div class="panel small">${s.free ? `<b>Free keys:</b> ${s.free.slice(0, 40).map((k) => esc(k.key_name)).join(", ")}${s.free.length > 40 ? " &hellip;" : ""}` : `<span class="muted">The free keys are listed in the full report.</span>`}</div>`}
+      ${fold("hk-apart", plural(apart.length, "shared key that is no clash", "shared keys that are no clash"), apart, STATE.apart[2])}` });
   }
 
-  const busy = (fn) => async (b) => { if (b.disabled) return; b.disabled = true; try { await fn(); } finally { if (b.isConnected) b.disabled = false; } };
+  // a disabled button loses the keyboard's place: it comes back here, or to the same button of the page drawn again
+  const busy = (fn) => async (b) => { if (b.disabled) return; b.disabled = true; try { await fn(); } finally {
+    if (b.isConnected) b.disabled = false;
+    const at = document.activeElement, same = b.isConnected ? b : [...document.querySelectorAll("[data-hk-change]")].find((x) => x.dataset.hkChange === b.dataset.hkChange);
+    if (same && (!at || at === document.body || at.id === "main")) same.focus({ preventScroll: true });
+  } };
   const wireChange = (root, ctx) => root.querySelectorAll("[data-hk-change]").forEach((b) => b.addEventListener("click", () => busy(() => changeKey(ctx, b.dataset.hkChange))(b)));
+
+  // the page is drawn again after each change: what the player opened stays open
+  const folds = {};
+  const keepFolds = (root) => root.querySelectorAll("details.item[data-part]").forEach((d) => {
+    if (folds[d.dataset.part] != null) d.open = folds[d.dataset.part];
+    d.querySelector("summary").addEventListener("click", () => { folds[d.dataset.part] = !d.open; });
+  });
 
   F.pages.push({ route: /^card\/hotkeys(\/|$)/, render: view,
     bind(root, ctx) {
+      keepFolds(root);
       wireChange(root, ctx);
       F.hotkeys.bindKeys(root, ctx);
       root.querySelectorAll("[data-hk-undo]").forEach((b) => b.addEventListener("click", () => busy(() => undoKey(ctx, b.dataset.hkUndo, b.dataset.label, b.hasAttribute("data-overwrite")))(b)));

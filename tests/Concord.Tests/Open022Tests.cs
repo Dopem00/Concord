@@ -163,9 +163,29 @@ public static class Open022Tests
             Stops.Each(root, () => Assert.Equal("added", Run("server", false, replace: true).State, "replaced"), i =>
             {
                 if (AiApps.Detect(env).First(x => x.Id == "claude-code").ConcordAt == null)
-                    Assert.Contains(@"C:\Old\concord.exe mcp", Connect.Stopped(env).Single().Text, $"stop {i}: which server was there is said");
+                    Assert.Contains(@"C:\Old\concord.exe", Connect.Stopped(env).Single().Text, $"stop {i}: which server was there is said");
                 Run("server", false, replace: true);
                 Assert.Equal(@"C:\New\concord.exe mcp", AiApps.Detect(env).First(x => x.Id == "claude-code").ConcordAt!, $"stop {i}: the same again finishes it");
+                Assert.True(Directory.GetFiles(Path.GetDirectoryName(Connect.RecordFile(env))!, "claude-code-concord-before*.json").Any(f => File.ReadAllText(f).Contains("a%b|c")), $"stop {i}: and the player's key is still to be had");
+            });
+            // houseCARL in a new place, with settings the player added to the entry
+            Put(env.ClaudeJson, "{}");
+            ConnectResult Move(string hc) => Connect.Run("claude-code", "housecarl", false, false, true, false, false, env, @"C:\New\concord.exe", plugin, hc, false);
+            Move(@"C:\Old\housecarl-mcp.exe");
+            var own = JsonNode.Parse(File.ReadAllText(env.ClaudeJson))!;
+            own["mcpServers"]!["housecarl"]!["env"] = new JsonObject { ["KEY"] = "s3cret" };
+            own["mcpServers"]!["housecarl"]!["args"] = new JsonArray("--token", "s3cret");
+            Put(env.ClaudeJson, own.ToJsonString());
+            string[] Kept() => Directory.GetFiles(Path.GetDirectoryName(Connect.RecordFile(env))!, "claude-code-housecarl-before*.json");
+            Stops.Each(root, () => Assert.Equal("added", Move(@"C:\New\housecarl-mcp.exe").State, "moved"), i =>
+            {
+                Assert.False(Connect.Stopped(env).Any(x => x.Text.Contains("s3cret")) || File.ReadAllText(Connect.RecordFile(env)).Contains("s3cret"), $"stop {i}: no value is shown or noted");
+                var again = Move(@"C:\New\housecarl-mcp.exe");
+                Assert.True(again.State is "added" or "already", $"stop {i}: the same again finishes it: {again.State} {again.Message}");
+                var now = JsonNode.Parse(File.ReadAllText(env.ClaudeJson))!["mcpServers"]!["housecarl"]!;
+                Assert.Equal(@"C:\New\housecarl-mcp.exe|s3cret|s3cret", $"{now["command"]}|{now["env"]?["KEY"]}|{now["args"]?[1]}", $"stop {i}: with the player's settings");
+                Assert.True(AiApps.Detect(env).First(x => x.Id == "claude-code").HouseCarlByConcord, $"stop {i}: still Concord's own entry");
+                Assert.Equal(0, Kept().Length + Connect.Stopped(env).Count, $"stop {i}: nothing is left over");
             });
             Put(env.ClaudeJson, other);
             refuse = true;

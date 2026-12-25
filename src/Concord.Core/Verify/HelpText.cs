@@ -58,7 +58,7 @@ public static class HelpText
     }
 
     /// <summary>"1.7.104" of a log's "Skyrim SSE v1.7.104" and of the DLL check's "Skyrim 1.7.104.0".</summary>
-    private static string? GameOf(string? game) =>
+    internal static string? GameOf(string? game) =>
         Regex.Match(game ?? "", @"\d+(\.\d+)+") is { Success: true } m ? string.Join('.', m.Value.Split('.').Take(3)) : null;
 
     /// <summary>The text for one crash signature.</summary>

@@ -14,6 +14,7 @@ window.Concord = window.Concord || {};
     // record clashes (lane w022-clash-page): what a mod lost to plugins loaded later, record by record
     ["card/recordclashes", "Record clashes", "&#x1F500;", ["record-clashes"]],
     ["card/place", "What changed this place", "&#x1F4CD;", ["place"]],
+    ["card/landback", "Put lost land back", "&#x26F0;", ["land-back"]],
     ["card/hotkeys", "Hotkeys", "&#x2328;", ["hotkeys-summary"]],
     // every setting of every mod (lane w023-settings)
     ["full/allsettings", "All settings", "&#x2699;", ["settings-page"]],
@@ -31,6 +32,8 @@ window.Concord = window.Concord || {};
     ["full/takeout", "Take a mod out", "&#x1F4E4;", ["takeout"]],
     // Maintenance (lane concord_desktop_wave2_ui): plugin slots (ESLifier), dark faces, ITM cleaned copies
     ["full/maintain", "Maintenance", "&#x1F9F9;", ["eslifier-slots", "darkface", "itm-json"]],
+    // the patches Concord wrote, and one refresh for all of them (lane refreshall)
+    ["full/patches", "My Concord patches", "&#x1F504;", ["patches-refresh"]],
     // the navmesh doctor, the long-distance routes and the bake pre-flight (lane concordnav1221, onto concord-next by lane
     // concord_desktop_wave3_ui)
     ["full/navmesh", "Navmesh", "&#x1F5FA;", ["navmesh"]],
@@ -69,7 +72,7 @@ window.Concord = window.Concord || {};
       pending = resolve;
       const done = (v) => { if (pending === resolve) { pending = null; C.app.onModalClosed = null; resolve(v); } };
       ui.openModal(html, (m) => {
-        m.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => { const v = b.dataset.close || null; done(v); ui.closeModal(); }));
+        m.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => { const v = b.dataset.close || null; done(v); ui.closeModal(v); }));
         if (bind) bind(m);
         if (C.app.applyBars) C.app.applyBars(m);
       });
@@ -80,7 +83,7 @@ window.Concord = window.Concord || {};
     const p = pending;
     pending = null;
     if (C.app) C.app.onModalClosed = null;
-    ui.closeModal();
+    ui.closeModal(v);
     if (p) p(v === undefined ? null : v);
   }
 

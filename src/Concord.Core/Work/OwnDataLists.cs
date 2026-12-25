@@ -11,6 +11,9 @@ public static partial class OwnData
     /// <summary>%LOCALAPPDATA%\Concord\lists.txt: one folder per line, a workspace or a Mod Organizer.</summary>
     private const string ListsNote = "lists.txt";
 
+    /// <summary>The longest a command waits here: the note is not worth more.</summary>
+    private static readonly TimeSpan RememberWait = TimeSpan.FromSeconds(2);
+
     /// <summary>Writes down folders that are not in the note yet. The note is a help only: no command fails over it.</summary>
     public static void Remember(params IEnumerable<string?> folders)
     {
@@ -24,18 +27,39 @@ public static partial class OwnData
             if (add.Count == 0) return;
             Directory.CreateDirectory(home);
             // added, never written anew, one program at a time: two commands at once lose nothing. A line that was cut off gets its end
-            for (var attempt = 0; ; attempt++)
-                try
-                {
-                    using var f = new FileStream(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
-                    var cut = f.Length > 0 && f.Seek(-1, SeekOrigin.End) >= 0 && f.ReadByte() != '\n';
-                    f.Seek(0, SeekOrigin.End);
-                    f.Write(System.Text.Encoding.UTF8.GetBytes((cut ? "\r\n" : "") + string.Concat(add.Select(a => a + "\r\n"))));
-                    return;
-                }
-                catch (IOException) when (attempt < 50) { Thread.Sleep(10); }
+            var since = System.Diagnostics.Stopwatch.StartNew();
+            using var turn = Turn(file);
+            var mine = false;
+            try { mine = turn?.WaitOne(RememberWait) == true; }
+            catch (AbandonedMutexException) { mine = true; }   // the one before was stopped
+            try
+            {
+                // the one before may have written the same folder
+                add.RemoveAll(new HashSet<string>(Noted(home), StringComparer.OrdinalIgnoreCase).Contains);
+                if (add.Count == 0) return;
+                while (true)
+                    try
+                    {
+                        using var f = new FileStream(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+                        var cut = f.Length > 0 && f.Seek(-1, SeekOrigin.End) >= 0 && f.ReadByte() != '\n';
+                        f.Seek(0, SeekOrigin.End);
+                        f.Write(System.Text.Encoding.UTF8.GetBytes((cut ? "\r\n" : "") + string.Concat(add.Select(a => a + "\r\n"))));
+                        return;
+                    }
+                    catch (IOException) when (since.Elapsed < RememberWait) { Thread.Sleep(10); }
+            }
+            finally { if (mine) turn!.ReleaseMutex(); }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+    }
+
+    /// <summary>The queue for the note: Windows lets the waiting commands in one after the other, so none is passed over again and
+    /// again. null: there is none (a Concord run as administrator made it), then only the file itself is waited for.</summary>
+    private static Mutex? Turn(string file)
+    {
+        var name = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(file.ToUpperInvariant())))[..16];
+        try { return new Mutex(false, @"Local\ConcordLists" + name); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException) { return null; }
     }
 
     private static string[] Noted(string home) => Text(Path.Combine(home, ListsNote))?.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];

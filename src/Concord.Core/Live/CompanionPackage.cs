@@ -245,9 +245,9 @@ public static class CompanionPackage
         return SourceProblem(companionSource, repoSource) is { } sp ? $"{sp} - rebuild and install {FileName(concord)} (tools/package-companion.ps1)" : null;
     }
 
-    /// <summary>Where the download holds this version's companion zip, relative to Concord's folder: companion\ (publish.ps1
-    /// -Package puts it there) or beside concord.exe; null when it has none (rctest1221: the note said "this download has
-    /// no" while the zip sat in companion\).</summary>
+    /// <summary>This version's companion zip when somebody put it into Concord's folder, relative to it: in companion\ (up to
+    /// 0.2.3 the download from GitHub or Dwemer had it there) or beside concord.exe; null when it is not there, which is the
+    /// usual case since 0.2.4: the companion is a download of its own.</summary>
     internal static string? ShippedZip(string concord, string? appDir = null)
     {
         var dir = appDir ?? Setup.ToolFinder.ConcordDir;

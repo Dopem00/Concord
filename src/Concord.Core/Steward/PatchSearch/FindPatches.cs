@@ -244,7 +244,11 @@ public static class FindPatches
             r.NotSearched.AddRange(facts.NotSearched);
         }
         else r.NotSearched.Add(nexus == "no" ? Offline.WindowNever ? "Nexus: the Internet setting is Never" : "Nexus: it was not asked this time" : nexus == "ask" ? "Nexus: nobody has said yes to asking it yet" : "Nexus: it did not answer");
-        foreach (var m in mods.Where(m => m.ModId == 0)) r.NotSearched.Add($"The Nexus page of {m.Name}: Mod Organizer has no Nexus number for it, so only its name was searched");
+        foreach (var (m, n) in mods.Zip(names))
+            if (m.ModId == 0)
+                r.NotSearched.Add($"The Nexus page of {m.Name}: Mod Organizer has no Nexus number for it, " +
+                                  (n.HasWords ? "so only its name was searched" : "and its name has no word Concord could search for"));
+            else if (!n.HasWords) r.NotSearched.Add($"The name {m.Name}: it has no word Concord could search for, so only its page counts");
         r.Found = [.. found.OrderBy(Rank).ThenBy(f => mods.All(m => m.ModId != f.ModId)).ThenByDescending(f => f.For.Count).ThenByDescending(f => f.Date, StringComparer.Ordinal).ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase)];
         r.Say = Say(r);
         return r;

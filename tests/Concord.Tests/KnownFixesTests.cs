@@ -107,13 +107,37 @@ public static class KnownFixesTests
         Assert.Equal("", Ids(KnownFixes.ForCrash(fixes, at, () => head + "something else")), "none without its frame");
     }
 
+    /// <summary>Engine Fixes and Shadow Scene Node Crash Fix match the same crash and work together: the answer carries that, so the
+    /// window does not say "use one of them, not both".</summary>
+    [Test]
+    public static void A_fix_that_works_beside_another_says_so()
+    {
+        var fixes = KnownFixes.Load();
+        KnownFix F(string id) => fixes.Single(f => f.Id == id);
+        Assert.Equal("ef-light-list", string.Join(",", KnownFixRef.Of(F("shadow-scene-node-crash-fix")).Beside ?? []), "Shadow Scene Node Crash Fix names Engine Fixes' entry");
+        Assert.True(KnownFixRef.Of(F("bgs-water-collision-crashfix")).Beside == null, "the water fixes: one of them, not both");
+        Assert.Equal("", string.Join(",", fixes.SelectMany(f => f.Beside).Where(id => fixes.All(f => f.Id != id))), "every id named is an entry");
+    }
+
+    /// <summary>Engine Fixes' page has a file for each game version, and the newest one does not load on an older game: every
+    /// answer says which file to take.</summary>
+    [Test]
+    public static void The_Engine_Fixes_answers_say_which_file_to_take()
+    {
+        var ef = KnownFixes.Load().Where(f => f.Id.StartsWith("ef-", StringComparison.Ordinal)).ToList();
+        Assert.Equal(7, ef.Count, "entries");
+        foreach (var f in ef)
+            Assert.True(f.Line.Contains(f.Id == "ef-texture-load" ? "7.0.18 or newer, the file for Skyrim 1.5.97" : "take the file made for your game version", StringComparison.Ordinal), f.Id);
+    }
+
     [Test]
     public static void Every_frame_of_stack_all_must_be_there()
     {
         var fixes = KnownFixes.Load();
-        const string both = "Skyrim SSE v1.7.104\nUnhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x1 SkyrimSE.exe+0123456\n(BGSWaterCollisionManager::bhkWaterfall*)";
+        const string both = "Skyrim SSE v1.7.104\nUnhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x1 SkyrimSE.exe+0123456\n(BGSWaterCollisionManager::bhkWaterfall*)\n(BSJobs::JobThread*)";
         Assert.Equal("bgs-water-collision-crashfix", Ids(KnownFixes.ForCrash(fixes, "SkyrimSE.exe+0123456", () => both)), "the water object on an access violation");
-        Assert.Equal("", Ids(KnownFixes.ForCrash(fixes, "SkyrimSE.exe+0123456", () => "Skyrim SSE v1.7.104\n(BGSWaterCollisionManager::bhkWaterfall*)")), "not without the access violation");
+        Assert.Equal("", Ids(KnownFixes.ForCrash(fixes, "SkyrimSE.exe+0123456", () => both.Replace("EXCEPTION_ACCESS_VIOLATION", "EXCEPTION_STACK_OVERFLOW"))), "not without the access violation");
+        Assert.Equal("", Ids(KnownFixes.ForCrash(fixes, "SkyrimSE.exe+0123456", () => both.Replace("(BSJobs::JobThread*)", ""))), "not on another thread: the page names the job thread");
         Assert.Equal("water-collision-crash-fix-ng", Ids(KnownFixes.ForCrash(fixes, "SkyrimSE.exe+051E253", () => "SkyrimSE v1.6.1170\n")), "the NG fix by its page's two AE addresses");
         Assert.Equal("", Ids(KnownFixes.ForCrash(fixes, "SkyrimSE.exe+051E253", () => "Skyrim SSE v1.7.104\n")), "not on another build: the page gives AE 1.6.1170's");
     }

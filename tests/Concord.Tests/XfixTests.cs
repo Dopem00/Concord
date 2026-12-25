@@ -41,6 +41,7 @@ public sealed class EspBuilder
 
     public EspBuilder Master(string name) { _masters.Add(name); return this; }
     public EspBuilder Light() { _flags |= 0x200; return this; }
+    public EspBuilder Localized() { _flags |= 0x80; return this; }
 
     public static byte[] Record(string sig, uint formId, byte[] body, uint flags = 0, bool compress = false)
     {
@@ -315,7 +316,7 @@ public static class XfixTests
             "world, cell, edge-link navmesh, door");
     }
 
-    private static byte[] Nif(params string[] textures)
+    internal static byte[] Nif(params string[] textures)
     {
         static byte[] Sized(string s) => [.. EspBuilder.U32((uint)s.Length), .. Encoding.ASCII.GetBytes(s)];
         static byte[] Short(string s) => [(byte)(s.Length + 1), .. Encoding.ASCII.GetBytes(s), 0];

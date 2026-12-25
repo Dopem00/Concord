@@ -50,6 +50,8 @@ public sealed class HealthActionPlan
 {
     public string Taken { get; set; } = "";
     public string Summary { get; set; } = "";
+    /// <summary>As FixItReport.Rules.</summary>
+    public int Rules { get; set; }
     public int Critical { get; set; }
     public int Warnings { get; set; }
     public int Advisory { get; set; }
@@ -117,6 +119,8 @@ public static partial class HealthFixes
 
         var (crashes, crashSrc) = Note<CrashReport>("crashes", Path.Combine(st, "crashes.json"), "concord crashes");
         var (dlls, dllSrc) = Note<Deps.SkseDllReport>("skse-dlls", Deps.SkseDlls.FileFor(ws), "concord dlls");
+        if (dllSrc.State == "fresh" && dlls is { OldJudged: > 0 })
+            dllSrc = dllSrc with { State = "stale", Say = "An older Concord checked them by the wrong rules for your game: run concord dlls again" };
         var (saveList, saveSrc) = Note<SaveListFile>("saves", Path.Combine(st, "saves", "list.json"), "concord saves");
         var (hc, hcSrc) = Note<HcCheckReport>("plugin-check", HcCheck.FileFor(ws), "concord hccheck");
         var (links, linkSrc) = Note<LinkFixPlan>("broken-links", LinkFix.PlanFile(ws), "concord fixit links");
@@ -172,7 +176,7 @@ public static partial class HealthFixes
                 Stale = StaleOf(crashSrc), Checked = crashSrc.Checked,
             });
         if (crashes != null && crashItems.Count == 0 && checkItems.Count == 0
-            && crashes.Groups.Where(g => !g.OtherProfileOnly).Count(g => g.Reopened || g.Counts && g.Verdict == null) is var open and > 0)
+            && crashes.Groups.Where(g => !g.OtherProfileOnly && g.OldGame == null).Count(g => g.Reopened || g.Counts && g.Verdict == null) is var open and > 0)
             actions.Add(new HealthAction
             {
                 Id = "crashes-review", Severity = HealthSeverity.Advisory, Source = "crashes", Tier = HealthTier.ReadOnly,
@@ -416,8 +420,8 @@ public static partial class HealthFixes
                 why.Add($"the NAVI preferred pathing (long-distance travel routes) has {string.Join(", ", nv.Nvpp.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => $"{x.Value} {x.Key}"))}: " +
                         "NPCs travelling between holds may stop or walk into broken ground");
                 steps.Add("concord navmesh list P: the dead hubs and broken routes");
-                steps.Add("concord navmesh nvpp check --plugins \"A.esm,B.esp,...\": the NAVI record's own defects (NVER, NVMI, NVPP) in the plugins that carry it");
-                steps.Add("concord navmesh nvpp patch --plugins \"A.esm,B.esp,...\" --out PATCH.esp --dry-run: the repair preview (dead hubs dropped, broken routes rerouted); without --dry-run it writes one new plugin");
+                steps.Add("concord navmesh nvpp check --plugins \"C:\\...\\A.esm,C:\\...\\B.esp\": the NAVI record's own defects (NVER, NVMI, NVPP) in the plugins that carry it");
+                steps.Add("concord navmesh nvpp patch --plugins \"C:\\...\\A.esm,C:\\...\\B.esp\" --out PATCH.esp --dry-run: the repair preview (dead hubs dropped, broken routes rerouted); without --dry-run it writes one new plugin");
                 runs.Add(["navmesh", "list", "P"]);
             }
             actions.Add(new HealthAction
@@ -432,6 +436,19 @@ public static partial class HealthFixes
                 Stale = navSrc!.State == "stale", Checked = navSrc.Checked,
             });
         }
+
+        // the plugin check's navmesh lists alone: nothing a patch of links repairs, so the step is to look
+        if (hc != null && hc.Rows.Count(r => r.Open.GetValueOrDefault("navmesh") > 0) is > 0 and var lists && actions.All(a => a.Id != "navmesh-doctor"))
+            actions.Add(new HealthAction
+            {
+                Id = "navmesh-lists", Severity = HealthSeverity.Advisory, Source = "plugin-check", Tier = HealthTier.ReadOnly,
+                Title = $"{Count(lists, "plugin")} with broken links in the list of walking paths",
+                Why = "The Creation Kit writes this list by itself and often leaves old entries in it. Concord changes nothing there. If people in the game stand still or walk strange ways, check the walking paths.",
+                Command = "concord navmesh check", Runs = [["navmesh", "check"]],
+                Steps = ["concord navmesh check: the walking paths that are really damaged, and the mods they are in"],
+                Undo = "Reading changes nothing.",
+                Stale = StaleOf(hcSrc), Checked = hcSrc.Checked,
+            });
 
         // ---- an installed navmesh patch out of date (lane w021-navstamp): 'navmesh status' compared its sidecar's stamps with
         // today's (never run, or no patch with a sidecar, is no gap)
@@ -453,6 +470,25 @@ public static partial class HealthFixes
                          "Bake those cells again with the navmesh generator (it reads state\\navmesh-cells.json), then install the new patch with its sidecar"],
                 Undo = "Reading changes nothing. A new bake replaces the patch plugin; keep the old one to go back.",
                 Stale = navPatchSrc.State == "stale", Checked = navPatchSrc.Checked,
+            });
+        }
+
+        // ---- settings a later plugin has emptied, and the four smaller faults beside it (lane lostset024): one action per kind,
+        // its first three named, the rest in the report
+        var (lost, lostSrc) = Note<LostReport>("lost-settings", LostSettings.FileFor(st), "concord lost");
+        if (lostSrc.State != "never") sources.Add(lostSrc);
+        if (LostSettings.Load(st) == null) lost = null;
+        foreach (var kind in lost == null ? [] : LostSettings.Kinds.Where(k => lost.Look.GetValueOrDefault(k) > 0))
+        {
+            var first = lost!.Rows.Where(x => x.Kind == kind && x.Look).Take(3).Select(x => $"{x.What} ({x.Mod})").ToList();
+            actions.Add(new HealthAction
+            {
+                Id = "lost-" + kind, Severity = kind == LostSettings.Emptied ? HealthSeverity.Warning : HealthSeverity.Advisory,
+                Source = "lost-settings", Tier = HealthTier.ReadOnly, Title = LostSettings.Counted(kind, lost.Look[kind]),
+                Why = $"{LostSettings.About(kind)} The first: {string.Join("; ", first)}{(lost.Look[kind] > first.Count ? "; and more" : "")}.",
+                Command = "concord lost", Runs = [["lost"]],
+                Steps = ["concord lost: reads the plugins again and writes state\\lost.md with every one of them, what it does in the game and what to do", LostSettings.Advice(kind)],
+                Undo = "Reading changes nothing.", Stale = lostSrc.State == "stale", Checked = lostSrc.Checked,
             });
         }
 
@@ -527,7 +563,7 @@ public static partial class HealthFixes
     {
         var plan = new HealthActionPlan
         {
-            Taken = now.ToString("s"),
+            Taken = now.ToString("s"), Rules = 1,
             // nothing else matters while the game does not start
             Actions = actions.OrderBy(a => a.Severity).ThenBy(a => a.Id == "fixit-masters" ? 0 : 1).ThenBy(a => a.Tier == HealthTier.ExternalTool ? 1 : 0).ThenBy(a => a.Id, StringComparer.Ordinal).ToList(),
             Sources = sources,

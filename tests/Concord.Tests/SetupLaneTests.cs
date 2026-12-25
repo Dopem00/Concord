@@ -238,7 +238,7 @@ public static class SetupLaneTests
             ToolFinder.ConcordDirOverride = Path.Combine(root, "Concord");
             Directory.CreateDirectory(ToolFinder.ToolsDir);
             foreach (var tool in ToolFinder.Known) ToolFinder.Forget(tool.Name);
-            ToolInstall.Recycle = p => { recycled.Add(p); Directory.Delete(p, true); };
+            ToolInstall.Recycle = p => { recycled.Add(p); TestSupport.Fence.Recycle(root, p); };
             ToolInstall.NoBin = _ => null;
             ToolInstall.ProbeOverride = (_, exe) => (File.Exists(exe), "it answered (test)");
             string Zip(string name)

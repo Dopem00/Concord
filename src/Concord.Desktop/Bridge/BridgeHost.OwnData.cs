@@ -41,7 +41,9 @@ public sealed partial class BridgeHost
             // a check that just ended leaves the list, and gives its turn back, a moment after it said so: up to a second
             if (!_waiting.IsEmpty || i >= 10 && _runs.Values.Any(x => x.Track) || AdoptedStillRunning() != null)
                 throw new BridgeError("busy", "a check is still running. Wait until it is done, or stop it, then try again");
-            if (_runs.IsEmpty && !_queue.Busy && !_pluginQueue.Busy && !_perfQueue.Busy) return;
+            bool reads;
+            lock (_asked) reads = _asked.Count > 0;
+            if (!reads && _runs.IsEmpty && !_queue.Busy && !_pluginQueue.Busy && !_perfQueue.Busy) return;
             if (i >= 100) throw new BridgeError("busy", "Concord is still reading your list. Try again in a moment");
             await Task.Delay(100).ConfigureAwait(false);
         }
@@ -77,7 +79,7 @@ public sealed partial class BridgeHost
         }
         finally
         {
-            if (!Removed) OpenWorkspace();
+            if (!Removed) HandOver(OpenWorkspace());
             Volatile.Write(ref _owning, 0);
         }
     }

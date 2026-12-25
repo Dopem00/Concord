@@ -10,7 +10,15 @@ using Concord.Core.Work;
 namespace Concord.Core.Map;
 
 /// <summary>What 'settings set' staged: the patch mod folder, the file it wrote there, the before / after diff.</summary>
-public sealed record StagedSetting(string Folder, string? StagedFile, string? LiveFile, string Before, string After, string Diff, List<string> Steps);
+public sealed record StagedSetting(string Folder, string? StagedFile, string? LiveFile, string Before, string After, string Diff, List<string> Steps, List<string>? Notes = null);
+
+/// <summary>One value 'settings set' put into a staged file, what the live file held then (Live; null: no such key), and what
+/// it held before any of these values was installed (Was).</summary>
+public sealed record StagedKey(string Key, string Value, string? Was, string? Live = null);
+
+/// <summary>What a staged file was made from: the content of the live file and of the staged one, and the values set in it.
+/// Edited: the staged copy also holds something Keys does not know (an edit by hand, or values an older Concord staged).</summary>
+public sealed record StagedFrom(string Live, string Staged, List<StagedKey> Keys, bool Edited = false);
 
 /// <summary>'concord settings set NAME VALUE': STAGES the change, never writes a live file. The winning copy (or the copy
 /// staged earlier in the same patch folder) is patched with the delivery patcher (ConfigPatcher: only that key changes,
@@ -43,7 +51,7 @@ public static class SettingsStage
                 r = RecordSpec(folder, m, value);
                 break;
             case "gameini":
-                r = PatchFile(folder, m, value, Path.Combine("profile", Path.GetFileName(m.Target)), m.Target,
+                r = PatchFile(ws, folder, m, value, Path.Combine("profile", Path.GetFileName(m.Target)), m.Target,
                     $"copy profile\\{Path.GetFileName(m.Target)} over {m.Target} with the game closed (MO2 rewrites profile INIs from its own copy: " +
                     "close MO2 too, or change it in MO2's INI editor)");
                 break;
@@ -54,7 +62,7 @@ public static class SettingsStage
                 var steps = $"MO2 (closed): add the folder as a mod, priority above {win?.Layer ?? "everything"}; it then provides {m.Target}";
                 if (m.Source == "mcmhelper")
                     steps += ". MCM Helper writes the user file itself when you change a value in game (into overwrite): a copy there beats this mod";
-                r = PatchFile(folder, m, value, m.Target.Replace('/', Path.DirectorySeparatorChar), win?.FullPath, steps, mcmUser: m.Source == "mcmhelper");
+                r = PatchFile(ws, folder, m, value, m.Target.Replace('/', Path.DirectorySeparatorChar), win?.FullPath, steps, mcmUser: m.Source == "mcmhelper");
                 break;
         }
         var changes = Path.Combine(folder, "CHANGES.md");
@@ -64,40 +72,109 @@ public static class SettingsStage
         entry.AppendLine($"- owner {m.Owner}; the game now gets it from {m.From ?? "-"}");
         if (r.LiveFile != null) entry.AppendLine($"- live file (not touched): {r.LiveFile}");
         if (r.StagedFile != null) entry.AppendLine($"- staged: {Path.GetRelativePath(folder, r.StagedFile)}");
+        foreach (var n in r.Notes ?? []) entry.AppendLine($"- note: {n}");
         foreach (var s in r.Steps) entry.AppendLine($"- to apply: {s}");
         entry.AppendLine().AppendLine("```diff").Append(r.Diff).AppendLine("```").AppendLine();
         File.AppendAllText(changes, entry.ToString());
         return r;
     }
 
-    private static StagedSetting PatchFile(string folder, SettingMatch m, string value, string relInFolder, string? live, string steps, bool mcmUser = false)
+    private static StagedSetting PatchFile(Workspace ws, string folder, SettingMatch m, string value, string relInFolder, string? live, string steps, bool mcmUser = false)
     {
         var staged = Path.Combine(folder, relInFolder);
-        // a second change to the same file builds on the first
-        Encoding encoding = new UTF8Encoding(false);
-        var baseText = File.Exists(staged) ? Concord.Core.Util.LiveFile.Read(staged, out encoding)
-            : live != null && File.Exists(live) ? Concord.Core.Util.LiveFile.Read(live, out encoding)
-            : mcmUser ? "" : throw new InvalidOperationException($"{m.Target}: no file to patch");
         var ext = m.Format is "ini" or "toml" or "json" or "yaml" or "yml" ? m.Format : Path.GetExtension(m.Target).TrimStart('.');
-        var before = ConfigExtractor.Keys(ext, baseText).LastOrDefault(k => k.Key.Equals(m.Key, StringComparison.OrdinalIgnoreCase))?.Value;
-        string after;
-        if (before == null && ext == "ini" && m.Key.Contains('.'))
+        var records = Path.Combine(ws.StateDir, "settings-set.json");
+        var all = Json.Read<Dictionary<string, StagedFrom>>(records) ?? [];
+        var id = Path.GetRelativePath(ws.StagingDir, staged).Replace('\\', '/').ToLowerInvariant();
+        var from = File.Exists(staged) ? all.GetValueOrDefault(id) : null;
+        var keys = from?.Keys ?? [];
+        var notes = new List<string>();
+        // the live file as it is now; a second change to the same file builds on the first
+        Encoding encoding = new UTF8Encoding(false);
+        var livePrint = FreshLook.Print(live);
+        var liveText = livePrint == FreshLook.Absent ? null : Concord.Core.Util.LiveFile.Read(live!, out encoding);
+        string baseText;
+        var edited = false;
+        List<string> written = [value];
+        var stagedPrint = FreshLook.Print(staged);
+        if (stagedPrint != FreshLook.Absent && StagedStillFits(from, livePrint, stagedPrint, m.Target, staged))
         {
-            // an MCM Helper user file holds only what was changed: add the section / key the default file names
-            var (section, key) = (m.Key[..m.Key.LastIndexOf('.')], m.Key[(m.Key.LastIndexOf('.') + 1)..]);
-            after = AddIniKey(baseText, section, key, value);
+            baseText = Concord.Core.Util.LiveFile.Read(staged, out encoding);
+            edited = from == null || from.Edited || from.Staged != stagedPrint;
         }
         else
         {
-            var p = ConfigPatcher.Patch(ext, baseText, new Dictionary<string, string> { [m.Key] = value });
-            if (p.Problems.Count > 0) throw new InvalidOperationException($"{m.Target}: not staged - {string.Join("; ", p.Problems)}");
-            after = p.Text;
+            baseText = liveText ?? (mcmUser ? "" : throw new InvalidOperationException($"{m.Target}: no file to patch"));
+            if (from != null) (baseText, keys) = Again(ext, baseText, keys, m, notes);
+            written.AddRange(keys.Select(k => k.Value));
         }
-        var bytes = Concord.Core.Util.LiveFile.Encode(after, encoding, [value])
-            ?? throw new InvalidOperationException($"{m.Target}: not staged - the file is in an old code page, so Concord cannot tell how to write the letters of '{value}' in it. Make this edit by hand");
+        var others = keys.Where(k => !k.Key.Equals(m.Key, StringComparison.OrdinalIgnoreCase) && (liveText == null || ValueOf(ext, liveText, k.Key) != k.Value)).ToList();
+        if (others.Count > 0)
+            notes.Add("the staged copy also holds what you set before: " + string.Join(", ", others.Take(5).Select(k => $"{k.Key} = {k.Value}")) +
+                      (others.Count > 5 ? $", and {others.Count - 5} more (see CHANGES.md)" : ""));
+        var before = ValueOf(ext, baseText, m.Key);
+        var after = SetKey(ext, baseText, m.Key, value, m.Target);
+        var bytes = Concord.Core.Util.LiveFile.Encode(after, encoding, written)
+            ?? throw new InvalidOperationException($"{m.Target}: not staged - the file is in an old code page, so Concord cannot tell how to write the letters of '{string.Join("', '", written)}' in it. Make this edit by hand");
         Directory.CreateDirectory(Path.GetDirectoryName(staged)!);
         Concord.Core.Util.AtomicFile.WriteAllBytes(staged, bytes);
-        return new StagedSetting(folder, staged, live, before ?? "(not set)", value, Diff(baseText, after, m.Target), [steps]);
+        var was = liveText == null ? null : ValueOf(ext, liveText, m.Key);
+        // the live file is this patch, installed: what stood there before it is still what it was
+        var liveNow = was;
+        if (from?.Keys.FirstOrDefault(k => k.Key.Equals(m.Key, StringComparison.OrdinalIgnoreCase)) is { } earlier && (was == earlier.Value || was == earlier.Live)) was = earlier.Was;
+        all[id] = new StagedFrom(livePrint, FreshLook.Print(staged),
+            [.. keys.Where(k => !k.Key.Equals(m.Key, StringComparison.OrdinalIgnoreCase)), new StagedKey(m.Key, ValueOf(ext, after, m.Key) ?? value, was, liveNow)], edited);
+        Json.Write(records, all);
+        return new StagedSetting(folder, staged, live, before ?? "(not set)", value, Diff(baseText, after, m.Target), [steps], notes);
+    }
+
+    /// <summary>May the next change build on the staged copy? Yes while the live file is the one it was made from (or is this
+    /// very copy, installed). No: it is made again from the live file of now. An edit by hand in the staged copy is never
+    /// thrown away: then the player decides.</summary>
+    private static bool StagedStillFits(StagedFrom? from, string live, string staged, string target, string path)
+    {
+        if (live == staged || from?.Live == live || (from == null && live == FreshLook.Absent)) return true;
+        if (from is { Edited: false } && from.Staged == staged) return false;
+        throw new InvalidOperationException($"{target}: not staged - " + (from == null
+            ? "the copy staged earlier is not the same as the file in your list, and Concord does not know which of the two is newer. "
+            : "the file in your list changed since the copy was staged, and the staged copy holds more than 'settings set' put there (an edit by hand, or values an older Concord staged). ") +
+            $"Move or delete {path} and set your values again, or stage into another folder with --into NAME");
+    }
+
+    /// <summary>The values set earlier, put into the live file of now. A value somebody changed there since then stays.</summary>
+    private static (string Text, List<StagedKey> Keys) Again(string ext, string text, List<StagedKey> keys, SettingMatch m, List<string> notes)
+    {
+        var kept = new List<StagedKey>();
+        foreach (var k in keys.Where(k => !k.Key.Equals(m.Key, StringComparison.OrdinalIgnoreCase)))
+        {
+            var now = ValueOf(ext, text, k.Key);
+            if (now != k.Value && now != k.Was && now != k.Live)
+            {
+                notes.Add(now == null ? $"{k.Key} is no longer in the file: your earlier {k.Value} is left out"
+                    : $"{k.Key} was changed in the file to {now} since: that stays, not your earlier {k.Value}");
+                continue;
+            }
+            if (now != k.Value) text = SetKey(ext, text, k.Key, k.Value, m.Target);
+            kept.Add(k);
+        }
+        notes.Insert(0, $"{m.Target} changed since the last 'settings set': staged again from the file as it is now");
+        return (text, kept);
+    }
+
+    private static string? ValueOf(string ext, string text, string key) =>
+        ConfigExtractor.Keys(ext, text).LastOrDefault(k => k.Key.Equals(key, StringComparison.OrdinalIgnoreCase))?.Value;
+
+    private static string SetKey(string ext, string text, string name, string value, string target)
+    {
+        if (ext == "ini" && name.Contains('.') && ValueOf(ext, text, name) == null)
+        {
+            // an MCM Helper user file holds only what was changed: add the section / key the default file names
+            var (section, key) = (name[..name.LastIndexOf('.')], name[(name.LastIndexOf('.') + 1)..]);
+            return AddIniKey(text, section, key, value);
+        }
+        var p = ConfigPatcher.Patch(ext, text, new Dictionary<string, string> { [name] = value });
+        if (p.Problems.Count > 0) throw new InvalidOperationException($"{target}: not staged - {string.Join("; ", p.Problems)}");
+        return p.Text;
     }
 
     private static string AddIniKey(string text, string section, string key, string value)

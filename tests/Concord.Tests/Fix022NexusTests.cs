@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Concord.Core.Deps;
+using Concord.Core.HouseCarl;
 using Concord.Core.Util;
 
 namespace Concord.Tests;
@@ -42,6 +43,57 @@ public static class Fix022NexusTests
 
     private static string Verdicts(Sandbox s) =>
         string.Join(",", Assert.NotNull(Json.Read<NexusReport>(s.State("nexus.json")), "nexus.json").Mods.OrderBy(m => m.ModId).Select(m => m.Verdict));
+
+    [Test]
+    public static void Only_a_silent_Nexus_is_called_silent()
+    {
+        foreach (var (e, silent) in new (Exception, bool)[]
+        {
+            (new InvalidOperationException("Nexus did not answer (Concord's own request, four tries)"), true),
+            (new InvalidOperationException("houseCARL housecarl_nexus_graphql failed: 503"), true),
+            (new HouseCarlFailedException("houseCARL tools/call did not answer within 2 minutes") { Looks = 240 }, true),
+            (new HttpRequestException("no such host"), true),
+            (new HouseCarlFailedException("houseCARL closed the connection"), false),
+            (new InvalidOperationException("could not start houseCARL"), false),
+            (new FileNotFoundException("houseCARL is not there"), false),
+            (new IOException("There is not enough space on the disk"), false),
+            (new UnauthorizedAccessException(), false),
+            (new StoppedException("stopped"), false),
+        }) Assert.Equal(silent, NexusFacts.NoAnswerIn(e), $"{e.GetType().Name}: {e.Message}");
+    }
+
+    [Test]
+    public static void A_note_without_facts_is_not_read_as_facts()
+    {
+        using var s = new Sandbox();
+        File.Delete(s.State("nexus.json"));
+        NexusFacts.NoteNoAnswer(s.State("nexus.json"));
+        Assert.Null(NexusFacts.Read(Path.GetDirectoryName(s.State("nexus.json"))!), "Nexus never answered here: there are no facts, not 0 linked mods");
+        Json.Write(s.State("nexus.json"), new NexusReport { Taken = "2026-12-20T10:00:00", Linked = 3, NoAnswer = "2026-12-25T01:00:00" });
+        Assert.Equal(3, NexusFacts.Read(Path.GetDirectoryName(s.State("nexus.json"))!)!.Linked, "the facts of an earlier day are");
+    }
+
+    [Test]
+    public static void A_lookup_without_an_answer_is_written_down_and_goes_with_the_next_answer()
+    {
+        var there = true;
+        With(q => there ? "{\"data\":{" + string.Join(",", Ids(q, 'm').Select(Info).Concat(Ids(q, 'f').Select(Files))) + "}}" : null, s =>
+        {
+            NexusReport Facts() => Assert.NotNull(Json.Read<NexusReport>(s.State("nexus.json")), "nexus.json");
+            var (code, text) = s.Run("nexus", "--refresh");
+            Assert.Equal(0, code, text);
+            var (mods, taken) = (Facts().Mods.Count, Facts().Taken);
+            Assert.Null(Facts().NoAnswer, "answered");
+            there = false;
+            s.Run("nexus", "--refresh");
+            Assert.NotNull(Facts().NoAnswer, "no answer is written down");
+            Assert.Equal($"{mods} {taken}", $"{Facts().Mods.Count} {Facts().Taken}", "what was known stays, with its date");
+            there = true;
+            (code, text) = s.Run("nexus", "--refresh");
+            Assert.Equal(0, code, text);
+            Assert.Null(Facts().NoAnswer, "the next answer clears it");
+        });
+    }
 
     [Test]
     public static void A_page_Nexus_answered_with_an_error_is_not_answered_and_asked_again()

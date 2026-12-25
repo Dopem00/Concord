@@ -91,7 +91,7 @@ public static class ClashCommandTests
         Assert.Contains("every plugin: Base.esm > Sharp.esp > Late.esp", one, "chain");
         Assert.Contains("before Sword | mine Sharp Sword | now Sword (Late.esp)", one, "three values");
         Assert.Equal(one, t.Ok("--mod", "Sharp Swords", "--name", "one"), "by editor id");
-        Assert.Contains("no clash on 'nothing'", t.Ok("--mod", "Sharp Swords", "--name", "nothing"), "unknown record");
+        Assert.Contains("'nothing' is not among the clashes of Sharp Swords. Try the editor id", t.Ok("--mod", "Sharp Swords", "--name", "nothing"), "unknown record");
     }
 
     [Test]
@@ -462,7 +462,27 @@ public static class ClashCommandTests
         Assert.Contains("xfix|undo", Argv(true, "undo", "rc-1"), "undo");
         Assert.True(Argv(true, "undo", "rc-1").EndsWith("rc-1|--apply"), "for real");
         Assert.True(Argv(true, "undo", "rc-1", "--all").EndsWith("rc-1|--all|--apply"), "every write at once");
-        Assert.Contains("UNDO the record choices patch rc-1", Asks(true, "undo", "rc-1")!, "asked with its id");
+        Assert.Contains("UNDO the patch rc-1", Asks(true, "undo", "rc-1")!, "asked with its id");
+
+        // "Put lost land back" goes through the same tool
+        Assert.Contains("land|look", Argv(false, "land"), "the land look");
+        Assert.Contains("land|status", Argv(true, "land", "status"), "its state");
+        Assert.Null(Asks(true, "land", "status"), "which only looks");
+        string[] pick = ["land", "pick", "--cell", "009751:Skyrim.esm;009752:Skyrim.esm", "--mod", "Sharp Swords", "--use"];
+        Assert.Contains("land|pick|--cell|009751:Skyrim.esm;009752:Skyrim.esm|--mod|Sharp Swords|--use", Argv(true, pick), "an answer");
+        Assert.False(Argv(true, pick).Contains("--dry-run"), "kept after the yes");
+        Assert.True(Argv(false, pick).EndsWith("|--dry-run"), "without the yes only shown");
+        Assert.Contains("Sharp Swords", Asks(true, pick)!, "the user sees the answer");
+        foreach (var w in new string[][] { ["land"], ["land", "look", "--yes"], ["land", "--yes"], pick })
+        {
+            Assert.False(Argv(false, w).Contains("--yes"), "land, no yes of its own: " + string.Join(" ", w));
+            Assert.Null(Asks(false, w), "land, a preview asks nothing: " + string.Join(" ", w));
+            Assert.True(Asks(true, w) != null, "land, the user is asked: " + string.Join(" ", w));
+            Assert.Equal(w != pick, Argv(true, w).EndsWith("|--yes"), "land, only the look writes a patch: " + string.Join(" ", w));
+        }
+        foreach (var w in new string[][] { ["land", "--mod", "--yes"], ["land", "009751:Skyrim.esm"], ["land", "pick", "--cells", "0,0", "--keep"], ["land", "pick", "look", "--keep"] })
+            try { Argv(false, w); throw new AssertException("land, a word that is not known: " + string.Join(" ", w)); }
+            catch (ArgumentException e) { Assert.Contains("is not known", e.Message, string.Join(" ", w)); }
         Assert.True((bool)Concord.Cli.McpAnnotations.For("concord_clashes_fix")["destructiveHint"]!, "marked as a write");
     }
 }

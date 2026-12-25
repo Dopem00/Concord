@@ -238,6 +238,12 @@ public static class LinkFixTests
         var fallback = LinkFix.Findings(Path.Combine(dir, "none"), report with { Rows = [new HcPluginRow("A.esp", null, new() { ["dangling"] = 30 }, 0, 0, [], [Dangling("A.esp", "000801:A.esp", "00081F:Gone.esm")])] }, notes);
         Assert.Equal(1, fallback.Count, "the summary's findings when houseCARL's file is gone");
         Assert.Contains("1 of 30", notes.Single(), "and says how many it does not hold");
+        notes.Clear();
+        LinkFix.Findings(hc, report with { Rows = [.. report.Rows, new HcPluginRow("Odd.esp", "Odd", new() { [HcCheck.UnreadPlugin] = 1 }, 0, 0, [], [])], Notes = ["houseCARL did not check this for a part of the list. facegen: x"] }, notes);
+        Assert.Contains("Odd.esp", notes.Single(), "a plugin houseCARL could not read: 'no broken link' does not speak of it");
+        notes.Clear();
+        LinkFix.Findings(hc, report with { Notes = ["houseCARL did not check this for a part of the list. errors: x"] }, notes);
+        Assert.Contains("errors: x", notes.Single(), "nor for a list whose links houseCARL did not check");
     }
 
     [Test]
@@ -331,6 +337,45 @@ public static class LinkFixTests
         var n = LinkFix.Changes(state).Count;
         Throws(() => LinkFix.Apply(plan, mods, state, ledger, kept, None, (_, _) => "{}", _ => "", "user", DateTime.Now), "no folder");
         Assert.Equal(n, LinkFix.Changes(state).Count, "no record of a patch that never was");
+    }
+
+    [Test]
+    public static void A_stop_in_the_undo_and_a_patch_never_written_leave_no_false_alarm()
+    {
+        using var sb = new Sandbox();
+        var (mods, state) = (Path.Combine(sb.Root, "mods"), Path.Combine(sb.Ws, "state"));
+        var (ledger, kept) = (Ledger.FileFor(sb.Ws), Path.Combine(sb.Ws, "backups", "linkfix"));
+        var plan = LinkFix.Plan(Findings(), null, ["A.esp"], new Dictionary<string, string>(), 100, ids => Records(ids, World()), null, _ => null, DateTime.Now);
+        string Write(string name, JsonArray ops)
+        {
+            Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(mods, "houseCARL - " + name, name + ".esp"), "TES4 stand-in");
+            return "{\"written\": true}";
+        }
+        LinkFixSession Apply() => LinkFix.Apply(plan, mods, state, ledger, kept, None, Write, x => $"houseCARL's check of the patch: 0 broken link(s) in it ({x})", "user", DateTime.Now);
+        // stopped before houseCARL had written: the next fix takes the name, and the first one's record must not speak for it
+        var never = 0;
+        Stops.Each(sb.Root, () => Apply(), i =>
+        {
+            if (Directory.GetDirectories(mods, "houseCARL - *").Length > 0) return;
+            never++;
+            Apply();
+            Assert.Equal(0, LinkFix.Changes(state).Count(x => LinkFix.HalfDone(x) != null), $"stop {i}: the good patch is not called unchecked");
+        });
+        Assert.True(never >= 1, "stopped before houseCARL had written");
+        foreach (var d in Directory.GetDirectories(mods, "houseCARL - *")) Directory.Delete(d, true);
+        foreach (var x in LinkFix.Changes(state)) File.Delete(LinkFix.FileOf(state, x.Id));
+        var s = Apply();
+        var between = 0;
+        Stops.Each(sb.Root, () => LinkFix.Undo(state, kept, ledger, s.Id, None, "user", DateTime.Now), i =>
+        {
+            var now = LinkFix.Changes(state).Single();
+            if (now.Outcome == null && !Directory.Exists(s.ModDir)) { between++; Assert.True(LinkFix.HalfDone(now) != null, $"stop {i}: said"); }
+            if (now.Outcome == null) LinkFix.Undo(state, kept, ledger, s.Id, None, "user", DateTime.Now);
+            now = LinkFix.Changes(state).Single();
+            Assert.True(now.Outcome != null && LinkFix.HalfDone(now) == null, $"stop {i}: undone");
+            Assert.True(File.Exists(Path.Combine(now.Kept ?? "", now.Plugin)), $"stop {i}: and Concord knows where it is kept");
+        });
+        Assert.True(between >= 1, "stopped between the move and the record");
     }
 
     [Test]

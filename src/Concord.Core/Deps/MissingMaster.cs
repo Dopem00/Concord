@@ -11,7 +11,8 @@ namespace Concord.Core.Deps;
 /// not installed; Mod = the mod folder that has it and is switched off itself (null: only the plugin's tick is missing).</summary>
 public sealed partial record MissingMaster(string Plugin, string Master, string? Mod, bool Here)
 {
-    [GeneratedRegex(@"^(?<p>.+?) needs (?<m>.+?) \(not active(?<here>: (the mod ""(?<mod>.+)""|.+) has it, but (?<what>that mod|the plugin) is switched off)?\)$")]
+    // the plugin ends with its extension: "What it needs now.esp" and "Lamp.esp - Glow Patch.esp" are names too
+    [GeneratedRegex(@"^(?<p>.+?\.[eE][sS][pmlPML]) needs (?<m>.+?) \(not active(?<here>: (the mod ""(?<mod>.+)""|.+) has it, but (?<what>that mod|the plugin) is switched off)?\)$")]
     private static partial Regex Line();
 
     /// <summary>Null for a line that says something else (a plugin without a file).</summary>

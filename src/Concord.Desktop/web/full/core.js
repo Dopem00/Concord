@@ -227,6 +227,9 @@ window.Concord = window.Concord || {};
   // which --conflicts: state\conflicts.summary.json (concord-conflicts-summary/1)
   R.conflicts = (s) => !s ? null : s.real != null ? s : {
     taken: s.taken, paths: s.paths || 0, real: s.differ || 0, identical: s.identical || 0, unknown: s.unknown || 0,
+    // counted apart, no conflict: a tool's results over the mods they were made from, a mod's loose files over its own archive
+    made: s.made || [], own: (s.own_archive || []).reduce((t, x) => t + x.paths, 0),
+    notes: (s.notes || []).filter((t) => !/^archive budget/.test(t)), // the budget has its own line
     // a mod's loose file over its own archive is no mod over another
     pairs: (s.pairs || []).filter((p) => !p.own_archive && p.winner !== p.loser).map((p) => ({ winner: p.winner, loser: p.loser, n: p.paths != null ? p.paths : p.n, own_archive: !!p.own_archive })).slice(0, 10)
   };

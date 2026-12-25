@@ -97,6 +97,22 @@ public static class BridgeTests
     }
 
     [Test]
+    public static async Task MoreTimeReachesTheProgram()
+    {
+        foreach (var patient in new[] { false, true })
+        {
+            var (h, ui, _, _) = Make();
+            await UseList(h);
+            Environment.SetEnvironmentVariable(Fake.ModeVar, "echo");
+            await Ask(h, "run", new JsonObject { ["args"] = Json.Arr("hccheck"), ["patient"] = patient });
+            await ui.WaitFor("run.exit");
+            var echo = JsonNode.Parse(ui.Events("run.output").First(e => e["data"]!["stream"]!.GetValue<string>() == "stdout")["data"]!["line"]!.GetValue<string>())!;
+            Assert.Equal(patient ? "3600" : null, echo["env"]!["CONCORD_HC_WAIT_S"]?.GetValue<string>(), $"more time: {patient}");
+            h.Dispose();
+        }
+    }
+
+    [Test]
     public static async Task InternetAskNeedsTheUsersYes()
     {
         var (h, ui, _, _) = Make();
@@ -209,9 +225,9 @@ public static class BridgeTests
     [Test]
     public static void OnlyQuickReadsRunBesideThePluginCheck()
     {
-        string[][] beside = [["crashes"], ["dlls"], ["saves"], ["deps"], ["loot"], ["which", "--conflicts"]];
+        string[][] beside = [["crashes"], ["dlls"], ["saves"], ["deps"], ["loot"], ["lost"], ["which", "--conflicts"]];
         foreach (var r in beside) Assert.True(CommandPolicy.RunsBesidePluginCheck(r), string.Join(" ", r));
-        string[][] after = [["extract"], ["records"], ["health"], ["fixit"], ["darkface"], ["sheet"], ["crashes", "verdict", "x"], ["saves", "clean", "Save 212"], ["hotkeys"], ["hccheck"]];
+        string[][] after = [["extract"], ["records"], ["health"], ["fixit"], ["darkface"], ["sheet"], ["crashes", "verdict", "x"], ["saves", "clean", "Save 212"], ["saves", "--json", "clean", "Save 212"], ["hotkeys"], ["hccheck"]];
         foreach (var r in after) Assert.False(CommandPolicy.RunsBesidePluginCheck(r), string.Join(" ", r));
         Assert.Equal(RunQueue.Plugins, CommandPolicy.QueueOf(["hccheck"]), "its own queue");
     }

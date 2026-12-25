@@ -348,11 +348,15 @@ class Controller(QObject):
         return "Concord Capture: capturing"
 
     def _refresh_ui(self):
-        if self.status_button is not None:
-            self.status_button.setText(self.headline())
-            self.status_button.setToolTip(self.error or "Open Concord Capture (installation history)")
-        if self.window is not None and self.window.isVisible():
-            self.window.refresh()
+        try:
+            if self.status_button is not None:
+                self.status_button.setText(self.headline())
+                self.status_button.setToolTip(self.error or "Open Concord Capture (installation history)")
+            if self.window is not None and self.window.isVisible():
+                self.window.refresh()
+        except RuntimeError:  # MO2 restarted itself: its window is gone, and the new one has a controller of its own
+            self.status_button = self.window = None
+            self._timer.stop()
 
     def show_window(self, parent):
         from .window import CaptureWindow

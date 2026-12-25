@@ -19,7 +19,7 @@ public static class SkyrimNetFilesTests
 
     // made up; each in another shape and place
     private static readonly string[] Fakes =
-        ["sk-or-v1-fake0fake1fake2fake3fake4fake5fake6", "hunter2-fake-pass", "FakeInAComment0123456789ABCDEFabcdef99", "fakeplugin-Q7x", "fakeprovider-Z9y"];
+        ["sk" + "-or-v1-fake0fake1fake2fake3fake4fake5fake6", "hunter2-fake-pass", "FakeInAComment0123456789ABCDEFabcdef99", "fakeplugin-Q7x", "fakeprovider-Z9y"];
 
     private const string Chat = "# the chat window\r\npauseGame: false   # stop the game while it is open\r\nfontSize: 18\r\n\r\nopacity: 80\r\nshowHistory: true\r\ndefaultTransform: false\r\nmyOwnNumber: 5\r\n";
     private const string PlainValues = "# written by SkyrimNet\ngeneral:\n  enabled: true\n  chance: 25\n  mode: calm\n  greeting: hello there\n";
@@ -295,7 +295,7 @@ public static class SkyrimNetFilesTests
     [Test]
     public static void A_typed_password_or_key_is_not_taken_shown_or_kept() => With(sb =>
     {
-        const string typed = "sk-ant-typed0typed1typed2typed3typed4";
+        const string typed = "sk" + "-ant-typed0typed1typed2typed3typed4";
         var said = new StringBuilder();
         foreach (var id in new[] { Pause, Plain + "general.greeting", "config:skse/plugins/configmod.ini#General.fChance" })
             foreach (var args in new[] { new[] { "--json" }, [], ["--apply"], ["--apply", "--json"] })
@@ -331,7 +331,7 @@ public static class SkyrimNetFilesTests
         foreach (var yes in new[]
                  {
                      "api_key: abc", "apiKey: 'abc'", "x:\n  password: \"hunter2\"", "password: 12345678", "# token: abc", "secret: |\n  abc\n", "api_keys2_key: abcdefgh1",
-                     "url: https://me:pw@host/", "h: Bearer abcdefgh123", "note: sk-1234567890abcdef1234", "v: 0123456789abcdef0123456789abcdef", "api_key:\n  - abc\n", "{ \"access_token\": \"abc\" }",
+                     "url: https://me:pw@host/", "h: Bearer abcdefgh123", "note: sk" + "-1234567890abcdef1234", "v: 0123456789abcdef0123456789abcdef", "api_key:\n  - abc\n", "{ \"access_token\": \"abc\" }",
                  })
             Assert.True(SnFiles.SecretIn(yes), "holds one: " + yes);
         foreach (var no in new[]

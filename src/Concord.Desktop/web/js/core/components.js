@@ -49,6 +49,12 @@ window.Concord = window.Concord || {};
   // a bracket with a raw address ("(SkyrimSE.exe+01B4D9F, ...)") says nothing to a player: the crash's own row has it
   const noAddress = (s) => String(s || "").replace(/\s*\([^()]*\b[\w-]+\.(?:exe|dll)\+[0-9A-F]{4,}[^()]*\)/gi, "");
   const fixText = (fix) => noAddress( String(fix.line || "").replace(/^\s*(?:KNOWN|INSTALLED) FIX:\s*/i, "").replace(/^.*?\(https?:\/\/[^)]*\)\s*-\s*/i, "").replace(/\s*\(https?:\/\/[^)]*\)/g, ""));
+  // the part with a function's name ("...: Mutex::Lock on a null cell") is for mod authors: it goes under Details
+  // (firstday023 F5). A line that is nothing else stays whole
+  function fixParts(fix) {
+    const all = fixText(fix), plain = all.replace(/\s*\([^()]*\w::\w[^()]*\)/g, "").replace(/\s*[:;,]\s+[^:;,]*\w::\w.*$/, "").trim();
+    return plain && plain !== all.trim() && !/\w::\w/.test(plain) ? { plain, code: all } : { plain: all, code: "" };
+  }
   function knownFixes(fixes, intro, after, title) {
     if (!fixes.length) return "";
     return `<div class="panel fixfirst" data-part="known-fixes"><h2>&#x2605; ${title || "Known fixes first"}</h2>
@@ -56,7 +62,7 @@ window.Concord = window.Concord || {};
       <table><thead><tr><th>Fix</th><th>For</th><th>What it fixes</th><th></th></tr></thead><tbody>
       ${fixes.map(({ fix, forText, crash, verdict }) => `<tr data-fix="${esc(fix.name)}"><td><b>${esc(fix.name)}</b>${fix.own ? ' <span class="badge b-grey">by Concord\'s author</span>' : ""}
         ${fix.installed_in ? `<br>${fix.crashed_since && fix.order_known !== false ? badge("amber", "Installed, crashed again since") : badge("green", "Installed")} ${fix.installed_in !== fix.name ? `<span class="small muted">mod ${esc(fix.installed_in)}</span>` : ""}` : ""}</td><td>${esc(forText)}</td>
-        <td class="small">${esc(fixText(fix))}${fix.source ? `<details class="small muted"><summary class="pointer">Details for mod authors</summary>Source: ${esc(noAddress(fix.source))}</details>` : ""}</td>
+        <td class="small">${esc(fixParts(fix).plain)}${fix.source || fixParts(fix).code ? `<details class="small muted"><summary class="pointer">Details for mod authors</summary>${fixParts(fix).code ? `${esc(fixParts(fix).code)}${fix.source ? "<br>" : ""}` : ""}${fix.source ? `Source: ${esc(noAddress(fix.source))}` : ""}</details>` : ""}</td>
         <td>${fix.installed_in && !fix.crashed_since && crash != null && !verdict ? `<button class="btn" data-action="verdict" data-n="${esc(crash)}" data-v="fixed">Mark crash ${esc(crash)} fixed</button>` : ext(fix.url, fix.url && fix.url.includes("nexusmods.com") ? "Nexus page" : "Page")}</td></tr>`).join("")}
       </tbody></table>${after ? `<p class="small muted mt8">${after}</p>` : ""}</div>`;
   }
@@ -70,8 +76,8 @@ window.Concord = window.Concord || {};
 
   const ACTION_BUTTONS = {
     retry: (card) => `<button class="btn" data-action="check" data-card="${esc(card || "")}">Try again</button>`,
+    patient: (card) => `<button class="btn" data-action="check" data-card="${esc(card || "")}" data-patient="1">Try again with more time</button>`,
     copy: () => `<button class="btn ghost" data-action="copy-detail">Copy details</button>`,
-    wait: () => `<button class="btn ghost" data-action="noop">Wait</button>`,
     settings: () => `<a class="btn" href="#settings">Open Settings</a>`,
     "run-rest": (card, job) => job ? `<button class="btn" data-action="run-rest" data-job="${esc(job)}">Run the rest</button>` : ""
   };
@@ -212,12 +218,19 @@ window.Concord = window.Concord || {};
     return !other ? s.waiting : other[1] ? `waiting for ${other[1]} in another Concord to finish` : "waiting for another Concord to finish";
   }
 
+  // a check whose window was closed before its end: which steps this window still does
+  function resumedLine(job) {
+    const left = (job.resumed || []).map((i) => job.steps[i] && job.steps[i].label).filter(Boolean);
+    return left.length ? `The window was closed before "${job.title}" was finished. Concord now goes on with what was missing: ${left.join(", ")}.`
+      : `"${job.title}" finished while the window was closed. Its results are on the cards.`;
+  }
   function progressRows(job, opts) {
     const o = opts || {};
     const p = pcts(job), pct = job.steps.length ? p.all : 0;
     return `<div class="panel" data-part="progress" data-job="${esc(job.id)}">
       <div class="row spread"><b>${esc(job.title)}: ${job.state === "running" ? jobPctText(job) : STEP_WORD[job.state] || esc(job.state)}</b>
         ${job.offline ? '<span class="muted small">Nexus not asked for this check</span>' : ""}</div>
+      ${job.resumed && job.state === "running" ? `<p class="small muted" data-part="resumed">${esc(resumedLine(job))}</p>` : ""}
       <div class="bar overall" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Overall progress"><i data-pct="${pct}"></i></div>
       ${job.steps.map((s, i) => {
         // a step waiting for another Concord (the workspace lock, or the window's queue) says so in its row
@@ -248,11 +261,13 @@ window.Concord = window.Concord || {};
     if (safe) safe.focus({ preventScroll: true });
     if (onOpen) onOpen(modal);
   }
-  function closeModal() {
+  // answer: what the dialog was closed with; with one, the page works on it and most often draws itself
+  function closeModal(answer) {
     const scrim = document.getElementById("scrim");
     scrim.classList.remove("on");
     document.getElementById("modal").innerHTML = "";
     if (C.app && C.app.onModalClosed) C.app.onModalClosed();
+    if (C.app && C.app.drawLate) C.app.drawLate(answer ? 1500 : 0);
   }
   const modalOpen = () => document.getElementById("scrim").classList.contains("on");
 
@@ -263,5 +278,5 @@ window.Concord = window.Concord || {};
       <a href="#settings" data-part="logs-setting">Set the game logs folder in Settings</a>.</p>`;
   }
 
-  C.ui = { LEVEL, cardTile, detailFrame, knownFixes, emptyState, errorPanel, progressRows, jobPct, jobPctText, stepEta, stepPct, runningWords, waitWords, openModal, closeModal, modalOpen, STEP_WORD, logsHint };
+  C.ui = { LEVEL, cardTile, detailFrame, knownFixes, emptyState, errorPanel, progressRows, resumedLine, jobPct, jobPctText, stepEta, stepPct, runningWords, waitWords, openModal, closeModal, modalOpen, STEP_WORD, logsHint };
 })(window.Concord);

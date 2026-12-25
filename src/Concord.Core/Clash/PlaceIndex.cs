@@ -69,11 +69,16 @@ public sealed class PlaceIndex : IClashSource, IDisposable
 
     public static string CacheFile(Workspace ws) => Path.Combine(ws.CacheDir, "places.bin");
 
-    /// <summary>The active plugins of the profile, as MO2 would show them to the game.</summary>
-    public static PlaceIndex Open(Workspace ws, Profile profile, RunLog? log = null)
+    /// <summary>The active plugins Open left out.</summary>
+    public IReadOnlyList<string> LeftOut { get; private set; } = [];
+
+    /// <summary>The active plugins of the profile, as MO2 would show them to the game. without: plugins to leave out.</summary>
+    public static PlaceIndex Open(Workspace ws, Profile profile, RunLog? log = null, Func<string, bool>? without = null)
     {
         var (_, top) = ClashScan.Take(profile);
-        var i = new PlaceIndex(ClashIndex.ActivePlugins(profile, top), CacheFile(ws), Language(profile));
+        var active = ClashIndex.ActivePlugins(profile, top);
+        var i = new PlaceIndex(without == null ? active : [.. active.Where(a => !without(a.Name))], CacheFile(ws), Language(profile));
+        i.LeftOut = without == null ? [] : [.. active.Where(a => a.Path != "" && without(a.Name)).Select(a => a.Name)];
         log?.Info($"places: {i._plugins.Length:N0} plugins ({i.ReadAgain:N0} read again)" + (i._problems.Count > 0 ? $"; {i._problems.Count} not checked" : ""));
         return i;
     }
@@ -455,6 +460,7 @@ public sealed class PlaceIndex : IClashSource, IDisposable
             {
                 Sig = h.Sig, Flags = h.Flags, FormId = h.FormId, Body = body, ParentCell = h.Parent, ParentWorld = h.World,
                 ChildGroup = h.Group is 8 or 9 or 10 ? h.Group : 0, FormVersion = BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(20)),
+                Version2 = BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(22)),
             };
         _unread[(link.Plugin, h.FormId)] = 0;
         return null;

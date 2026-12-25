@@ -30,11 +30,11 @@ public static class Program
     {
         if (args.Length > 0 && args[0] == "--build-fixtures") return Fixtures.Build(args.Length > 1 ? args[1] : null);
         if (Environment.GetEnvironmentVariable(FakeHouseCarl.ModeVar) is { Length: > 0 } fake) return FakeHouseCarl.Run(fake);
-        // the user's own folders point into an empty temp folder for the whole run (child processes inherit it): a test
-        // never reads the real SkyrimNet.log, LOOT masterlist, MO2 instances or private rule packs
-        var home = Directory.CreateTempSubdirectory("concord-home-").FullName;
-        Environment.SetEnvironmentVariable("LOCALAPPDATA", Path.Combine(home, "AppData", "Local"));
-        Environment.SetEnvironmentVariable("CONCORD_DOCUMENTS", Path.Combine(home, "Documents"));
+        using var temp = new TestSupport.TestTemp();
+        // the user's own folders point into an empty temp folder for the whole run (child processes inherit it), and PATH holds
+        // Windows and .NET only: a test never reads the real SkyrimNet.log, LOOT masterlist, MO2 instances or private rule packs,
+        // and never reaches a program of this PC
+        TestSupport.Fence.Up(Directory.CreateTempSubdirectory("concord-home-").FullName);
         // nor a pack in rules\private of the source tree: its mo2_lock is this PC's real MO2 write lock
         Concord.Core.Util.PrivatePack.Override = [];
         var filter = args.FirstOrDefault();
@@ -52,11 +52,13 @@ public static class Program
             try
             {
                 m.Invoke(null, null);
+                if (TestSupport.Fence.Refused() is { Count: > 0 } refused) throw new TargetInvocationException(new AssertException($"a stand-in was given {string.Join(", ", refused)}"));
                 passed++;
             }
             catch (TargetInvocationException e)
             {
                 failed++;
+                TestSupport.Fence.Refused();
                 var inner = e.InnerException!;
                 Console.WriteLine($"FAIL {name}: {(inner is AssertException ? inner.Message : inner.ToString())}");
             }

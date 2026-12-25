@@ -49,16 +49,18 @@ public static class Inventory
         var result = new System.Collections.Concurrent.ConcurrentDictionary<string, Scan>(StringComparer.OrdinalIgnoreCase);
         if (cache.Known == 0)
             log.Info($"first run: every plugin, script and archive of {mods.Count} mods is hashed once - minutes on a big list; later runs reuse the hashes");
+        // size and time of every file as they are now, not as they were when the virtual Data folder was built
+        var listed = FileIndex.List(VirtualData.IndexCacheDir, [.. mods.Select(m => Path.Combine(profile.Instance.ModsDir, m))]);
         // one mod at a time per thread (no buffering): a few huge mods (texture packs, generated outputs) must not end up
         // queued behind each other on one thread
-        var work = System.Collections.Concurrent.Partitioner.Create(mods, System.Collections.Concurrent.EnumerablePartitionerOptions.NoBuffering);
+        var work = System.Collections.Concurrent.Partitioner.Create(Enumerable.Range(0, mods.Count), System.Collections.Concurrent.EnumerablePartitionerOptions.NoBuffering);
         // the count by time (RunLog.Meter), not every quarter of the list: 4 lines in a 4,225-mod part left the window's
         // bar near full and its estimate at "about 1 s" for minutes (22 Dec)
         using (var meter = log.Part("fingerprinting mods", mods.Count, "mods").With(() => $"{cache.Misses:N0} files hashed so far"))
-            Parallel.ForEach(work, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount) }, mod =>
+            Parallel.ForEach(work, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount) }, i =>
             {
-                var dir = Path.Combine(profile.Instance.ModsDir, mod);
-                if (Directory.Exists(dir)) result[mod] = Fingerprint(mod, dir, prio.GetValueOrDefault(mod), vdata, cache);
+                var mod = mods[i];
+                if (listed[i] is { } files) result[mod] = Fingerprint(mod, files, prio.GetValueOrDefault(mod), vdata, cache);
                 meter.Tick();
             });
         log.Info($"fingerprinted {result.Count} mods (hash cache: {cache.Hits:N0} reused, {cache.Misses:N0} hashed)");
@@ -97,7 +99,7 @@ public static class Inventory
         return Hashing.Lines(s.BasisOwn.Prepend(BasisVersion).Concat(lost));
     }
 
-    private static Scan Fingerprint(string mod, string dir, int priority, VirtualData vdata, HashCache cache)
+    private static Scan Fingerprint(string mod, FolderFiles list, int priority, VirtualData vdata, HashCache cache)
     {
         var own = new List<string>();
         var basis = new List<string>();
@@ -109,26 +111,26 @@ public static class Inventory
         int files = 0, key = 0, overridden = 0;
         long bytes = 0;
         var dates = new List<DateTime>();
-        var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 };
-        // FileInfo from the listing carries size and date already (no second call per file)
-        foreach (var fi in new DirectoryInfo(dir).EnumerateFiles("*", opts))
+        // the listing carries size and date already (no second call per file)
+        for (var folder = 0; folder < list.Folders.Length; folder++)
+        for (var f = list.First[folder]; f < list.First[folder + 1]; f++)
         {
-            var full = fi.FullName;
-            var rel = Paths.Norm(Path.GetRelativePath(dir, full));
+            var (name, size, time) = (list.Name(f), list.Size(f), list.TimeUtc(f));
+            var rel = Paths.Norm(list.Rel(folder, f));
             // MO2's meta.ini (any depth) and what the game or a tool writes while playing (logs, runtime state: ChangeRules
             // noise / generated) never change a mod: a play session must not send the user to extract again
             if (rel == "meta.ini" || rel.EndsWith("/meta.ini", StringComparison.Ordinal)) continue;
             if (ChangeRules.Kind(rel) is "noise" or "generated") continue;
             files++;
-            bytes += fi.Length;
-            dates.Add(fi.LastWriteTime);
-            var isKey = Hashing.IsKeyFile(full);
+            bytes += size;
+            dates.Add(time.ToLocalTime());
+            var isKey = Hashing.IsKeyFile(name);
             if (isKey)
             {
                 key++;
-                var h = cache.Get(full, fi.Length, fi.LastWriteTimeUtc.Ticks);
-                own.Add($"{rel}|{fi.Length}|{h}");
-                AddBasis($"{rel}|{fi.Length}|{h}");
+                var h = cache.Get(list.FullPath(folder, f), size, time.Ticks);
+                own.Add($"{rel}|{size}|{h}");
+                AddBasis($"{rel}|{size}|{h}");
                 // does this key file lose to another layer?
                 var win = vdata.Winner(rel);
                 if (win != null && win.Loose && !string.Equals(win.Layer, mod, StringComparison.OrdinalIgnoreCase))
@@ -142,8 +144,8 @@ public static class Inventory
             }
             else
             {
-                own.Add($"{rel}|{fi.Length}|t{fi.LastWriteTimeUtc.Ticks}");
-                AddBasis($"{rel}|{fi.Length}|t{fi.LastWriteTimeUtc.Ticks}");
+                own.Add($"{rel}|{size}|t{time.Ticks}");
+                AddBasis($"{rel}|{size}|t{time.Ticks}");
             }
             if (!rel.Contains('/') && ChangeRules.GeneratedPlugins.Contains(rel) || ChangeRules.GeneratedMarkers.Contains(Path.GetFileName(rel)))
                 generatedMarker = true;
@@ -159,8 +161,8 @@ public static class Inventory
             }
             if (!rel.Contains('/'))
             {
-                if (EspHeader.IsPlugin(rel)) plugins.Add(Path.GetFileName(full));
-                else if (rel.EndsWith(".bsa")) archives.Add(Path.GetFileName(full));
+                if (EspHeader.IsPlugin(rel)) plugins.Add(name);
+                else if (rel.EndsWith(".bsa")) archives.Add(name);
             }
         }
         own.Sort(StringComparer.Ordinal);
@@ -168,7 +170,7 @@ public static class Inventory
         lost.Sort(StringComparer.Ordinal);
         var ownFp = Hashing.Lines(own);
         var effFp = lost.Count == 0 ? ownFp : Hashing.Lines(lost.Prepend(ownFp));
-        var meta = ModMeta.Read(dir);
+        var meta = ModMeta.Read(list.Root);
         plugins.Sort(StringComparer.OrdinalIgnoreCase);
         archives.Sort(StringComparer.OrdinalIgnoreCase);
         // the MEDIAN file date (the ranking facts read it): the newest only says when someone last touched one file

@@ -66,12 +66,37 @@ window.Concord = window.Concord || {};
         <div class="b-way" data-way="folder"><b>Already installed? Show Concord its folder</b><div class="small muted">Or drop the folder, or its .exe, on this window.</div>
           <div class="row"><button class="btn" data-b-toolfolder="${id}">Choose the folder&hellip;</button><button class="btn ghost" data-b-settool="${esc(setName(id))}" title="${esc(t.exe)}">Pick the .exe&hellip;</button></div></div></div></div>`;
   }
+  // ---------- a newer version, and the version before (0.2.4): row.update of setup --json ----------
+  const never = (o) => (o && o.internet) === "never";
+  const OFF = "Off: your Internet setting is Never.";
+  const off = (o) => never(o) ? ' disabled aria-disabled="true"' : "";
+  // the button for a version Concord can put in, else where it is
+  const updateBtn = (id, u, o) => u.newer.can ? `<button class="btn primary" data-b-toolupdate="${id}"${off(o)}>Update</button>` : ext(u.newer.page, `${TOOLS[id].label} ${u.newer.version}`).replace("<a ", '<a class="btn" ');
+  function newer(id, row, o) {
+    const u = row && row.update;
+    if (!u) return "";
+    const nw = u.newer, last = u.tried ? `Concord tried ${esc(C.util.day(u.tried))} and got no usable answer from GitHub.` : u.looked ? `Concord last looked ${esc(C.util.day(u.looked))}.` : "Concord has not looked yet.";
+    const line = !nw ? "" : `<div data-part="tool-newer-is"><b>${esc(u.line)}</b> ${updateBtn(id, u, o)}<div class="small muted">${nw.can
+      ? `${never(o) ? OFF + " " : ""}${size(nw.size)}, from ${esc(host(nw.from))}. Concord makes sure the file is exactly the one GitHub lists and tries it once before it takes the place of yours. It may be newer than the version Concord was tested with. Your version is kept and your settings stay. Where the new version replaces a settings file you changed, yours lies beside it.`
+      : `${esc(String(nw.why || "").replace(/\.$/, ""))}.`}${u.note ? ` ${esc(u.note)}.` : ""}</div></div>`;
+    const back = u.before == null ? "" : `<button class="btn ghost" data-b-toolback="${id}">${u.before_is_newer ? `Use ${esc(u.before || "the newer version")} again` : `Go back to the version before${u.before ? ` (${esc(u.before)})` : ""}`}</button>`;
+    return `<div class="b-newer" data-part="tool-newer" data-for="${id}"${nw ? ' data-state="newer"' : ""}>${line}
+      <div class="row">${back}<button class="btn ghost" data-b-toollook="${id}"${off(o)}>Look for newer versions</button><span class="small muted">${last}${never(o) ? " " + OFF : ""}</span></div></div>`;
+  }
+  // Home: one calm line for each program with a newer version
+  const LINES = ["housecarl", "wham"];
+  function newerLines(setup, internet) {
+    const o = { internet }, rows = ((setup && setup.checks) || []).filter((r) => LINES.includes(r.id) && r.status !== "off" && r.status !== "missing" && r.update && r.update.newer);
+    return rows.map((r) => `<div class="panel small row nowrap-row" role="status" data-part="tool-newer-line" data-for="${esc(r.id)}">${badge("grey", "Newer version")} <span class="grow1">${esc(r.update.line)}${
+      r.update.newer.can ? never(o) ? ` ${OFF}` : " One press updates it. Your version is kept." : ` ${esc(String(r.update.newer.why || "").replace(/\.$/, ""))}.`}</span>${updateBtn(r.id, r.update, o)}</div>`).join("");
+  }
+
   // open while the program is missing, folded behind one line once it is there
   function ways(name, row, opts) {
     const id = toolId(name);
     if (!TOOLS[id]) return "";
     const html = box(id, row, opts);
-    return runtimeLine(row && row.runtime, opts && opts.mode) + (opts && opts.there ? `<details class="b-fold small" data-part="ways-more"><summary class="muted pointer">Use another copy</summary>${html}</details>` : html) + toolDropMsg(id);
+    return runtimeLine(row && row.runtime, opts && opts.mode) + newer(id, row, opts) + (opts && opts.there ? `<details class="b-fold small" data-part="ways-more"><summary class="muted pointer">Use another copy</summary>${html}</details>` : html) + toolDropMsg(id);
   }
 
   // ---------- what the host said ----------
@@ -96,7 +121,53 @@ window.Concord = window.Concord || {};
     return b;
   }
   const clear = (b) => { if (b.closest("#modal")) B.closeModal(); else b.innerHTML = ""; };
-  const redraw = () => { B.forgetSetup(); if (wired && wired.onSet) wired.onSet(); };
+  const redraw = () => { B.forgetSetup(); if (wired && wired.onSet) wired.onSet(); else if (C.app && C.app.toolsSet) C.app.toolsSet(); };
+  // after an update or a way back: the page with tool rows asks again, and Home's rows are read again behind it (one look for both)
+  const redrawAll = () => { answer = null; const row = wired && wired.onSet; redraw(); if (row && C.app && C.app.setupAgain) C.app.setupAgain(); };
+
+  // what `tools newer` answered goes into the rows Home already has; true when something is new there
+  let answer = null;
+  function takeNewer(j) {
+    answer = j;
+    const rows = ((C.app && C.app.setup) || {}).checks || [];
+    let changed = false;
+    for (const t of (j && j.tools) || []) {
+      const row = rows.find((r) => r.id === t.name);
+      if (!row) continue;
+      const was = row.update && row.update.newer ? row.update.newer.version : null, is = t.update && t.update.newer ? t.update.newer.version : null;
+      if (was !== is) changed = true;
+      row.update = t.update;
+    }
+    return changed;
+  }
+  // state\\setup.json was read again (a scan, another page): it may be older than that answer
+  function keepNewer() {
+    for (const t of (answer && answer.tools) || []) {
+      const row = ((C.app.setup || {}).checks || []).find((r) => r.id === t.name);
+      if (row && t.update && (!row.update || String(row.update.looked || "") < String(t.update.looked || ""))) row.update = t.update;
+    }
+  }
+  // By itself, once for each start of the window: concord.exe asks GitHub at most once a day, and only when the Internet
+  // setting is Allow; otherwise it answers with what it knows. A stopped or an older concord.exe says nothing here
+  async function quietLook(a) {
+    const app = C.app || {}, rows = (app.setup && app.setup.checks) || [];
+    if (!app.info || !app.info.workspace || !rows.some((r) => LINES.includes(r.id) && (r.status === "ok" || r.status === "warn"))) return false;
+    if (a.kind === "bridge" && !(app.info.capabilities || []).includes("tools-update")) return false;
+    let r;
+    try { r = await a.call(["tools", "newer", "--json"], { online: (app.settings || {}).internet === "allow" }); } catch { return false; }
+    let j = null;
+    try { j = JSON.parse(r.stdout); } catch { return false; }
+    return takeNewer(j);
+  }
+  // the buttons work on every page (Home has the line too), so one listener for the window
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest("[data-b-toolupdate],[data-b-toolback],[data-b-toollook]");
+    if (!b || b.disabled || !installer()) return;
+    const ctx = Object.assign(installCtx(C.app.a), { rerender: redrawAll }), d = b.dataset;
+    if (d.bToolupdate) installer().update(ctx, TOOLS[d.bToolupdate].label);
+    else if (d.bToolback) installer().back(ctx, TOOLS[d.bToolback].label);
+    else installer().lookNewer(ctx);
+  });
 
   // the install dialogs (full/install/page.js) over whatever page is open
   const installer = () => C.full && C.full.install;
@@ -188,5 +259,5 @@ window.Concord = window.Concord || {};
     a.on("drop", (d) => { show(false); if (!wired) onDrop(a, d); });
   }
 
-  Object.assign(B, { TOOLS, toolId, ways, runtimeLine, toolDropMsg, toolRefused: (tool, why) => refused(toolId(tool), why), wireToolDrop, dropAnywhere });
+  Object.assign(B, { TOOLS, toolId, ways, newerLines, takeNewer, keepNewer, quietLook, redrawTools: () => { if (wired) redraw(); }, runtimeLine, toolDropMsg, toolRefused: (tool, why) => refused(toolId(tool), why), wireToolDrop, dropAnywhere });
 })(window.Concord);

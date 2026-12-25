@@ -408,10 +408,13 @@ public static partial class SessionReport
         return sessions.FirstOrDefault(s => s.Id == which) ?? sessions.FirstOrDefault(s => s.Id.StartsWith(which, StringComparison.Ordinal));
     }
 
-    /// <summary>A time as "HH:mm[:ss]" (on the day of reference), "yyyy-MM-dd HH:mm[:ss]" or "yyyy-MM-dd_HH-mm".</summary>
+    /// <summary>A time as "HH:mm[:ss]" (on the day of reference), "yyyy-MM-dd HH:mm[:ss]" or "yyyy-MM-dd_HH-mm";
+    /// "today" and "yesterday" are the start of that day.</summary>
     public static DateTime? When(string text, DateTime reference)
     {
         text = text.Trim();
+        if (text.Equals("today", StringComparison.OrdinalIgnoreCase)) return reference.Date;
+        if (text.Equals("yesterday", StringComparison.OrdinalIgnoreCase)) return reference.Date.AddDays(-1);
         foreach (var f in new[] { "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd_HH-mm", "yyyy-MM-ddTHH:mm:ss", "yyyy-MM-ddTHH:mm", "yyyy-MM-dd" })
             if (DateTime.TryParseExact(text, f, CultureInfo.InvariantCulture, DateTimeStyles.None, out var t)) return t;
         foreach (var f in new[] { "HH:mm:ss", "HH:mm" })

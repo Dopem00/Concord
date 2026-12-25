@@ -39,6 +39,7 @@ public static class HcCheckTests
         Assert.Equal(8, r.Total, "houseCARL's own total");
         Assert.Contains("counted 8 findings and listed 7", r.Notes.Single(), "the difference is said");
         var (errors, unbound) = HcCheck.Counts(r.Rows);
+        Assert.Equal("record houseCARL could not read", HcCheck.KindWords.GetValueOrDefault("scan_error")?[0], "in words, not \"scan error\"");
         Assert.Equal(2, errors, "dangling + the errors family's scan_error (the scripts family's copy is advisory)");
         Assert.Equal(3, unbound, "nothing settled without scripts / vanilla / carriers");
         Assert.Equal("000800:B.esp", r.Unreadable.Single().FormId, "the unreadable record is named once");

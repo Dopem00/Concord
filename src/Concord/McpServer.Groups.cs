@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Concord.Cli;
 
@@ -19,14 +20,14 @@ public static partial class McpServer
             ["init", "status", "setup", "ignore", "profile", "health"]),
         new("concord_scan", "Read the profile into the workspace. extract, records and hccheck run as a background job unless " +
                             "background=false.",
-            ["extract", "records", "hccheck", "menus", "inventory", "deps", "loot", "dlls", "audio", "nexus", "lookup", "eslifier", "navmesh", "lightid"]),
+            ["extract", "records", "hccheck", "menus", "inventory", "deps", "loot", "dlls", "audio", "nexus", "lookup", "eslifier", "navmesh", "lightid", "lost"]),
         new("concord_look", "Look things up in the workspace data.",
             ["which", "clashes", "place", "dossier", "refs", "pex", "keys", "strings", "controls", "facts", "sheet", "hotkeys", "deadkeys", "report",
-             "papyrus_lint", "assets", "symptom"]),
+             "papyrus_lint", "assets", "symptom", "wontstart", "takeout"]),
         new("concord_logs", "The last game sessions: logs, crashes, saves, hooks, the change ledger.",
             ["session", "crashes", "papyrus", "saves", "cosave", "hooks", "bisect", "ledger", "verify", "logs_where", "logging", "fixit"]),
         new("concord_skyrimnet", "The SkyrimNet layer (S8).", ["skyrimnet", "skyrimnet_budget"]),
-        // the purposes of decisions and release are their titles (and the guard note): the action lines say the rest (concord_next_merge)
+        // the purposes of decisions and release are their titles: the action lines say the rest (concord_next_merge)
         new("concord_decisions", "The user's decisions.",
             ["ask", "settings", "decide", "rules", "live"]),
         new("concord_map", "Feature maps, the map and decision library, the job scan and rankings.",
@@ -34,7 +35,7 @@ public static partial class McpServer
         new("concord_ship", "Delivery, bridges, the Chronicle, in-game tests and Performance mode.",
             ["deliver", "bridge", "chronicle", "test", "perf", "recipe"]),
         new("concord_update", "Update runs (S12), the Nexus update plan, hand edits to redo.", ["update", "updates", "redo", "plugin", "clashes_fix"]),
-        new("concord_release", "Before a release or a deploy. The MO2-write guards only check.",
+        new("concord_release", "Mods on, off, moved; release checks.",
             ["release", "upstream", "deploy", "mo2"]),
         // the SkySteward port (0.2.1): its actions in a group of their own instead of spread over scan, logs, map, update
         // the purpose is the title alone: the action list says the rest (room under the cap for patches args, concordquick2_1221)
@@ -46,24 +47,27 @@ public static partial class McpServer
     private static readonly Dictionary<string, string> Lines = new()
     {
         ["init"] = "make or reopen the workspace of one MO2 profile (instance=, profile=)",
-        ["status"] = "workspace summary, what to run next",
-        ["health"] = "one summary: crashes, plugins, saves, updates, logging",
-        ["setup"] = "S0 preflight: required and optional tools",
+        ["status"] = "what is done, what to run next",
+        ["health"] = "one summary of all checks",
+        ["setup"] = "required and optional tools",
         ["ignore"] = "mods every analysis leaves out (mods=)",
-        ["profile"] = "what every mod is and whether it needs a map",
+        ["profile"] = "what each mod is, if it needs a map",
         ["extract"] = "inventory + deps + per-mod catalog (force=)",
         ["records"] = "quests, dialogue, attachments through houseCARL (force=)",
-        ["hccheck"] = "houseCARL check: dangling refs, masters, unbound properties, dark faces",
+        ["hccheck"] = "needs houseCARL: dark faces, broken links, missing masters, unbound properties",
         ["menus"] = "decompiled SkyUI MCM menus",
         ["inventory"] = "virtual Data folder and what changed",
         ["deps"] = "dependency graph and health",
-        ["loot"] = "LOOT masterlist messages and dirty edits",
+        ["loot"] = "LOOT messages, dirty edits",
         ["lightid"] = "IDs too high for a light master",
+        ["lost"] = "emptied script settings",
         ["dlls"] = "SKSE plugin runtime check",
-        ["symptom"] = "causes of a symptom (filter=)",
+        ["symptom"] = "causes of what the player sees: purple things, no sound (filter=)",
+        ["wontstart"] = "why the game does not open",
+        ["takeout"] = "what needs a mod, what it leaves in a save (mod=)",
         ["audio"] = "sound files the game may not play",
         ["nexus"] = "Nexus page facts per mod (refresh=)",
-        ["patches"] = "yours, or args=[...]: find MOD MOD, search, wham, age, track",
+        ["patches"] = "local: yours; or args=[...]: find MOD MOD, search, wham, age, track, status",
         ["lookup"] = "Nexus: who has a file, who needs a mod",
         ["eslifier"] = "plugin slots, ESL picks; ESLifier's output",
         ["navmesh"] = "stamps for the navmesh generator; is its patch out of date",
@@ -87,14 +91,14 @@ public static partial class McpServer
         ["hooks"] = "Address Library hook map and clashes (id=, dll=)",
         ["bisect"] = "what changed between a good and a bad session (good=, bad=)",
         ["ledger"] = "the change ledger",
-        ["installs"] = "install history from Concord Capture",
+        ["installs"] = "needs Concord Capture",
         ["verify"] = "Concord's packages against the profile and the last logs",
         ["fixit"] = "what to fix",
         ["logs_where"] = "log folders used and why (my_games=)",
         ["logging"] = "crash logger, log folders, Papyrus logging (fix=: the lines to set)",
         ["skyrimnet"] = "",
         ["ask"] = "the questionnaire",
-        ["settings"] = "find, set, change, undo a setting (name=, value=)",
+        ["settings"] = "find; change, undo by id (name=, value=); set",
         ["refs"] = "who references a script, event, key, plugin or form (name=)",
         ["deadkeys"] = "settings keys nothing reads",
         ["papyrus_lint"] = "Papyrus Pitfalls + speed patterns",
@@ -104,11 +108,11 @@ public static partial class McpServer
         ["release"] = "privacy, licences, zip layout, shipped DLL = tagged source",
         ["redo"] = "hand edits an update undoes",
         ["plugin"] = "plugin copy vs its update; write",
-        ["clashes_fix"] = "put a mod's lost values back",
-        ["catalog"] = "saved Nexus pages: list, search, a page's files and history",
+        ["clashes_fix"] = "put a mod's lost values or land back",
+        ["catalog"] = "saved Nexus pages: status, search, page, history (args=[...])",
         ["upstream"] = "findings in other authors' mods: permission, package, message, sent state",
         ["deploy"] = "a deploy list's sha256 against live; MO2-write guard",
-        ["mo2"] = "MO2 write: lock, backup, what changed, rollback; set: on, off, moved; queue: batch install",
+        ["mo2"] = "MO2 write: lock, backup, what changed, rollback; set: on, off, moved; undo; queue: install mods",
         ["decide"] = "per-setting decisions (S6)",
         ["rules"] = "the rules every stage reads",
         ["live"] = "MCM menus of the RUNNING game",
@@ -131,7 +135,7 @@ public static partial class McpServer
     [
         ("detail", "summary|full", "summary (default) ~1,500; full 20,000", false),
         ("background", "boolean", "Run as a job (see jobs)", false),
-        ("confirm", "string", "Token of a refused outside write, after the user's yes (needs CONCORD_APPROVE_IN_CHAT=1)", false),
+        ("confirm", "string", "The token a refusal printed, after the user's yes", false),
         ("topic", "string", "help: an action", false),
     ];
 
@@ -145,9 +149,9 @@ public static partial class McpServer
         ["mods"] = "MO2 mod folder names.",
         ["mod"] = "One MO2 mod folder name.",
         ["filter"] = "Words to look for.",
-        ["file"] = "A file (rules: general|jobs|ranking|questions|bridge-guards).",
+        ["file"] = "A file.",
         ["ids"] = "Ids (bridges, Chronicle types, tests).",
-        ["id"] = "One id (question, rule, bridge or Chronicle type, hook).",
+        ["id"] = "One id.",
         ["to"] = "A profile or folder to write to (ledger between: a time).",
         ["all"] = "Every mod or item instead of named ones.",
         ["full"] = "No size cap.",
@@ -254,7 +258,7 @@ public static partial class McpServer
         {
             var subs = actions.Where(a => a.Command == c && a.SubValue != null).Select(a => a.SubValue!).ToList();
             var line = Lines[c].Length > 0 ? ": " + Lines[c] : "";
-            if (c == g.Name[8..]) parts.Add(string.Join("|", subs) + line);
+            if (c == g.Name[8..] && subs.Count > 0) parts.Add(string.Join("|", subs) + line);
             // another command's sub-actions are in the action enum already ("ledger show"): its name alone here keeps
             // tools/list under 33,000 (concord_next_merge)
             else parts.Add(Shown(c) + line);
@@ -339,6 +343,7 @@ public static partial class McpServer
         var name = Text(args["action"]) ?? "";
         // the old form of a tool this group is named after: concord_map action=status = "map status"
         var named = g.Name[8..];
+        if (g.Commands.Contains(CliForms.GetValueOrDefault(name) ?? "")) name = CliForms[name];
         var action = actions.FirstOrDefault(a => a.Name == name)
                      ?? actions.FirstOrDefault(a => a.SubValue != null && $"{Shown(a.Command)} {a.SubValue}" == name)
                      ?? actions.FirstOrDefault(a => a.Command == named && a.SubValue == name);
@@ -346,7 +351,7 @@ public static partial class McpServer
             (bare.Schema["required"] as JsonArray ?? []).All(r => r!.GetValue<string>() != SubArgOf(bare)))
             action = new(name, name, bare, null, null);
         if (action == null)
-            return (null, args, $"action '{name}' is not one of {group}'s ({string.Join(", ", actions.Select(a => a.Name).Concat(OwnActions(group)))})");
+            return (null, args, $"action '{name}' is not one of {group}'s{Elsewhere(group, name) ?? $" ({string.Join(", ", actions.Select(a => a.Name).Concat(OwnActions(group)))})"}");
         var own = new JsonObject();
         var props = action.Tool.Schema["properties"]!.AsObject();
         foreach (var (k, v) in args)
@@ -359,6 +364,31 @@ public static partial class McpServer
         }
         if (action.SubArg != null) own[action.SubArg] = action.SubValue;
         return (action, own, Invalid(action.Tool.Schema, own) ?? Unmet(action.Tool, own));
+    }
+
+    /// <summary>Commands whose second word the tool fixes: the CLI's form ("updates plan") is taken as their action too.</summary>
+    private static readonly Dictionary<string, string> CliForms = new(StringComparer.Ordinal)
+    {
+        ["updates plan"] = "updates", ["release check"] = "release", ["clashes read"] = "clashes", ["assets budget"] = "assets",
+        ["skyrimnet budget"] = "skyrimnet_budget", ["logs where"] = "logs_where",
+    };
+
+    /// <summary>Where an action this group does not have is: another tool's (it moved, or was looked for in the wrong one), or an
+    /// action with command-line words behind it ("symptom npc-no-attack"). The call is named, never made: the two tools' hints differ.
+    /// Null when no tool knows it.</summary>
+    private static string? Elsewhere(string group, string name)
+    {
+        static string Call(string tool, string action) => $"{tool} action={(action.Contains(' ') ? $"\"{action}\"" : action)}";
+        // the second word of this tool's own actions ("check"): those, not another tool's action of that name
+        if (Grouped[group].Actions.Where(a => a.Name.EndsWith(" " + name, StringComparison.Ordinal)).Select(a => $"\"{a.Name}\"").ToList() is { Count: > 0 } mine)
+            return ": here it is action=" + string.Join(" or ", mine);
+        foreach (var (tool, (g, actions, _)) in Grouped)
+            if (tool != group && name != "help" && (actions.Any(a => a.Name == name) || g.Commands.Contains(name) || OwnActions(tool).Contains(name)))
+                return ": call " + Call(tool, name);
+        foreach (var (tool, (_, actions, _)) in Grouped.OrderBy(x => x.Key != group))
+            if (actions.Where(a => name.StartsWith(a.Name + " ", StringComparison.Ordinal)).MaxBy(a => a.Name.Length) is { } a)
+                return $": call {Call(tool, a.Name)} (arguments: {string.Join(", ", a.Tool.Schema["properties"]!.AsObject().Select(p => p.Key).Where(p => p != a.SubArg))})";
+        return null;
     }
 
     /// <summary>What the server's own actions do (they run no CLI command).</summary>
@@ -391,17 +421,23 @@ public static partial class McpServer
                       actions.FirstOrDefault(a => a.Name == topic)?.Command;
         if (command == null) return $"no action '{topic}' in {group} (commands: {string.Join(", ", g.Commands)})";
         var t = Tools.First(x => x.Name == "concord_" + command);
-        var sb = new StringBuilder($"== {command} (also callable as {t.Name})\n{t.Description}\narguments:\n");
+        // the texts write a command's own form (action=begin); this tool takes it with the command's name (action="mo2 begin")
+        var subs = actions.Where(a => a.Command == command && a.SubValue != null).Select(a => a.SubValue!).OrderByDescending(v => v.Length).ToList();
+        var any = "(?:" + string.Join("|", subs.Select(Regex.Escape)) + ")";
+        string Own(string s) => subs.Count == 0 || command == g.Name[8..] ? s
+            : Regex.Replace(s, $"(?<!concord_[a-z_]+ )action=(\"?)({any}(?: ?[|/] ?{any}(?![\\w-]))*)\\1(?![\\w-])",
+                m => "action=" + Regex.Replace(m.Groups[2].Value, any, v => $"\"{Shown(command)} {v.Value}\""));
+        var sb = new StringBuilder($"== {command} (also callable as {t.Name})\n{Own(t.Description)}\narguments:\n");
         var req = (t.Schema["required"] as JsonArray ?? []).Select(x => x!.GetValue<string>()).ToHashSet();
         foreach (var (k, p) in t.Schema["properties"]!.AsObject())
         {
             var type = p!["enum"] is JsonArray e ? string.Join("|", e.Select(x => x!.GetValue<string>()))
                 : p["type"]?.GetValue<string>() == "array" ? "list of strings" : p["type"]?.GetValue<string>();
             var how = k == SubArgOf(t) ? " - in this tool: action=\"" + (command == g.Name[8..] ? "" : Shown(command) + " ") + "<value>\"" : "";
-            sb.Append($"  {k} ({type}{(req.Contains(k) ? ", required" : "")}): {p["description"]}{how}\n");
+            sb.Append($"  {k} ({type}{(req.Contains(k) ? ", required" : "")}): {Own(p["description"]!.GetValue<string>())}{how}\n");
         }
         foreach (var n in Needs.Where(n => n.Tool == t.Name))
-            sb.Append($"  needs: {(n.When.Length == 0 ? "always" : n.When + (n.Values != null ? "=" + string.Join("|", n.Values) : ""))} -> {n.Needs.Replace("|", " or ")}\n");
+            sb.Append($"  needs: {(n.When.Length == 0 ? "always" : Own(n.When + (n.Values != null ? "=" + string.Join("|", n.Values) : "")))} -> {n.Needs.Replace("|", " or ")}\n");
         return sb.ToString().TrimEnd();
     }
 }

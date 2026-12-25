@@ -30,7 +30,7 @@ public static partial class Program
         if (o.ContainsKey("check"))
         {
             if (a.Count != 1) return Fail("usage: concord instances --check PATH [--json] - one folder, or ModOrganizer.exe / .ini from it");
-            var found = InstanceHints.Find(picked: picked).Instances;
+            var found = InstanceHints.Find(picked: picked, program: AppContext.BaseDirectory).Instances;
             var v = FolderCheck.Check(a[0], found.Select(i => i.Path).ToList());
             if (found.FirstOrDefault(i => FolderCheck.Same(i.Path, v.Use ?? v.Path))?.Title is { } title) v = v with { Title = title };
             if (json) Console.WriteLine(Json.Serialize(v));
@@ -43,7 +43,7 @@ public static partial class Program
             return 0;
         }
         if (a.Count > 0) return Fail("usage: concord instances [--json] [--picked \"A;B\"] | instances --check PATH [--json]");
-        var list = InstanceHints.Find(picked: picked);
+        var list = InstanceHints.Find(picked: picked, program: AppContext.BaseDirectory);
         if (json)
         {
             Console.WriteLine(Json.Serialize(list));
@@ -64,6 +64,7 @@ public static partial class Program
                 "global" => "MO2's own list of instances",
                 "nxmhandler" => "MO2's Nexus link setting",
                 "wabbajack" => "Wabbajack's list of installs",
+                "around" => "Concord's own folder, which lies in it",
                 _ => "picked before",
             }));
             sb.AppendLine($"  {(i.Check.Verdict == "ok" ? "" : $"[{i.Check.Verdict}] ")}{i.Path}{(i.Title != null ? $" ({i.Title})" : "")} - found by {by}");
@@ -83,6 +84,8 @@ public static partial class Program
     /// --json or --mode also the checklist per mode (state\checklist.json). --json prints only JSON.</summary>
     private static int RunSetupChecklist(Workspace ws, Dictionary<string, string> o)
     {
+        // a tool update that was cut off is put right before anything looks for the tools
+        foreach (var n in ToolInstall.RecoverAll()) if (!o.ContainsKey("json")) Console.WriteLine($"note: {n}");
         var inst = new Instance(ws.Config.Instance);
         var pre = Preflight.Run(inst, ws.Config.Profile, ws);
         Json.Write(Path.Combine(ws.StateDir, "setup.json"), pre);
@@ -90,7 +93,8 @@ public static partial class Program
         var apps = (o.GetValueOrDefault("apps") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         Checklist c;
         try { c = Checklist.Build(pre, inst, o.GetValueOrDefault("mode"), AiApps.Detect(), apps, ConcordExe(),
-                Mo2Button.Row(Mo2Button.Find(inst, AppEnv.Current()), AppEnv.Current(), Mo2Button.Source, WindowExe())); }
+                Mo2Button.Row(Mo2Button.Find(inst, AppEnv.Current()), AppEnv.Current(), Mo2Button.Source, WindowExe()),
+                Connect.CodexGuideOld(AppEnv.Current(), Path.Combine(ToolFinder.ConcordDir, "plugin"))); }
         catch (ArgumentException e) { return Fail(e.Message); }
         c.Counts = Checklist.CountsOf(() => ws.OpenProfile(inst));
         Json.Write(Path.Combine(ws.StateDir, "checklist.json"), c);

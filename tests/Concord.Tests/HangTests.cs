@@ -58,6 +58,9 @@ public static class FakeHouseCarl
             Console.Error.WriteLine($"fake houseCARL: {method} -> {m}");
             switch (m)
             {
+                case "list":
+                    if (!List(id, msg!["params"]!["name"]!.GetValue<string>(), msg["params"]!["arguments"]!.AsObject())) return 3;
+                    break;
                 case "hang": Thread.Sleep(Timeout.Infinite); break;
                 case "busy": for (var x = 0L; ; x++) if (x == long.MaxValue) Console.Write(""); // never answers
                 case "bound":
@@ -75,6 +78,59 @@ public static class FakeHouseCarl
         }
         return 0;
     }
+
+    /// <summary>"list": plugins by what is in their name. "Unread": left out of the session, so a question that names it is
+    /// refused whole, one name at a time (houseCARL 2.2.3, 25 Dec); "Odd": refused over it without a name; "Kill": the process
+    /// ends (also over the whole order); "Cut": the answer file ends in the middle of a row; "Half": the last of
+    /// several families refuses. Every other one has one row.
+    /// False: the process ends.</summary>
+    private static bool List(JsonNode id, string tool, JsonObject args)
+    {
+        var records = tool == "housecarl_records";
+        var head = records ? HouseCarlRefusalTests.Heading + "\n  error: " : "error: ";
+        List<string> Names(JsonNode? list) => (list as JsonArray)?.Select(n => n!.GetValue<string>())
+            .SelectMany(n => n.StartsWith('@') ? File.ReadAllLines(n[1..]) : [n]).Where(n => n.Length > 0).ToList() ?? [];
+        var whole = args["plugins"] == null;
+        var named = Names(args["plugins"] is JsonObject o ? o["names"] : args["plugins"]);
+        var ids = Names(args["formids"] ?? args["seeds"]);
+        void Refuse(string why) => Answer(id, new JsonObject { ["isError"] = true, ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = head + why }) });
+        if (Environment.GetEnvironmentVariable(KillAllVar) == "1") return false;
+        if (named.Find(n => n.Contains("Unread")) is { } bad)
+        {
+            // several families: each refuses in its own section, and the call is no error (houseCARL 2.2.3)
+            if (args["findings"] is JsonArray { Count: > 1 } families)
+            {
+                var said = "check — derived-findings sweep\nfindings= answered for NO family: every family this call selected refused. It did NOT answer for: x\n" +
+                           string.Concat(families.Select(f => $"\n[{f}] a heading\nplugin '{bad}' was excluded from this session because it could not be parsed (Mutagen could not read it through) — Mutagen read 4 record(s) before it stopped: Unexpected data\n"));
+                Answer(id, new JsonObject { ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = said }) });
+                return true;
+            }
+            Refuse($"plugin '{bad}' was excluded from this session: Mutagen could not read it through — Mutagen read 4 record(s) before it stopped: {(bad.Contains("Busy") ? "it is being used by another process" : "Unexpected data")}");
+            return true;
+        }
+        var touched = ids.Count > 0 ? ids : named;
+        if (whole && Environment.GetEnvironmentVariable(KillWholeVar) == "1" || touched.Any(n => n.Contains("Kill"))) return false;
+        if (touched.Any(n => n.Contains("Odd"))) { Refuse("Object reference not set to an instance of an object."); return true; }
+        var rows = new List<string>();
+        foreach (var n in touched)
+            rows.Add(records
+                ? new JsonObject { ["formid"] = $"000800:{n}", ["type"] = "Quest", ["editorid"] = "Q" + n, ["winner"] = n, ["fields"] = new JsonArray(new JsonObject { ["path"] = "VirtualMachineAdapter.Scripts[0].Name", ["value"] = "S" + n }) }.ToJsonString()
+                : new JsonObject { ["family"] = args["findings"]![0]!.GetValue<string>(), ["class"] = "dangling", ["plugin"] = n[(n.IndexOf(':') + 1)..], ["formid"] = n.Contains(':') ? n : $"000800:{n}", ["target"] = $"000900:Gone{n.Length}.esp" }.ToJsonString());
+        if (args["to_file"]?.GetValue<string>() is { } to)
+        {
+            var text = string.Join("\n", rows.Prepend(new JsonObject { ["housecarl_artifact"] = 1, ["tool"] = tool, ["epoch"] = "e1", ["total"] = rows.Count, ["row_count"] = rows.Count }.ToJsonString())) + "\n";
+            File.WriteAllText(to, touched.Any(n => n.Contains("Cut")) ? text[..^20] : text);
+        }
+        // "Half": the last family refuses, the others answer, and the call is no error
+        var half = !records && args["findings"] is JsonArray { Count: > 1 } several && touched.Any(n => n.Contains("Half")) ? several[^1]!.ToString() : null;
+        Answer(id, new JsonObject { ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = half == null ? "{\"groups\":[{\"key\":\"QUST\",\"count\":1}]}"
+            : $"check — derived-findings sweep\nfindings= selected, and this response answers for: errors. It did NOT answer for: {half} — that family's own section states why, and its findings are absent rather than clean.\n\n[errors] a heading\n1 finding\n\n[{half}] a heading\n{(touched.Find(n => n.Contains("Lone")) is { } lone ? $"plugin '{lone}' was excluded from this session: Unexpected data" : "no such folder")}\n" }) });
+        return true;
+    }
+
+    /// <summary>"list": the process ends over a question about the whole order.</summary>
+    public const string KillAllVar = "CONCORD_FAKE_HOUSECARL_KILL_ALL";
+    public const string KillWholeVar = "CONCORD_FAKE_HOUSECARL_KILL_WHOLE";
 
     private static void Answer(JsonNode id, JsonObject result)
     {
@@ -208,6 +264,22 @@ public static class HangTests
         var e = Assert.NotNull(error, "a call that never ends fails");
         Assert.Contains("did not answer within 4 s", e, "the wall of the part, not 30 minutes");
         Assert.True(looks is > 0 and <= 12, $"at 4 s, two looks a second ({looks} looks)");
+    }
+
+    [Test]
+    public static void With_more_time_neither_the_timeout_nor_the_silence_ends_it_early()
+    {
+        var before = Environment.GetEnvironmentVariable("CONCORD_HC_WAIT_S");
+        try
+        {
+            Environment.SetEnvironmentVariable("CONCORD_HC_WAIT_S", "8");
+            Assert.Contains("did not answer within 8 s", Assert.NotNull(Call("busy", 300, TimeSpan.FromSeconds(2)).Error, "it still ends"), "the longer wait");
+            Environment.SetEnvironmentVariable("CONCORD_HC_WAIT_S", "32");
+            var (error, _, seconds, _) = Call("hang", 1, TimeSpan.FromSeconds(60));
+            Assert.NotNull(error, "a hang still ends");
+            Assert.True(seconds >= 8, $"after a quarter of it, not after 1 s ({seconds:0} s)");
+        }
+        finally { Environment.SetEnvironmentVariable("CONCORD_HC_WAIT_S", before); }
     }
 
     [Test]

@@ -39,11 +39,13 @@ public static class CommandLineTests
         new(["tools", "remove", "resaver", "--json"]), new(["tools", "set", "logs", "{logs}"]), new(["tools", "forget", "resaver"]),
         new(["tools", "open", "resaver", "--json"], "opens a folder window on this PC"),
         new(["tools", "get", "housecarl", "--dry-run", "--json"]), new(["tools", "get", "housecarl", "--json"], "downloads a program"), new(["tools", "get", "housecarl", "--json", "--update"], "downloads a program"),
+        new(["tools", "newer", "--json"]), new(["tools", "update", "housecarl", "--dry-run", "--json"]), new(["tools", "update", "housecarl", "--json"], "downloads a program"),
+        new(["tools", "back", "housecarl", "--dry-run", "--json"]), new(["tools", "back", "housecarl", "--json"]),
         new(["decide", "show", "--json"]), new(["pin", "list"]), new(["pin", "check"]), new(["redo", "show"]), new(["redo", "check"]), new(["redo", "list"]),
         new(["devbench", "status", "--json"]), new(["devbench", "run", "a-test", "--json", "--set", "a=1"], Game),
         new(["perf", "status", "--json"]), new(["perf", "explain"]), new(["perf", "on", "--until-exit", "--elevated"], Game), new(["perf", "off"], Game), new(["perf", "ab", "--log", "x.csv", "--arm", "A", "--note", "n"], Game),
         new(["test", "plan"]), new(["test", "export"]),
-        new(["patches", "local"]), new(["patches", "find", "Mod A", "Mod B"]), new(["patches", "find", "Mod A", "Mod B", "--refresh"]), new(["patches", "pool"]), new(["patches", "fomod"]), new(["patches", "facts", "--out", "facts-1.json"]),
+        new(["patches", "local"]), new(["patches", "find", "Mod A", "Mod B"]), new(["patches", "find", "Mod A", "Mod B", "--refresh"]), new(["patches", "status", "--json"]), new(["patches", "refresh"]), new(["patches", "refresh", "--run-xedit"]), new(["patches", "refresh", "--apply"]), new(["patches", "refresh", "--apply", "--shown", "0123456789abcdef"]), new(["patches", "changes", "--json"]), new(["patches", "undo", "20261224-101600-a7b8", "--apply"]), new(["patches", "pool"]), new(["patches", "fomod"]), new(["patches", "facts", "--out", "facts-1.json"]),
         new(["patches", "age", "--facts", "{ws}\\state\\facts-1.json", "--master", "A.esp", "--out", "age-1.json"]), new(["patches", "compare", "--current", "s.json"]),
         new(["patches", "search", "--pair", "A.esp=12=Mod A", "--pair", "B.esp=34=Mod B"]), new(["patches", "candidates", "build"]),
         new(["patches", "candidates", "mark", "candidates.json", "--pair", "A.esp", "B.esp", "--file", "P.esp", "--status", "verified", "--by", "you (Concord Desktop)", "--what", "a test", "--evidence", "https://www.nexusmods.com/skyrimspecialedition/mods/12"]),
@@ -57,7 +59,7 @@ public static class CommandLineTests
         new(["connect", "codex", "--part", "server", "--dry-run", "--json"]), new(["connect", "codex", "--part", "guide", "--agents-note", "--dry-run", "--json"]), new(["connect", "claude-code", "--part", "server", "--replace", "--dry-run", "--json"]), new(["connect", "codex", "--part", "guide", "--undo", "--dry-run", "--json"]), new(["connect", "claude-desktop", "--print"]),
         new(["connect", "codex", "--part", "server", "--yes", "--json"], "changes an AI app's settings"),
         // 0.2.1's commands
-        new(["lightid"]), new(["lightid", "--json"]), new(["place", "Riverwood", "--json"]), new(["place", "5,-3", "--world", "Skyrim", "--json"]), new(["place", "--crash", "--json"]), new(["place", "--save", "--json"]), new(["health"]), new(["health", "--json"]), new(["health", "plan", "--json"]),
+        new(["lightid"]), new(["lightid", "--json"]), new(["lost"]), new(["lost", "--json"]), new(["place", "Riverwood", "--json"]), new(["place", "5,-3", "--world", "Skyrim", "--json"]), new(["place", "--crash", "--json"]), new(["place", "--save", "--json"]), new(["health"]), new(["health", "--json"]), new(["health", "plan", "--json"]),
         new(["logs", "check"]), new(["logs", "fix", "papyrus-on"]), new(["logs", "fix", "papyrus-off"]),
         new(["ledger", "since-good", "--json"]), new(["ledger", "since-good", "--json", "--since", "good"]), new(["ledger", "mark-good"]), new(["ledger", "mark-good", "--note", "a test"]),
         new(["ledger", "repair", "--notes", "{notes}", "--dry-run"]), new(["ledger", "repair", "--notes", "{notes}"]),
@@ -86,6 +88,8 @@ public static class CommandLineTests
         new(["clashes", "decide", "later", "--mod", "A", "--card", "loses|look|Plugin.esp|REFR"]), new(["clashes", "fix", "--mod", "A", "--record", "0A93B4:Skyrim.esm", "--dry-run", "--json"]), new(["clashes", "fix", "--mod", "A", "--record", "0A93B4:Skyrim.esm", "--yes", "--json"]),
         new(["clashes", "fix", "--mod", "A", "--card", "loses|look|Plugin.esp|REFR", "--allow-overwrite", "--yes", "--json"]),
         new(["clashes", "fix", "--drop", "--mod", "A", "--record", "0A93B4:Skyrim.esm", "--yes", "--json"]),
+        new(["land", "look"]), new(["land", "look", "--dry-run", "--json"]), new(["land", "look", "--allow-overwrite", "--json"]), new(["land", "look", "--yes", "--json"]), new(["land", "status", "--json"]), new(["land", "pick", "--cell", "009751:Skyrim.esm;009752:Skyrim.esm", "--mod", "A", "--use", "--json"]),
+        new(["land", "pick", "--cell", "009751:Skyrim.esm", "--keep", "--json"]), new(["land", "pick", "--cell", "009751:Skyrim.esm", "--clear", "--json"]),
         new(["settings", "page", "--json"]), new(["settings", "change", "config:skse/plugins/a.ini#Main.fRain", "--value", "2", "--json"]), new(["settings", "change", "config:skse/plugins/a.ini#Main.fRain", "--value", "2", "--apply", "--json"]),
         new(["settings", "changes", "--json"]), new(["settings", "undo", "20261222-120000-a1b2"]), new(["settings", "undo", "20261222-120000-a1b2", "--apply"]), new(["settings", "reapply", "--json"]), new(["settings", "reapply", "--apply", "--json"]),
         new(["settings", "export", "--json"]), new(["settings", "compare", "--file", "{recipes}", "--json"]),
@@ -114,7 +118,7 @@ public static class CommandLineTests
     /// <summary>The words a command says when it does not take an option (or a command line) it was given.</summary>
     private static readonly Regex NotTaken = new(@"--?[\w-]+'? is not an? .*option|is not an option|unknown option|unknown command|needs a value|takes --.* only|usage: concord ", RegexOptions.IgnoreCase);
 
-    private static string? Repo()
+    internal static string? Repo()
     {
         for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
             if (File.Exists(Path.Combine(d.FullName, "src", "Concord", "Concord.csproj"))) return d.FullName;
@@ -260,7 +264,7 @@ public static class CommandLineTests
             foreach (Match m in Regex.Matches(text, "\\[\"([a-z-]+)\"(?:, ?\"([a-z][a-z-]*)\")?"))
             {
                 var (cmd, sub) = (m.Groups[1].Value, m.Groups[2].Success ? m.Groups[2].Value : null);
-                if (sub is not (null or "grey") && known.Contains(cmd) && !known.Contains(sub) && !Has(cmd, sub) && cmd != "which" && !(cmd == "setup" && sub == "settings") && !(cmd == "settings" && sub == "copy") && !(cmd == "update" && sub == "hand")) missing.Add($"{cmd} {sub} ({rel})");
+                if (sub is not (null or "grey") && known.Contains(cmd) && !known.Contains(sub) && !Has(cmd, sub) && cmd != "which" && !(cmd == "setup" && sub == "settings") && !(cmd == "settings" && sub == "copy") && !(cmd == "lost" && sub == "partly" && rel.EndsWith("page.js")) && !(cmd == "update" && sub == "hand")) missing.Add($"{cmd} {sub} ({rel})");
             }
             foreach (Match m in Regex.Matches(text, "\"(--[a-z0-9-]+)\""))
                 if (!options.Contains(m.Groups[1].Value) && !host.Contains(m.Groups[1].Value)) missing.Add($"{m.Groups[1].Value} ({rel})");

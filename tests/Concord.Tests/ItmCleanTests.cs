@@ -354,6 +354,20 @@ public static class ItmCleanTests
         Assert.Contains("-D:\"" + Path.Combine(t.Scratch, "w", "Data"), args, "xEdit sees only the scratch Data folder");
     }
 
+    /// <summary>Found with the real xEdit 4.1.5 (25 Dec): in a new folder it opened "A message from the developer" and waited.</summary>
+    [Test]
+    public static void XEditIsToldThatItsMessageWasSeen()
+    {
+        using var t = new Tree("+Orig Mod\n");
+        var work = Path.Combine(t.Scratch, "w");
+        Directory.CreateDirectory(Path.Combine(work, "Data"));
+        // any program that ends by itself: only the files beside it are looked at
+        ItmClean.XEditCleaner(Path.Combine(Environment.SystemDirectory, "hostname.exe"), TimeSpan.FromMinutes(1))(
+            new ItmClean.CleanRequest(Plugin, Path.Combine(work, "Data", Plugin), work, []));
+        Assert.Contains("[DeveloperMessage]", File.ReadAllText(Path.Combine(work, "plugins.sseviewsettings")), "beside plugins.txt, where xEdit looks");
+        Assert.Contains("LastShownOn=46381\r\n", ItmClean.XEditSettings(new DateTime(2026, 12, 25, 17, 0, 0)), "the day as xEdit counts it");
+    }
+
     [Test]
     public static void TheCommandLineLocksOnlyApplyAndUndo()
     {

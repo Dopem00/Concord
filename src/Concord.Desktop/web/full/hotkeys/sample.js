@@ -145,4 +145,13 @@ window.Concord = window.Concord || {};
   });
   S.scenarios.old = (S.scenarios.old || []).concat((files) => { delete files["state\\hotkeys-summary.json"]; });
   S.scenarios.empty = (S.scenarios.empty || []).concat((files) => { delete files["state\\hotkeys-summary.json"]; delete files["state\\hotkeys.json"]; });
+  // no key at all, one mod, and a big list (300 mods, 60 shared keys): hotkeys.chrome.js
+  const only = (files, all, clashes) => Object.assign(files[SUM], { bindings: all.length, keys: new Set(all.map((b) => b.code)).size, all, more: [], clashes, not_known: 0 });
+  S.scenarios["hk-none"] = (S.scenarios["hk-none"] || []).concat((files) => only(files, [], []));
+  S.scenarios["hk-one"] = (S.scenarios["hk-one"] || []).concat((files) => only(files, [files[SUM].all[1]], []));
+  S.scenarios["hk-many"] = (S.scenarios["hk-many"] || []).concat((files) => {
+    const from = files[SUM].all, all = [...Array(300).keys()].map((k) => Object.assign({}, from[k % 2 ? 1 : 2], { code: 2 + k % 60, key_name: C.full.hotkeys.nameOf(2 + k % 60), mod: `Mod ${k} with a rather long name`, setting: `config:skse/plugins/mod${k}.ini#Keys.iKey` }));
+    only(files, all, [...Array(60).keys()].map((k) => ({ code: 2 + k, key_name: all[k].key_name, settled: false, verdict: k % 3 ? "judge" : "clash", contexts: ["always"],
+      bindings: all.filter((b) => b.code === 2 + k).map((b) => ({ mod: b.mod, label: b.label, where: b.where, setting: b.setting, user_set: false, context: "always", proven: true, why: null, help: null, stored: "ini" })) })));
+  });
 })(window.Concord);

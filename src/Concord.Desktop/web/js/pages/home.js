@@ -8,8 +8,6 @@
     const models = await Promise.all(K.list.map(async (c) => ({ card: c, m: await c.load(ctx) })));
     ctx.models = Object.fromEntries(models.map((x) => [x.card.id, x.m]));
     models.sort((p, q) => (K.RANK[p.m.level] - K.RANK[q.m.level]) || (p.card.order - q.card.order));
-    const needs = models.filter((x) => x.m.level === "needs" || x.m.level === "error").length;
-    const look = models.filter((x) => x.m.level === "look").length;
     const dl = ctx.models.dlls;
     const st = ctx.status;
     const noHc = K.houseCarlMissing(ctx), hcOff = C.noHc.isOff(ctx.setup);
@@ -18,7 +16,10 @@
     const internet = (ctx.settings && ctx.settings.internet) || "ask";
     const hidden = C.app.nexusLineHidden;
     let nexusLine = "";
-    if (nx && (!noHc || hcOff) && !hidden && (nx.offline || nx.not_asked)) {
+    if (nx && nx.no_answer && !hidden && internet !== "never") {
+      const at = when(nx.taken, C.app.now());
+      nexusLine = `<div class="panel small row nowrap-row" role="status" data-part="nexus-line">${badge("amber", "Nexus did not answer")} <span class="grow1">Your mods' pages were not looked up.${at ? ` What Concord knows about them is from <b>${esc(at)}</b>.` : ""} Are you online? Ask again later.</span><button class="btn" data-action="refresh-nexus">Ask Nexus again</button><button class="btn ghost" data-action="hide-nexus-line">Not now</button></div>`;
+    } else if (nx && (!noHc || hcOff) && !hidden && (nx.offline || nx.not_asked)) {
       // an offline first check has no date at all (taken ""): "never asked yet", not "are from :" (test_noai finding 2)
       const at = when(nx.taken, C.app.now());
       const age = at ? `Nexus facts on your mods' pages are from <b>${esc(at)}</b>` : "Concord has not asked Nexus about your mods yet";
@@ -37,21 +38,28 @@
         <p>Did you move it? Put it back and press Look again. Did the set-up stop, or did you delete it? Pick your list again: Concord makes a new folder and checks once more. Your own notes and the history in the old folder do not come back.</p>
         <div class="row mt8"><a class="btn primary" href="#setup/mo2">Pick my list again</a><button class="btn" data-action="look-again">Look again</button></div></div>`;
     const more = C.homeExtra ? await C.homeExtra(ctx) : "";
+    const tiles = models.map((x) => ui.cardTile(x.card.tile(x.m, ctx))).join("") + more;
+    // a check that went on without houseCARL says so itself (homeLine)
+    const plug = models.find((x) => x.card.id === "plugins"), left = noHc ? "" : C.noHc.homeLine(C.app.jobs);
+    const found = noHc || empty || left || !plug || plug.m.state !== "ok" ? "" : C.noHc.foundLine(plug.m, plug.card.found(plug.m), C.app.now(), C.app.jobs);
+    // the two counters count the cards below, the full pages' too: as many as stand there in red and in yellow
+    const cards = (cls) => tiles.split(`class="card ${cls}"`).length - 1, needs = cards("urgent"), look = cards("warn");
     return `
-      <div class="hello"><div><h1>Your list at a glance</h1><div class="muted">${empty ? "Nothing is checked yet. Check again reads your list; it changes nothing." : "Most urgent first. Open a card to see what it is, why it matters and what to do."}</div></div><span class="sp"></span>${empty ? "" : `<button class="btn" data-action="health-check">&#x2665; Health check</button>`}</div>
+      <div class="hello"><div><h1>Your list at a glance</h1><div class="muted">${empty ? "Nothing is checked yet. Check my list now reads your list; it changes nothing." : "Most urgent first. Open a card to see what it is, why it matters and what to do."}</div></div><span class="sp"></span>${empty ? "" : `<button class="btn" data-action="health-check">&#x2665; Health check</button>`}</div>
       <div class="summary" data-part="counters">
-        <div class="stat"><div class="n red">${n(needs)}</div><div class="l">need you now</div></div>
-        <div class="stat"><div class="n gold">${n(look)}</div><div class="l">worth a look</div></div>
+        <div class="stat"><div class="n red">${empty ? "&ndash;" : n(needs)}</div><div class="l">${needs === 1 ? "card needs" : "cards need"} you now</div></div>
+        <div class="stat"><div class="n gold">${empty ? "&ndash;" : n(look)}</div><div class="l">${look === 1 ? "card" : "cards"} worth a look</div></div>
         <div class="stat"><div class="n teal">${dl && dl.state === "ok" ? n(dl.fine) : "&ndash;"}</div><div class="l">SKSE plugins fine</div></div>
         <div class="stat"><div class="n">${st && st.mods ? n(st.mods) : "&ndash;"}</div><div class="l">${st && st.paths ? `mods read, ${plural(st.paths, "file")}` : "mods read"}</div></div>
       </div>
       ${noHc && !hcOff ? `<div class="panel small row nowrap-row" role="status" data-part="nohc-line">${badge("amber", "houseCARL not installed")} <span class="grow1">The plugin check is greyed out. Crashes, saves, SKSE plugins and updates work without it. Your MCM menus' hotkeys are off too. Concord asks Nexus itself for the facts on your mods (mods with a very long file list wait for houseCARL).</span>${C.noHc.getIt()}${C.noHc.goWithout()}</div>` : ""}
-      ${noHc ? "" : C.noHc.homeLine(C.app.jobs)}
+      ${C.B && C.B.newerLines ? C.B.newerLines(ctx.setup, (ctx.settings || {}).internet) : ""}
+      ${left}${found}
       ${C.noHc.endLine(C.app.jobs, ctx.setup, C.app.now())}
       ${((st && st.half_done) || []).map((h) => `<div class="panel small row nowrap-row" role="status" data-part="half-done">${badge("amber", "Half done")} <span class="grow1">${esc(h.text)}${h.next ? ` To put it right, run: <span class="mono">${esc(h.next)}</span>` : ""}</span></div>`).join("")}
       ${nexusLine}
       ${empty ? `<div class="row mb16"><button class="btn primary" data-action="check-all">&#x21BB; Check my list now</button><span class="muted small">Reads your list, crashes, SKSE plugins, saves and plugins. Nothing in your game or your mods is changed.</span></div>` : ""}
-      <div class="cards" data-part="cards">${models.map((x) => ui.cardTile(x.card.tile(x.m, ctx))).join("")}${more}</div>`;
+      <div class="cards" data-part="cards">${tiles}</div>`;
   }
 
   // Health check (0.2.1): one plain summary a user reads in a minute, from the cards' own models (what Home shows), the

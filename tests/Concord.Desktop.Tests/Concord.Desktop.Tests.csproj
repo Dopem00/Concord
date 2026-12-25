@@ -17,6 +17,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\TestTemp.cs" Link="TestTemp.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Concord.Desktop\Concord.Desktop.csproj" />
     <!-- the window loads Concord.Core.dll from concord.exe's folder; here that folder is this test's own bin -->
     <ProjectReference Include="..\..\src\Concord.Core\Concord.Core.csproj" />
@@ -29,5 +33,9 @@
       <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
     </ItemGroup>
   </Target>
+
+  <ItemGroup>
+    <Compile Include="..\Fence.cs" Link="Fence.cs" />
+  </ItemGroup>
 
 </Project>

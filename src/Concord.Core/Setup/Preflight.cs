@@ -6,7 +6,12 @@ using Concord.Core.Work;
 namespace Concord.Core.Setup;
 
 /// <summary>One preflight check. Status: ok | missing | warn | off (installed, switched off) | info.</summary>
-public sealed record SetupCheck(string Id, string Group, string Name, string Status, string Detail, string Enables, string? Fix = null);
+public sealed record SetupCheck(string Id, string Group, string Name, string Status, string Detail, string Enables, string? Fix = null)
+{
+    /// <summary>A newer version of a helper program, and the version before (0.2.4).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ToolNewer.Row? Update { get; init; }
+}
 
 public sealed class SetupReport
 {
@@ -133,7 +138,7 @@ public static class Preflight
         Say("2 of 6: MO2 / game running, game version, SKSE, Address Library");
         // recommended, not required (the user 21 Dec): not found is a row of what it adds, never a block; crashes, SKSE
         // plugins, saves, logs and the Nexus facts run without it
-        var found = HouseCarl.HouseCarlClient.Locate();
+        var found = HouseCarl.HouseCarlClient.Locate(inst.ModsDir);
         var passed = string.Concat(found.Notes.Select(n => $"; {n}"));
         if (found.Where == HouseCarl.HouseCarlClient.SwitchedOff)
             Add("housecarl", "stages", "houseCARL (recommended, not required)", "off", HouseCarl.HouseCarlClient.OffDetail(),
@@ -162,6 +167,7 @@ public static class Preflight
                 !same ? "a different houseCARL release: run `concord records` and check its output before relying on it"
                 : found.Notes.Count > 0 ? "concord tools set housecarl <path> for the new place, or concord tools forget housecarl" : null);
         }
+        if (found.Path != null) r.Checks[^1] = r.Checks[^1] with { Update = ToolNewer.RowFor(ToolFinder.Get("housecarl"), found.Path) };
 
         foreach (var (label, dir) in new[] { ("MO2 instance", inst.Path), ("game", inst.GamePath) }.Concat(ws != null ? [("workspace", ws.Root)] : []))
         {
@@ -270,6 +276,13 @@ public static class Preflight
             ffmpeg.Path == null ? $"{ToolFinder.Missing("ffmpeg")}, or winget install Gyan.FFmpeg" : null);
 
         var crashDetail = Enabled("SKSE/Plugins/CrashLogger.dll", "Crash Logger", out var crashStatus);
+        if (crashStatus != "ok" && Enabled("SKSE/Plugins/Trainwreck.dll", "Trainwreck", out var trainwreck) is var train && trainwreck == "ok") (crashDetail, crashStatus) = ($"Trainwreck {train}", trainwreck);
+        // the logging check looks at Overwrite and the game's own folder too, so this one does
+        foreach (var (dll, name) in new[] { ("CrashLogger.dll", "Crash Logger"), ("Trainwreck.dll", "Trainwreck") })
+            foreach (var (dir, place) in new[] { (inst.OverwriteDir, "Mod Organizer's Overwrite"), (inst.DataDir, "the game folder") })
+                if (crashStatus != "ok" && File.Exists(Path.Combine(dir, "SKSE", "Plugins", dll))) (crashDetail, crashStatus) = ($"{name} in {place}", "ok");
+        if (crashStatus != "ok" && Verify.LoggingCheck.NetFrameworkFor(runtime) && Verify.LoggingCheck.NetFramework.Any(f => With(f).Count > 0 || File.Exists(Path.Combine(inst.DataDir, f))))
+            (crashDetail, crashStatus) = (".NET Script Framework is enabled; it writes its crash logs into its own folder, which Concord does not read", "ok");
         // Crash Logger writes crash-<date>.log into the SKSE log folder unless its INI names another directory; Trainwreck
         // writes <date>.log into its Crashlogs subfolder
         var crashDir = Path.Combine(Verify.GameLogs.DefaultMyGames(), "SKSE");
@@ -287,7 +300,7 @@ public static class Preflight
             File.Exists(loot) ? "run LOOT once to refresh it (Concord only reads LOOT's copy)" : "run LOOT once so it downloads its list of known problems (the masterlist)");
 
         // Nexus facts: houseCARL's keyless Nexus tools (no API key); only how old the last read is, setup asks no website
-        var nexus = ws == null ? null : Util.Json.Read<Deps.NexusReport>(Path.Combine(ws.StateDir, "nexus.json"));
+        var nexus = ws == null ? null : Deps.NexusFacts.Read(ws.StateDir);
         Add("nexus", "stages", "Nexus facts", nexus == null ? "info" : "ok",
             nexus == null ? "not read yet" : $"{Deps.NexusFacts.Day(nexus)}: {nexus.Linked} linked mods - {Deps.NexusFacts.Summary(nexus).Split(" - ", 2)[1]}",
             "S1 health / S4 maintenance / S12 updates: each installed file's verdict on Nexus, page updates, Nexus requirements - `concord nexus` (extract runs it, cached a day)",

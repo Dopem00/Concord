@@ -38,7 +38,7 @@ public static class ToolInstall
     /// while it runs and gone when it ends.</summary>
     public static string LockFile => Path.Combine(ToolFinder.ToolsDir, ".install.lock");
 
-    private static FileStream? TakeLock()
+    internal static FileStream? TakeLock()
     {
         Directory.CreateDirectory(ToolFinder.ToolsDir);
         try { return new FileStream(LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
@@ -476,6 +476,12 @@ public static class ToolInstall
             r.Notes.AddRange(recovered);
         }
         r.DryRun = false;
+        if (ToolRecord.Unfinished(tool))
+        {
+            r.State = "busy";
+            r.Message = $"An earlier change of {tool.Label} is not finished yet: {string.Join(". ", r.Notes)}. Nothing was installed";
+            return r;
+        }
         if (r.InstalledExists && !allowUpdate)
         {
             r.State = "needs-update";
@@ -485,7 +491,7 @@ public static class ToolInstall
         }
         var dest = r.Destination!;
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-        var incoming = Path.Combine(ToolFinder.ToolsDir, ".incoming");
+        var incoming = WorkFolder;
         var temp = Path.Combine(incoming, $"{tool.Name}-{stamp}-{Environment.ProcessId}");
         var step = "busy-check";
         var movedIn = false;
@@ -499,13 +505,15 @@ public static class ToolInstall
                 return r;
             }
             step = "unpack";
+            NoLinkedWork();
             Directory.CreateDirectory(temp);
             Unpack(r, temp);
             if (r.State == "unsafe") return r;
+            var files = ToolNewer.SourceOf(tool.Name) != null ? ToolRecord.Scan(temp) : null;
             if (r.InstalledExists)
             {
                 var old = $"{dest}.old-{stamp}";
-                try { Step("move-aside"); Directory.Move(dest, old); }
+                try { Step("move-aside"); Util.SafeMove.Patient(() => Directory.Move(dest, old)); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
                     r.State = "busy";
@@ -517,7 +525,7 @@ public static class ToolInstall
             }
             else if (Directory.Exists(dest)) Directory.Delete(dest);  // an empty folder ('concord tools open' made it)
             Step("move-in");
-            Directory.Move(temp, dest);
+            Util.SafeMove.Patient(() => Directory.Move(temp, dest));
             movedIn = true;
             step = "start";
             var start = Probe(tool, r.ProgramAfter!, instance);
@@ -528,12 +536,13 @@ public static class ToolInstall
                 Step("rollback");
                 TakeOutNew(r, dest, stamp);
                 movedIn = false;
-                if (r.OldKept != null) { Step("old-back"); Directory.Move(r.OldKept, dest); r.OldKept = null; }
+                if (r.OldKept != null) { Step("old-back"); Util.SafeMove.Patient(() => Directory.Move(r.OldKept, dest)); r.OldKept = null; }
                 r.State = "rollback";
                 r.Message = $"The new {tool.Label} did not start{(r.InstalledExists ? ", so the old one is back" : "; nothing is installed")}: {start.Line}";
                 return r;
             }
             ToolStarted.Passed(tool, r.ProgramAfter!, start.Line);
+            if (files != null) Note(tool, r, files, start.Line);
             // the remembered path changes only now that the new copy answered; the old copy goes only after that
             Step("remember");
             r.Remembered = ToolFinder.Remember(tool.Name, r.ProgramAfter!);
@@ -580,7 +589,8 @@ public static class ToolInstall
                 : r.InstalledExists ? $"the old {tool.Label} is back in tools\\{tool.Label}" : $"something is left in tools\\{tool.Label}; look at it before you try again";
             r.Message = damaged
                 ? $"Concord could not unpack {Path.GetFileName(r.Archive.Path)}: part of it is damaged ({why}). Get it again from the tool's own page; {now}"
-                : $"Installing {tool.Label} stopped ({StepWords(step, r.Archive.Type == "folder")}: {why}); {now}";
+                : $"Installing {tool.Label} stopped ({StepWords(step, r.Archive.Type == "folder")}: {why}); {now}" +
+                  (Util.SafeMove.Held(e) && step is "unpack" or "move-in" ? ". Another program has a file of it open, often a virus scanner, or Windows does not let Concord change this folder. Wait a minute, then try again" : "");
             return r;
         }
         finally
@@ -594,6 +604,27 @@ public static class ToolInstall
         }
 
         void Step(string s) { step = s; FailAt?.Invoke(s); }
+    }
+
+    /// <summary>Concord installed this copy: only such a copy is updated later (ToolUpdate). The version before stays kept.</summary>
+    private static void Note(ToolFinder.Tool tool, Result r, Dictionary<string, ToolRecord.Piece> files, string line)
+    {
+        try
+        {
+            ToolRecord.Save(tool, new()
+            {
+                Now = new()
+                {
+                    Version = ToolNewer.InAnswer(line) ?? ToolNewer.InName(tool.Name, r.Archive.Path) ?? "", Source = Path.GetFileName(r.Archive.Path), At = DateTime.UtcNow,
+                    Program = Path.GetRelativePath(r.Destination!, r.ProgramAfter!).Replace('\\', '/'), FromFolder = r.Archive.Type == "folder", Files = files,
+                },
+                Before = ToolRecord.For(tool)?.Before, Hold = ToolRecord.For(tool)?.Hold ?? [], Drop = ToolRecord.For(tool)?.Drop ?? [],
+            });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            r.Notes.Add($"Concord could not note that it installed this copy ({e.Message.Split('\n')[0]}), so it will not update it by itself later");
+        }
     }
 
     private static string StepWords(string step, bool folder) => step switch
@@ -614,7 +645,7 @@ public static class ToolInstall
     {
         if (!Directory.Exists(dest)) return;
         var gone = $"{dest}.failed-{stamp}";
-        Directory.Move(dest, gone);
+        Util.SafeMove.Patient(() => Directory.Move(dest, gone));
         try { FailAt?.Invoke("new-delete"); Directory.Delete(gone, true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -624,7 +655,7 @@ public static class ToolInstall
 
     /// <summary>Every file into temp (entries already checked by Inspect; each destination is checked again after
     /// normalisation, and no file may give more bytes than its header said).</summary>
-    private static void Unpack(Result r, string temp)
+    internal static void Unpack(Result r, string temp, bool flush = false)
     {
         var root = Path.GetFullPath(temp).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
         long total = 0;
@@ -675,6 +706,7 @@ public static class ToolInstall
                     Util.RunLog.Progress(what, total, r.Archive.UnpackedBytes);
                     since.Restart();
                 }
+                if (flush) dst.Flush(true);
             }
             // a folder: each file keeps its own mark
             if ((e.Source != null ? ReadZone(e.Source) : r.Archive.Zone) is { } zone && !WriteZone(full, zone) && !r.Notes.Any(n => n.StartsWith("the internet mark")))
@@ -698,24 +730,25 @@ public static class ToolInstall
     }
 
     /// <summary>An update cut off before its end (Concord stopped, the PC went off, a step failed): with no
-    /// tools\&lt;Label&gt; the old copy comes back - the newest tools\&lt;Label&gt;.old-&lt;stamp&gt;, else a
-    /// tools\&lt;Label&gt;.busy-check-&lt;pid&gt; the busy check could not rename back. A new copy taken out
+    /// tools\&lt;Label&gt; the old copy comes back - a tools\&lt;Label&gt;.busy-check-&lt;pid&gt; the busy check could not
+    /// rename back (it was in use last), else the newest tools\&lt;Label&gt;.old-&lt;stamp&gt;. A new copy taken out
     /// (tools\&lt;Label&gt;.failed-*) and the tool's leftover tools\.incoming folders are removed. Run under the install lock.
     /// Returns what it did, in words (empty: nothing to do).</summary>
     public static List<string> Recover(ToolFinder.Tool tool)
     {
         var done = new List<string>();
         var dest = FolderFor(tool);
-        if (!Directory.Exists(ToolFinder.ToolsDir)) return done;
+        if (!Directory.Exists(ToolFinder.ToolsDir) || !ToolUpdate.Settle(tool, done)) return done;
+        done.AddRange(ToolUpdate.DropOlder(tool, ToolRecord.For(tool)));
         var olds = Directory.GetDirectories(ToolFinder.ToolsDir, tool.Label + ".old-*").Order(StringComparer.Ordinal).ToList();
-        var checks = Directory.GetDirectories(ToolFinder.ToolsDir, tool.Label + ".busy-check-*").ToList();
-        if (!Directory.Exists(dest) && (olds.Count > 0 ? olds[^1] : checks.FirstOrDefault()) is { } back)
+        var checks = Directory.GetDirectories(ToolFinder.ToolsDir, tool.Label + ".busy-check-*").OrderByDescending(Directory.GetLastWriteTimeUtc).ToList();
+        if (!Directory.Exists(dest) && (checks.FirstOrDefault() ?? olds.LastOrDefault()) is { } back)
         {
             try
             {
                 FailAt?.Invoke("recover-move");
-                Directory.Move(back, dest);
-                done.Add(olds.Count > 0 ? $"an earlier update of {tool.Label} was cut off: its old copy is back in tools\\{tool.Label}"
+                Util.SafeMove.Patient(() => Directory.Move(back, dest));
+                done.Add(olds.Contains(back) ? $"an earlier update of {tool.Label} was cut off: its old copy is back in tools\\{tool.Label}"
                                         : $"a busy check had left {tool.Label} in tools\\{Path.GetFileName(back)}: it is back in tools\\{tool.Label}");
                 olds.Remove(back);
                 checks.Remove(back);
@@ -731,14 +764,20 @@ public static class ToolInstall
             done.Add($"tools\\{Path.GetFileName(olds[^1])} is left from an earlier update; delete it when tools\\{tool.Label} works");
         foreach (var c in checks)
             done.Add($"tools\\{Path.GetFileName(c)} is left from a busy check; delete it when tools\\{tool.Label} works");
+        foreach (var u in Directory.GetDirectories(ToolFinder.ToolsDir, tool.Label + ".used-*"))
+            done.Add(ToolRecord.For(tool)?.Hold.GetValueOrDefault(Path.GetFileName(u)) is { } left
+                ? $"tools\\{Path.GetFileName(u)} holds files that are not in tools\\{tool.Label} ({left}): look into it before you delete it"
+                : $"tools\\{Path.GetFileName(u)} is a newer copy that was in use before its update was finished; delete it when tools\\{tool.Label} works and you miss nothing");
         foreach (var f in Directory.GetDirectories(ToolFinder.ToolsDir, tool.Label + ".failed-*"))
-            try { Directory.Delete(f, true); done.Add($"removed tools\\{Path.GetFileName(f)}, a new copy that did not work"); }
+            try { Delete(f); done.Add($"removed tools\\{Path.GetFileName(f)}, a new copy that did not work"); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        var incoming = Path.Combine(ToolFinder.ToolsDir, ".incoming");
+        var incoming = WorkFolder;
+        try { NoLinkedWork(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return done; }   // what is behind the link is not Concord's
         if (Directory.Exists(incoming))
         {
             foreach (var d in Directory.GetDirectories(incoming, tool.Name + "-*"))
-                try { Directory.Delete(d, true); done.Add($"removed the unfinished unpack {Path.GetFileName(d)}"); }
+                try { Delete(d); done.Add($"removed the unfinished unpack {Path.GetFileName(d)}"); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             // tools get: a download that still runs holds its .lock open, so the lock cannot be deleted and its folder stays
             foreach (var d in Directory.GetFileSystemEntries(incoming, $"get-{tool.Name}-*").Select(p => p.EndsWith(".lock") ? p[..^5] : p).Distinct())
@@ -746,7 +785,7 @@ public static class ToolInstall
                 {
                     File.Delete(d + ".lock");
                     if (!Directory.Exists(d)) continue;
-                    Directory.Delete(d, true);
+                    Delete(d);
                     done.Add($"removed the unfinished download {Path.GetFileName(d)}");
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -754,6 +793,24 @@ public static class ToolInstall
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
         return done;
+    }
+
+    /// <summary>Where Concord unpacks and downloads before anything moves.</summary>
+    internal static string WorkFolder => Path.Combine(ToolFinder.ToolsDir, ".incoming");
+
+    /// <summary>A work folder that is a link to another folder is not worked in: the link goes, what it leads to stays as it is.</summary>
+    internal static void NoLinkedWork()
+    {
+        if (new DirectoryInfo(WorkFolder) is { LinkTarget: not null } link) link.Delete();
+    }
+
+    /// <summary>Deletes a folder Concord made, write-protected files too. Of a link only the link goes: what it leads to stays as it is.</summary>
+    internal static void Delete(string dir)
+    {
+        if (!Directory.Exists(dir)) return;
+        if (new DirectoryInfo(dir) is { LinkTarget: null } top)
+            foreach (var f in top.EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint }).Where(f => f.IsReadOnly)) f.IsReadOnly = false;
+        Directory.Delete(dir, true);
     }
 
     /// <summary>Recover for every known tool, under the install lock (Grok p332 note 4: `tools` and `tools --json`
@@ -772,17 +829,12 @@ public static class ToolInstall
     {
         if (!Directory.Exists(dir)) return null;
         var probe = $"{dir}.busy-check-{Environment.ProcessId}";
-        try { Directory.Move(dir, probe); }
+        try { Util.SafeMove.Patient(() => Directory.Move(dir, probe)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return e.Message.Split('\n')[0]; }
         try
         {
             FailAt?.Invoke("busy-back");
-            // a virus scanner can hold a just-renamed folder for a moment: a few short tries before giving up
-            for (var left = 10; ; left--)
-            {
-                try { Directory.Move(probe, dir); break; }
-                catch (Exception e) when (left > 0 && e is (IOException or UnauthorizedAccessException)) { Thread.Sleep(200); }
-            }
+            Util.SafeMove.Patient(() => Directory.Move(probe, dir));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -930,6 +982,13 @@ public static class ToolInstall
     {
         var tool = ToolFinder.Get(name);
         var dir = FolderFor(tool);
+        // a change that was cut off is put right first, or its old copy would come back after the removal
+        var open = ToolRecord.Unfinished(tool);
+        using var held = open || Directory.Exists(dir) ? TakeLock() : null;
+        if (held == null && (open || Directory.Exists(dir)))
+            return ("busy", $"Another Concord is changing a helper program just now, so {tool.Label} was not removed. Wait for it to end, then try again", null, false, null);
+        if (open && Recover(tool) is var put && ToolRecord.Unfinished(tool))
+            return ("busy", $"{tool.Label} was not removed: {string.Join(". ", put)}", null, false, null);
         var set = ToolFinder.Remembered(tool.Name);
         var inside = set != null && Path.GetFullPath(set).StartsWith(Path.GetFullPath(dir).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
         if (!Directory.Exists(dir))
@@ -949,6 +1008,21 @@ public static class ToolInstall
         {
             return ("busy", $"{tool.Label} in tools\\{tool.Label} could not {(noBin != null ? "be moved aside" : "go to the Recycle Bin")}: {e.Message}", null, false, null);
         }
+        // its note goes too; without the note the version before is only a folder nobody uses
+        List<string> stays = [];
+        try
+        {
+            var noted = ToolRecord.For(tool);
+            if (noted?.Before != null)
+            {
+                noted.Drop.Add(noted.Before.Folder);
+                noted.Before = null;
+                ToolRecord.Save(tool, noted);
+            }
+            stays = ToolUpdate.DropOlder(tool, noted ?? new(), all: true);
+            ToolRecord.Save(tool, null);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         bool f = false;
         string? notForgotten = null;
         try { f = inside && ToolFinder.Forget(tool.Name); }
@@ -957,6 +1031,7 @@ public static class ToolInstall
                            (kept != null ? $"Concord no longer uses it, but its files are not deleted ({noBin}). The folder is now {kept}; delete it yourself when you no longer want it"
                                          : $"tools\\{tool.Label} is in the Recycle Bin") +
                            (f ? "; its remembered path is forgotten" : notForgotten != null ? $"; its remembered path stays ({notForgotten})" : "") +
-                           (set != null && !inside ? $"; the path you set ({set}) stays" : ""), kept == null ? dir : null, f, kept);
+                           (set != null && !inside ? $"; the path you set ({set}) stays" : "") +
+                           (stays.Count > 0 ? ". " + string.Join(". ", stays) : ""), kept == null ? dir : null, f, kept);
     }
 }

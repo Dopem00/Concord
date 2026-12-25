@@ -45,7 +45,11 @@ public static class ToolGet
     private static Offer OfferOf(Entry e) => new(e.Version, e.Size, e.Url, ToolInstall.FolderFor(ToolFinder.Get(e.Tool)));
 
     /// <summary>A reason the download ended, in words for the person.</summary>
-    private sealed class GetException(string message) : Exception(message);
+    internal sealed class GetException(string message) : Exception(message)
+    {
+        /// <summary>The server's answer, 0 when none came.</summary>
+        public int Status { get; init; }
+    }
 
     /// <summary>dryRun: what would come, from where, to where; asks nobody, writes nothing.</summary>
     public static ToolInstall.Result Get(string name, bool dryRun, bool allowUpdate, bool offline = false, string? instance = null, RunLog? log = null)
@@ -75,12 +79,13 @@ public static class ToolGet
         if (offline) return Answer("offline", $"Concord may not use the internet now, so nothing was downloaded. {byHand}");
 
         var madeTools = !Directory.Exists(ToolFinder.ToolsDir);
-        var incoming = Path.Combine(ToolFinder.ToolsDir, ".incoming");
+        var incoming = ToolInstall.WorkFolder;
         var temp = Path.Combine(incoming, $"get-{tool.Name}-{DateTime.Now:yyyyMMdd-HHmmss}-{Environment.ProcessId}");
         FileStream? held = null;
         try
         {
             // held open while this runs: Recover leaves a running download alone and removes a left-over one
+            ToolInstall.NoLinkedWork();
             Directory.CreateDirectory(incoming);
             held = new FileStream(temp + ".lock", FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
             Directory.CreateDirectory(temp);
@@ -93,10 +98,10 @@ public static class ToolGet
             r.Archive.Path = entry.Url;
             return r;
         }
-        catch (GetException e) { return Answer("failed", $"{e.Message} Nothing was installed. {byHand}, or try again later"); }
+        catch (GetException e) { return Answer("failed", $"{e.Message} Nothing was installed. {byHand}, or try again later."); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            return Answer("failed", $"Concord could not keep the download in its tools folder ({FirstLine(e)}). {byHand}, or try again later");
+            return Answer("failed", $"Concord could not keep the download in its tools folder ({FirstLine(e)}). {byHand}, or try again later.");
         }
         finally
         {
@@ -116,13 +121,19 @@ public static class ToolGet
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    private static void Download(Entry entry, string label, string file, RunLog log)
+    internal static HttpClient Client()
     {
-        using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
+        var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("Concord-tools/1.0");
+        return http;
+    }
+
+    internal static void Download(Entry entry, string label, string file, RunLog log, string by = "Concord knows")
+    {
+        using var http = Client();
         using var meter = log.Part($"Downloading {label}", entry.Size, "bytes");
-        var wrong = $"This is not the file Concord knows as {label} {entry.Version}, so it was thrown away.";
-        using var response = Ask(http, new Uri(entry.Url));
+        var wrong = $"This is not the file {by} as {label} {entry.Version}, so it was thrown away.";
+        using var response = Ask(http, new Uri(entry.Url), AllowOverride is { } own ? (u, _) => own(u) : Allowed);
         if (response.Content.Headers.ContentLength is { } says && says != entry.Size) throw new GetException(wrong);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         long done = 0;
@@ -144,11 +155,11 @@ public static class ToolGet
     }
 
     /// <summary>Follows GitHub's redirects by hand, so every address is checked before it is asked.</summary>
-    private static HttpResponseMessage Ask(HttpClient http, Uri at)
+    internal static HttpResponseMessage Ask(HttpClient http, Uri at, Func<Uri, bool, bool> allowed)
     {
         for (var hop = 0; hop <= MaxHops; hop++)
         {
-            if (!(AllowOverride?.Invoke(at) ?? Allowed(at, hop == 0)))
+            if (!allowed(at, hop == 0))
                 throw new GetException($"The download was sent to {at.Host}, which is not where GitHub keeps its files, so Concord did not go there.");
             var to = at;
             var response = Net(() => http.GetAsync(to, HttpCompletionOption.ResponseHeadersRead));
@@ -156,7 +167,7 @@ public static class ToolGet
             using (response)
             {
                 if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308) || response.Headers.Location is not { } next)
-                    throw new GetException($"{at.Host} did not give the file (answer {(int)response.StatusCode}).");
+                    throw new GetException($"{at.Host} did not give the file (answer {(int)response.StatusCode}).") { Status = (int)response.StatusCode };
                 at = next.IsAbsoluteUri ? next : new Uri(at, next);
             }
         }
@@ -164,7 +175,7 @@ public static class ToolGet
     }
 
     /// <summary>Waits for the network in short steps: Stop works at once, a silent server ends after Idle.</summary>
-    private static T Net<T>(Func<Task<T>> start)
+    internal static T Net<T>(Func<Task<T>> start)
     {
         Cancel.Check();
         try
@@ -178,9 +189,13 @@ public static class ToolGet
             }
             return task.GetAwaiter().GetResult();
         }
+        catch (HttpRequestException e) when (e.HttpRequestError is HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError)
+        {
+            throw new GetException("No connection to GitHub. Is the internet on?");
+        }
         catch (Exception e) when (e is HttpRequestException or IOException)
         {
-            throw new GetException($"The connection broke ({FirstLine(e)}).");
+            throw new GetException("The connection broke before the whole file was here.");
         }
     }
 }
