@@ -304,7 +304,7 @@ public static class ToolFinderTests
     public static void Version_comes_from_one_place()
     {
         var program = typeof(Concord.Cli.Program).Assembly.GetName().Version?.ToString(3);
-        Assert.Equal("0.2.2", program, "Concord.csproj <Version>");
+        Assert.Equal("0.2.3", program, "Concord.csproj <Version>");
         var repo = Concord.Core.Live.CompanionPackage.Repo();
         if (repo == null) return;
         var plugin = JsonNode.Parse(File.ReadAllText(Path.Combine(repo, "plugin", ".claude-plugin", "plugin.json")))?["version"]?.GetValue<string>();
@@ -355,7 +355,7 @@ public static class ToolFinderTests
                 SamePath(inTools, ToolFinder.Resolve(gui, "resaverpp-cli.exe"), "ReSaverPP.exe -> resaverpp-cli.exe");
                 Assert.Null(ToolFinder.Resolve(gui, "housecarl-mcp.exe"), "ReSaverPP.exe is never another tool's program");
                 SamePath(inTools, ToolFinder.Remember("resaver", gui), "concord tools set resaver ReSaverPP.exe stores the CLI");
-                Assert.Equal("the path you set (concord tools set)", Concord.Core.Verify.ReSaver.Locate(null).Where, "then it is the path you set");
+                Assert.Equal("Concord's tools folder", Concord.Core.Verify.ReSaver.Locate(null).Where, "in the tools folder it is Concord's copy, whoever wrote the setting");
                 ToolFinder.Forget("resaver");
                 File.Delete(inTools);
                 Assert.Null(ToolFinder.Resolve(gui, "resaverpp-cli.exe"), "the window alone: nothing");

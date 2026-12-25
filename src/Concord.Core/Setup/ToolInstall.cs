@@ -109,6 +109,8 @@ public static class ToolInstall
     {
         public string Entry { get; set; } = "";
         public string Why { get; set; } = "";
+        /// <summary>escape | link | bomb (dangerous) or name | password | twice | big (only nothing Concord unpacks by itself).</summary>
+        public string Kind { get; set; } = "";
     }
 
     public sealed class Fingerprint
@@ -147,6 +149,8 @@ public static class ToolInstall
         /// <summary>With state other: the known tool the archive holds instead.</summary>
         public string? FoundTool { get; set; }
         public string? FoundLabel { get; set; }
+        /// <summary>That tool's program file in the archive.</summary>
+        public string? FoundProgram { get; set; }
         public ArchiveInfo Archive { get; set; } = new();
         /// <summary>The program's entry in the archive, and the top folder taken off when it would sit too deep.</summary>
         public string? Program { get; set; }
@@ -258,21 +262,26 @@ public static class ToolInstall
 
     /// <summary>Why an entry name may not be unpacked (null = fine). The name is the archive's own, before any folder is
     /// taken off.</summary>
-    public static string? UnsafeName(string key)
+    public static string? UnsafeName(string key) => BadName(key)?.Why;
+
+    private static Problem? BadName(string key)
     {
-        if (key.Length == 0) return "an entry without a name";
-        if (key.Contains('\0')) return "a name with a zero byte";
+        Problem Escape(string why) => new() { Entry = key, Why = why, Kind = "escape" };
+        Problem Odd(string why) => new() { Entry = key, Why = why, Kind = "name" };
+        if (key.Length == 0) return Odd("an entry without a name");
+        if (key.Contains('\0')) return Escape("a name with a zero byte");
         var k = key.Replace('\\', '/');
-        if (k.StartsWith('/')) return "an absolute path";
-        if (k.Length >= 2 && k[1] == ':') return "a drive letter";
-        if (k.Contains(':')) return "a ':' in the name (a hidden stream or a drive)";
+        if (k.StartsWith('/')) return Escape("an absolute path");
+        if (k.Length >= 2 && k[1] == ':') return Escape("a drive letter");
+        if (k.Contains(':')) return Escape("a ':' in the name (a hidden stream or a drive)");
+        // the whole name first: a '..' further down is worse than an odd name before it
+        if (k.Split('/').Contains("..")) return Escape("a '..' that climbs out of the folder");
         foreach (var part in k.TrimEnd('/').Split('/'))
         {
-            if (part == "..") return "a '..' that climbs out of the folder";
             if (part.Length == 0 || part == ".") continue;
-            if (part.EndsWith('.') || part.EndsWith(' ')) return "a name ending in a dot or space (Windows changes it)";
-            if (Device.IsMatch(part)) return $"a Windows device name ({part})";
-            if (part.IndexOfAny(['<', '>', '"', '|', '?', '*']) >= 0 || part.Any(c => c < 32)) return "characters Windows does not allow in a name";
+            if (part.EndsWith('.') || part.EndsWith(' ')) return Odd("a name ending in a dot or space (Windows changes it)");
+            if (Device.IsMatch(part)) return Odd($"a Windows device name ({part})");
+            if (part.IndexOfAny(['<', '>', '"', '|', '?', '*']) >= 0 || part.Any(c => c < 32)) return Odd("characters Windows does not allow in a name");
         }
         return null;
     }
@@ -326,27 +335,32 @@ public static class ToolInstall
             r.Archive.Type = opened.Type;
             var files = opened.Entries.Where(e => !e.Dir).ToList();
             r.Archive.Files = files.Count;
-            r.Archive.UnpackedBytes = files.Sum(e => Math.Max(0, e.Size));
+            // sizes a damaged or made-up list gives can add up past what a number holds
+            foreach (var f in files) r.Archive.UnpackedBytes += Math.Min(Math.Max(0, f.Size), long.MaxValue - r.Archive.UnpackedBytes);
+            var cut = false;
             if (folder)
             {
                 r.Archive.Bytes = r.Archive.UnpackedBytes;
-                if (files.Count > FolderMaxFiles || r.Archive.Bytes > FolderMaxBytes)
-                    r.Unsafe.Add(new Problem { Entry = "(whole folder)", Why = $"more than {FolderMaxFiles:N0} files or {FolderMaxBytes >> 20:N0} MB, too much for a helper program. Use it where it is" });
+                cut = files.Count > FolderMaxFiles || r.Archive.Bytes > FolderMaxBytes;
+                if (cut) r.Unsafe.Add(new Problem { Kind = "big", Entry = "(whole folder)", Why = $"more than {FolderMaxFiles:N0} files or {FolderMaxBytes >> 20:N0} MB, too much for a helper program. Use it where it is" });
             }
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var e in opened.Entries)
             {
-                if (UnsafeName(e.Key) is { } why) r.Unsafe.Add(new Problem { Entry = e.Key, Why = why });
-                else if (e.Link) r.Unsafe.Add(new Problem { Entry = e.Key, Why = "a link (symbolic link or reparse point) that can point anywhere" });
-                else if (e.Encrypted) r.Unsafe.Add(new Problem { Entry = e.Key, Why = "protected by a password" });
-                else if (!e.Dir && !seen.Add(Norm(e.Key))) r.Unsafe.Add(new Problem { Entry = e.Key, Why = "in the archive twice (one would overwrite the other)" });
+                if (BadName(e.Key) is { } bad) r.Unsafe.Add(bad);
+                else if (e.Link) r.Unsafe.Add(new Problem { Kind = "link", Entry = e.Key, Why = "a link (symbolic link or reparse point) that can point anywhere" });
+                else if (e.Encrypted) r.Unsafe.Add(new Problem { Kind = "password", Entry = e.Key, Why = "protected by a password" });
+                else if (!e.Dir && !seen.Add(Norm(e.Key))) r.Unsafe.Add(new Problem { Kind = "twice", Entry = e.Key, Why = "in the archive twice (one would overwrite the other)" });
             }
             if (opened.Entries.Count > MaxEntries)
-                r.Unsafe.Add(new Problem { Entry = "(whole archive)", Why = $"{opened.Entries.Count:N0} entries, more than a tool ships ({MaxEntries:N0})" });
-            if (r.Archive.UnpackedBytes > MaxUnpacked ||
-                r.Archive.UnpackedBytes > 256L << 20 && r.Archive.UnpackedBytes > MaxRatio * Math.Max(1, r.Archive.Bytes))
-                r.Unsafe.Add(new Problem { Entry = "(whole archive)", Why = $"it would unpack to {r.Archive.UnpackedBytes / (1 << 20):N0} MB from {r.Archive.Bytes / (1 << 20):N0} MB" });
-            if (r.Unsafe.Count > 0)
+                r.Unsafe.Add(new Problem { Kind = "big", Entry = "(whole archive)", Why = $"{opened.Entries.Count:N0} entries, more than a tool ships ({MaxEntries:N0})" });
+            var bomb = r.Archive.UnpackedBytes > 256L << 20 && r.Archive.UnpackedBytes > MaxRatio * Math.Max(1, r.Archive.Bytes);
+            if (bomb || r.Archive.UnpackedBytes > MaxUnpacked)
+                r.Unsafe.Add(new Problem { Kind = bomb ? "bomb" : "big", Entry = "(whole archive)", Why = $"it would unpack to {r.Archive.UnpackedBytes / (1 << 20):N0} MB from {r.Archive.Bytes / (1 << 20):N0} MB" });
+            // a real danger is said whatever the archive is; what is only big or odd is a mod more often than a tool, so
+            // that waits until Concord knows what it is
+            r.Unsafe = [.. r.Unsafe.OrderBy(p => p.Kind is "escape" or "link" or "bomb" ? 0 : 1)];
+            if (r.Unsafe.Count > 0 && r.Unsafe[0].Kind is "escape" or "link" or "bomb")
             {
                 r.State = "unsafe";
                 var first = r.Unsafe[0];
@@ -361,25 +375,40 @@ public static class ToolInstall
             var found = ToolFinder.Known.Select(t => (Tool: t, Key: keys.Where(k => Path.GetFileName(k).Equals(t.Program, StringComparison.OrdinalIgnoreCase))
                 .OrderBy(k => k.Count(c => c == '/')).ThenBy(k => k, StringComparer.OrdinalIgnoreCase).FirstOrDefault()))
                 .Where(x => x.Key != null).ToList();
+            // a big folder was not listed to its end: a tool's program may sit in the rest
+            if (cut)
+                found.AddRange(ToolFinder.Known.Where(t => found.All(x => x.Tool != t))
+                    .Select(t => (Tool: t, Key: ToolFinder.InFolder(path, t.Program) is { } p ? Norm(Path.GetRelativePath(path, p)) : null))
+                    .Where(x => x.Key != null).ToList());
             var pick = wanted != null ? found.FirstOrDefault(x => x.Tool == wanted) : found.FirstOrDefault();
             if (pick.Tool == null)
             {
+                r.Unsafe.Clear();
                 if (wanted != null && found.Count > 0)
                 {
-                    var other = found[0].Tool;
+                    var (other, inside) = found[0];
                     r.State = "other";
-                    (r.FoundTool, r.FoundLabel) = (other.Name, other.Label);
+                    (r.FoundTool, r.FoundLabel, r.FoundProgram) = (other.Name, other.Label, inside);
                     r.Message = $"This is {other.Label}, not {wanted.Label}. Install it as {other.Label} (concord tools install \"{path}\" --name {other.Name})";
                     return r;
                 }
                 r.State = "wrong";
                 var what = wanted?.Label ?? "a tool Concord runs (" + string.Join(", ", ToolFinder.Known.Select(t => t.Label)) + ")";
-                r.Message = $"This doesn't look like {what}: no {(wanted?.Program ?? string.Join(" / ", ToolFinder.Known.Select(t => t.Program)))} inside. " +
+                r.Message = $"This doesn't look like {what}: no {(wanted?.Program ?? string.Join(" / ", ToolFinder.Known.Select(t => t.Program)))} {(cut ? $"in the part Concord looked at (it stops at {FolderMaxFiles:N0} files or {FolderMaxBytes >> 20:N0} MB)" : "inside")}. " +
                             $"It holds {Describe(r)}." + (r.LooksLikeMod ? " Mods go through Mod Organizer, like your other mods." : "") + $" {nothing}";
                 return r;
             }
             var tool = pick.Tool;
             (r.Name, r.Label, r.Expected, r.Page) = (tool.Name, tool.Label, tool.Program, tool.Page);
+            if (r.Unsafe.Count > 0)
+            {
+                r.State = "unsafe";
+                var first = r.Unsafe[0];
+                r.Message = $"This is {tool.Label}, but Concord does not {(folder ? "copy" : "unpack")} it by itself: {first.Entry}: {first.Why}" +
+                            $"{(r.Unsafe.Count > 1 ? $" (and {r.Unsafe.Count - 1} more)" : "")}. {nothing}. " +
+                            (folder ? $"Pick {tool.Program} where it is now" : $"Get it again from the tool's own page, or unzip it yourself into {FolderFor(tool)}");
+                return r;
+            }
             var program = pick.Key!;
             // a single top folder over everything is taken off when the program would sit more than two folders down. ToolFinder
             // looks Depth folders below tools\: tools\<Label>\ is the first, so the program may sit Depth - 1 folders below that
@@ -402,7 +431,7 @@ public static class ToolInstall
             if (r.InstalledExists)
             {
                 r.Installed = ToolFinder.InFolder(r.Destination, tool.Program, ToolFinder.Depth - 1);
-                var after = new HashSet<string>(keys.Select(k => r.Strip != null && k.StartsWith(r.Strip, StringComparison.OrdinalIgnoreCase) ? k[r.Strip.Length..] : k),
+                var after = new HashSet<string>(keys.Select(k => r.Strip is { } strip && k.StartsWith(strip, StringComparison.OrdinalIgnoreCase) ? k[strip.Length..] : k),
                     StringComparer.OrdinalIgnoreCase);
                 var oldOnly = OldFiles(r.Destination).Where(f => !after.Contains(f)).ToList();
                 r.OldOnlyCount = oldOnly.Count;
@@ -410,8 +439,9 @@ public static class ToolInstall
             }
             if (File.Exists(Path.Combine(ToolFinder.ToolsDir, tool.Program))) r.Loose = Path.Combine(ToolFinder.ToolsDir, tool.Program);
         }
-        if (!folder) r.Archive.Md5 = Md5(path);
-        if (fingerprint && !folder) r.Fingerprint = offline ? new Fingerprint { State = "offline", Line = "Nexus not asked (offline)" } : Identify(r.Archive.Md5, r.Page);
+        var md5 = folder ? null : Md5(path);
+        r.Archive.Md5 = md5;
+        if (fingerprint && md5 != null) r.Fingerprint = offline ? new Fingerprint { State = "offline", Line = "Nexus not asked (offline)" } : Identify(md5, r.Page);
         r.State = r.InstalledExists ? "update" : r.Fingerprint.State is "skipped" or "offline" ? "nonet" : "check";
         r.Message = r.State switch
         {
@@ -526,7 +556,8 @@ public static class ToolInstall
                          : noBin != null ? $". The old folder was not deleted: it is {r.OldKept} ({noBin}). Delete it yourself when you no longer want it" : "");
             return r;
         }
-        catch (Exception e) when (e is not (OutOfMemoryException or StackOverflowException))
+        // stopped while unpacking: nothing but the half copy is there yet, and the finally clears that
+        catch (Exception e) when (e is not (OutOfMemoryException or StackOverflowException) && !(step == "unpack" && e is OperationCanceledException))
         {
             // Grok p332 must-fix: a step failed half way (a rename, the rollback, the remembered path, a damaged stream, a
             // full disk). The new copy goes out, the old one comes back, the same clean-up as Recover; one plain answer.
@@ -597,21 +628,24 @@ public static class ToolInstall
     {
         var root = Path.GetFullPath(temp).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
         long total = 0;
+        var what = $"{(r.Archive.Type == "folder" ? "Copying" : "Unpacking")} {r.Label}";
+        var since = System.Diagnostics.Stopwatch.StartNew();
+        Util.RunLog.Progress(what, 0, r.Archive.UnpackedBytes);
         using var opened = Open(r.Archive.Path);
         foreach (var e in opened.Entries)
         {
             var key = Norm(e.Key);
-            if (r.Strip != null)
+            if (r.Strip is { } strip)
             {
-                if (!(key + "/").StartsWith(r.Strip, StringComparison.OrdinalIgnoreCase)) continue;  // only a folder can be outside it
-                key = key.Length < r.Strip.Length ? "" : key[r.Strip.Length..];
+                if (!(key + "/").StartsWith(strip, StringComparison.OrdinalIgnoreCase)) continue;  // only a folder can be outside it
+                key = key.Length < strip.Length ? "" : key[strip.Length..];
             }
             if (key.Length == 0) continue;
             var full = Path.GetFullPath(Path.Combine(root, key.Replace('/', Path.DirectorySeparatorChar)));
             if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || full.Length == root.Length)
             {
                 r.State = "unsafe";
-                r.Unsafe.Add(new Problem { Entry = e.Key, Why = "it would land outside the tool's folder" });
+                r.Unsafe.Add(new Problem { Kind = "escape", Entry = e.Key, Why = "it would land outside the tool's folder" });
                 r.Message = $"Concord will not unpack this archive: {e.Key} would land outside tools\\{r.Label}. Nothing was installed";
                 return;
             }
@@ -631,18 +665,22 @@ public static class ToolInstall
                     if (n > Math.Max(0, e.Size) || total > MaxUnpacked)
                     {
                         r.State = "unsafe";
-                        r.Unsafe.Add(new Problem { Entry = e.Key, Why = "it unpacks to more bytes than the archive says" });
+                        r.Unsafe.Add(new Problem { Kind = "bomb", Entry = e.Key, Why = "it unpacks to more bytes than the archive says" });
                         r.Message = e.Source != null ? $"{e.Key} grew while Concord copied it, so Concord stopped. Nothing was installed"
                             : $"Concord will not unpack this archive: {e.Key} is bigger than the archive says. Nothing was installed";
                         return;
                     }
                     dst.Write(buf, 0, read);
+                    if (since.ElapsedMilliseconds < 200) continue;
+                    Util.RunLog.Progress(what, total, r.Archive.UnpackedBytes);
+                    since.Restart();
                 }
             }
             // a folder: each file keeps its own mark
             if ((e.Source != null ? ReadZone(e.Source) : r.Archive.Zone) is { } zone && !WriteZone(full, zone) && !r.Notes.Any(n => n.StartsWith("the internet mark")))
                 r.Notes.Add("the internet mark could not be written on the unpacked files (the tools folder is not on NTFS?); they are unmarked");
         }
+        Util.RunLog.Progress(what, total, r.Archive.UnpackedBytes);
     }
 
     /// <summary>The archive's Zone.Identifier stream (Windows' downloaded-from-the-internet mark), or null.</summary>

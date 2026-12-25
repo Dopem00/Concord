@@ -240,6 +240,13 @@ window.Concord = window.Concord || {};
     go.addEventListener("click", async () => {
       const st = pick(), box = $("#b-init", root);
       go.disabled = true;
+      // a check belongs to the list it was started on: never change the list under it
+      const at = C.app && C.app.info && C.app.info.workspace, one = (x) => String(x || "").replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase();
+      if (at && !(one(at.instance) === one(st.instance) && one(at.profile) === one(st.profile)) && (await a.jobs()).some((j) => j.state === "running" && C.checksList(j))) {
+        go.disabled = false;
+        box.innerHTML = `<div class="panel small" role="alert" data-part="still-checking"><b>Concord is still checking ${esc(at.profile)}.</b> Wait until it is done, or stop it on the page <a href="#jobs">Running</a>. Then press Next again.</div>`;
+        return;
+      }
       const t0 = Date.now();
       let last = "", stop = () => {};
       const draw = () => {
@@ -422,7 +429,8 @@ window.Concord = window.Concord || {};
   async function checkingStep(ctx) {
     const id = decodeURIComponent(ctx.parts[1] || "");
     const jobs = await ctx.adapter.jobs().catch(() => []);
-    const job = jobs.find((j) => j.id === id) || jobs.find((j) => j.state === "running");
+    const job = jobs.find((j) => j.id === id) || jobs.find((j) => j.state === "running")
+      || jobs.filter((j) => j.orig === id).pop(); // over before this page was there: the kept one
     ctx.state = { id: job ? job.id : id };
     const s = await B.settings(ctx.adapter, true).catch(() => ({}));
     return frame("checking", `<div id="b-head">${headOf(job)}</div>

@@ -30,6 +30,10 @@ public sealed class OwnPlan
     public List<OwnPiece> Goes { get; } = [];
     public List<OwnKept> Stays { get; } = [];
     public List<OwnBlocker> Blockers { get; } = [];
+    /// <summary>Remove: the part of Stays that Concord would take away, but the Recycle Bin does not take.</summary>
+    internal List<OwnKept> Stuck { get; } = [];
+    /// <summary>Among the blockers is a command that may end by itself in a moment.</summary>
+    internal bool Passing { get; set; }
     /// <summary>Changes that can still be taken back with Concord's Undo.</summary>
     public int Undoable { get; set; }
     public bool KeepUndo { get; set; }
@@ -74,7 +78,7 @@ public static partial class OwnData
         ["logs"] = ("copies of the game's logs", "history"),
         ["gui"] = ("the window's list of past checks", "history"),
         ["baseline"] = ("the list as it was when it worked, to compare with", "history"),
-        ["installs"] = ("install history: which archive went into which mod. It cannot be made again", "history"),
+        [Installs] = ("install history: which archive went into which mod. It cannot be made again", "history"),
         ["ledger"] = ("history of the changes made with Concord", "undo"),
         ["backups"] = ("copies of files from before a change", "undo"),
         ["answers"] = ("your answers", "decisions"),
@@ -87,6 +91,8 @@ public static partial class OwnData
 
     private const string Marker = "workspace.json";
     private const string Readme = "README.txt";
+    private const string Installs = "installs";
+    private const string SharedWhy = "all profiles of this Mod Organizer use it";
 
     /// <summary>In state\: the records Undo reads.</summary>
     private static readonly string[] UndoFolders =
@@ -211,7 +217,10 @@ public static partial class OwnData
 
     /// <summary>Everything Concord knows about one list, and what it noted about houseCARL's setup. Settings, tool paths and
     /// the library its profiles share stay. houseCarl: where houseCARL is, to name it.</summary>
-    public static OwnPlan Fresh(string root, bool keepUndo = true, bool decisions = false, string? houseCarl = null)
+    public static OwnPlan Fresh(string root, bool keepUndo = true, bool decisions = false, string? houseCarl = null) =>
+        Settled(() => FreshNow(root, keepUndo, decisions, houseCarl));
+
+    private static OwnPlan FreshNow(string root, bool keepUndo, bool decisions, string? houseCarl)
     {
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         var (own, why) = Prove(root);
@@ -226,14 +235,16 @@ public static partial class OwnData
         plan.KeepUndo = keepUndo && plan.Undoable > 0;
         List(plan, own, decisions, plan.KeepUndo);
         if (Path.Combine(own.Instance, "Concord", "library") is var lib && Directory.Exists(lib))
-            plan.Stays.Add(new(lib, "notes on mods and shared decisions", "all profiles of this Mod Organizer use it"));
+            plan.Stays.Add(new(lib, "notes on mods and shared decisions", SharedWhy));
         var home = Path.Combine(UserFolders.LocalAppData(), "Concord");
         if (!Link(home)) Take(plan, Path.Combine(home, BindingNote), BindingWhat, "pc");
         if (Path.Combine(home, "tools.json") is var tools && File.Exists(tools)) plan.Stays.Add(new(tools, "the places of your tools", "a setting, not about this list"));
         plan.Stays.Add(new(home, "Concord's settings", "they are not about this list"));
         HouseCarlStays(plan, houseCarl);
         Made(plan, own.Instance);
-        plan.Blockers.AddRange(AtWork([root], null));
+        if (Way(root, [.. plan.Goes.Where(g => g.Group != "pc")]) is { Why: { } stuck } way)
+            plan.Blockers.Add(new(stuck, $"Concord deletes nothing for good. {(way.Deep != null ? "Delete that file yourself" : $"You can delete it yourself: {root}")}, then look again"));
+        AtWork(plan, [root], null);
         return plan;
     }
 
@@ -251,11 +262,14 @@ public static partial class OwnData
 
     private static void List(OwnPlan plan, Own own, bool decisions, bool keepUndo)
     {
+        // which archive went into which mod is true for every profile, and Concord reads it for all of them
+        var installs = plan.Scope == "fresh" && Path.Combine(own.Root, Installs) is var h && Directory.Exists(h) && Directory.EnumerateFileSystemEntries(h).Any();
         foreach (var path in Directory.EnumerateFileSystemEntries(own.Root).Order(StringComparer.OrdinalIgnoreCase))
         {
             var name = Path.GetFileName(path);
             if (!IsOwn(path)) { plan.Stays.Add(new(path, "not Concord's", "Concord did not make it")); continue; }
             if (!Known.TryGetValue(name, out var k)) { Take(plan, path, "left from a start fresh that was stopped", "index"); continue; }
+            if (installs && Same(name, Installs)) { plan.Stays.Add(new(path, "install history: which archive went into which mod", SharedWhy)); continue; }
             if (keepUndo && k.Group == "undo") { plan.Stays.Add(new(path, k.What, ForUndo)); continue; }
             if (!decisions && k.Group == "decisions")
             {
@@ -263,7 +277,7 @@ public static partial class OwnData
                 continue;
             }
             // what stays needs the note that says whose it is
-            if ((Same(name, Marker) || Same(name, Readme)) && (keepUndo || !decisions)) continue;
+            if ((Same(name, Marker) || Same(name, Readme)) && (keepUndo || !decisions || installs)) continue;
             if (keepUndo && Same(name, "state") && !Link(path)) State(plan, path, k.What, k.Group);
             else Take(plan, path, k.What, k.Group);
         }
@@ -311,11 +325,14 @@ public static partial class OwnData
         var r = new OwnResult();
         try { Bin(plan.Workspace!, [.. plan.Goes.Where(g => g.Group != "pc")], r); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new() { State = "failed", Message = $"Nothing was removed: {e.Message}" }; }
+        // the note on houseCARL goes below: the other Mod Organizers it names stay known
+        Remember([plan.Workspace, .. BoundInstances(Path.Combine(UserFolders.LocalAppData(), "Concord"))]);
         // the same list again, empty: the window and the commands go on with it
         Workspace.Init(new Instance(plan.Instance!), plan.Profile!, plan.Workspace);
         foreach (var g in plan.Goes.Where(g => g.Group == "pc")) One(g.Path, g.What, r);
         r.State = r.Left.Count > 0 ? "partly" : "done";
-        r.Message = $"Concord forgot what it knew about {plan.Profile}{(plan.KeepUndo ? ", and kept the undo list" : "")}. The old data is in the Recycle Bin.";
+        r.Message = (r.Gone.Count > 0 ? $"Concord forgot what it knew about {plan.Profile}{(plan.KeepUndo ? ", and kept the undo list" : "")}. The old data is in the Recycle Bin."
+            : $"There was nothing to forget about {plan.Profile}.") + (plan.Stays.Any(s => Same(s.Path, Path.Combine(plan.Workspace!, Installs))) ? " The install history stays: all profiles use it." : "") + (r.Left.Count > 0 ? $" {r.Left.Count} {(r.Left.Count == 1 ? "thing is" : "things are")} still there. The reason is beside each." : "");
         return r;
     }
 
@@ -325,17 +342,37 @@ public static partial class OwnData
         : expect != null && !Same(expect, plan.Token) ? new() { State = "refused", Message = "Nothing was changed: the data is not the same any more as in the list you saw. Look at the list again." }
         : null;
 
-    [GeneratedRegex(@"^Concord data \d{4}-\d\d-\d\d \d{6}$")]
+    [GeneratedRegex(@"^Concord (data \d{4}-\d\d-\d\d \d{6}|old\d?)$")]
     private static partial Regex BinFolder();
+
+    /// <summary>How one list's pieces go to the Recycle Bin, or why they cannot. Whole: nothing stays, so the workspace folder
+    /// goes itself. Else they go in one folder in it (Folder), and every path in them gets longer by its name: a short name
+    /// where the one with the date does not fit. Deep: the path that is too long.</summary>
+    private static (bool Whole, string Folder, string? Why, string? Deep) Way(string root, IReadOnlyList<OwnPiece> goes)
+    {
+        if (goes.Count == 0) return (false, root, null, null);
+        var whole = Directory.EnumerateFileSystemEntries(root).All(e => goes.Any(g => Same(g.Path, e)));
+        var deep = goes.Select(g => Longest(g.Path)).MaxBy(p => p.Length)!;
+        var room = RecycleBin.LongestPath - deep.Length;
+        string[] names = ["Concord data " + DateTime.Now.ToString("yyyy-MM-dd HHmmss"), "Concord old", .. Enumerable.Range(2, 8).Select(i => $"Concord old{i}")];
+        var folder = whole ? root : names.FirstOrDefault(n => n.Length + 1 <= room && !There(Path.Combine(root, n))) is { } name ? Path.Combine(root, name) : null;
+        if (room < 0 || folder == null) return (whole, root, $"a path in it is too long for the Recycle Bin ({deep})", deep);
+        return (whole, folder, goes.Select(g => NoBin(g.Path)).FirstOrDefault(w => w != null), null);
+    }
+
+    /// <summary>The longest path in it, itself included.</summary>
+    private static string Longest(string path) => !Directory.Exists(path) ? path
+        : Directory.EnumerateFileSystemEntries(path, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).Prepend(path).MaxBy(p => p.Length)!;
+
+    private static string ByYourself(string why, string path) => $"{why}. Concord deletes nothing for good; you can delete it yourself: {path}";
 
     /// <summary>One list's pieces to the Recycle Bin, all or none. Nothing stays: the workspace folder goes itself. Else the
     /// pieces are moved into one folder first (a file in use shows there, and everything goes back), and that folder goes.</summary>
     private static void Bin(string root, IReadOnlyList<OwnPiece> goes, OwnResult r)
     {
         if (goes.Count == 0) return;
-        if (goes.Select(g => NoBin(g.Path)).FirstOrDefault(w => w != null) is { } why) throw new IOException($"{why}. Concord deletes nothing for good; you can delete it yourself: {root}");
-        var whole = Directory.EnumerateFileSystemEntries(root).All(e => goes.Any(g => Same(g.Path, e)));
-        var folder = Path.Combine(root, "Concord data " + DateTime.Now.ToString("yyyy-MM-dd HHmmss"));
+        var (whole, folder, why, _) = Way(root, goes);
+        if (why != null) throw new IOException(ByYourself(why, root));
         var state = Path.Combine(root, "state");
         var moved = new List<(string From, string To)>();
         // no command that writes this list starts in the middle of it

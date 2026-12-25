@@ -248,6 +248,11 @@ public static class DarkFace
             plugins.ContainsKey(masterRaw), v, rank, overrideMod, heads);
     }
 
+    /// <summary>The plugin a stale bake was made for, out of houseCARL's line; null when the line does not name it.</summary>
+    private static string? BakePlugin(string? detail) =>
+        System.Text.RegularExpressions.Regex.Match(detail ?? "", @"the bake's own plugin (.+?\.es[pml]) on ", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m
+            ? m.Groups[1].Value : null;
+
     private static bool Same(string houseCarl, string ours) => houseCarl.Equals(ours, StringComparison.OrdinalIgnoreCase) ||
         // houseCARL names the game's folder "Data"
         houseCarl.Replace("in Data", "in the game's Data folder", StringComparison.OrdinalIgnoreCase).Equals(ours, StringComparison.OrdinalIgnoreCase) ||
@@ -304,13 +309,33 @@ public static class DarkFace
             }
             case "stale_bake":
             {
-                diagnosis = $"{head} The face files were baked for another version of the NPC than the record that wins, so head and face no longer fit." +
-                            (detail != null ? $" ({detail})" : "") + mismatchWords;
-                var from = Choose(heads, formId, v, mesh, tint, winnerMod, false, rank, overrideMod).Pair;
+                var said = (detail != null ? $" ({detail})" : "") + mismatchWords;
+                diagnosis = $"{head} The face files were baked for another version of the NPC than the record that wins, so head and face no longer fit.{said}";
+                var h = Choose(heads, formId, v, mesh, tint, winnerMod, false, rank, overrideMod);
+                var from = h.Pair;
                 (fix, fixKind) = from != null && !(from.Equals(mesh.WinnerMod, StringComparison.OrdinalIgnoreCase) && from.Equals(tint.WinnerMod, StringComparison.OrdinalIgnoreCase))
                     ? (ByCopy(from, $"{rw}'s own mod {ModWords(from)} ships a bake made for its record."), "override")
                     : ($"Make the record and the bake agree: forward the face (race, head parts, face morphs and parts, tint layers, weight) from the plugin the bake was made for into a patch that loads after {rw} " +
                        $"(houseCARL can forward records), or re-bake {who}'s face for {rw} in the Creation Kit (Ctrl+F4) and put both files in a mod that wins them.", "forward-or-rebake");
+                // the head that shows fits the record: is the face of the plugin it was baked for the winner's too?
+                if (copy == null && !changed && h is { Shown: true, Loses: null } && h.Need.Winner is { } nw && nw.Equals(winner, StringComparison.OrdinalIgnoreCase) &&
+                    BakePlugin(detail) is { } bp && heads.Differs(formId, bp, nw) is { } differs)
+                {
+                    // a head with the winner's parts and not that plugin's was never baked for it: its face would spoil the head
+                    if (heads.NeedIn(formId, bp) is { Parts: not null } old && !old.Fits(heads.Shapes(Copy(mesh.Path, Own(v, mesh.Path, mesh.WinnerMod!)!))))
+                    {
+                        diagnosis = $"{head} houseCARL takes the face files for a bake of {bp}, but the head mesh has the head parts {rw} asks for, not the ones {bp} asks for.{said}";
+                        (fix, fixKind) = NoCopy(h, $"re-bake it for {rw} in the Creation Kit (select the NPC, Ctrl+F4) and put both files in a mod that wins them.", "forward-or-rebake");
+                    }
+                    else if (differs.Count > 0)
+                        diagnosis = $"{head} The head mesh has the head parts {rw} asks for, but the face files were baked for {bp}, with other values than {rw} has: " +
+                                    $"{string.Join(", ", differs)}. The face can look different from what {rw} wants.{said}";
+                    else
+                    {
+                        diagnosis = $"{head} The face files were baked for {bp}. Its record and the one in {rw} give the same face, only written differently.{said}";
+                        (fix, fixKind) = NoCopy(h, $"re-bake it for {rw} in the Creation Kit (select the NPC, Ctrl+F4) and put both files in a mod that wins them.", "forward-or-rebake");
+                    }
+                }
                 break;
             }
             case "bake_absent":
@@ -622,6 +647,8 @@ public static class DarkFace
         sb.AppendLine(open.Count == 0 ? "No dark-face case open." : $"{open.Count} face(s) to fix: {string.Join("; ", byKind)}.");
         var copyable = open.Count(c => c.Copy != null);
         if (copyable > 0) sb.AppendLine($"{copyable} of them the Concord override mod can fix by a copy ('concord darkface plan' shows it).");
+        var look = open.Count(c => c.FixKind == "check");
+        if (look > 0) sb.AppendLine($"{look} of them only need{(look == 1 ? "s" : "")} a look in the game: the head that shows now already fits.");
         var mismatch = open.Count(c => c.WinnerMismatch);
         if (mismatch > 0) sb.AppendLine($"{mismatch} where the plugin that wins the NPC ships face files that lose to another mod's.");
         var advisory = r.Cases.Count(c => c.Advisory);
@@ -662,7 +689,8 @@ public static class DarkFace
         if (c.Changed) sb.AppendLine("- Changed since hccheck: the winning files are not the ones houseCARL saw");
         sb.AppendLine($"- What is wrong: {c.Diagnosis}");
         sb.AppendLine($"- Fix: {c.Fix}");
-        if (c.HouseCarlFix != null && !c.Fix.Contains(c.HouseCarlFix, StringComparison.Ordinal)) sb.AppendLine($"- houseCARL says: {c.HouseCarlFix}");
+        // a face to look at first: houseCARL's line would say to patch or re-bake it
+        if (c.HouseCarlFix != null && c.FixKind != "check" && !c.Fix.Contains(c.HouseCarlFix, StringComparison.Ordinal)) sb.AppendLine($"- houseCARL says: {c.HouseCarlFix}");
     }
 
     private static string Others(FaceFile f) =>

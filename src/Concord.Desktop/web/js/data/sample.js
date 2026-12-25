@@ -92,8 +92,8 @@ window.Concord = window.Concord || {};
           shared: ["mesh MarkerX.nif", "base record XMarker 00003B in Skyrim.esm", "The Bannered Mare (cell 0001605E)"],
           differs: ["the reference number (FF00119C, FF001178, FF00116B): made while playing, so it is a new number each time"],
           known_causes: [{ id: "marker-holder-count", title: "A marker whose holder count ran over", head: "known cause, check if you have both mods",
-            say: "The game counts how many of its parts hold an object, and that count only goes up to 1023. Dynamic Candles NG 1.3 leaves one holder behind each time a marker moves. Dynamic Footprints moves one marker at every step. After about a thousand steps the count runs over, and the game crashes on that marker.",
-            do: "If you have both, turn one of them off and play as long as it took before. If the crash stays away, tell the author of Dynamic Candles NG.",
+            say: "The game counts how many of its parts hold an object, and that count only goes up to 1023. If the game is entered with the console command coc from the main menu, Dynamic Candles NG 1.3 leaves one holder behind each time a marker moves, and Dynamic Footprints moves one marker at every step. After about a thousand steps the count runs over, and the game crashes on that marker.",
+            do: "Did you start with coc from the main menu? Then load a save or start a new game instead. You do not need to turn off either mod. If it happened in normal play, please send the crash log to the author of Dynamic Candles NG: we have not seen that yet.",
             have: "Dynamic Candles NG: in your list; Dynamic Footprints: not in this list", source: "four crash logs of one list and a measurement in the running game",
             mods: [{ name: "Dynamic Candles NG", version: "1.3", url: "https://www.nexusmods.com/skyrimspecialedition/mods/197182", in: "Dynamic Candles NG" },
               { name: "Dynamic Footprints", version: "3.0", url: "https://www.nexusmods.com/skyrimspecialedition/mods/175254" }] }] }

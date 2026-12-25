@@ -18,9 +18,23 @@ window.Concord = window.Concord || {};
     return now.all;
   }
 
+  // A player's words: every word typed has to be one of the symptom's, whatever its ending ("attacks", "attacking"), with or
+  // without the apostrophe ("wont"). Any way to say no is one word, so is any kind of NPC; small words count for nothing. The
+  // word still being typed fits by its start. The same rule as Symptoms.Find (Concord.Core), and its lists.
+  const SKIP = new Set("a an the my me i im is am are be been was were it its she they them their this that these those there here to of in on at with and or but so just some any all one do does doing did will would when while if then".split(" "));
+  const NOT = new Set("not no never none nobody noone cant cannot wont dont doesnt didnt wouldnt isnt arent aint refuse refuses".split(" "));
+  const NPC = new Set("npc npcs enemy enemies foe foes bandit bandits guard guards follower followers companion companions people everyone everybody someone anyone".split(" "));
+  const wordsOf = (t) => String(t || "").toLowerCase().replace(/['’‘`´]/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const keyOf = (w) => SKIP.has(w) || /^h[ei][sm]?$/.test(w) ? "" : NOT.has(w) ? "not" : NPC.has(w) ? "npc"
+    : w.replace(/^(.{3,})(?:ing|ed)$/, "$1").replace(/^(.{2,}[^s])s$/, "$1").replace(/([^aeiou])\1$/, "$1").replace(/^(.{3,})e$/, "$1");
   const find = (all, q) => {
-    const t = String(q || "").toLowerCase().replace(/’/g, "'").split(/\s+/).filter(Boolean);
-    return all.filter((s) => { const l = [s.title, s.describe].concat(s.words || []).join(" ").toLowerCase(); return t.every((w) => l.includes(w)); });
+    const said = wordsOf(q), typing = said.length && !/[\s!?.,]$/.test(q) ? said[said.length - 1] : null;
+    return all.filter((s) => {
+      const known = [s.title, s.describe].concat(s.words || []).flatMap(wordsOf), keys = new Set(known.map(keyOf));
+      if (keys.has("not")) known.push(...NOT);
+      if (keys.has("npc")) known.push(...NPC);
+      return said.every((w) => !keyOf(w) || keys.has(keyOf(w)) || (w === typing && known.some((k) => k.startsWith(w))));
+    });
   };
 
   // the pages a rule is known from: links with the site's name, anything else as it stands

@@ -20,8 +20,8 @@ window.Concord = window.Concord || {};
     housecarl: { label: "houseCARL", exe: "housecarl-mcp.exe", zip: true, page: B.HOUSECARL_PAGE, what: "Reads the plugins in your list. The plugin check and your MCM menus' hotkeys need it." },
     resaver: { label: "ReSaver++", exe: "resaverpp-cli.exe", zip: true, page: B.RESAVER_PAGE, what: "Looks deeper into your saves and makes cleaned copies of them." },
     ffmpeg: { label: "ffmpeg", exe: "ffmpeg.exe", zip: true, page: "https://ffmpeg.org/download.html", what: "Turns a video into pictures, so your AI app can look at it." },
-    pitfalls: { label: "Papyrus Pitfalls", exe: "papyrus-pitfalls.exe", zip: true, page: "", what: "Adds more rules to the script check. For people who write scripts. It has no public download yet." },
-    wham: { label: "WHAM", exe: "nexus-api-tool.exe", zip: true, page: "", what: "Looks up mods on Nexus for your AI app." },
+    pitfalls: { label: "Papyrus Pitfalls", exe: "papyrus-pitfalls.exe", zip: true, page: "https://www.nexusmods.com/skyrimspecialedition/mods/204994", what: "Adds more rules to the script check. For people who write scripts." },
+    wham: { label: "WHAM", exe: "nexus-api-tool.exe", zip: true, page: "https://github.com/cecell/wham-nexus-api-tool/releases", what: "Looks up mods on Nexus for your AI app." },
     "7z": { label: "7-Zip", exe: "7z.exe", zip: false, page: "https://www.7-zip.org/", what: "Opens .7z and .rar files." },
   };
   // the page's own ids (tools.json, Settings) -> the CLI's names
@@ -132,7 +132,7 @@ window.Concord = window.Concord || {};
       const copy = r.can_copy === false ? "" : `<button class="btn${r.recommend ? " primary" : ""}" data-b-copytool>Copy it into Concord's tools folder${r.recommend ? " (recommended)" : ""}</button>`;
       const b = say(where, `<div class="b-ask" data-state="ask"><b>&#x2714; This is ${esc(r.label)}.</b> <span class="small mono">${B.pathBreaks(r.folder)}</span>
           <div class="row mt6">${copy}<button class="btn" data-b-usetool>Use it where it is</button></div>
-          ${r.recommend ? `<div class="small muted">It is in a folder that people empty. Concord's own copy stays.</div>` : ""}</div>`);
+          ${r.recommend ? `<div class="small muted">It is in a folder that people empty. ${copy ? "Concord's own copy stays." : "Concord cannot copy it from here: move it with its files into a folder of its own that stays, then show Concord that one."}</div>` : ""}</div>`);
       answer(b, "[data-b-usetool]", () => "use:" + r.tool);
       if (b) $$("[data-b-copytool]", b).forEach((btn) => btn.addEventListener("click", () => { clear(b); installZip(a, toolId(r.tool), r.folder); }));
       return;
@@ -188,5 +188,5 @@ window.Concord = window.Concord || {};
     a.on("drop", (d) => { show(false); if (!wired) onDrop(a, d); });
   }
 
-  Object.assign(B, { TOOLS, toolId, ways, runtimeLine, toolDropMsg, wireToolDrop, dropAnywhere });
+  Object.assign(B, { TOOLS, toolId, ways, runtimeLine, toolDropMsg, toolRefused: (tool, why) => refused(toolId(tool), why), wireToolDrop, dropAnywhere });
 })(window.Concord);

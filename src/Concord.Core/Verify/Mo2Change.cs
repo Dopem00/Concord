@@ -221,7 +221,7 @@ public static class Mo2Change
     }
 
     /// <summary>What changed since begin, with errors (a list cut short, ticked under the floor) and warnings (a drop).</summary>
-    public static Mo2Diff Check(Mo2ChangeSession s, ISet<string> running)
+    public static Mo2Diff Check(Mo2ChangeSession s, ISet<string> running, IReadOnlyDictionary<string, byte[]>? planned = null)
     {
         var d = new Mo2Diff();
         if (Game.Where(running.Contains).ToList() is { Count: > 0 } g)
@@ -283,8 +283,10 @@ public static class Mo2Change
         {
             var big = drop >= Math.Max(10, d.TickedBefore / 50);
             d.Warnings.Add($"{drop} fewer plugins ticked ({d.TickedBefore} -> {d.TickedNow}){(big ? ": a big drop - is that what the write meant?" : "")}");
-            // relative to begin's own count, beside the fixed floor (Grok p181 1): end it with --accept when meant
-            if (drop >= Math.Min(100, Math.Max(10, d.TickedBefore / 10)))
+            // relative to begin's own count, beside the fixed floor (Grok p181 1): end it with --accept when meant. No fault when plugins.txt
+            // is byte for byte what Concord planned: the player saw these plugins in the preview
+            var meant = planned?.GetValueOrDefault("plugins.txt") is { } want && File.ReadAllBytes(Path.Combine(s.ProfileDir, "plugins.txt")).AsSpan().SequenceEqual(want);
+            if (!meant && drop >= Math.Min(100, Math.Max(10, d.TickedBefore / 10)))
                 d.Errors.Add($"{drop} fewer plugins ticked ({d.TickedBefore} -> {d.TickedNow}): 100 or 10% of begin's count (rollback restores it; --accept when meant)");
         }
         if (drop > 0 && d.PluginsUnticked.Count + d.PluginsRemoved.Count < drop)
@@ -350,9 +352,10 @@ public static class Mo2Change
 
     /// <summary>Ends the window: a ledger entry (kind mo2; nothing when no list changed), the lock given back, the session
     /// moved to state\mo2-changes. Refused while the check has errors unless accept.</summary>
-    public static (Mo2Diff Diff, LedgerEntry? Entry) End(string stateDir, string ledgerFile, Mo2ChangeSession s, ISet<string> running, string source, bool accept, DateTime now)
+    public static (Mo2Diff Diff, LedgerEntry? Entry) End(string stateDir, string ledgerFile, Mo2ChangeSession s, ISet<string> running, string source, bool accept, DateTime now,
+        IReadOnlyDictionary<string, byte[]>? planned = null)
     {
-        var d = Check(s, running);
+        var d = Check(s, running, planned);
         if (d.Errors.Count > 0 && !(accept && !Game.Any(running.Contains)))
             throw new InvalidOperationException("not ended: " + string.Join("; ", d.Errors) +
                                                 " - fix it, run 'concord mo2 rollback' (MO2 closed), or end with --accept when this is what the write meant");

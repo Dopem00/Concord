@@ -28,8 +28,13 @@ public sealed class LinkFixRecord
 }
 
 /// <summary>A plugin that names a master the list does not have: no patch helps (the game does not start with it), so
-/// the step is the master itself or the plugin off (Off = the undoable 'mo2 set' command).</summary>
-public sealed record MissingMasterStep(string Plugin, string? Mod, List<string> Masters, string Off);
+/// the step is the master itself (Get: turned on when it is here, else installed) or the plugin off (Off = the undoable
+/// 'mo2 set' command).</summary>
+public sealed record MissingMasterStep(string Plugin, string? Mod, List<string> Masters, string Off, string? Get = null)
+{
+    /// <summary>Get, also for a plan an older Concord wrote.</summary>
+    internal string Step => Get ?? "install " + string.Join(", ", Masters);
+}
 
 public sealed class LinkFixPlan
 {
@@ -238,17 +243,18 @@ public static partial class LinkFix
     /// <summary>The plan: the records with broken links (of the named plugins, or all), each read as the game uses it
     /// through read (formids -> houseCARL's json reply of housecarl_records form=everything), then dry-run one by one
     /// through dryRun (ops -> null = accepted, else houseCARL's refusal). max: the most records in one patch.
-    /// modOf: a plugin's mod folder. masters: HcCheck.MastersOf.</summary>
+    /// modOf: a plugin's mod folder. masters: HcCheck.MastersOf. known: which missing masters are here but off (MissingMaster.Last).</summary>
     public static LinkFixPlan Plan(List<HcFinding> findings, string? checkedAt, IReadOnlyCollection<string>? plugins,
         IReadOnlyDictionary<string, string> repoint, int max, Func<IReadOnlyList<string>, JsonNode?> read, Func<JsonArray, string?>? dryRun,
-        Func<string, string?> modOf, DateTime now, IReadOnlyDictionary<string, List<string>>? masters = null)
+        Func<string, string?> modOf, DateTime now, IReadOnlyDictionary<string, List<string>>? masters = null,
+        IReadOnlyList<Deps.MissingMaster>? known = null)
     {
         var plan = new LinkFixPlan { Taken = now.ToString("s"), Checked = checkedAt, Repoint = new(repoint, StringComparer.OrdinalIgnoreCase) };
         bool Wanted(string p) => plugins == null || plugins.Count == 0 || plugins.Contains(p, StringComparer.OrdinalIgnoreCase);
         foreach (var g in findings.Where(f => MissingMaster(f) && Wanted(f.Plugin)).GroupBy(f => f.Plugin, StringComparer.OrdinalIgnoreCase))
         {
             var missing = g.Select(f => f.Target ?? f.Detail ?? "?").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            plan.MissingMasters.Add(new MissingMasterStep(g.Key, modOf(g.Key), missing, $"concord mo2 set --plugin \"{g.Key}\" --off"));
+            plan.MissingMasters.Add(new MissingMasterStep(g.Key, modOf(g.Key), missing, $"concord mo2 set --plugin \"{g.Key}\" --off", Deps.MissingMaster.Do(g.Key, missing, known)));
         }
         var byRecord = findings.Where(f => f.Class == "dangling" && f.FormId != null && f.Target != null && Wanted(f.Plugin))
             .GroupBy(f => f.FormId!, StringComparer.OrdinalIgnoreCase).ToList();
@@ -267,7 +273,7 @@ public static partial class LinkFix
         var orphans = plan.MissingMasters.ToDictionary(m => m.Plugin, m => m, StringComparer.OrdinalIgnoreCase);
         foreach (var r in plan.Records)
             if (orphans.TryGetValue(r.Plugin, out var mm))
-                r.Skip = $"{r.Plugin} misses {string.Join(", ", mm.Masters)}, so the game does not load it: install the master first (or turn the plugin off)";
+                r.Skip = $"{r.Plugin} misses {string.Join(", ", mm.Masters)}, so the game does not load it: {mm.Step} first (or turn the plugin off)";
         foreach (var chunk in plan.Records.Where(r => r.Skip == null).Chunk(Batch))
         {
             JsonNode? reply;
@@ -511,7 +517,7 @@ public static partial class LinkFix
             ? "Broken links: none in the last plugin check" + (p.Checked == null ? " (it has not run: concord hccheck)" : "")
             : $"Broken links: {p.Fixed} record(s) can be fixed with {p.Edits} edit(s) in one new patch" +
               (p.Records.Count > p.Fixed ? $", {p.Records.Count - p.Fixed} left out (reasons below)" : "") +
-              (p.MissingMasters.Count > 0 ? $"; {p.MissingMasters.Count} plugin(s) miss a master (no patch helps: get the master or turn the plugin off)" : "");
+              (p.MissingMasters.Count > 0 ? $"; {p.MissingMasters.Count} plugin(s) miss a master (no patch helps: each needs its master, or turn the plugin off)" : "");
 
     /// <summary>The preview (applied = false) or the record of what was written, in plain words.</summary>
     public static string Render(LinkFixPlan p, LinkFixSession? s)
@@ -538,9 +544,9 @@ public static partial class LinkFix
         if (p.MissingMasters.Count > 0)
         {
             sb.AppendLine("## Plugins with a missing master\n");
-            sb.AppendLine("The game does not start while a plugin's master is missing. Install the master (its mod's page names it), or turn the plugin off:\n");
+            sb.AppendLine("The game does not start while a plugin's master is missing. A master you already have only needs to be turned on; any other one has to be installed (the mod's page names it). Or turn the plugin off:\n");
             foreach (var m in p.MissingMasters)
-                sb.AppendLine($"- {m.Plugin}{(m.Mod != null ? $" (mod '{m.Mod}')" : "")} needs {string.Join(", ", m.Masters)}. Turn it off (preview first, undo in one step): {m.Off}");
+                sb.AppendLine($"- {m.Plugin}{(m.Mod != null ? $" (mod '{m.Mod}')" : "")} needs {string.Join(", ", m.Masters)}: {m.Step}. Or turn {m.Plugin} off (preview first, undo in one step): {m.Off}");
         }
         return sb.ToString();
     }

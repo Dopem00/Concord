@@ -31,7 +31,12 @@ public static class Program
 
     /// <summary>%LOCALAPPDATA%\Concord\gui\desktop-error.log (beside the window's settings): the error and its stack, newest
     /// at the end. null when even that cannot be written.</summary>
-    internal static string? WriteErrorLog(Exception e, string? folder = null)
+    internal static string? WriteErrorLog(Exception e, string? folder = null) => AddToLog($"\n{e}\n\n", folder);
+
+    /// <summary>One line in the same file: something the window repaired by itself.</summary>
+    internal static string? WriteLogLine(string text, string? folder = null) => AddToLog($": {text}\n", folder);
+
+    private static string? AddToLog(string text, string? folder)
     {
         if (folder == null && Bridge.BridgeHost.DataRemoved) return null;
         try
@@ -39,7 +44,7 @@ public static class Program
             folder ??= Bridge.WindowSettings.Folder;
             Directory.CreateDirectory(folder);
             var path = Path.Combine(folder, "desktop-error.log");
-            File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} Concord Desktop {Application.ProductVersion}\n{e}\n\n");
+            File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} Concord Desktop {Application.ProductVersion}{text}");
             return path;
         }
         catch { return null; }

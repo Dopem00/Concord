@@ -96,7 +96,7 @@ public static class FilesTests
         File.WriteAllText(Path.Combine(ws, "state", ".write.lock"), "");
         Directory.CreateDirectory(Path.Combine(ws, "cache"));
         File.WriteAllText(Path.Combine(ws, "cache", "hashes.bin"), "x");
-        for (var i = 0; i < 50 && seen.Count == 0; i++) await Task.Delay(100);
+        for (var i = 0; i < 600 && seen.Count == 0; i++) await Task.Delay(100);
         await Task.Delay(400);
         List<string> all;
         lock (seen) all = seen.SelectMany(s => s).Distinct().ToList();

@@ -2,7 +2,8 @@ Remove Concord completely
 
 1. Close Mod Organizer and your AI app (Claude, Codex or another one).
    Open Concord and press Settings > Concord's data > Remove Concord's data.
-   It shows what goes and what stays. Press the button. Concord closes by itself.
+   It shows what goes and what stays. Press the button. Concord closes by itself,
+   or says what could not go.
 2. Delete the Concord folder you unzipped.
 3. If you installed Concord Companion, remove it in Mod Organizer like any other mod.
 

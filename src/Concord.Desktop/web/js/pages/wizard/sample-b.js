@@ -274,7 +274,7 @@ window.Concord = window.Concord || {};
     fake.toolOff = async (tool, off) => { st.hcOff = !!off; return { ok: true }; };
     fake.clearTool = async (tool) => { st.tool[tool] = tool === "housecarl" ? "missing" : null; return { ok: true }; };
     fake.useWorkspace = async ({ instance, profile }) => { st.fresh = false; st.workspace = { instance, profile, root: `${instance}\\Concord\\${profile}` }; fake.emit("workspace", { instance, profile }); return { root: st.workspace.root }; };
-    // Settings > Concord's data; ?own=blocked|refused|partly|busy and ?known=1 (an old list at the start)
+    // Settings > Concord's data; ?own=blocked|refused|partly|busy|slow and ?known=1 (an old list at the start)
     const own = new URLSearchParams(location.search), OWN = own.get("own"), W = "D:\\Games\\MO2\\Concord\\Main", PC = "C:\\Users\\you\\AppData\\Local\\Concord";
     const old = { instance: "D:\\Games\\MO2", profile: "Main", at: "2026-12-20T09:30:00" };
     fake.owned = [];
@@ -283,6 +283,8 @@ window.Concord = window.Concord || {};
       fake.owned.push(["show", o]);
       if (OWN === "busy") throw { code: "busy", message: "a check is still running. Wait until it is done, or stop it, then try again" };
       if (OWN === "refused") return { scope: o.scope, goes: [], stays: [], blockers: [], refused: "Concord does not touch D:\\Games\\MO2\\Concord\\Main: it has no workspace.json, so nothing says that it is Concord's." };
+      if (OWN === "slow" && o.scope === "fresh") return { scope: "fresh", profile: "Main", goes: [], stays: [{ path: W + "\\catalog", what: "what Concord read from your list", why: "its path is too long for the Recycle Bin" }], blockers: [] };
+      if (OWN === "slow") await new Promise((r) => setTimeout(r, 3500));
       const go = (path, what, mb, files) => ({ path, what, bytes: Math.round(mb * 1048576), files }), stay = (path, what, why) => ({ path, what, why });
       const goes = [go(W + "\\catalog", "what Concord read from your list", 212.4, 38), go(W + "\\cache", "what Concord read from your list", 96, 12), go(W + "\\ledger", "the history of your list", 3.1, 41)];
       const stays = [stay("D:\\Games\\MO2\\mods\\Concord - Cleaned plugins", "a mod Concord made", "it is part of your list"), stay("D:\\Tools\\houseCARL", "houseCARL", "it is another program: remove it yourself if you do not want it")];
@@ -297,6 +299,7 @@ window.Concord = window.Concord || {};
     fake.ownDo = async (o) => {
       fake.owned.push(["do", o]);
       if (OWN === "partly") return { state: "partly", message: "Most of Concord's data is in the Recycle Bin. 1 thing is still there.", gone: [], left: [{ path: PC + "\\perf", what: "Performance mode's notes", why: "another program has it open" }] };
+      if (OWN === "slow") return { state: "done", message: "Concord's data is in the Recycle Bin.", gone: [], left: [{ path: "C:\\Users\\you\\.claude.json", what: "Claude's entry for Concord", why: "it starts another Concord" }] };
       return { state: "done", message: o.scope === "fresh" ? "Concord forgot this list. The old notes are in the Recycle Bin." : "Concord's data is in the Recycle Bin.", gone: [], left: [] };
     };
     fake.ownClose = async () => { fake.owned.push(["close"]); return { closing: true }; };

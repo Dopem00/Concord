@@ -292,7 +292,7 @@ public static class BuildFiveTests
         plug.AddRange(W("Skyrim.esm")); plug.AddRange(W("Faction Fixes Patch USMP.esp"));
         plug.AddRange(BitConverter.GetBytes((ushort)1)); plug.AddRange(W("Light.esl"));
         body.AddRange(BitConverter.GetBytes(plug.Count)); body.AddRange(plug);
-        var (list, light) = SaveList.PluginLists(body.ToArray(), cp);
+        var (list, light) = SaveList.PluginLists(body.ToArray(), cp.GetString);
         Assert.Equal("Skyrim.esm|Faction Fixes Patch USMP.esp", string.Join("|", list), "plugins");
         Assert.Equal("Light.esl", light.Single(), "light plugins");
         var dir = Temp("saves");

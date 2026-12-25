@@ -40,6 +40,8 @@ public static class CommandPolicy
     public static bool RunsBesidePluginCheck(IReadOnlyList<string> args) => args.Count > 0 && args[0] switch
     {
         "dlls" or "deps" or "loot" => true,
+        // a player whose game does not open gets the answer now; its report is its own file
+        "wontstart" => args.Count == 1 || args[1].StartsWith("--", StringComparison.Ordinal),
         "crashes" => !args.Contains("verdict"),
         "saves" => args.Count == 1 || args[1].StartsWith("--", StringComparison.Ordinal),
         "which" => args.Contains("--conflicts"),
@@ -55,10 +57,14 @@ public static class CommandPolicy
         "crashes" => "the crash check",
         "dlls" => "the SKSE plugin check",
         "saves" => "the save check",
+        "takeout" => "the look at what a mod leaves",
         "deps" => "the check of what needs what",
         "loot" => "the LOOT check",
         "which" => "the check of which mod wins",
         "perf" => "the Performance mode change",
+        "place" => "the look at a place",
+        "wontstart" => "the look at why Skyrim does not start",
+        "patches" when IsPatchesFind(args) => "the search for patches",
         "" => "the check before this one",
         _ => "concord " + string.Join(" ", args.TakeWhile(a => !a.StartsWith("--", StringComparison.Ordinal)).Take(2)),
     };
@@ -88,6 +94,12 @@ public static class CommandPolicy
         // Fix it (lanes concordwrite1221, concordwrite2_1221): fixit reads skse-dlls.json, crashes.json and the save and link
         // reports and writes only state\fixit.*; fixit links / undo without --apply are previews (see FixItRead)
         "fixit",
+        // wontstart writes only state\wontstart*; off without --apply is a preview (see IsWrite)
+        "wontstart",
+        // lane takeout: reads the list and one save, writes only state\takeout
+        "takeout",
+        // place reads the plugin files and writes only state\place.json; which words the window may pass: PlacePolicy
+        "place",
         // these four are checks too, except for the subcommands in WriteSubs
         "crashes", "saves", "ledger", "ignore",
     };
@@ -112,7 +124,7 @@ public static class CommandPolicy
         // the SkySteward cards (lane guistewardcards1221): patch finding and patch age write only their hit lists and reports
         // (state\patches\, a new --out file), compare its comparison; the catalogue's reads ask nobody (refresh / add / page
         // may ask Nexus: writes, behind the Internet switch); installs show / gaps / choices read the capture folder
-        ["patches"] = ["local", "pool", "fomod", "facts", "age", "compare"],
+        ["patches"] = ["local", "pool", "fomod", "facts", "age", "compare", "find"],
         ["catalog"] = ["status", "where", "history", "search"],
         ["installs"] = ["show", "gaps", "choices"],
         // the Wave 1-2 cards (lane concord_desktop_wave2_ui): eslifier slots / find / check write only their own reports
@@ -244,6 +256,7 @@ public static class CommandPolicy
     {
         [("ledger", "since-good")] = new(0, ["--json"], ["--since"]),
         [("ledger", "mark-good")] = new(0, [], ["--note"]),
+        [("wontstart", "off")] = new(0, ["--json", "--apply"], ["--plugin", "--needs", "--sha"]),
         [("eslifier", "slots")] = new(0, ["--json", "--no-save", "--no-dlls"], ["--save"]),
         [("eslifier", "find")] = new(0, ["--json"], []),
         [("eslifier", "check")] = new(0, ["--json"], []),
@@ -417,6 +430,7 @@ public static class CommandPolicy
         ["ledger"] = ["since-good", "mark-good"],
         ["health"] = ["plan"],
         ["bisect"] = ["cell"],
+        ["wontstart"] = ["off"],
     };
 
     /// <summary>A key setting's id as hotkeys-summary.json names it ("mcmhelper:...", "config:skse/plugins/x.ini#key",
@@ -473,6 +487,9 @@ public static class CommandPolicy
         "--since" => value.Trim().Length > 0 && value.Length <= 64 && value.IndexOfAny(['\\', '/']) < 0 && !value.Any(char.IsControl),
         "--note" => value.Length <= 500 && !value.Any(char.IsControl),
         "--save" or "--mod" => PlainName(value),
+        "--plugin" or "--needs" => PluginName(value),
+        // the code of a preview (Mo2Edit.Token)
+        "--sha" => value.Length == 16 && value.All(char.IsAsciiHexDigit),
         "--crash-log" => CrashLogName(value),
         // what the user did about a crash, the place a bisect is about: one line
         "--fix" or "--cell" => value.Trim().Length > 0 && value.Length <= 300 && !value.Any(char.IsControl),
@@ -494,6 +511,7 @@ public static class CommandPolicy
     /// <summary>Refuses a Wave 1-2 command line that is not one of Shapes, word for word (see there).</summary>
     private static void CheckShape(IReadOnlyList<string> args)
     {
+        if (args[0] == "place") { PlacePolicy.Check(args); return; }
         var cmd = args[0];
         var sub = args.Count > 1 ? args[1] : "";
         if (PartlyShaped.TryGetValue(cmd, out var shapedSubs))
@@ -546,7 +564,7 @@ public static class CommandPolicy
     /// <summary>The steps that report progress lines with M3: every step the window runs (a step without them showed no
     /// count and no fresh line for minutes; the owner's 0.2.0 test, 22 Dec).</summary>
     private static readonly IReadOnlySet<string> Long = new HashSet<string> { "extract", "records", "hccheck", "saves", "updates", "menus", "inventory",
-        "deps", "loot", "nexus", "crashes", "dlls", "cosave", "which", "test" };
+        "deps", "loot", "nexus", "crashes", "dlls", "cosave", "which", "test", "takeout", "place" };
 
     public static bool NeedsToken(IReadOnlyList<string> args)
     {
@@ -577,6 +595,7 @@ public static class CommandPolicy
         if (cmd == "bisect" && IsCellBisect(args) && CellBisectWrite(bare)) return true;
         if (IsObjectBisect(args)) return true;
         if (cmd == "fixit") return FixItWrite(args, verb);
+        if (cmd == "wontstart") return HasApply(args);
         if (cmd == "xfix") return !XfixRead(args, bare);
         // the Hotkeys page's Change key: its previews write only state\hotkey-set\
         if (cmd == "hotkeys") return HasApply(args);
@@ -585,6 +604,9 @@ public static class CommandPolicy
         if (!Checks.Contains(cmd)) return true;
         return WriteSubs.TryGetValue(cmd, out var writes) && bare.Any(writes.Contains);
     }
+
+    /// <summary>patches find: patches between mods of the list, the Find patches page's search.</summary>
+    private static bool IsPatchesFind(IReadOnlyList<string> args) => args.Count > 1 && args[0] == "patches" && args[1] == "find";
 
     /// <summary>The whole command line and environment for one run.</summary>
     public static (List<string> Argv, Dictionary<string, string?> Env) Build(IReadOnlyList<string> pageArgs, RunContext ctx)
@@ -609,6 +631,14 @@ public static class CommandPolicy
             throw new BridgeError("cli-too-old", "this concord.exe cannot change a key yet; update Concord's main files");
         if (cmd == "settings" && !ctx.Has(Capability.SettingsPage))
             throw new BridgeError("cli-too-old", "this concord.exe has no page of all settings yet; update Concord's main files");
+        if (IsPatchesFind(pageArgs))
+        {
+            if (!ctx.Has(Capability.FindPatches))
+                throw new BridgeError("cli-too-old", "this concord.exe cannot look for patches between mods yet; update Concord's main files");
+            // --online is the user's yes: only the Internet question gives it (below), never a page
+            if (pageArgs.Skip(2).FirstOrDefault(a => a.StartsWith("--", StringComparison.Ordinal) && a is not ("--refresh" or "--json")) is { } findOpt)
+                throw new BridgeError("refused", $"the window does not run 'concord patches find' with {findOpt.Split('=')[0]}");
+        }
         if (pageArgs.FirstOrDefault(a => HostOptions.Contains(a.Split('=')[0])) is { } own)
             throw new BridgeError("refused", $"{own.Split('=')[0]} is set by the window itself");
         CheckShape(pageArgs);
@@ -661,12 +691,16 @@ public static class CommandPolicy
                 if (!pageArgs.Contains("--offline")) argv.Add("--offline");
             }
         }
-        if (cmd == "saves" && ctx.ReSaver is { Length: > 0 } resaver) argv.AddRange(["--resaver", resaver]);
+        // the yes was given in the window (Allow, or "Allow this time"); without it the CLI would not ask Nexus
+        else if (IsPatchesFind(pageArgs)) argv.Add("--online");
+        if ((cmd is "saves" or "takeout") && ctx.ReSaver is { Length: > 0 } resaver) argv.AddRange(["--resaver", resaver]);
         if ((Long.Contains(cmd) || LongSub(cmd, sub)) && ctx.Has(Capability.ProgressJsonl)) argv.AddRange(["--progress", "jsonl"]);
 
         var env = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
         {
             ["CONCORD_UTF8"] = "1",
+            // a JSON answer on one line: every line is a message to the page (OneLineJson)
+            ["CONCORD_JSON"] = "line",
             // the window names the list on every command; an inherited default must not decide anything
             ["CONCORD_WORKSPACE"] = null,
             ["CONCORD_OFFLINE"] = online ? null : "1",
@@ -744,5 +778,6 @@ public static class Capability
     public const string HotkeysSet = "hotkeys-set";          // the Hotkeys page's Change key: hotkeys set / changes / undo / reapply (lane w022-hotkeychange)
     public const string ToolsOff = "tools-off";              // 0.2.2: tools off / on housecarl (lane nohousecarl)
     public const string SettingsPage = "settings-page";      // 0.2.2: settings page / change / changes / undo / reapply / export / compare (lane w023-settings)
+    public const string FindPatches = "find-patches";        // 0.2.3: patches find (lane nexus1)
     public const string OwnData = "workspace-fresh";         // 0.2.2: workspace fresh / remove-data --json (lane startfresh_1224)
 }

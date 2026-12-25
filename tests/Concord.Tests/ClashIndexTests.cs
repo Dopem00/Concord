@@ -212,7 +212,7 @@ public static class ClashIndexTests
             var i = t.Index("Base.esm", "Gone.esp", "Text.esp", "Empty.esp", "B.esp", "A.esp");
             Assert.Equal("Gone.esp Text.esp Empty.esp B.esp", string.Join(" ", i.NotChecked.Select(p => p.Plugin)), "named");
             var why = i.NotChecked.Select(p => p.Why).ToList();
-            Assert.Contains("missing", why[0], "gone");
+            Assert.Contains("Its file is not there", why[0], "gone");
             Assert.Contains("not a Skyrim plugin", why[1], "text");
             Assert.Contains("not a Skyrim plugin", why[2], "empty");
             Assert.Contains("could not be opened", why[3], "locked");

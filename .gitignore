@@ -5,3 +5,4 @@ dist/
 release/
 *.user
 .vs/
+__pycache__/

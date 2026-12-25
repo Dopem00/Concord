@@ -826,7 +826,7 @@ public static class ClashPatch
         {
             (_index, _at) = (index, index.Plugins.Count);
             var header = new EspRecord { Body = bytes[24..(24 + BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4)))] };
-            string[] masters = [.. header.Subs().Where(s => s.Item1 == EspRecords.Sig("MAST")).Select(s => EspRecords.ZString(s.Item2.Span))];
+            string[] masters = [.. header.Subs().Where(s => s.Item1 == EspRecords.Sig("MAST")).Select(s => EspRecords.PluginName(s.Item2.Span))];
             Plugins = [.. index.Plugins, new ClashPlugin(_at, PatchName + ".esp", PatchName, "", true, false, masters,
                 [.. masters.Select(index.LoadOrder.IndexOf)], bytes.Length, "", 0, true)];
             Fields = new ClashFields(this);

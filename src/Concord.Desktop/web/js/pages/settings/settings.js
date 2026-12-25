@@ -84,6 +84,8 @@ window.Concord = window.Concord || {};
       <ul class="small b-list"><li><b>Nexus facts</b>, part of every check that reads the list (once a day: page still online, your file removed, requirements missing). Sent: your mods' Nexus numbers and, for a mod with a very long file list, the numbers of the files you installed. Concord asks Nexus itself, or through houseCARL when it is installed.</li>
         <li><b>The update check</b> (newer versions and changelogs), straight to api.nexusmods.com. Sent: your mods' Nexus numbers.</li>
         <li><b>Ask Nexus</b> in Patch search (which downloads hold a file, which mods need a mod). Sent: the file name or mod number you typed.</li>
+        <li><b>Find patches</b>, when you search for patches between your mods. Sent: the names and Nexus numbers of the mods you picked.</li>
+        <li><b>Find the exact files</b> on Fix it. Sent: the Nexus numbers of the pages named in its steps.</li>
         <li><b>Saved Nexus pages</b>, when you add or refresh one or search for a patch: the search saves the pages it reads. Sent: the pages' numbers and their files' numbers.</li>
         <li><b>Tracked mods</b> (only when you or your AI app ask for it: <code>concord upstream check</code>). Sent: the Nexus numbers of the mods you track.</li>
         <li><b>Compare with Nexus</b>, when you install a tool's download here (through houseCARL; with Allow, for every download you drop). Sent: the download's checksum (MD5).</li>
@@ -91,7 +93,7 @@ window.Concord = window.Concord || {};
       ${opt("never", "<b>Never</b>: checks use the Nexus answers Concord already has (with their date); nothing asks the internet")}
       ${opt("ask", "<b>Ask me each time</b> before a check in this window would ask Nexus")}
       ${opt("allow", "<b>Allow</b> them without asking")}
-      <p class="small muted" data-part="net-cli">Asking happens in this window only. The command line and your AI app ask Nexus by themselves, unless you choose Never.</p></div>`;
+      <p class="small muted" data-part="net-cli">Asking happens in this window only. The command line and your AI app ask Nexus by themselves, unless you choose Never. Only Find patches asks there too.</p></div>`;
   }
 
   // ---------- Tools Concord uses ----------
@@ -102,19 +104,20 @@ window.Concord = window.Concord || {};
     const lost = st.kind === "missing" && picked;
     const hcText = st.kind === "off" ? `Concord does not use houseCARL: ${hc.detail}.`
       : st.kind === "missing" ? "Concord could not find housecarl-mcp.exe. Without it, the plugin check and your MCM menus' hotkeys are off; everything else works, and Concord asks Nexus itself for the facts on your mods (mods with a very long file list wait for houseCARL)."
+      : st.kind === "broken" ? `${hc.detail}. The plugin check and your MCM menus' hotkeys are off until it starts; everything else works. Install it again with one of the ways below`
       : st.kind === "set" ? `${hc.detail}. Concord remembers this file and tells houseCARL to read this list's Mod Organizer (a new houseCARL does not know which one yet).` : hc.detail;
     const hcLoose = hc && hc.where === "loose" ? `<div class="small b-mt4">${badge("grey", "Tip")} Move it, with the files that came with it, into <span class="mono">tools\\houseCARL</span>, so another tool's files can never overwrite it.</div>` : "";
-    const rsOk = rs && rs.status === "ok";
+    const rsOk = rs && rs.status === "ok", rsBad = B.notStarting(rs);
     // a drop on a row sets that tool, anywhere else on the panel Concord works out which tool it is (tooldrop020)
     return `<div class="panel" data-drop="settool:any" data-part="tools-panel"><h3>Tools Concord uses</h3>${B.toolDropMsg("any")}<table><tbody>
       <tr data-row="housecarl" data-drop="settool:housecarl"><td class="tname">houseCARL</td><td>${st.badge}</td><td class="small">${B.pathBreaks(hcText)}<br><span class="muted">Adds: the plugin check and your MCM menus' hotkeys.</span>${hcLoose}
-        ${st.kind === "set" || lost ? `<div class="row mt6"><button class="btn ghost" data-b-cleartool="housecarl">Clear</button></div>` : ""}
+        ${st.kind === "set" || st.kind === "broken" && hc.where === "picked" || lost ? `<div class="row mt6"><button class="btn ghost" data-b-cleartool="housecarl">Clear</button></div>` : ""}
         ${lost ? `<p class="small mt6">The file you picked is not there any more: <span class="mono">${B.pathBreaks(picked)}</span>. Press Clear and Concord forgets it.</p>` : ""}
         <p class="mt6">${C.noHc.offBox(st.kind === "off")}</p>
         ${hc && hc.tech && st.kind === "missing" ? `<details class="small"><summary class="muted pointer">Technical detail</summary><div class="logtail b-mt4 b-wrap">${esc(hc.tech)}</div></details>` : ""}
         ${C.toolRowLater(hc || { id: "housecarl" })}</td></tr>
-      ${st.kind === "off" ? "" : `<tr class="b-waysrow" data-ways-row="housecarl" data-drop="settool:housecarl"><td colspan="3">${B.ways("housecarl", hc, { mode, internet: net, there: st.kind !== "missing" })}</td></tr>`}
-      <tr data-row="resaver" data-drop="settool:resaver"><td class="tname">ReSaver++</td><td>${rsOk ? badge("green", rs.where === "picked" ? "Set by you" : "Found") : badge("amber", "Not found")}</td><td class="small">${rsOk ? B.pathBreaks(rs.detail) + "<br>" : ""}<span class="muted">Adds: a deeper report on your saves and cleaned copies.</span>
+      ${st.kind === "off" ? "" : `<tr class="b-waysrow" data-ways-row="housecarl" data-drop="settool:housecarl"><td colspan="3">${B.ways("housecarl", hc, { mode, internet: net, there: st.kind !== "missing" && st.kind !== "broken" })}</td></tr>`}
+      <tr data-row="resaver" data-drop="settool:resaver"><td class="tname">ReSaver++</td><td>${rsOk ? badge("green", rs.where === "picked" ? "Set by you" : "Found") : badge("amber", rsBad ? "Does not start" : "Not found")}</td><td class="small">${rsOk ? B.pathBreaks(rs.detail) + "<br>" : ""}<span class="muted">Adds: a deeper report on your saves and cleaned copies.</span>
         ${rsOk && rs.where === "picked" ? `<div class="row mt6"><button class="btn ghost" data-b-cleartool="resaverpp">Clear</button></div>` : ""}
         ${C.toolRowLater(rs || { id: "resaver" })}</td></tr>
       <tr class="b-waysrow" data-ways-row="resaver" data-drop="settool:resaver"><td colspan="3">${B.ways("resaver", rs, { mode, internet: net, there: !!rsOk })}</td></tr>

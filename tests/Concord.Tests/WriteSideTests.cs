@@ -271,8 +271,8 @@ public static class WriteSideTests
         Assert.Contains("Fix it: 6 steps", FixIt.Summary(r), "summary");
         Assert.Contains("Page: https://www.nexusmods.com/skyrimspecialedition/mods/111", FixIt.Render(r), "the page in the report");
         var empty = FixIt.Build(null, null, _ => (null, null), DateTime.Now);
-        // the DLL check, the crash check and (lane concordwrite2_1221) the broken-link plan
-        Assert.Equal(3, empty.Missing.Count, "says which checks have not run");
+        // the missing masters, the DLL check, the crash check and (lane concordwrite2_1221) the broken-link plan
+        Assert.Equal(4, empty.Missing.Count, "says which checks have not run");
     }
 
     [Test]

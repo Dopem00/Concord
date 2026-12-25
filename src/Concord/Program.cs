@@ -25,6 +25,7 @@ public static partial class Program
         {
             Console.OutputEncoding = new System.Text.UTF8Encoding(false);
             if (args.Length > 0 && args[0] == "mcp") return McpServer.Run();
+            OneLineJson.UseIfAsked();
             return Dispatch(args);
         }
         // a console window: UTF-8 for this run too (Windows 10+ consoles draw it), and the window's own code page back
@@ -122,6 +123,7 @@ public static partial class Program
         ["hooks"] = (args, opts) => RunHooks(OpenWorkspace(opts), opts),
         ["session"] = (args, opts) => RunSession(OpenWorkspace(opts), opts),
         ["saves"] = (args, opts) => RunSaves(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
+        ["takeout"] = (args, opts) => RunTakeOut(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["updates"] = (args, opts) => RunUpdates(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["redo"] = (args, opts) => RunRedo(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["pin"] = (args, opts) => RunPin(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
@@ -134,6 +136,7 @@ public static partial class Program
         ["fixit"] = (args, opts) => RunFixItCommand(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["itm"] = (args, opts) => RunItm(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["launch-check"] = (args, opts) => RunLaunchCheck(OpenWorkspace(opts), opts),
+        ["wontstart"] = (args, opts) => RunWontStart(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["settings"] = (args, opts) => RunSettings(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["refs"] = (args, opts) => RunRefs(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
         ["deadkeys"] = (args, opts) => RunDeadKeys(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
@@ -152,6 +155,8 @@ public static partial class Program
             if (PatchTrackVerbs.Contains(verb)) return RunPatchTrack(Rest());
             if (verb is "search" or "candidates") return RunPatchSearch(args);
             if (verb == "wham") return RunWham(args.Skip(2).ToArray());
+            if (verb == "find") return RunPatchesFind(OpenWorkspace(opts), Positional(args.Skip(2).ToArray()), opts, DateTime.Now);
+            if (verb == "hand" && Concord.Core.Steward.PatchSearch.Mo2HandOver.On) return RunPatchesHand(OpenWorkspace(opts), Positional(args.Skip(2).ToArray()));
             return RunPatches(OpenWorkspace(opts), args);
         },
         // one navmesh tree: "navmesh nvpp ..." is the NAVI / NVPP patch (ROADMAP 2.10), it reads the plugin files named and
@@ -160,6 +165,8 @@ public static partial class Program
             ? RunNavmeshNvpp(na, opts) : RunNavmesh(OpenWorkspace(opts), na, opts),
         // record clashes: who else changed a mod's records (read, the default), mods, status, decide
         ["clashes"] = (args, opts) => RunClashes(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
+        // what changed this place: every mod that changes one cell, by kind
+        ["place"] = (args, opts) => RunPlace(OpenWorkspace(opts), Positional(args.Skip(1).ToArray()), opts),
     };
 
     /// <summary>Runs one command. Used by the command line and by the MCP server (which captures what it prints).</summary>
@@ -462,6 +469,9 @@ public static partial class Program
                               "  clashes [read] --mod \"A;B\" [--name RECORD] [--filter look|wanted|harmless|wins|TYPE] [--limit N] [--force] [--json]   which records of a mod another plugin changes, and what it loses (plugins only: what SkyPatcher or SPID change in the game is not seen)\n" +
                               "  clashes mods | status | decide fine|later|clear --mod MOD (--card CARD | --record ID)   the mods to pick, is the last answer still right, your answers\n" +
                               "  clashes fix [--mod MOD (--card CARD | --record ID) [--drop]] [--yes] [--json]   put your mod's values back in a patch of its own; shows every old and new value, --yes writes it (MO2 and the game closed), --drop takes a choice back; undo: xfix undo ID --apply. It writes people, placed objects, items, outfits and leveled lists; not scripts, face tints, navmeshes, quests or other kinds\n" +
+                              "  place NAME | X,Y | ID [--world NAME] [--since yesterday|played|DATE] [--json]   what changed this place and when: every mod that changes the land, objects, navmesh, light and weather of one cell, who wins, what is lost and where the ground does not meet the next cell\n" +
+                              "  place --crash [LOG] | --save [SAVE]   the same for the cell in a crash log (default: the newest), or the places that fit a save's location name\n" +
+                              "  place --survey   the ground of every cell: how many edges do not meet, how many shapes are lost and how many would fit if put back\n" +
                               "  deadkeys [MOD...] [--configs] [--all-json]   settings keys nothing reads (StorageUtil JSON; --configs: INI / TOML too)\n" +
                               "  navmesh check [--goals FILE] [--no-baseline] | show [--json] | list [LETTER | CODE] [--code C] [--sev S] [--top N] [--all] | why PLACE | diff | plan nvpp\n" +
                               "  navmesh preflight CELLS [--world W] [--prior CELLS] [--reports DIR] [--voxel N] [--json]   before a bake: which cells would fail, and why\n" +
@@ -549,6 +559,9 @@ public static partial class Program
                               "                 a CLEANED COPY through ReSaver++ (staging\\saves-clean; the original is never touched)\n" +
                               "  nexus [--refresh|--offline]   Nexus facts per mod: installed file still live / retired, page status, missing requirements\n" +
                               NexusLookupUsage +
+                              "  patches find \"MOD A\" \"MOD B\" [more] [--online] [--refresh] [--json]   patches between mods of your list: on this PC\n" +
+                              "                 first (also turned off ones), then on Nexus, each with its file, page and why; downloads nothing.\n" +
+                              "                 --online: yes to asking Nexus this once (not needed when Internet is Allow)\n" +
                               "  patches local [--pair A.esp B.esp]... [--roots \"DIR;DIR\"] [--downloads DIR|--no-downloads] [--profile P] [--list N] [--out FILE]\n" +
                               "                 patches already on this PC: plugins mastering both (active, installed but off, in another MO2 list),\n" +
                               "                 downloads named for both; no pair: what other lists ship that would apply here (candidates, not fixes)\n" +
@@ -597,6 +610,9 @@ public static partial class Program
                               "                 as an override copy: xEdit Quick Auto Clean on a copy, records shown first (ITMs are often harmless: your\n" +
                               "                 choice), the cleaned copy in its own mod 'Concord - Cleaned PLUGIN'; check: stale / shadowed / another copy in between\n" +
                               "                 (status / check --json: the same as JSON, also kept in state\\itm-check.json)\n" +
+                              "  wontstart [--json]   Skyrim does not start: what stops it, in which mod, and what helps (eight quick checks, no extract needed)\n" +
+                              "  wontstart off --plugin NAME | --needs MASTER  [--apply --sha CODE] [--json]   untick a plugin (or all that needs MASTER) with every\n" +
+                              "                 plugin that needs it, as one change (a preview without --apply; undo: mo2 undo ID --apply)\n" +
                               "  launch-check [--save NAME] [--lock FILE] [--floor N]   before a launch: game / MO2 running, ticked plugins vs the floor, the MO2 lock,\n" +
                               "                 stale SEQ files; with a save: the plugins it lists that this profile lacks (the missing-content box), its number and place\n" +
                               "  mo2 begin --reason TEXT [--holder WHO] [--lock FILE] [--floor N] | check | end [--accept] | rollback [--accept] | status   around an MO2 write:\n" +
@@ -605,6 +621,7 @@ public static partial class Program
                               "                 on or off or move it (after = loads after it, wins); a preview unless --apply, which runs it in a change window\n" +
                               "                 (MO2 and the game closed): backup, check, ledger. mo2 changes [--json] lists finished changes; mo2 undo ID [--apply]\n" +
                               "                 --with-plugins: a mod together with its plugins, one change. mo2 list [--json]: the mods and plugins with their ticks\n" +
+                              "  takeout MOD [--save NAME | --no-save] [--json]   before you switch a mod off: what needs it and what it leaves in a save\n" +
                               "  mo2 queue FILE [--apply] [--confirm NOTE] [--floor N]   batch install: archives you downloaded, each through MO2's own\n" +
                               "                 installer (MO2 Agent Control + Concord Install), FOMOD choices, plugins ticked, mo2 check after each, one\n" +
                               "                 window; stops at the first error (rollback: MO2 closed, mo2 rollback). Concord never downloads\n" +
@@ -693,6 +710,7 @@ public static partial class Program
         ["settings"] = ["find", "set", "page", "change", "changes", "undo", "reapply", "export", "compare"],
         ["hotkeys"] = ["set", "changes", "undo", "reapply"],
         ["mo2"] = ["begin", "check", "end", "rollback", "status", "set", "undo", "changes", "queue", "list"],
+        ["wontstart"] = ["off"],
         ["fixit"] = ["list", "files", "links", "changes", "undo"],
         ["itm"] = ["status", "plan", "apply", "check", "undo"],
         ["redo"] = ["add", "show", "check", "list", "import", "drop", "apply", "undo"],
@@ -702,7 +720,7 @@ public static partial class Program
         ["perf"] = ["status", "explain", "on", "off", "watch", "ab"],
         // written out, not spread from PatchTrackVerbs: static initializers across partial files have no order (CS8602, lane 8)
         ["patches"] = ["local", "pool", "fomod", "search", "candidates", "wham", "age", "review", "facts", "track", "plan", "next", "capture",
-            "import", "compare", "stash", "order"],
+            "import", "compare", "stash", "order", "find"],
         ["catalog"] = ["status", "where", "page", "add", "refresh", "import", "history", "search", "names"],
         ["author"] = ["prepare", "facts", "verify"],
         ["installs"] = ["show", "gaps", "choices", "join", "import-ric"],
@@ -768,6 +786,8 @@ public static partial class Program
             // of its own: a read of the whole list must not wait for an extract
             // fix --yes writes the patch into MO2's mods folder and the ledger; without it only its preview (state\record-clashes.fix.json)
             "clashes" => sub is "fix" && a.Any(x => x.Equals("--yes", StringComparison.OrdinalIgnoreCase)),
+            // its answer is a file of its own (state\place.json, place-survey.json), written in one go
+            "place" => false,
             // the navmesh doctor writes only its own state\navmesh\ files; navmesh nvpp reads the plugin files named and
             // patch writes only its new --out file, never a workspace
             "navmesh" => false,
@@ -783,7 +803,9 @@ public static partial class Program
             "hotkeys" => sub.Length == 0 || sub.StartsWith("--") || a.Any(x => x.Equals("--apply", StringComparison.OrdinalIgnoreCase)),
             // log readers: each writes only its own report (state\session.md, hooks*.md, saves\, cosave.md, bisect.md,
             // launch-check.md); a long analysis that holds the lock must not keep them waiting
-            "session" or "hooks" or "saves" or "cosave" or "bisect" or "launch-check" => false,
+            "session" or "hooks" or "saves" or "takeout" or "cosave" or "bisect" or "launch-check" => false,
+            // wontstart writes state\wontstart.*; off without --apply is a preview
+            "wontstart" => sub is "off" && a.Any(x => x.Equals("--apply", StringComparison.OrdinalIgnoreCase)),
             "papyrus" => sub is "lint",
             "pin" => sub is "add" or "drop",
             "ignore" => sub is "add" or "remove",
@@ -844,10 +866,10 @@ public static partial class Program
     private static readonly HashSet<string> Switches = new(StringComparer.OrdinalIgnoreCase)
         { "accept", "agents-note", "none", "own", "all", "all-json", "apply", "apps-only", "background", "check", "compare", "configs", "conflicts", "default-if-none", "dialogue", "dry-run",
           "elevated", "estimate", "exact", "fingerprint", "force", "full", "json", "launch", "list", "mark", "mo2", "mo2-may-run", "no-default", "no-dialogs", "no-diff", "no-dlls",
-          "no-extract", "no-pitfalls", "no-resaver", "no-save", "no-skyrimnet", "off", "offline", "on", "overwrite", "print", "redo", "refresh", "resync", "show", "undo", "until-exit", "update",
+          "no-extract", "no-pitfalls", "no-resaver", "no-save", "no-skyrimnet", "off", "offline", "on", "online", "overwrite", "print", "redo", "refresh", "resync", "show", "undo", "until-exit", "update",
           "with-plugins", "write", "yes",
           "no-confirm", "skip-baseline", "skip-floor", "esl",
-          "decisions", "drop-undo", "from-window", "window-files" };
+          "decisions", "drop-undo", "from-window", "window-files", "survey" };
 
     private static bool TakesValue(string[] a, int i) => !Switches.Contains(a[i][2..]) && i + 1 < a.Length && !a[i + 1].StartsWith("--");
 
@@ -922,6 +944,7 @@ public static partial class Program
         var profile = o.GetValueOrDefault("profile") ?? inst.SelectedProfile;
         inst.Profile(profile); // validates
         var ws = Workspace.Init(inst, profile, o.GetValueOrDefault("workspace"));
+        OwnData.Remember(File.Exists(LastWorkspaceFile) ? File.ReadAllText(LastWorkspaceFile) : null, ws.Root);
         Console.WriteLine($"workspace: {ws.Root}");
         // --no-default (M18, Concord Desktop): the default of every other command line and AI session stays where it was;
         // --default-if-none (the window's setup step, Grok p402 (a)): this list becomes the default only when there is no
@@ -967,6 +990,7 @@ public static partial class Program
         var root = o.GetValueOrDefault("workspace") ?? DefaultWorkspace() ??
                    throw new InvalidOperationException("no workspace: run 'concord init --instance DIR' first");
         var ws = Workspace.Open(root);
+        OwnData.Remember(ws.Root);
         // the remembered default can be another profile's than you think (the last 'init' wins): say which one this is
         if (!o.ContainsKey("workspace") && _command != "status")
             Console.Error.WriteLine($"workspace: profile '{ws.Config.Profile}' ({ws.Root})");
@@ -1316,7 +1340,8 @@ public static partial class Program
             .Select(p => (p.Name, p.Layer)).ToList();
         var hashes = HashCache.Load(ws);
         // keyed under --force too: it asks again, and the next unchanged run reuses that answer
-        var key = Concord.Core.Extract.LoadOrderKey.Compute(profile, vdata, hashes);
+        var loadOrder = Concord.Core.Extract.LoadOrderKey.Lines(profile, vdata, hashes);
+        var key = Hashing.Lines(loadOrder);
         // what the facegen, dialogue and scripts families read beside the plugins (HcInputs)
         var houseCarl = Concord.Core.Extract.LoadOrderKey.HouseCarlVersion();
         var active = g.Plugins.Select(p => new Concord.Core.Verify.HcCheck.FacePlugin(p.Name, Concord.Core.Extract.LoadOrderKey.PluginHash(vdata, hashes, p.Name),
@@ -1360,13 +1385,13 @@ public static partial class Program
             .ToDictionary(x => x.Key, x => x.First().i, StringComparer.OrdinalIgnoreCase);
         var mdFile = Path.Combine(ws.StateDir, "hccheck.md");
         var kept = new Concord.Core.Verify.HcCheck.KeptReport(Path.Combine(ws.CacheDir, "housecarl", "hc_check_report.key"),
-            attached.Exists ? $"{attached.Length} {attached.LastWriteTimeUtc.Ticks}" : "-", Concord.Core.Verify.HcCheck.FileFor(ws), mdFile);
+            attached.Exists ? Concord.Core.Verify.CheckKey.Content(attachFile) : "-", Concord.Core.Verify.HcCheck.FileFor(ws), mdFile);
         var r = Concord.Core.Verify.HcCheck.Run(plugins, new ScriptStore(vdata), s => users.Value[s],
             carry == null ? null : (p, s) => carry.Value.GetValueOrDefault((p.ToLowerInvariant(), s.ToLowerInvariant())),
             Path.Combine(ws.CacheDir, "housecarl"), key, withScripts, log, withFaces, seeds,
             p => vdata.Winner(p) is { Loose: true } w && new FileInfo(w.FullPath) is { Exists: true } fi ? fi.Length : 1,
             p => loadIndex.TryGetValue(p, out var i) ? i : int.MaxValue, pluginKey, inputs, force, kept,
-            Concord.Core.Verify.HcCheck.MastersOf(g.Plugins));
+            Concord.Core.Verify.HcCheck.MastersOf(g.Plugins), loadOrder);
         if (!kept.Same)
         {
             Json.Write(Concord.Core.Verify.HcCheck.FileFor(ws), r);
@@ -1423,6 +1448,7 @@ public static partial class Program
         var before = Json.Read<InventorySnapshot>(Path.Combine(ws.StateDir, "inventory.json"));
         Json.Write(Path.Combine(run, "changes.json"), Inventory.Compare(before, inv));
         Json.Write(Path.Combine(ws.StateDir, "inventory.json"), inv);
+        KeepListHistory(ws, profile, log);
         Json.Write(Path.Combine(ws.StateDir, "archives.json"), vdata.LoadedArchives.Select(a => new { a.Layer, a.Path }));
         var g = DependencyGraph.Build(profile, vdata, log);
         WriteDeps(ws, g, log);
@@ -1435,6 +1461,14 @@ public static partial class Program
                  $"FNIS lists {sum.FnisLists} ({sum.FnisMissingBehavior} without behavior file) | OAR {sum.OarSubmods} | distributors {sum.Distributors}");
         foreach (var f in sum.Failures.Take(20)) log.Info("FAILED " + f);
         return sum;
+    }
+
+    /// <summary>The scan's look at the lists (ListDates.Look), for "what changed since". Whatever goes wrong there is one line in the log;
+    /// the scan goes on.</summary>
+    internal static void KeepListHistory(Workspace ws, Profile profile, RunLog log)
+    {
+        try { Concord.Core.Work.ListDates.Look(ws, profile); }
+        catch (Exception e) { log.Info($"list history: not kept this time ({e.Message.ReplaceLineEndings(" ")})"); }
     }
 
     /// <summary>FeatureMaps.Carry: maps current only by their basis are stored under the new fingerprint; current maps
@@ -3569,6 +3603,8 @@ public static partial class Program
                         Console.WriteLine($"  {t.Name,-10} {(found.Where == Concord.Core.HouseCarl.HouseCarlClient.SwitchedOff ? "switched off by you (concord tools on housecarl uses it again)" : found.Path != null ? $"{found.Path}{(found.Where.Length > 0 ? $" ({found.Where})" : "")}" : "not found")}" +
                                           (set.TryGetValue(t.Name, out var s) ? $"   set: {s}" : ""));
                         if (found.Where != Concord.Core.HouseCarl.HouseCarlClient.SwitchedOff) foreach (var n in found.Notes.Where(n => n != Concord.Core.Setup.ToolFinder.SettingsNote())) Console.WriteLine($"             {n}");
+                        if (found.Path == null && found.Where != Concord.Core.HouseCarl.HouseCarlClient.SwitchedOff && Concord.Core.Setup.ToolFinder.ZipHere(t.Name) is { } zip)
+                            Console.WriteLine($"             its zip is here, not unpacked yet: concord tools install \"{zip}\"");
                     }
                     var logs = Concord.Core.Util.GameFolders.Resolve();
                     Console.WriteLine($"  {"logs",-10} {logs.MyGames} ({logs.Why})" +

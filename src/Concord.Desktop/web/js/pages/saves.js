@@ -30,8 +30,8 @@
     const resaver = K.has(ctx, "resaver") || !!(ctx.settings && ctx.settings.resaver);
     if (!saves.length) {
       // looked and found none is not "not checked yet": the last check of the saves keeps where it looked
-      const looked = (await ctx.a.jobs()).filter((j) => j.state !== "running").flatMap((j) => (j.steps || []).filter((s) => s.id === "saves" && (s.state === "done" || s.state === "failed")).map((s) => ({ s, at: String(j.ended || j.started || "") })))
-        .sort((p, q) => q.at.localeCompare(p.at))[0];
+      const looked = (await ctx.a.jobs()).filter((j) => j.state !== "running" && !j.elsewhere).flatMap((j) => (j.steps || []).filter((s) => s.id === "saves" && (s.state === "done" || s.state === "failed")).map((s) => ({ s, at: +new Date(j.ended || j.started || 0) })))
+        .sort((p, q) => q.at - p.at)[0];
       const none = looked && looked.s.note === "No saves yet" ? { where: looked.s.where || "" } : null;
       return { state: "empty", level: "empty", resaver, none };
     }

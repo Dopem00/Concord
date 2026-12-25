@@ -60,7 +60,7 @@ window.Concord = window.Concord || {};
     try { m.summary = await a.read(SUMMARY); } catch (e) { m.summary = null; m.error = (e && e.message) || String(e); }
     const [decisions, jobs] = await Promise.all([quiet(a.read(DECISIONS)), quiet(a.jobs())]);
     m.answers = new Map(((decisions && decisions.items) || []).map((d) => [d.id, d]));
-    const mine = (jobs || []).filter(isRead);
+    const mine = (jobs || []).filter((j) => !j.elsewhere && isRead(j));
     m.ahead = (jobs || []).find(isAhead) || null;
     m.reading = mine.find((j) => j.state === "running") || null;
     const last = mine[mine.length - 1];

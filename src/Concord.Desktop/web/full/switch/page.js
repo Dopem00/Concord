@@ -115,7 +115,7 @@ window.Concord = window.Concord || {};
     const ok = await ctx.openModal(`<h2 id="modal-title">Turn ${esc(name)} ${word}?</h2>
       <ul>${(p.lines || []).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
       ${(p.warnings || []).map((w) => `<div class="panel" role="alert">${badge("amber", "Note")} ${esc(w)}</div>`).join("")}
-      <p class="small">No mod file is changed or deleted. Concord copies MO2's lists first, writes the change down in History, and can undo it. MO2 and the game must be closed.</p>
+      <p class="small">No mod file is changed or deleted. Concord copies MO2's lists first, writes the change down in History, and can undo it until MO2 changes its lists. MO2 and the game must be closed.</p>
       <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn ghost" data-close>Cancel</button>${withPlugins ? `<button class="btn" data-close="only">Only the mod&hellip;</button>` : ""}<button class="btn primary" data-close="ok">Turn it ${word}</button></div>
       ${cmd(args.concat(["--apply"]).join(" "))}`);
     if (ok === "only") { await turn(ctx, kind, name, on, false); return; }
@@ -124,8 +124,8 @@ window.Concord = window.Concord || {};
     const j = await F.write(ctx, title, args.concat(["--apply"]), { id: "mo2" });
     S.at = 0;
     if (F.ctx && F.ctx.rerender) F.ctx.rerender();
-    await F.result(ctx, title, j, { next: "Want it back? Press Undo now, before you open MO2. Otherwise start MO2: it reads its lists when it starts.",
-      undo: "Undo under Recent changes, below the list, works until MO2 is opened. MO2 then writes its lists again, so after that change it back in MO2 itself." });
+    await F.result(ctx, title, j, { next: "Now start MO2: it reads its lists when it starts.",
+      undo: F.UNDO_MO2 });
   }
 
   async function busy(b, work) {

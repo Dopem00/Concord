@@ -54,7 +54,7 @@ public sealed class NaviPlugin
         var hsubs = NaviFraming.Read(b.AsSpan(24, (int)hsize), out var herr);
         foreach (var s in hsubs)
         {
-            if (s.Sig == NaviSig.Mast) p.Masters.Add(NaviFraming.FromZString(s.Data));
+            if (s.Sig == NaviSig.Mast) p.Masters.Add(Formats.EspRecords.PluginName(s.Data));
             else if (s.Sig == NaviSig.Hedr && s.Data.Length >= 8) p.HedrRecords = BinaryPrimitives.ReadUInt32LittleEndian(s.Data.AsSpan(4));
         }
         if (herr != null) p.Errors.Add("TES4 header: " + herr);

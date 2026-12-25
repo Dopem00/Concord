@@ -89,9 +89,20 @@ public static partial class Program
                           (r.Hits.Count > 0 ? " - " + string.Join(", ", r.Hits.GroupBy(h => h.Kind).Select(g => $"{g.Count()} {g.Key}")) : ""));
         foreach (var g in r.Hits.GroupBy(h => h.Kind))
             foreach (var h in g.Take(5)) Console.WriteLine($"  [{h.Kind}] {h.Layer}: {h.Who}");
+        if (r.Hits.Count == 0 && PluginsOfMod(ws, a[0]) is { } own)
+            Console.WriteLine(own.Count > 0 ? $"  That is the name of a mod. 0 does not mean that nobody needs it: ask for its plugins ({string.Join(", ", own)})."
+                : "  That is the name of a mod without a plugin. 0 does not mean that nobody uses its files.");
         foreach (var n in r.Notes) Console.WriteLine("  note: " + n);
         Console.WriteLine($"-> {md}");
         return 0;
+    }
+
+    /// <summary>The plugins in the folder of a mod with that name; null when there is no such mod.</summary>
+    private static List<string>? PluginsOfMod(Workspace ws, string name)
+    {
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Trim('.', ' ').Length == 0) return null;
+        var dir = Path.Combine(new Instance(ws.Config.Instance).ModsDir, name);
+        return !Directory.Exists(dir) ? null : [.. Directory.EnumerateFiles(dir).Where(Concord.Core.Formats.EspHeader.IsPlugin).Select(f => Path.GetFileName(f)).Order(StringComparer.OrdinalIgnoreCase)];
     }
 
     /// <summary>concord deadkeys [MOD...] [--configs] [--all-json]</summary>

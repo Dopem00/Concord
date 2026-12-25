@@ -93,6 +93,7 @@ internal static class McpAnnotations
         ["concord_eslifier"] = R("Plugin slots, ESLifier picks and its after-check"),
         ["concord_navmesh"] = R("Navmesh bake stamps and patch status"),
         ["concord_clashes"] = R("Who overwrites a mod's records"),
+        ["concord_place"] = R("What changed one place, and when"),
         ["concord_clashes_fix"] = W("Put a mod's lost values back in a patch", destructive: true),
         ["concord_deploy"] = R("Deploy list and MO2-write guard checks"),
         ["concord_mo2"] = W("Safe MO2 change window (lock, backup, ledger, rollback)", destructive: true),

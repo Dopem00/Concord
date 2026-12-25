@@ -7,7 +7,7 @@ window.Concord = window.Concord || {};
   const F = (C.full = C.full || { pages: [], homeCards: [], dialogs: {} });
   const { esc, $, $$ } = C.util;
 
-  const NAV = [["home", "&#x2302;", "Home"], ["card/conflicts", "&#x21C4;", "Which mod wins"], ["card/recordclashes", "&#x1F500;", "Record clashes"], ["card/hotkeys", "&#x2328;", "Hotkeys"], ["full/allsettings", "&#x2699;", "All settings"],
+  const NAV = [["home", "&#x2302;", "Home"], ["card/conflicts", "&#x21C4;", "Which mod wins"], ["card/recordclashes", "&#x1F500;", "Record clashes"], ["card/place", "&#x1F5FA;", "What changed this place"], ["card/hotkeys", "&#x2328;", "Hotkeys"], ["full/allsettings", "&#x2699;", "All settings"],
     ["card/changes", "&#x2195;", "What changed"], ["history", "&#x1F4D6;", "History"], ["full/tips", "&#x1F4A1;", "Tool tips"],
     ["install", "&#x1F4E6;", "Installing a zip"], ["full/codex", "&#x1F4AC;", "Codex"]];
 

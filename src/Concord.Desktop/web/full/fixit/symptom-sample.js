@@ -8,7 +8,7 @@ window.Concord = window.Concord || {};
   const find = (rule, title, say, what, source, evidence) =>
     ({ rule, title, say, do: what, source, total: evidence.length, evidence: evidence.map(([mod, file, proof]) => ({ mod, file, proof })) });
   S.calls.push({ match: (a) => a[0] === "symptom" && a[1] === "list", answer: () => J({ schema: 1, symptoms: [Object.assign({
-    words: ["npcs don't attack", "not attacking", "no attack", "never attack", "stand", "stand still", "circle", "circling", "block only", "only block", "back and forth"] }, about)] }) });
+    words: ["npcs don't attack", "not attacking", "no attack", "never attack", "won't attack", "stop attacking", "stopped attacking", "don't fight", "not fighting", "won't fight back", "fighting", "combat", "in combat", "combat stance", "combat ai broken", "ai not working", "don't hit", "don't swing", "don't strike", "enemies do nothing", "doing nothing", "stand", "stand still", "just stand there", "stuck", "frozen", "idle", "passive", "stare", "stare at me", "look at me", "watch", "weapons drawn", "circle", "circling", "walk in circles", "block only", "only block", "back and forth"] }, about)] }) });
   S.calls.push({ match: (a) => a[0] === "symptom" && a[1] === "npc-no-attack", answer: () => J(Object.assign({ schema: 1, profile: "Frostfall Odyssey", taken: "2026-12-22T09:30:00",
     found: [find("animation-data", "Attacks missing from the animation data file",
       "The file your game uses has lost attack animations that the game's own file has. A body without them can walk and block, but cannot strike.",

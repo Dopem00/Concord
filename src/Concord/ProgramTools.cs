@@ -19,7 +19,8 @@ public static partial class Program
         "resaver" => Concord.Core.Verify.ReSaver.Locate(null),
         "wham" => WhamToolFound(),
         "7z" => Concord.Core.Steward.PatchFind.SevenZip.Located(),
-        _ => new ToolFinder.Found(Concord.Core.Papyrus.PapyrusLint.FindPitfalls(null)?.Label, "", []),
+        "pitfalls" => new ToolFinder.Found(Concord.Core.Papyrus.PapyrusLint.FindPitfalls(null)?.Label, "", []),
+        _ => ToolFinder.Find(t.Name),
     };
 
     private static void PrintJson(JsonNode node) =>

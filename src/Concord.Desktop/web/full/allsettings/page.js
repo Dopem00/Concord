@@ -13,6 +13,8 @@ window.Concord = window.Concord || {};
   // ends the check: without houseCARL it is left out
   const hcRow = (ctx) => ((ctx.setup && ctx.setup.checks) || []).find((c) => c.id === "housecarl");
   const hcReady = (ctx) => /^(ok|warn)$/.test((hcRow(ctx) || {}).status || "");   // there, and not switched off
+  // measured on a list of 3,700 plugins: 170 s the first time, 25 s after it
+  const SLOW = "Reading the menus takes about 3 minutes the first time on a big list, and much less after that.";
   const stepsFor = (ctx) => [["extract", "--offline"]].concat(hcReady(ctx) ? [["menus"]] : [], [["sheet"], ["settings", "page"]]);
   const MORE = 200, MORE_DIFF = 100;
   // the row's places (SettingsPage.Columns) and its state, added up
@@ -36,17 +38,23 @@ window.Concord = window.Concord || {};
 
   // ---------- the data ----------
   let cache = null, age = 0;   // age: up by one at each forget; what was read before it is not kept
+  let marks = 0;               // up by one when something in the state folder changed: the files' stamps are looked at before the next use
   const forget = () => { cache = null; age++; };
   F.forgets.push(() => { forget(); Object.assign(UI, { mod: -1, modName: null }); });
+  // the page's files are 13 MB on a big list: another file of the folder does not make them read again
+  const stampOf = (files) => files.filter((f) => /^(settings-(page|updates|compare)|menus)\.json$/i.test(f.name)).map((f) => [low(f.name), f.bytes, f.modified].join("|")).sort().join("\n");
   async function load(a) {
-    if (cache && cache.a === a) return cache.d;
-    const was = age;
-    const [page, updates, compare, there] = await Promise.all([a.read(PAGE), a.read(UPDATES).catch(() => null), a.read(COMPARE).catch(() => null), a.list ? a.list("state").catch(() => []) : []]);
+    if (cache && cache.a === a && cache.marks === marks) return cache.d;
+    const was = age, seen = marks;
+    // the stamps before the files: a file written in between is read once more, never missed
+    const there = a.list ? await a.list("state").catch(() => []) : [], stamp = stampOf(there);
+    if (cache && cache.a === a && was === age && stamp && stamp === cache.stamp) { cache.marks = seen; return cache.d; }
+    const [page, updates, compare] = await Promise.all([a.read(PAGE), a.read(UPDATES).catch(() => null), a.read(COMPARE).catch(() => null)]);
     const d = page && Array.isArray(page.rows) ? prepare(page, updates, compare) : null;
     // `concord menus` writes this file; without it the page finds no menu that loads its settings from a file
     if (d) d.noMenus = there.length > 0 && !there.some((f) => low(f.name) === "menus.json");
     if (was !== age) return d;
-    cache = d ? { a, d } : null;
+    cache = d ? { a, d, stamp, marks: seen } : null;
     // "only this mod" stays on its mod: a new check can give the mods other numbers
     if (d && UI.modName != null) { UI.mod = d.page.mods.indexOf(UI.modName); if (UI.mod < 0) UI.modName = null; }
     return d;
@@ -151,7 +159,7 @@ window.Concord = window.Concord || {};
       : `<input type="text" id="as-value" data-fs="width-100" autocomplete="off" spellcheck="false" maxlength="300" value="${esc(start == null ? "" : start)}">`;
     let picked = null;
     const said = await ctx.openModal(`<h2 id="modal-title">Change ${esc(r[LABEL])}</h2>
-      <p><b>${esc(d.page.mods[r[MOD]])}</b>${help ? `: ${esc(help)}` : ""}</p>
+      <p><b>${esc(d.page.mods[r[MOD]])}</b>${help ? `: ${esc(help).replace(/\n/g, "<br>")}` : ""}</p>
       <p><label for="as-value">New value</label></p>${field}
       <p class="small muted">Now: ${v == null ? "not set" : esc(shown(d, i, v)) || "empty"}${def != null ? ` &middot; default: ${esc(shown(d, i, def)) || "empty"} <button class="btn ghost" id="as-default" type="button">Use the default</button>` : ""}${min != null && max != null ? `<br>The menu goes from ${esc(min)} to ${esc(max)}${step ? `, in steps of ${esc(step)}` : ""}.` : ""}</p>
       ${r[STATE] & SCALE ? `<p class="small">${badge("amber", "Other scale")} The file can keep this number on another scale than the menu shows, for example 0.5 for 50. Go by the value it has now.</p>` : ""}
@@ -346,13 +354,13 @@ window.Concord = window.Concord || {};
     const notDone = F.steward ? F.steward.refusedNote(TITLE) : "";
     const steps = stepsFor(ctx);
     if (!d) return F.detail({ title: TITLE, steps, what, why, todo: "<p>Press Check again. Concord reads every mod's settings, which takes a few minutes on a big list.</p>",
-      body: `<div class="panel" data-part="as-empty"><h3>Not read yet</h3>${notDone}<p class="muted">Concord has not read your mods' settings for this page yet.</p>${F.steward ? F.steward.runButton(TITLE, steps, "Read them now", { primary: true }) : ""}</div>` });
+      body: `<div class="panel" data-part="as-empty"><h3>Not read yet</h3>${notDone}<p class="muted">Concord has not read your mods' settings for this page yet.${hcReady(ctx) ? ` ${SLOW}` : ""}</p>${F.steward ? F.steward.runButton(TITLE, steps, "Read them now", { primary: true }) : ""}</div>` });
     const count = (m) => ((d.page.counts || {})[m] || {}).settings || 0;
     const chip = (m, name) => `<button class="chip as-chip" data-as-mark="${m}" aria-pressed="${UI.mark === m}">${name} <span class="muted">${n(m ? count(m) : d.rows.length)}</span></button>`;
     if (UI.mod >= d.page.mods.length) UI.mod = -1;
     return F.detail({ title: TITLE, steps, what, why,
       todo: "<p>Search for a mod, a setting or a value. The mark next to each setting says how it can be changed.</p>",
-      body: `${notDone}${C.util.houseCarlGone(hcRow(ctx)) ? `<div class="panel small" role="status" data-part="as-nohc">${F.noHcBadge()} Without it Concord does not see which menus can load their settings from a file. Some settings then say "Requires Concord Companion", although there is an easier way. ${F.needsHouseCarl()}</div>` : d.noMenus && hcReady(ctx) ? `<div class="panel small" role="status" data-part="as-nomenus">${badge("amber", "Menus not read")} Concord does not know yet which menus can load their settings from a file. Some settings then say "Requires Concord Companion", although there is an easier way. Press Check again to read them. Your profile must be selected in Mod Organizer for that.</div>` : ""}${changesPanel(d)}
+      body: `${notDone}${C.util.houseCarlGone(hcRow(ctx)) ? `<div class="panel small" role="status" data-part="as-nohc">${F.noHcBadge()} Without it Concord does not see which menus can load their settings from a file. Some settings then say "Requires Concord Companion", although there is an easier way. ${F.needsHouseCarl()}</div>` : d.noMenus && hcReady(ctx) ? `<div class="panel small" role="status" data-part="as-nomenus">${badge("amber", "Menus not read")} Concord does not know yet which menus can load their settings from a file. Some settings then say "Requires Concord Companion", although there is an easier way. Press Check again to read them. ${SLOW} Your profile must be selected in Mod Organizer for that.</div>` : ""}${changesPanel(d)}
       <div class="panel" data-part="as-search"><div class="row as-search"><label for="as-q">Search</label><input type="text" id="as-q" autocomplete="off" spellcheck="false" placeholder="A mod, a setting or a value" value="${esc(UI.q)}">
           <label for="as-look">in</label><select id="as-look">${LOOK.map(([v, t]) => `<option value="${v}"${UI.look === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>
         <div class="row mt8" role="group" aria-label="How a setting can be changed">${chip("", "All")}${Object.keys(MARKS).map((m) => chip(m, MARKS[m][1])).join("")}</div>
@@ -370,7 +378,11 @@ window.Concord = window.Concord || {};
     const a = ctx.adapter;
     if (heard.has(a) || !a.on) return;
     heard.add(a);
-    a.on("changed", (e) => { if (((e && e.paths) || []).some((x) => /settings-(page|updates|compare)|^state\\?$/i.test(x))) forget(); });
+    a.on("changed", (e) => {
+      const paths = (e && e.paths) || [];
+      if (paths.some((x) => /settings-(page|updates|compare)/i.test(x))) forget();
+      else if (paths.some((x) => /^state\\?$|menus\.json$|^\*$/i.test(x))) marks++;
+    });
     // the check of this page ended: draw it with what it found
     a.on("job", (e) => { const j = e && e.job; if (j && j.state !== "running" && j.title === TITLE && /^#?full\/allsettings/.test(location.hash)) setTimeout(again, 300); });
   }

@@ -513,7 +513,11 @@ window.Concord = window.Concord || {};
   // ---------- standalone tools: Set file... / Clear / Open tools folder (concord tools set, M27) ----------
   async function setTool(a, tool, then) {
     if (!a.pickTool) return toast("This window cannot set a tool's file yet.");
-    const r = await a.pickTool(tool);
+    // a file that is not the tool's program: said on its row, where the button is
+    const no = (why) => C.B.toolRefused ? C.B.toolRefused(tool, why) : toast(`&#x2716; Not set: ${esc(why)}. Nothing was changed.`);
+    let r;
+    try { r = await a.pickTool(tool); } catch (e) { return no((e && e.message) || String(e)); }
+    if (r && r.refused) return no(r.refused);
     if (r && r.path) { forgetSetup(); toast(`&#x2714; Concord remembers ${esc(r.path)}.`); if (then) then(); }
   }
   async function clearTool(a, tool, then) {
@@ -531,9 +535,12 @@ window.Concord = window.Concord || {};
     }
   }
 
-  // houseCARL's three states for Settings and Your tools (DESIGN 10.6, 11.4): Not installed / Found / Set by you; and switched off
+  // its program is there but gave no answer when Concord started it: not "Not installed", not "Found"
+  const notStarting = (row) => !!row && row.status !== "ok" && row.status !== "off" && (/does not start/i.test(row.detail || "") || row.status === "missing" && !!row.found_in);
+  // houseCARL's states for Settings and Your tools (DESIGN 10.6, 11.4): Not installed / Does not start / Found / Set by you; and switched off
   function houseCarlState(row) {
     if (row && row.status === "off") return { kind: "off", badge: badge("grey", "Switched off") };
+    if (notStarting(row)) return { kind: "broken", badge: badge("amber", "Does not start") };
     if (!row || C.util.houseCarlGone(row)) return { kind: "missing", badge: badge("amber", "Not installed") };
     if (row.where === "picked") return { kind: "set", badge: badge("green", "Set by you") };
     return { kind: "found", badge: row.status === "warn" ? badge("amber", "Check") : badge("green", "Found") };
@@ -545,6 +552,6 @@ window.Concord = window.Concord || {};
   C.B = {
     ctxOf, HOUSECARL_PAGE, RESAVER_PAGE, ONE_CLICK, callJson, aiApps, normSetup, lines, errorBox, setup, instances, checkFolder, settings, set, modal, closeModal, toast,
     ckFold, VERDICT, isGood, verdictBox, dropVeil, wireDrop, pickAndCheck, oneClick, appName, openConnect, listNote, openCopy, statusBadge, rowActions, isNote, ckRow, ckTable,
-    wireRows, watchJob, setTool, clearTool, openToolsFolder, houseCarlState, name, setupRecent, setupCached, setupSaved, forgetSetup, houseCarlSwitched, ticks, pathBreaks,
+    wireRows, watchJob, setTool, clearTool, openToolsFolder, houseCarlState, notStarting, name, setupRecent, setupCached, setupSaved, forgetSetup, houseCarlSwitched, ticks, pathBreaks,
   };
 })(window.Concord);

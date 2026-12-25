@@ -14,21 +14,30 @@ namespace Concord.Desktop.Host;
 /// dark title bar, a start splash until the page has drawn, and the size and place kept between runs (WindowPlace).</summary>
 public sealed class MainForm : Form, IHostUi
 {
-    private readonly WebView2 _web = new() { Dock = DockStyle.Fill, AllowExternalDrop = false, DefaultBackgroundColor = Color.FromArgb(9, 16, 33) };
+    private WebView2 _web = NewWeb();
     private readonly BridgeHost _bridge;
     private readonly PageQueue _toPage;
+    private readonly OneDialog _dialogs;
     /// <summary>CONCORD_DESKTOP_SELFTEST=FILE: an unseen window that loads the page and closes after the page's first
     /// hello, writing "ok" and the reply to FILE (or "timeout"). Proves WebView2 start, the embedded page under its CSP
     /// and one bridge round trip without anyone at the screen (READY.txt, test run).</summary>
     private readonly string? _selfTest = Environment.GetEnvironmentVariable("CONCORD_DESKTOP_SELFTEST") is { Length: > 0 } st ? st : null;
 
     private Splash? _splash;
+    /// <summary>Watches over the page and helps it when it hears nothing any more (PageGuard); not in the self-test.</summary>
+    private readonly PageGuard _guard;
+    private readonly System.Windows.Forms.Timer _guardTick = new() { Interval = PageGuard.TickMs };
+
+    private static WebView2 NewWeb() => new() { Dock = DockStyle.Fill, AllowExternalDrop = false, DefaultBackgroundColor = Color.FromArgb(9, 16, 33) };
 
     protected override bool ShowWithoutActivation => _selfTest != null;
 
     public MainForm(string concordExe, OpenRequest? open = null)
     {
         _toPage = new PageQueue(WakePage, json => _web.CoreWebView2?.PostWebMessageAsJson(json));
+        _dialogs = new OneDialog(show => BeginInvoke(show));
+        _guard = new PageGuard(() => Environment.TickCount64, AskWeb, WakeWeb, RenewWeb, line => Program.WriteLogLine(line));
+        _guardTick.Tick += (_, _) => _guard.Tick();
         Text = "Concord";
         Icon = AppIcon();
         MinimumSize = WindowPlace.Smallest;
@@ -60,7 +69,7 @@ public sealed class MainForm : Form, IHostUi
             limit.Start();
         }
         Load += async (_, _) => await InitWebAsync();
-        FormClosing += (_, _) => { KeepPlace(); _bridge.Dispose(); };
+        FormClosing += (_, _) => { _guardTick.Dispose(); KeepPlace(); _bridge.Dispose(); };
     }
 
     /// <summary>Concord.ico (16 to 256 px, tools/desktop_icon.py), the same file as the exe's own icon.</summary>
@@ -193,12 +202,7 @@ public sealed class MainForm : Form, IHostUi
 
     private async Task InitWebAsync()
     {
-        CoreWebView2Environment env;
-        try
-        {
-            env = await CoreWebView2Environment.CreateAsync(null, UserDataFolder, WebOptions());
-            await _web.EnsureCoreWebView2Async(env);
-        }
+        try { await StartWebAsync(_web, ""); }
         catch (Exception e) when (e is WebView2RuntimeNotFoundException or System.Runtime.InteropServices.COMException or InvalidOperationException)
         {
             EndSplash();
@@ -210,7 +214,18 @@ public sealed class MainForm : Form, IHostUi
             Close();
             return;
         }
-        var core = _web.CoreWebView2;
+        if (_selfTest == null && !IsDisposed) _guardTick.Start();
+    }
+
+    /// <summary>Starts WebView2 in this control and shows the page, at the place "#..." names.</summary>
+    private async Task StartWebAsync(WebView2 web, string place)
+    {
+        var env = await CoreWebView2Environment.CreateAsync(null, UserDataFolder, WebOptions());
+        if (IsDisposed || web != _web) return;
+        await web.EnsureCoreWebView2Async(env);
+        // closed, or renewed once more, while it started
+        if (IsDisposed || web != _web) return;
+        var core = web.CoreWebView2;
 #if DEBUG
         const bool dev = true;
 #else
@@ -243,11 +258,75 @@ public sealed class MainForm : Form, IHostUi
         };
         core.DownloadStarting += (_, e) => e.Cancel = true;
         core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
-        core.WebMessageReceived += OnWebMessage;
+        core.WebMessageReceived += (_, e) => OnWebMessage(web, e);
         core.NavigationCompleted += (_, _) => EndSplash();
         if (_splash != null) _splash.Waiting = "the window's page to load";
-        core.Navigate(EmbeddedSite.Origin + "/index.html");
+        core.Navigate(EmbeddedSite.Origin + "/index.html" + place);
     }
+
+    // ---- a page that hears nothing any more (PageGuard) ----
+
+    /// <summary>A question WebView2's browser process answers by itself, also while the page's script computes. The answer comes
+    /// through the same queue as everything the page says.</summary>
+    private async void AskWeb(Action answered)
+    {
+        try
+        {
+            if (_web.CoreWebView2 is not { } core) return;
+            await core.CallDevToolsProtocolMethodAsync("Browser.getVersion", "{}");
+            answered();
+        }
+        catch (Exception e) when (e is COMException or InvalidOperationException or ArgumentException) { /* no answer */ }
+    }
+
+    private const nint MessageOnly = -3;
+    /// <summary>What Chromium posts to its own message window to say "there is work".</summary>
+    private const int HaveWork = 0x401;
+
+    /// <summary>Says it again to the message windows of this thread: with the first one lost, WebView2 never looks.</summary>
+    private static void WakeWeb()
+    {
+        var mine = GetCurrentThreadId();
+        var name = new char[64];
+        for (nint w = 0; (w = FindWindowExW(MessageOnly, w, null, null)) != 0;)
+        {
+            if (GetWindowThreadProcessId(w, 0) != mine) continue;
+            var n = GetClassNameW(w, name, name.Length);
+            if (new string(name, 0, n).StartsWith("Chrome_MessageWindow", StringComparison.Ordinal)) PostMessageW(w, HaveWork, 0, 0);
+        }
+    }
+
+    /// <summary>A new WebView2 on the same page in the place of the old one. The checks run on in the bridge; the new page gets
+    /// them with its hello (BridgeHost.KeepJob).</summary>
+    private async void RenewWeb()
+    {
+        try
+        {
+            var old = _web;
+            var place = old.Source is { } at ? at.Fragment : "";
+            var focus = old.ContainsFocus;
+            var web = _web = NewWeb();
+            Controls.Add(web);
+            Controls.Remove(old);
+            old.Dispose();
+            _splash?.BringToFront();
+            await StartWebAsync(web, place);
+            if (focus && web == _web && !IsDisposed) web.Focus();
+        }
+        catch (Exception e) { if (!IsDisposed) Program.WriteLogLine("the new page could not start: " + e.Message.ReplaceLineEndings(" ")); }
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint FindWindowExW(nint parent, nint after, string? type, string? title);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint window, nint process);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(nint window, [Out] char[] name, int size);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
 
     /// <summary>Navigation outside the app is cancelled; an allowed link goes to the default browser instead.</summary>
     private void Guard(string uri, Action cancel)
@@ -257,14 +336,19 @@ public sealed class MainForm : Form, IHostUi
         if (Links.IsAllowed(uri, out var u)) OpenExternal(u!);
     }
 
-    private async void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    private async void OnWebMessage(WebView2 web, CoreWebView2WebMessageReceivedEventArgs e)
     {
+        // a page that was replaced says nothing any more
+        if (web != _web) return;
+        _guard.Heard();
         // only the app's own page may talk to the bridge (a frame or a navigated page never can: both are blocked anyway)
         if (!e.Source.StartsWith(EmbeddedSite.Origin + "/", StringComparison.OrdinalIgnoreCase)) return;
         string json;
         try { json = e.WebMessageAsJson; } catch (ArgumentException) { return; }
         var reply = await _bridge.HandleAsync(json);
         TitleBar();
+        // the new page counts its questions from 1 again: an answer to the page before would be taken for its own
+        if (web != _web) return;
         Post(reply);
         if (_selfTest != null && json.Contains("\"hello\"", StringComparison.Ordinal))
         {
@@ -333,21 +417,13 @@ public sealed class MainForm : Form, IHostUi
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PostMessageW(nint window, int message, nint w, nint l);
 
-    private Task<T> OnUi<T>(Func<T> f)
-    {
-        if (!InvokeRequired) return Task.FromResult(f());
-        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        BeginInvoke(() => { try { tcs.SetResult(f()); } catch (Exception ex) { tcs.SetException(ex); } });
-        return tcs.Task;
-    }
-
-    public Task<string?> PickFolderAsync(string title) => OnUi(() =>
+    public Task<string?> PickFolderAsync(string title) => _dialogs.Show(() =>
     {
         using var d = new FolderBrowserDialog { Description = title, UseDescriptionForTitle = true, ShowNewFolderButton = false };
         return d.ShowDialog(this) == DialogResult.OK ? d.SelectedPath : null;
     });
 
-    public Task<string?> PickFileAsync(string title, string fileName) => OnUi(() =>
+    public Task<string?> PickFileAsync(string title, string fileName) => _dialogs.Show(() =>
     {
         using var d = new OpenFileDialog { Title = title, Filter = $"{fileName}|{fileName}", CheckFileExists = true, DereferenceLinks = true };
         return d.ShowDialog(this) == DialogResult.OK ? d.FileName : null;

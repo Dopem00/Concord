@@ -216,7 +216,8 @@ public sealed class Checklist
             (pit, pitBad) = (null, $"{own.Exe} is there, but it does not start: {bad.Line}");
         Row(new("pitfalls", "suggested", "concord", both, "Papyrus Pitfalls", pit != null ? "ok" : "missing", pit?.Label ?? pitBad ?? "not found",
             "a check of your mods' scripts for patterns known to break saves or stall the game", Fix: pit != null ? null : ToolFinder.Missing("pitfalls"),
-            Without: "the script check still runs Concord's own speed checks; only the Pitfalls patterns are left out (it has no public download yet)",
+            Link: ToolFinder.Get("pitfalls").Page,
+            Without: "the script check still runs Concord's own speed checks; only the Pitfalls patterns are left out",
             Action: pit != null ? null : "tools set pitfalls <path>") { ZipHere = pit != null ? null : ToolFinder.ZipHere("pitfalls") });
         var ck = Pre("creation_kit");
         Row(new("creation_kit", "suggested", "concord", both, "Creation Kit", St(ck), ck?.Detail ?? "",

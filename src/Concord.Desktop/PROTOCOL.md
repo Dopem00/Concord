@@ -28,12 +28,13 @@ DESIGN 4.7); `message` is the technical detail.
 | `settings.pickTool` | `tool: housecarl\|resaver` | settings, or `{cancelled}` | native picker; houseCARL must be `housecarl-mcp.exe` |
 | `settings.clearTool` | `tool` | settings | |
 | `workspace.use` | `instance, profile` | `{workspace{instance,profile,root}, running}` | root = `<instance>\Concord\<profile>` (Concord's default place, passed as `--workspace` on every command) |
-| `run` | `args[]`, `token?`, `track?`, `steps?[]`, `allowNexusOnce?` | `{runId, argv, online, queued, waiting}` | `waiting`: the line that says what it waits for, null when it starts at once; then events `run.*`; see Runs |
+| `run` | `args[]`, `token?`, `track?`, `steps?[]`, `allowNexusOnce?`, `job?`, `step?` | `{runId, argv, online, queued, waiting, was?}` | `waiting`: the line that says what it waits for, null when it starts at once; then events `run.*`; see Runs |
 | `run.preview` | `args[]`, `allowNexusOnce?` | `{exe, argv, env, online, needsToken}` | the exact command line (Show commands, dialogs); runs nothing |
 | `stop` | `runId` | `{runId, result: gentle\|killed\|ended}` | cancel file, 10 s, then the whole tree |
 | `runs.current` | - | `{runs[], adopted}` | `adopted`: a check an earlier window started that still runs (gui\running.json, gui\running-plugins.json), the plugin check first when two do |
 | `runs.history` | - | `{jobs[], unwatched[], times{}}` | the last two days: `jobs` = what the page kept with `runs.remember` (gui\history.json), `unwatched` = runs that ended while no window watched (gui\finished\, outcome `ended-unwatched`); `times` = each step's last seconds and parts, whatever its age (the total of a running check) |
 | `runs.remember` | `job{id, state, ...}` | `{kept}` | the page keeps a finished job (not `running`, at most 64 KB; the same id replaces the older copy; the last 100) so Running shows it after a restart |
+| `runs.keep` | `key`, `job{}`, `online?`, `tokens?`; or `key`, `over: true` | `{}` | a check the page starts, kept in memory until it is over; see "A new page" below |
 | `confirm.request` | `args[]` | `{token, argv, expiresInSec}` | only for writes (`not-a-write` otherwise); the dialog shows `argv`, the click sends `run` with `token` |
 | `read` | `path` (workspace-relative) | `{path, kind: json\|text, json\|text, modified, bytes}` | refused: outside / `..` / absolute / UNC / `:` / devices / `*.tmp` / through a junction |
 | `list` | `path?` | `[{name, folder, bytes, modified}]` | temporary files left out |
@@ -52,6 +53,11 @@ DESIGN 4.7); `message` is the technical detail.
 
 `hello` and `workspace.use` also answer `known: {instance, profile, at}`, once: the first list of a window without settings
 is one Concord has already looked at (`at` = when). The page asks "Keep it, or start fresh?".
+
+A new page: when the page hears nothing any more the window puts a new one in its place (Host/PageGuard.cs). `hello` then
+answers `jobs: [{key, job, online, tokens}]`, the checks of the page before that are not over. The new page asks for their
+steps again with `run` and the same `job` (the key) and `step` (its number); a step that was started before is not started
+again: the answer names the run that is there and `was: {state: queued|running|ended, seconds, end?}`, `end` = the fields of `run.exit`.
 
 `drop.route` also takes `target: logs` (Settings' Game logs folder zone): the dropped folder, or a log file's folder, is set
 with `concord tools set logs` and the answer is `{target: logs, how: dropped, path, logs}`.

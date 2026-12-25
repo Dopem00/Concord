@@ -10,7 +10,8 @@ public static partial class Mo2Edit
     /// <summary>What the change would do. pluginsOfMod: the plugin files in the mod's folder; elsewhere: another
     /// place, in words, where the game would still find that plugin file with the mod off (the mod "X", the game's Data
     /// folder), null = nowhere. A plugin that is still found stays ticked. Turning on ticks the plugins the profile lists;
-    /// one it does not list yet goes to the end (a master after the last master), masters before what needs them.</summary>
+    /// one it does not list yet goes to the end (a master after the last master), but never behind a plugin that needs it: the game loads
+    /// a plugin only after its masters.</summary>
     public static Mo2EditPlan PlanWithPlugins(string profileDir, string name, bool on, Func<string, IReadOnlyList<string>> pluginsOfMod,
         Func<string, string?> elsewhere, Func<string, IReadOnlyList<string>?>? mastersOf = null)
     {
@@ -49,8 +50,8 @@ public static partial class Mo2Edit
             Changed(p, "plugins.txt", list);
         }
         else if (stay.Count == 0) p.Lines.Add($"Its plugin{(plugins.Count > 1 ? "s are" : " is")} not ticked: nothing changes in MO2's right pane.");
-        foreach (var x in stay) p.Lines.Add($"\"{x}\" stays ticked: {elsewhere(x)} has a plugin of that name too, and the game uses that one then.");
-        if (Dependents(ticked, gone, mastersOf) is { Count: > 0 } needs)
+        foreach (var x in stay) p.Lines.Add(Stays(x, elsewhere(x)!));
+        if (Dependents(ticked, gone, mastersOf) is { Count: > 0 } needs && (p.WontStart = WontStart(needs, gone, mastersOf)) != null)
             p.Warnings.Add($"The game will not start until you untick {Names(needs)} too: {(needs.Count > 1 ? "they need" : "it needs")} {(many ? "the plugins" : "the plugin")} this turns off.");
         p.Warnings.Add("A save made with this mod on may not work well without it. Keep that save, so you can go back.");
     }
@@ -62,7 +63,10 @@ public static partial class Mo2Edit
         var tick = plugins.Where(x => listed.Contains(x) && !before.Contains(x)).ToList();
         var add = MastersFirst(plugins.Where(x => !listed.Contains(x)).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList(), mastersOf);
         foreach (var x in tick) SetTick(list, x, true);
-        foreach (var x in add) AddPlugin(list, InCodePage("*" + x, x), x);
+        var masters = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+        IReadOnlyList<string> Needs(string x) => masters.TryGetValue(x, out var m) ? m : masters[x] = mastersOf?.Invoke(x) ?? [];
+        var early = new List<string>();
+        foreach (var x in add) if (AddPlugin(list, InCodePage("*" + x, x), x, Needs) is { } user) early.Add($"\"{x}\" stands before \"{user}\", which needs it");
         var all = tick.Concat(add).ToList();
         if (all.Count > 0)
         {
@@ -72,21 +76,27 @@ public static partial class Mo2Edit
         else p.Lines.Add($"Its plugin{(plugins.Count > 1 ? "s are" : " is")} ticked already: nothing changes in MO2's right pane.");
         if (add.Count > 0)
         {
-            p.Lines.Add($"New in the profile's plugin list: {Names(add)}. A new plugin goes to the end and wins over those before it; a master file goes after the last master. You can move it afterwards.");
+            p.Lines.Add($"New in the profile's plugin list: {Names(add)}. A new plugin goes to the end and wins over those before it; a master file goes after the last master.{(early.Count > 0 ? $" {string.Join("; ", early)}." : "")} You can move it afterwards.");
             var order = Path.Combine(profileDir, "loadorder.txt");
             if (File.Exists(order))
             {
                 var lo = RawList.Read(order);
                 var there = lo.Lines.Select(l => PluginName(RawList.Text(l))).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var fresh = add.Where(x => !there.Contains(x)).ToList();
-                foreach (var x in fresh) AddPlugin(lo, Encoding.UTF8.GetBytes(x), x);
+                foreach (var x in fresh) AddPlugin(lo, Encoding.UTF8.GetBytes(x), x, Needs);
                 if (fresh.Count > 0) Changed(p, "loadorder.txt", lo);
             }
         }
         if (mastersOf == null) return;
+        // a plugin the list has already keeps its place, also one that a ticked plugin before it needs
+        var places = Plugins(profileDir);
+        foreach (var x in tick)
+            if (places.TakeWhile(y => !Same(y, x)).FirstOrDefault(y => before.Contains(y) && !(IsMasterFile(x) && !IsMasterFile(y)) && Needs(y).Contains(x, StringComparer.OrdinalIgnoreCase)) is { } user)
+                p.Warnings.Add($"\"{x}\" stands behind \"{user}\", which needs it: a plugin must load after its masters. Move \"{x}\" up in MO2's right pane.");
         var now = before.Concat(plugins).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var need = plugins.SelectMany(x => mastersOf(x) ?? []).Distinct(StringComparer.OrdinalIgnoreCase)
             .Where(m => !now.Contains(m) && !HcCheck.BaseMasters.Contains(m, StringComparer.OrdinalIgnoreCase) && !IsImplicit(m, listed)).ToList();
+        if (need.Count > 0) p.WontStart = $"The game will not start then: this mod's plugins need {Names(need)}, and your list does not load {(need.Count > 1 ? "them" : "it")}.";
         var off = need.Where(listed.Contains).ToList();
         var missing = need.Where(m => !listed.Contains(m)).ToList();
         if (off.Count > 0) p.Warnings.Add($"The game will not start until {Names(off)} {(off.Count > 1 ? "are" : "is")} ticked too: this mod's plugins need {(off.Count > 1 ? "them" : "it")}.");
@@ -119,8 +129,9 @@ public static partial class Mo2Edit
     private static bool IsMasterFile(string plugin) => IsMaster(plugin) || Path.GetExtension(plugin).Equals(".esl", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A new line for a plugin: at the end, a master file after the last master file (before every other plugin
-    /// when there is none).</summary>
-    private static void AddPlugin(RawList list, byte[] line, string plugin)
+    /// when there is none). When a plugin that stands before that place needs it, right before that one, which is returned; but
+    /// never before one of its own masters.</summary>
+    private static string? AddPlugin(RawList list, byte[] line, string plugin, Func<string, IReadOnlyList<string>> needs)
     {
         var at = list.Lines.Count;
         if (IsMasterFile(plugin))
@@ -128,8 +139,14 @@ public static partial class Mo2Edit
             at = list.Lines.FindLastIndex(l => PluginName(RawList.Text(l)) is { } n && IsMasterFile(n)) + 1;
             if (at == 0) at = list.Find(t => PluginName(t) != null) is var first and >= 0 ? first : list.Lines.Count;
         }
+        string? user = null;
+        var own = needs(plugin);
+        var after = list.Lines.FindLastIndex(l => PluginName(RawList.Text(l)) is { } n && own.Contains(n, StringComparer.OrdinalIgnoreCase)) + 1;
+        for (var i = after; i < at && user == null; i++)
+            if (PluginName(RawList.Text(list.Lines[i])) is { } n && needs(n).Contains(plugin, StringComparer.OrdinalIgnoreCase)) (at, user) = (i, n);
         if (at > 0) list.Lines[at - 1] = list.Ended(list.Lines[at - 1]);
         list.Lines.Insert(at, list.Ended(line));
+        return user;
     }
 
     /// <summary>The plugins with each one after its masters among them; the rest of the order stays.</summary>

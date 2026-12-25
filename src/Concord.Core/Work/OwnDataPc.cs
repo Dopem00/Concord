@@ -20,7 +20,9 @@ public static partial class OwnData
         public string Home => Path.Combine(Env.LocalAppData, "Concord");
     }
 
-    public static OwnPlan Remove(Where at, bool keepUndo = true)
+    public static OwnPlan Remove(Where at, bool keepUndo = true) => Settled(() => RemoveNow(at, keepUndo));
+
+    private static OwnPlan RemoveNow(Where at, bool keepUndo)
     {
         var plan = new OwnPlan { Scope = "remove", Decisions = true };
         var lists = Lists(plan, at);
@@ -28,10 +30,19 @@ public static partial class OwnData
         plan.Undoable = undo.Values.Sum();
         plan.KeepUndo = keepUndo && plan.Undoable > 0;
 
-        foreach (var (what, target, r) in Connections(at, dryRun: true))
+        var connections = Connections(at, dryRun: true);
+        foreach (var (what, target, r) in connections)
             if (r.State == "dry-run") plan.Goes.Add(new(target, what, 0, 0, "connection"));
             else plan.Stays.Add(new(target, what, r.Message));
-        foreach (var l in lists) List(plan, l, true, plan.KeepUndo && undo[l.Root] > 0);
+        plan.Stays.AddRange(OthersEntries(at, connections.Select(c => c.What)));
+        foreach (var l in lists)
+        {
+            var before = plan.Goes.Count;
+            List(plan, l, true, plan.KeepUndo && undo[l.Root] > 0);
+            if (Way(l.Root, plan.Goes[before..]).Why is not { } why) continue;
+            plan.Goes.RemoveRange(before, plan.Goes.Count - before);
+            plan.Stuck.Add(new(l.Root, $"what Concord knows about {l.Profile}", ByYourself(why, l.Root)));
+        }
         foreach (var inst in lists.Select(l => l.Instance).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             Library(plan, Path.Combine(inst, "Concord"));
@@ -43,11 +54,18 @@ public static partial class OwnData
         Pc(plan, at.Home);
         HouseCarlStays(plan, at.HouseCarl);
         Temp(plan, at.Temp);
+        foreach (var g in plan.Goes.Where(g => g.Group is "library" or "pc" or "window" or "temp").ToList())
+            if (NoBin(g.Path) is { } why)
+            {
+                plan.Goes.Remove(g);
+                plan.Stuck.Add(new(g.Path, g.What, ByYourself(why, g.Path)));
+            }
+        plan.Stays.InsertRange(0, plan.Stuck);
         if (at.Env.Set("CONCORD_CATALOG_DIR") is { } own && Directory.Exists(own))
             plan.Stays.Add(new(own, "saved Nexus pages", "you chose this folder yourself (CONCORD_CATALOG_DIR)"));
         if (Path.Combine(UserFolders.MyGames(), "SKSE", "ConcordCompanion") is var skse && Directory.Exists(skse))
             plan.Stays.Add(new(skse, "files of the Concord Companion mod", "the mod uses them in the game: delete them after you removed the mod"));
-        plan.Blockers.AddRange(AtWork([.. lists.Select(l => l.Root)], at.Home));
+        AtWork(plan, [.. lists.Select(l => l.Root)], at.Home);
         return plan;
     }
 
@@ -68,6 +86,11 @@ public static partial class OwnData
             }
             catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException) { }
         instances.AddRange(Buttons(at.Env).Select(Mo2Of));
+        instances.AddRange(BoundInstances(at.Home));
+        // a line is a workspace or a Mod Organizer; the other look finds nothing there
+        var noted = Noted(at.Home);
+        roots.AddRange(noted);
+        instances.AddRange(noted);
         instances = [.. instances.Where(Path.IsPathFullyQualified)];
         instances.AddRange(InstanceHints.Find(at.Env.LocalAppData, instances.ToList(), at.Env.AppData).Instances.Select(i => i.Path));
 
@@ -111,7 +134,7 @@ public static partial class OwnData
     // ---------------- %LOCALAPPDATA%\Concord and the temp folder ----------------
 
     // AtomicFile's temporary file (.name.pid.32hex.tmp) is among the small notes
-    [GeneratedRegex(@"^(?:(?<c>connect\.json)|(?<n>last-workspace\.txt|last-error\.txt|mcp-out-.*\.txt|\..+\.\d+\.[0-9a-f]{32}\.tmp)|(?<t>tools\.json(\.broken(-\d+)?)?|tools-started\.json|perf-helpers\.json)|(?<h>housecarl-binding\.json(\.\d+\.tmp)?)" +
+    [GeneratedRegex(@"^(?:(?<c>connect\.json)|(?<n>last-workspace\.txt|lists\.txt|last-error\.txt|mcp-out-.*\.txt|\..+\.\d+\.[0-9a-f]{32}\.tmp)|(?<t>tools\.json(\.lock|\.broken(-\d+)?)?|tools-started\.json|perf-helpers\.json)|(?<h>housecarl-binding\.json(\.\d+\.tmp)?|housecarl-data)" +
         @"|(?<a>approvals\.jsonl)|(?<p>perf)|(?<d>private)|(?<r>dotnet)|(?<x>nexus-catalog)|(?<w>wham-state)|(?<g>gui)|(?<b>WebView2))$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
     private static partial Regex PcName();
 
@@ -192,10 +215,31 @@ public static partial class OwnData
         }
         foreach (var app in AiApps.Apps.Where(a => a.OneClick))
             foreach (var part in new[] { "housecarl", app.Id == "codex" ? "guide" : "plugin", "server" })
-                Add($"{(part == "housecarl" ? "houseCARL's" : "Concord's")} {(part is "plugin" or "guide" ? "skills" : "connection")} in {app.Name}", app.Name,
+                Add(part switch { "server" => ConnectionIn(app.Name), "housecarl" => $"houseCARL's connection in {app.Name}", _ => $"Concord's skills in {app.Name}" }, app.Name,
                     dry => Connect.Run(app.Id, part, true, dry, !dry, false, false, at.Env, at.ConcordExe, at.PluginDir, at.HouseCarl, at.HouseCarlOnlyByEnv));
         foreach (var folder in Buttons(at.Env))
             Add("the Concord button in Mod Organizer", folder, dry => Mo2Button.Run(true, dry, !dry, at.Env, new Mo2Button.Where(Mo2Of(folder), "connect.json", []), "", ""));
+        return list;
+    }
+
+    private static string ConnectionIn(string app) => $"Concord's connection in {app}";
+
+    /// <summary>The entries "concord" in AI apps that the undo above does not take out: added by hand, or by a Concord in
+    /// another folder. Looked for in every AI app Concord knows. known: what the undo already names.</summary>
+    private static List<OwnKept> OthersEntries(Where at, IEnumerable<string> known)
+    {
+        var list = new List<OwnKept>();
+        var said = known.ToHashSet();
+        foreach (var p in AiApps.Places.Where(p => p.Kind == "config"))
+        {
+            var what = ConnectionIn(AiApps.Apps.First(a => a.Id == p.App).Name);
+            if (said.Contains(what) || p.Path(at.Env) is not { } file || list.Any(l => Same(l.Path, file))) continue;
+            if (!File.Exists(file) || AiApps.Servers(file, p.Key)?.Any(s => Same(s, "concord")) != true) continue;
+            var starts = AiApps.ServerCommand(file, p.Key, "concord");
+            list.Add(new(file, what, starts == null || AiApps.Starts(starts, at.ConcordExe)
+                ? "you added it yourself, and it stops working when Concord is gone: take the entry \"concord\" out of this file yourself"
+                : $"it starts another Concord ({starts}), not this one. If you do not want it, take the entry \"concord\" out of this file yourself"));
+        }
         return list;
     }
 
@@ -214,9 +258,11 @@ public static partial class OwnData
         var undo = plan.Stays.Where(k => k.Why == ForUndo && Same(Path.GetFileName(k.Path), "state")).Select(k => Path.GetDirectoryName(k.Path)).ToList();
         var r = new OwnResult();
         // first the entries in other programs: their undo reads connect.json
-        foreach (var (what, target, c) in Connections(at, dryRun: false))
+        var connections = Connections(at, dryRun: false);
+        foreach (var (what, target, c) in connections)
             if (c.State == "removed") r.Gone.Add($"{target} ({what})");
             else r.Left.Add(new(target, what, c.Message));
+        var entries = r.Gone.Count;
         var record = r.Left.Count > 0 ? Connect.RecordFile(at.Env) : null;
 
         var workspaces = plan.Goes.Where(g => g.Group is not ("connection" or "library" or "pc" or "window" or "temp")).GroupBy(g => RootOf(g.Path), StringComparer.OrdinalIgnoreCase).ToList();
@@ -236,10 +282,21 @@ public static partial class OwnData
         }
         // the undo above may have written one more
         foreach (var b in CodexBackups(at.Env).Where(b => !Link(b))) One(b, BackupWhat, r);
+        r.Left.AddRange(plan.Stuck);
         Empty(at.Home);
-        r.State = r.Left.Count > 0 ? "partly" : "done";
-        r.Message = r.Left.Count > 0 ? $"Concord's data is in the Recycle Bin, but {r.Left.Count} {(r.Left.Count == 1 ? "thing is" : "things are")} still there. The reason is beside each."
-            : "Concord's data is in the Recycle Bin." + (plan.KeepUndo ? $" The undo list was kept in {string.Join(" and ", undo)}." : "");
+        var (binned, left) = (r.Gone.Count - entries, r.Left.Count);
+        r.State = left == 0 ? "done" : r.Gone.Count > 0 ? "partly" : "failed";
+        // another Concord's entry is no failure, but it is the user's to know
+        var others = OthersEntries(at, connections.Select(c => c.What));
+        var still = $"{left} {(left == 1 ? "thing is" : "things are")} still there. The reason is beside each.";
+        r.Message = r.State == "failed" ? $"Nothing was removed: {still}"
+            : left > 0 ? binned > 0 ? $"Concord's data is in the Recycle Bin, but {still}" : $"Concord's entries in other programs are gone, but {still}"
+            : (binned > 0 ? "Concord's data is in the Recycle Bin."
+                : entries > 0 ? "Concord's entries in other programs are gone. There was no other data to remove."
+                : at.FromWindow && plan.Goes.Any(g => g.Group == "window") ? "Only the window's own files are left. They go when it closes." : "There was nothing of Concord's to remove.")
+                + (plan.KeepUndo ? $" The undo list was kept in {string.Join(" and ", undo)}." : "");
+        if (others.Count > 0) r.Message += $" {(others.Count == 1 ? "One AI app still has" : $"{others.Count} AI apps still have")} an entry \"concord\" that you can take out yourself.";
+        r.Left.AddRange(others);
         return r;
     }
 

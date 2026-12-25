@@ -147,8 +147,7 @@
         "pitfalls"
       ],
       "goes": "own",
-      "page": "",
-      "no_page": "Papyrus Pitfalls has no public download yet: if you have a copy, Set file... and pick papyrus-pitfalls.exe",
+      "page": "https://www.nexusmods.com/skyrimspecialedition/mods/204994",
       "finder": "pitfalls",
       "what": "Checks scripts for known mistakes",
       "why": "Command line today (papyrus lint).",

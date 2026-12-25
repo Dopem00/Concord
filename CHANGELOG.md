@@ -1,5 +1,75 @@
 # Changelog
 
+## 0.2.3 - December 2026
+
+**In short.** Four new pages: Skyrim won't start, Take a mod out, What changed this place, and Find patches. The window helps
+itself when its page stops answering, and adding a helper program is clearer.
+
+New:
+
+- **Skyrim won't start.** A page for a game that does not open. It checks eight things in a few seconds and shows what to fix first: what it is, which mod it is in when Concord can tell, and what to do. If it finds nothing, it says that it does not know the cause and names the logs to look at.
+- **Turn off what stops the game, in one step.** A plugin needs a file you don't have? On that page one button turns the plugin off, together with every plugin that needs it. You see the list first. Undo brings them back, until you open Mod Organizer again.
+- **Take a mod out.** Look before you turn a mod off. Pick the mod and a save, and Concord shows which of your other mods use it and what it leaves behind in that save: scripts, quests, items. It also says what it could not check. Looking changes nothing.
+- **What changed this place.** Type a place, for example Riverwood. You see which mods change the ground, the objects, the paths for NPCs and the light and weather there, which one the game uses and what is lost. It can also take the place from your newest crash log, when the log names one.
+- **Since when?** The same page says when each of these mods was installed, updated, turned on or moved, newest first. You can show only what came since yesterday, since you last played or since a date. Where Concord does not know the date, it says so. It knows more the longer you use it.
+- **Find patches.** Pick two to five of your mods. Concord looks for files that make them work together: first on your PC, where one may lie turned off, then on Nexus. Each file says why it is listed and how sure that is. Concord downloads nothing here: you get the file on its own page.
+- **No houseCARL needed** for these four pages, and no AI.
+
+Better:
+
+- **Fix it understands your own words.** Type "won't attack" or "npcs dont attack" in the search, and it finds the check "NPCs don't attack".
+- **A file you already have is turned on, not installed again.** A plugin needs a file that is only switched off? Concord now says so in more places, also when the file lies in the game folder or in Overwrite. Every missing file gets its own step.
+- **Adding a helper program is clearer.** Drop its zip on the window, and Concord says at once that it is looking into it. You see how far the unpacking is, and you can stop it.
+- **A mod dropped by mistake is called a mod.** Before, Concord could call a big one dangerous. Now it says that it belongs in Mod Organizer.
+- **"Does not start" instead of "Not installed"**, when a helper program such as houseCARL is on your PC but does not run.
+- **Get houseCARL** on Home opens its row in Settings now. There Concord can install it for you, or you take the zip. Before, the button only opened the Nexus page.
+- **The window helps itself.** If its page stops answering, Concord wakes it after about 15 seconds. If that does not help, it opens the page again at the same place. A running check goes on. What you typed and did not save is gone then.
+- **Fewer false alarms about dark faces.** When the face files you have already fit the character, Concord says to look at the character in the game first. Before, it told you to patch the face.
+- **The plugin check starts from nothing less often.** After a check that was refused, for example because another profile was open in Mod Organizer, Concord checked every plugin again. Now it goes on with what it knows. The first plugin check after this update can still take as long as the very first one.
+- **Crashes name the file.** When a crash happened in a program file (DLL) that none of your mods has, the page names that file.
+- **Remove Concord's data finds more:** also the lists of a second Mod Organizer, and the settings folder Concord made for houseCARL. It names what stays, such as an AI app's entry that starts another Concord folder. A list you last opened with 0.2.2 or older may be missing: open it once first.
+- **Start fresh works with longer folder names.** If one is too long, Concord says so before you click.
+- **All settings** says that reading the menus takes about 3 minutes the first time on a big list. The help texts of your mods have real line breaks. Coming back to the page is quicker, because the big file is read again only when it changed.
+- **Notices on small screens** can be read again. On a laptop with 1366x768 and large text they had one or two words per line.
+- **Check again** says that it looks at your tools first when that takes a moment.
+- **Papyrus Pitfalls** (it checks scripts, for mod authors) has its Nexus page now: the row in Your tools links to it, and you can drop its zip on the window.
+- **Nexus sees who asks.** The lookups Concord sends itself now carry its name and version, as Nexus asks of programs. Still no account and no key.
+
+Repaired:
+
+- Wrong advice for one crash (SkyrimSE.exe+9DCF89). Concord told you to turn off Dynamic Candles NG or Dynamic Footprints. You don't have to. Now it says when we saw this crash: only after entering the game from the main menu with the console command coc, never with a loaded save.
+- A plugin with Turkish, Cyrillic, Polish or Japanese letters in its name could be called missing although you have it. Concord now reads these names the way your Windows does. Tested with made-up lists.
+- Turning off a mod with many plugins (10 or more, on a very big list 100 or more) was taken back as if it were a mistake. Now Concord does what you saw and confirmed. The new button "Turn off the plugins that need it" works with that many too.
+- Without houseCARL, Fix it could say "nothing to do" although the game could not start. Now it names the missing file first.
+- When you turned a mod on, its new plugins went to the end of the load order, even behind a plugin that needs them. Now they go in front of it.
+- When an AI app turns a mod off for you, the question now says so if the game would not start without that mod.
+- Get ready: after you dropped a houseCARL folder, the two buttons to choose from were hidden behind the row with Next.
+- When you opened another list while a check was running, the rest of that check could read the wrong list. Now Concord asks you to wait, or to stop the check first.
+- "Another Concord command is running" could stop Start fresh and Remove Concord's data right after you opened Settings. Concord now waits up to 10 seconds for a command that is about to end. If one goes on, it says which one.
+- After you changed the list, Home and Saves could show an answer of the list before.
+- With Internet set to Never, a question to Nexus that was being repeated could still go out up to three more times. Now it stops.
+- The list of finished checks could lose its older entries when another program had the file open for a moment.
+- A big folder dropped on the window, or a big file being read, could make the window stand still for a while.
+- "Pick the .exe": when the file is not the right program, the reason now stands in the row of that program.
+- Two Concord programs that saved the place of a helper program at the same moment could lose one of the two.
+- Remove Concord's data says "in the Recycle Bin" only when something really went there.
+- The dark face part of Maintenance sent its answer to the window in single lines, 256,645 of them on our list. Now it comes in one piece.
+- When the PC was busy, the same progress line could come 60 times at once. Now it comes once.
+
+For people who use Concord Capture:
+
+- **Three fixes for Concord Capture, all by A Piranha (Piranha91). Thank you!** Capture stays on when you restart Mod Organizer. Files that Wabbajack downloaded are known as Nexus files. Installations you cancelled are left out of its window.
+- If you use Capture already, click **Enable capture** once more after updating it. Capture is not in the download: it is only in the source on GitHub, in the folder companion-mo2.
+
+Not tried yet:
+
+- Skyrim won't start: we tested it with faults we put into made-up lists. On a copy of our own list, which does start, it found nothing wrong. We have not seen it yet on a real list that does not open.
+- Take a mod out: tried on eight mods of a copy of our list. Nobody has taken a mod out this way and played on yet.
+- What changed this place: at ten places it named the same winners as houseCARL. We have not gone to these places in the game.
+- Find patches: tried with two real pairs of mods. Some finds may have nothing to do with your mods. Read the page before you use a file.
+- Dark faces: nobody has looked in the game yet at the four characters on our list for which the advice changed.
+- Still open from 0.2.2: nobody has pressed the button in a running Mod Organizer, changed settings were not looked at in the running game, and the new parts of Concord Companion have not run in the game.
+
 ## 0.2.2 - December 2026
 
 **In short.** Concord now opens from Mod Organizer, shows all your mod settings on one page and can change many of them. The

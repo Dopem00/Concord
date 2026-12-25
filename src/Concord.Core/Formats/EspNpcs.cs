@@ -126,7 +126,7 @@ public static class EspNpcs
             int len = BinaryPrimitives.ReadUInt16LittleEndian(h.AsSpan(i + 4));
             if (i + 6 + len > h.Length) break;
             if (h[i] == 'M' && h[i + 1] == 'A' && h[i + 2] == 'S' && h[i + 3] == 'T')
-                list.Add(Encoding.GetEncoding(1252).GetString(h, i + 6, len).TrimEnd('\0'));
+                list.Add(EspRecords.PluginName(h.AsSpan(i + 6, len)));
             i += 6 + len;
         }
         return list;

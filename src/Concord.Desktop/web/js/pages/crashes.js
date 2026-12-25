@@ -17,7 +17,10 @@
   const PLACE = { "the game": "Cause not known", "Windows / DirectX / driver": "In Windows or the graphics driver" };
   // a known fix says what goes wrong: a better name for the crash than the spot ("KNOWN FIX: X by Y (url) - what")
   const cause = (g) => { const f = (g.known_fixes || [])[0], m = f && /\) - (.+)$/.exec(f.line || ""); return m ? m[1].split(" (")[0].replace(/[.;:].*$/, "") : ""; };
-  const place = (g) => cause(g) ? `Known cause: ${cause(g)}` : PLACE[g.where] || g.where;
+  // the file it happened in, for a DLL: "SnowyPaths.dll+12" -> "SnowyPaths.dll"
+  const dllOf = (g) => (/^([^+]+\.dll)\+/i.exec(g.location || "") || [])[1] || "";
+  const spot = (g) => { const w = PLACE[g.where] || g.where, d = dllOf(g); return !d || g.where === "the game" ? w : /^a DLL /.test(w) ? w.replace(/^a DLL /, `${d}, which `) : `${w} (${d})`; };
+  const place = (g) => cause(g) ? `Known cause: ${cause(g)}` : spot(g);
 
   // "SkyrimSE v1.6.1170" or "1.7.104.0" -> the three numbers a player knows
   const version = (t) => (String(t || "").match(/\d+\.\d+\.\d+/) || [""])[0];

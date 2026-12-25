@@ -108,7 +108,7 @@ public sealed class NavCellDigest
             int len = BinaryPrimitives.ReadUInt16LittleEndian(h[(i + 4)..]);
             if (i + 6 + len > h.Length) break;
             if (h[i] == 'M' && h[i + 1] == 'A' && h[i + 2] == 'S' && h[i + 3] == 'T')
-                masters.Add(Encoding.Latin1.GetString(h.Slice(i + 6, len)).TrimEnd('\0'));
+                masters.Add(EspRecords.PluginName(h.Slice(i + 6, len)));
             i += 6 + len;
         }
         p.Masters = [.. masters];

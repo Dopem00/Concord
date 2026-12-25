@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Concord.Core.Deps;
 using Concord.Core.Util;
 
 namespace Concord.Core.Verify;
@@ -83,9 +84,6 @@ public static partial class HealthFixes
 
     public static string FileFor(Work.Workspace ws) => Path.Combine(ws.StateDir, "health-plan.json");
 
-    [GeneratedRegex(@"^(?<p>.+?) needs (?<m>.+?) \(not active(: the mod "".+"" has it, but (that (?<mod>mod)|the plugin) is switched off)?\)$")]
-    private static partial Regex NeedsMaster();
-
     [GeneratedRegex(@"^## (?<p>.+?) - (?<s>.+)$")]
     private static partial Regex ItmHeading();
 
@@ -123,6 +121,9 @@ public static partial class HealthFixes
         var (hc, hcSrc) = Note<HcCheckReport>("plugin-check", HcCheck.FileFor(ws), "concord hccheck");
         var (links, linkSrc) = Note<LinkFixPlan>("broken-links", LinkFix.PlanFile(ws), "concord fixit links");
         var (health, healthSrc) = Note<System.Text.Json.Nodes.JsonObject>("masters", Path.Combine(st, "health.json"), "concord deps");
+        // an answer about another list than the one there is now
+        if (healthSrc.State == "fresh" && MasterCheck.Read(ws) is { Old: true })
+            healthSrc = healthSrc with { State = "stale", Say = $"Your list has changed since this check ({healthSrc.Checked}): run concord deps again" };
         var (logging, logSrc) = Note<LoggingReport>("logging", Path.Combine(st, "logging.json"), "concord logs check");
         var (slots, slotSrc) = Note<EslSlotsReport>("eslifier-slots", Path.Combine(st, "eslifier-slots.json"), "concord eslifier slots");
         var (eslCheck, eslCheckSrc) = Note<EslCheckReport>("eslifier-check", Path.Combine(st, "eslifier-check.json"), "concord eslifier check");
@@ -239,30 +240,37 @@ public static partial class HealthFixes
 
         // missing masters: the master, or the plugin off through the undoable 'mo2 set' (a preview without --apply)
         var masterSteps = new List<(string Plugin, string Line)>();
+        // the plugin check only knows the master's name; the dependency check's lines say when it is here and only switched off
+        var known = MissingMaster.Last(ws.StateDir);
         foreach (var m in links?.MissingMasters ?? [])
-            masterSteps.Add((m.Plugin, $"{m.Plugin} needs {string.Join(", ", m.Masters)}: install it, or turn {m.Plugin} off ({m.Off} --apply)"));
+        {
+            var rest = m.Masters.Where(x => !known.Any(k => k.Plugin.Equals(m.Plugin, StringComparison.OrdinalIgnoreCase) && k.Master.Equals(x, StringComparison.OrdinalIgnoreCase))).ToList();
+            if (rest.Count > 0) masterSteps.Add((m.Plugin, $"{m.Plugin} needs {string.Join(", ", rest)}: install it, or turn {m.Plugin} off ({m.Off} --apply)"));
+        }
+        var fromLinks = masterSteps.Count > 0;
         if (health?["missing_masters"] is System.Text.Json.Nodes.JsonArray mm)
             foreach (var line in mm.Select(x => x?.ToString()).OfType<string>())
             {
-                var hit = NeedsMaster().Match(line);
-                var p = hit.Success ? hit.Groups["p"].Value : line.Split(':')[0];
-                var get = !hit.Success || !line.Contains("is switched off)") ? "install the master" : hit.Groups["mod"].Success ? "turn that mod on" : $"turn {hit.Groups["m"].Value} on";
-                if (!masterSteps.Any(x => x.Plugin.Equals(p, StringComparison.OrdinalIgnoreCase)))
+                var hit = MissingMaster.Read(line);
+                var p = hit?.Plugin ?? line.Split(':')[0];
+                var get = hit is not { Here: true } ? "install the master" : hit.Mod != null ? "turn that mod on" : $"turn {hit.Master} on";
+                if (hit != null || !masterSteps.Any(x => x.Plugin.Equals(p, StringComparison.OrdinalIgnoreCase)))
                     masterSteps.Add((p, $"{line}: {get}, or turn {p} off (concord mo2 set --plugin \"{p}\" --off --apply)"));
             }
+        var masterPlugins = masterSteps.Select(x => x.Plugin).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (masterSteps.Count > 0)
             actions.Add(new HealthAction
             {
-                Id = "fixit-masters", Severity = HealthSeverity.Critical, Source = links?.MissingMasters.Count > 0 ? "broken-links" : "masters", Tier = HealthTier.PreviewRequired,
-                Title = $"{Count(masterSteps.Count, "plugin needs a master", "plugins need masters")} that your list does not load",
+                Id = "fixit-masters", Severity = HealthSeverity.Critical, Source = fromLinks ? "broken-links" : "masters", Tier = HealthTier.PreviewRequired,
+                Title = $"{Count(masterPlugins.Count, "plugin needs a master", "plugins need masters")} that your list does not load",
                 Why = "The game does not start while an active plugin's master is missing.",
                 Command = $"concord mo2 set --plugin \"{masterSteps[0].Plugin}\" --off",
-                Runs = masterSteps.Select(x => new[] { "mo2", "set", "--plugin", x.Plugin, "--off" }).ToList(),
+                Runs = masterPlugins.Select(x => new[] { "mo2", "set", "--plugin", x, "--off" }).ToList(),
                 ApplyCommand = $"concord mo2 set --plugin \"{masterSteps[0].Plugin}\" --off --apply",
                 Steps = masterSteps.Select(x => x.Line).ToList(),
                 Undo = "Turning a plugin off is an MO2 change of its own: concord mo2 undo ID --apply puts it back (the apply prints the id).",
-                Stale = StaleOf(links?.MissingMasters.Count > 0 ? linkSrc : healthSrc),
-                Checked = (links?.MissingMasters.Count > 0 ? linkSrc : healthSrc).Checked,
+                Stale = StaleOf(healthSrc) || fromLinks && StaleOf(linkSrc),
+                Checked = (fromLinks ? linkSrc : healthSrc).Checked,
             });
 
         // ---- logging and log copies
@@ -520,7 +528,8 @@ public static partial class HealthFixes
         var plan = new HealthActionPlan
         {
             Taken = now.ToString("s"),
-            Actions = actions.OrderBy(a => a.Severity).ThenBy(a => a.Tier == HealthTier.ExternalTool ? 1 : 0).ThenBy(a => a.Id, StringComparer.Ordinal).ToList(),
+            // nothing else matters while the game does not start
+            Actions = actions.OrderBy(a => a.Severity).ThenBy(a => a.Id == "fixit-masters" ? 0 : 1).ThenBy(a => a.Tier == HealthTier.ExternalTool ? 1 : 0).ThenBy(a => a.Id, StringComparer.Ordinal).ToList(),
             Sources = sources,
         };
         plan.Critical = plan.Actions.Count(a => a.Severity == HealthSeverity.Critical);

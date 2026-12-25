@@ -1,0 +1,832 @@
+{
+ "now": "2026-12-24T18:00:00",
+ "says": [
+  {
+   "change": {
+    "what": "installed",
+    "when": "2026-12-23T21:14:00"
+   },
+   "say": "installed yesterday 21:14",
+   "full": "installed 23 Dec 2026 21:14"
+  },
+  {
+   "change": {
+    "what": "installed",
+    "when": "2026-12-22T21:14:00"
+   },
+   "say": "installed 22 Dec 21:14",
+   "full": "installed 22 Dec 2026 21:14"
+  },
+  {
+   "change": {
+    "what": "again",
+    "when": "2025-12-22T01:04:00"
+   },
+   "say": "installed again 22 Dec 2025 01:04",
+   "full": "installed again 22 Dec 2025 01:04"
+  },
+  {
+   "change": {
+    "what": "installed",
+    "when": "2026-12-23T23:59:59",
+    "after": "2026-12-23T00:00:00",
+    "day": true
+   },
+   "say": "installed yesterday",
+   "full": "installed 23 Dec 2026"
+  },
+  {
+   "change": {
+    "what": "installed",
+    "when": "2026-12-01T10:00:00",
+    "whole": true
+   },
+   "say": "came with most of the list 1 Dec 10:00",
+   "full": "came with most of the list 1 Dec 2026 10:00"
+  },
+  {
+   "change": {
+    "what": "moved",
+    "when": "2026-12-24T16:02:00",
+    "beside": "below Road.esp"
+   },
+   "say": "moved below Road.esp today 16:02",
+   "full": "moved below Road.esp 24 Dec 2026 16:02"
+  },
+  {
+   "change": {
+    "what": "updated",
+    "when": "2026-12-24T00:00:00",
+    "from": "1.2",
+    "to": "1.3"
+   },
+   "say": "updated from 1.2 to 1.3, today 00:00",
+   "full": "updated from 1.2 to 1.3, 24 Dec 2026 00:00"
+  },
+  {
+   "change": {
+    "what": "back",
+    "when": "2026-12-24T07:00:00",
+    "from": "1.3",
+    "to": "1.2"
+   },
+   "say": "went back from 1.3 to 1.2, today 07:00",
+   "full": "went back from 1.3 to 1.2, 24 Dec 2026 07:00"
+  },
+  {
+   "change": {
+    "what": "on",
+    "when": "2026-12-24T09:00:00",
+    "after": "2026-12-20T12:00:00"
+   },
+   "say": "turned on between 20 Dec 12:00 and today 09:00",
+   "full": "turned on between 20 Dec 2026 12:00 and 24 Dec 2026 09:00"
+  },
+  {
+   "change": {
+    "what": "replaced",
+    "when": "2026-12-24T09:00:00"
+   },
+   "say": "its plugin was replaced today 09:00",
+   "full": "its plugin was replaced 24 Dec 2026 09:00"
+  },
+  {
+   "change": {
+    "what": "edited",
+    "when": "2026-12-24T09:00:00"
+   },
+   "say": "its plugin was edited today 09:00",
+   "full": "its plugin was edited 24 Dec 2026 09:00"
+  },
+  {
+   "change": {
+    "what": "added",
+    "when": "2026-12-24T09:00:00"
+   },
+   "say": "added to the list today 09:00",
+   "full": "added to the list 24 Dec 2026 09:00"
+  },
+  {
+   "change": {
+    "what": "plugin_on",
+    "when": "2026-12-24T09:00:00"
+   },
+   "say": "its plugin was ticked today 09:00",
+   "full": "its plugin was ticked 24 Dec 2026 09:00"
+  },
+  {
+   "change": {
+    "what": "overwrite",
+    "when": "2026-12-24T09:00:00"
+   },
+   "say": "put in the Overwrite folder today 09:00",
+   "full": "put in the Overwrite folder 24 Dec 2026 09:00"
+  }
+ ],
+ "since": [
+  {
+   "asked": "yesterday",
+   "kinds": [
+    {
+     "kind": "land",
+     "title": "Land",
+     "say": "",
+     "rows": [
+      {
+       "plugin": "Road.esp",
+       "mod": "Road",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-23T21:14:00"
+        }
+       ]
+      },
+      {
+       "plugin": "Wall.esp",
+       "mod": "Wall",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "moved",
+         "when": "2026-12-24T16:02:00",
+         "beside": "below Road.esp"
+        },
+        {
+         "what": "installed",
+         "when": "2026-11-02T10:00:00"
+        }
+       ]
+      },
+      {
+       "plugin": "Tree.esp",
+       "mod": "Tree",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "updated",
+         "when": "2026-12-23T09:00:00",
+         "from": "1.2",
+         "to": "1.3"
+        }
+       ]
+      },
+      {
+       "plugin": "Old.esp",
+       "mod": "Old",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-20T14:00:00"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "say": "Since yesterday 3 mods changed this place: Wall, Road and Tree.",
+   "changed": [
+    "Wall",
+    "Road",
+    "Tree"
+   ],
+   "maybe": [],
+   "no_date": 0,
+   "notes": [
+    "This cannot see changed game settings, what happened inside your save, or scripts that name no place."
+   ]
+  },
+  {
+   "asked": "yesterday",
+   "kinds": [
+    {
+     "kind": "land",
+     "title": "Land",
+     "say": "",
+     "rows": [
+      {
+       "plugin": "Old.esp",
+       "mod": "Old",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-20T14:00:00"
+        }
+       ]
+      },
+      {
+       "plugin": "Older.esp",
+       "mod": "Older",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2025-03-01T08:05:00"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "say": "No mod changed this place since yesterday. The last change before that: Old, installed 20 Dec 14:00.",
+   "changed": [],
+   "maybe": [],
+   "no_date": 0,
+   "notes": [
+    "This cannot see changed game settings, what happened inside your save, or scripts that name no place."
+   ]
+  },
+  {
+   "asked": "yesterday",
+   "kinds": [
+    {
+     "kind": "land",
+     "title": "Land",
+     "say": "",
+     "rows": [
+      {
+       "plugin": "Old.esp",
+       "mod": "Old",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-20T14:00:00"
+        }
+       ]
+      },
+      {
+       "plugin": "Dawn.esm",
+       "mod": "",
+       "result": "lost",
+       "say": "",
+       "dates": []
+      },
+      {
+       "plugin": "Copy.esp",
+       "mod": "Copy",
+       "result": "same",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-24T17:00:00"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "say": "No mod changed this place since yesterday. The last change before that: Old, installed 20 Dec 14:00. 1 mod here has no known date.",
+   "changed": [],
+   "maybe": [],
+   "no_date": 1,
+   "notes": [
+    "This cannot see changed game settings, what happened inside your save, or scripts that name no place."
+   ]
+  },
+  {
+   "asked": "yesterday",
+   "kinds": [
+    {
+     "kind": "land",
+     "title": "Land",
+     "say": "",
+     "rows": [
+      {
+       "plugin": "Dawn.esm",
+       "mod": "",
+       "result": "lost",
+       "say": "",
+       "dates": []
+      }
+     ]
+    }
+   ],
+   "say": "No mod changed this place since yesterday. No change before that has a known date. 1 mod here has no known date.",
+   "changed": [],
+   "maybe": [],
+   "no_date": 1,
+   "notes": [
+    "This cannot see changed game settings, what happened inside your save, or scripts that name no place."
+   ]
+  },
+  {
+   "asked": "yesterday",
+   "kinds": [
+    {
+     "kind": "land",
+     "title": "Land",
+     "say": "",
+     "rows": [
+      {
+       "plugin": "Road.esp",
+       "mod": "Road",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-23T21:14:00"
+        }
+       ]
+      },
+      {
+       "plugin": "Barn.esp",
+       "mod": "Barn",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "on",
+         "when": "2026-12-24T09:00:00",
+         "after": "2026-12-20T12:00:00"
+        }
+       ]
+      },
+      {
+       "plugin": "Big.esp",
+       "mod": "Big",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-24T12:00:00",
+         "whole": true
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "say": "Since yesterday 1 mod changed this place: Road. 2 more may have: Big and Barn.",
+   "changed": [
+    "Road"
+   ],
+   "maybe": [
+    "Big",
+    "Barn"
+   ],
+   "no_date": 0,
+   "notes": [
+    "This cannot see changed game settings, what happened inside your save, or scripts that name no place."
+   ]
+  },
+  {
+   "asked": "yesterday",
+   "kinds": [
+    {
+     "kind": "land",
+     "title": "Land",
+     "say": "",
+     "rows": [
+      {
+       "plugin": "Barn.esp",
+       "mod": "Barn",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "on",
+         "when": "2026-12-24T09:00:00",
+         "after": "2026-12-20T12:00:00"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "say": "Since yesterday no mod changed this place for sure, but 1 may have: Barn.",
+   "changed": [],
+   "maybe": [
+    "Barn"
+   ],
+   "no_date": 0,
+   "notes": [
+    "This cannot see changed game settings, what happened inside your save, or scripts that name no place."
+   ]
+  },
+  {
+   "asked": "played",
+   "kinds": [
+    {
+     "kind": "land",
+     "title": "Land",
+     "say": "",
+     "rows": [
+      {
+       "plugin": "Road.esp",
+       "mod": "Road",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-23T21:14:00"
+        }
+       ]
+      },
+      {
+       "plugin": "Wall.esp",
+       "mod": "Wall",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "moved",
+         "when": "2026-12-24T16:02:00",
+         "beside": "below Road.esp"
+        },
+        {
+         "what": "installed",
+         "when": "2026-11-02T10:00:00"
+        }
+       ]
+      },
+      {
+       "plugin": "Tree.esp",
+       "mod": "Tree",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "updated",
+         "when": "2026-12-23T09:00:00",
+         "from": "1.2",
+         "to": "1.3"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "say": "Since you last played (yesterday 22:30, your newest save) 1 mod changed this place: Wall.",
+   "changed": [
+    "Wall"
+   ],
+   "maybe": [],
+   "no_date": 0,
+   "notes": [
+    "This cannot see changed game settings, what happened inside your save, or scripts that name no place."
+   ],
+   "last_played": {
+    "when": "2026-12-23T22:30:00",
+    "what": "your newest save"
+   }
+  },
+  {
+   "asked": "2026-12-20",
+   "kinds": [
+    {
+     "kind": "land",
+     "title": "Land",
+     "say": "",
+     "rows": [
+      {
+       "plugin": "Road.esp",
+       "mod": "Road",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-23T21:14:00"
+        }
+       ]
+      },
+      {
+       "plugin": "Old.esp",
+       "mod": "Old",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-20T14:00:00"
+        }
+       ]
+      },
+      {
+       "plugin": "Older.esp",
+       "mod": "Older",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2025-03-01T08:05:00"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "say": "Since 20 Dec 2 mods changed this place: Road and Old.",
+   "changed": [
+    "Road",
+    "Old"
+   ],
+   "maybe": [],
+   "no_date": 0,
+   "notes": [
+    "Concord knows which mods were on, and their order, only since 22 Dec 08:00. A mod turned on, off or moved before that is not seen here.",
+    "This cannot see changed game settings, what happened inside your save, or scripts that name no place."
+   ],
+   "lists_from": "2026-12-22T08:00:00"
+  },
+  {
+   "asked": "2025-01-31",
+   "kinds": [
+    {
+     "kind": "land",
+     "title": "Land",
+     "say": "",
+     "rows": [
+      {
+       "plugin": "M1.esp",
+       "mod": "M1",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-08T10:00:00"
+        }
+       ]
+      },
+      {
+       "plugin": "M2.esp",
+       "mod": "M2",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-07T10:00:00"
+        }
+       ]
+      },
+      {
+       "plugin": "M3.esp",
+       "mod": "M3",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-06T10:00:00"
+        }
+       ]
+      },
+      {
+       "plugin": "M4.esp",
+       "mod": "M4",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-05T10:00:00"
+        }
+       ]
+      },
+      {
+       "plugin": "M5.esp",
+       "mod": "M5",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-04T10:00:00"
+        }
+       ]
+      },
+      {
+       "plugin": "M6.esp",
+       "mod": "M6",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-03T10:00:00"
+        }
+       ]
+      },
+      {
+       "plugin": "M7.esp",
+       "mod": "M7",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-02T10:00:00"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "say": "Since 31 Jan 2025 7 mods changed this place: M1, M2, M3, M4, M5 and 2 more.",
+   "changed": [
+    "M1",
+    "M2",
+    "M3",
+    "M4",
+    "M5",
+    "M6",
+    "M7"
+   ],
+   "maybe": [],
+   "no_date": 0,
+   "notes": [
+    "This cannot see changed game settings, what happened inside your save, or scripts that name no place."
+   ]
+  },
+  {
+   "asked": "all",
+   "kinds": [
+    {
+     "kind": "land",
+     "title": "Land",
+     "say": "",
+     "rows": [
+      {
+       "plugin": "Older.esp",
+       "mod": "Older",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2025-03-01T08:05:00"
+        }
+       ]
+      },
+      {
+       "plugin": "Wall.esp",
+       "mod": "Wall",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "moved",
+         "when": "2026-12-24T16:02:00",
+         "beside": "below Road.esp"
+        },
+        {
+         "what": "installed",
+         "when": "2026-11-02T10:00:00"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "say": "Newest change: Wall, moved below Road.esp today 16:02.",
+   "changed": [],
+   "maybe": [],
+   "no_date": 0,
+   "notes": [
+    "This cannot see changed game settings, what happened inside your save, or scripts that name no place."
+   ]
+  },
+  {
+   "asked": "all",
+   "kinds": [
+    {
+     "kind": "land",
+     "title": "Land",
+     "say": "",
+     "rows": [
+      {
+       "plugin": "Dawn.esm",
+       "mod": "",
+       "result": "lost",
+       "say": "",
+       "dates": []
+      }
+     ]
+    }
+   ],
+   "say": "No change here has a known date. 1 mod here has no known date.",
+   "changed": [],
+   "maybe": [],
+   "no_date": 1,
+   "notes": [
+    "This cannot see changed game settings, what happened inside your save, or scripts that name no place."
+   ]
+  },
+  {
+   "asked": "yesterday",
+   "kinds": [
+    {
+     "kind": "land",
+     "title": "Land",
+     "say": "",
+     "rows": [
+      {
+       "plugin": "Copy.esp",
+       "mod": "Copy",
+       "result": "same",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-24T17:00:00"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "say": "No mod changes this place now.",
+   "changed": [],
+   "maybe": [],
+   "no_date": 0,
+   "notes": [
+    "Turned off or removed since then: Gone. Nobody can tell from here if it changed this place.",
+    "This cannot see changed game settings, what happened inside your save, or scripts that name no place."
+   ],
+   "gone": [
+    {
+     "name": "Gone",
+     "what": "off",
+     "when": "2026-12-24T10:00:00",
+     "after": null
+    },
+    {
+     "name": "Long Gone",
+     "what": "removed",
+     "when": "2026-12-01T10:00:00",
+     "after": null
+    }
+   ]
+  },
+  {
+   "asked": "yesterday",
+   "kinds": [
+    {
+     "kind": "land",
+     "title": "Land",
+     "say": "",
+     "rows": [
+      {
+       "plugin": "Old.esp",
+       "mod": "Old",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2026-12-20T14:00:00"
+        }
+       ]
+      },
+      {
+       "plugin": "Older.esp",
+       "mod": "Older",
+       "result": "used",
+       "say": "",
+       "dates": [
+        {
+         "what": "installed",
+         "when": "2025-03-01T08:05:00"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "say": "No mod that is on now changed this place since yesterday. The last change before that: Old, installed 20 Dec 14:00.",
+   "changed": [],
+   "maybe": [],
+   "no_date": 0,
+   "notes": [
+    "Turned off or removed since then: Gone. Nobody can tell from here if it changed this place.",
+    "This cannot see changed game settings, what happened inside your save, or scripts that name no place."
+   ],
+   "gone": [
+    {
+     "name": "Gone",
+     "what": "off",
+     "when": "2026-12-24T10:00:00",
+     "after": null
+    }
+   ]
+  }
+ ]
+}

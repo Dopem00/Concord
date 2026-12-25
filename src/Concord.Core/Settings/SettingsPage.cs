@@ -119,7 +119,7 @@ public static class SettingsPage
                 secret ? null : Short(pending ?? value, 300), secret ? null : scale ? null : Short(r.Default ?? r.Shipped, 300), texts.Of(from),
                 secret ? Secret : (pending != null ? Waits : 0) + (scale ? Scale : 0) + (r.Source == "mcm" && r.Kind == "text" && value == null ? Line : 0)]);
             var ch = r.Choices is { Count: > 0 } c ? choices.Of(string.Join('\n', c.Select(x => x.Replace('\n', ' ')))) : -1;
-            if (r.Help != null || r.Min != null || r.Max != null || ch >= 0) more[i.ToString()] = [Short(r.Help, 300), r.Min, r.Max, r.Step, ch];
+            if (r.Help != null || r.Min != null || r.Max != null || ch >= 0) more[i.ToString()] = [Short(Help(r), 300), r.Min, r.Max, r.Step, ch];
         }
         return new
         {
@@ -132,6 +132,8 @@ public static class SettingsPage
             Changes = ChangeList(changes), Stale = changes.Stale(), changes.ModOn, SettingChanges.ModName,
         };
 
+        // a menu writes a line break as the two signs \n; in a file's own note they can be a folder (meshes\new)
+        static string? Help(SettingRow r) => r.Source is "mcm" or "mcmhelper" ? r.Help?.Replace("\\r", "").Replace("\\n", "\n") : r.Help;
         static string? Short(string? s, int n) => s == null || s.Length <= n ? s : s[..n] + "…";
     }
 

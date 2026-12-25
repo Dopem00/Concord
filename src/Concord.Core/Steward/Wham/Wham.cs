@@ -546,7 +546,7 @@ public static class Wham
         }
         if (Setup.ToolFinder.Remembered("wham") is { } set)
         {
-            if (Setup.ToolFinder.Resolve(set, Program) is { } p) return new Located(p, "the path you set (concord tools set)", notes);
+            if (Setup.ToolFinder.Resolve(set, Program) is { } p) return new Located(p, Setup.ToolFinder.SetWords(p), notes);
             notes.Add($"the path set for WHAM is gone ({set}), so Concord looked in its other places (concord tools set wham <path> to fix it)");
         }
         if (Setup.ToolFinder.InFolder(Setup.ToolFinder.ToolsDir, Program) is { } inTools) return new Located(inTools, "Concord's tools folder", notes);

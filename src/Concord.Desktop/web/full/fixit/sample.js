@@ -9,6 +9,9 @@ window.Concord = window.Concord || {};
   S.files["state\\fixit.json"] = {
     taken: "2026-12-21T21:10:00", runtime: "1.6.1170.0", skse: "2.2.6",
     items: [
+      { kind: "masters", do: "Install Old Lanterns.esm (needed by Lantern Patch.esp), or turn Lantern Patch.esp off.", mod: "Lantern Patch", plugin: "Lantern Patch.esp", needs: "Old Lanterns.esm",
+        why: "Lantern Patch.esp names a master your list does not load; the game does not start with it. Turning it off can be undone until you open MO2 again: concord mo2 set --plugin \"Lantern Patch.esp\" --off",
+        command: "concord mo2 set --plugin \"Lantern Patch.esp\" --off", crashes: 0 },
       { kind: "skse", do: "Update SKSE to 2.2.7 or newer (you have 2.2.6).", url: "https://www.nexusmods.com/skyrimspecialedition/mods/30379",
         why: "SKSE will not load 1 plugin that needs a newer SKSE: Lanterns.dll.", have: "2.2.6", crashes: 0 },
       { kind: "dll", do: "Install the file of \"Snowy Paths\" made for your game version 1.6.1170.0: SnowyPaths.dll is built only for 1.6.640.",
@@ -20,9 +23,6 @@ window.Concord = window.Concord || {};
         file: "Save 212 - Lydia.ess", command: "concord saves clean \"Save 212 - Lydia\" --yes", save: "Save 212 - Lydia", crashes: 0 },
       { kind: "links", do: "Fix 2 records with broken links in one new patch plugin (preview first; the original plugins stay as they are).",
         why: "The plugin check found 3 links into records no plugin defines; 3 edits remove or repoint them.", command: "concord fixit links", crashes: 0 },
-      { kind: "masters", do: "Install Old Lanterns.esm (needed by Lantern Patch.esp), or turn Lantern Patch.esp off.", mod: "Lantern Patch",
-        why: "Lantern Patch.esp names a master your list does not have; the game does not start with it. Turning it off is undoable: concord mo2 set --plugin \"Lantern Patch.esp\" --off",
-        command: "concord mo2 set --plugin \"Lantern Patch.esp\" --off", crashes: 0 },
     ],
     missing: [],
   };
@@ -43,7 +43,7 @@ window.Concord = window.Concord || {};
         targets: ["0251E8:Snowy Paths.esp"], ops: [], skip: "its only broken links are in conditions (see below)",
         left: ["Conditions[0].Data.Reference: a condition names 0251E8:Snowy Paths.esp; removing the condition would change when this applies - point it at a record (repoint) or fix it by hand"] },
     ],
-    missing_masters: [{ plugin: "Lantern Patch.esp", mod: "Lantern Patch", masters: ["Old Lanterns.esm"], off: "concord mo2 set --plugin \"Lantern Patch.esp\" --off" }],
+    missing_masters: [{ plugin: "Lantern Patch.esp", mod: "Lantern Patch", masters: ["Old Lanterns.esm"], off: "concord mo2 set --plugin \"Lantern Patch.esp\" --off", get: "install Old Lanterns.esm" }],
   };
   S.linkfixes = [{ id: "20261221-212500-a1b2", when: "2026-12-21T21:25:00", plugin: "Concord Link Fix.esp", mod: "houseCARL - Concord Link Fix", records: 2, edits: 3, outcome: null,
     ledger_id: "c0ffee12ab34", can_undo: true, why: "the patch is as it was written" }];

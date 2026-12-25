@@ -45,6 +45,20 @@ public static partial class Program
         catch (InvalidDataException) { return null; }
     }
 
+    /// <summary>The same for Fix it, which only wants to know what is broken: a plugin check that found no broken link and no
+    /// missing master is an answer, although nobody made a plan from it.</summary>
+    private static LinkFixPlan? LinkPlanOrClean(Workspace ws)
+    {
+        if (SavedLinkPlan(ws) is { } plan) return plan;
+        var f = HcCheck.FileFor(ws);
+        try
+        {
+            return File.Exists(f) && Json.Read<HcCheckReport>(f) is { } hc && hc.Rows.All(r => new[] { "dangling", "missing_master", "missing_masters" }.All(c => r.Open.GetValueOrDefault(c) == 0))
+                ? new LinkFixPlan { Taken = hc.Taken } : null;
+        }
+        catch (InvalidDataException) { return null; }
+    }
+
     /// <summary>Talks to houseCARL for 'fixit links' (tests put their own here): read (formids -> records json), dryRun
     /// (patch name, ops -> refusal or null), apply (patch name, ops -> reply), check (plugin -> read-back line),
     /// rows (plugin -> the check's rows of it, counted by LinkFix.ReadBackLine; used instead of check).</summary>
@@ -142,7 +156,7 @@ public static partial class Program
             // dry-run under the name the patch will get (an earlier link fix still in mods keeps its own)
             var patch = modsDir != null ? LinkFix.PatchNameFor(modsDir) : LinkFix.PatchName;
             var plan = LinkFix.Plan(findings, report.Taken, plugins, repoint, max,
-                tools != null ? tools.Read : _ => null, tools != null ? ops => tools.DryRun(patch, ops) : null, p => modOf.GetValueOrDefault(p), DateTime.Now, masters);
+                tools != null ? tools.Read : _ => null, tools != null ? ops => tools.DryRun(patch, ops) : null, p => modOf.GetValueOrDefault(p), DateTime.Now, masters, Concord.Core.Deps.MissingMaster.Last(ws.StateDir));
             plan.Notes.InsertRange(0, notes);
             var md = Path.Combine(ws.StateDir, "linkfix.md");
             if (!apply)
@@ -156,7 +170,7 @@ public static partial class Program
                     Console.WriteLine($"  {r.Type} {r.EditorId ?? r.FormId} in {r.Plugin}: " +
                                       (r.Skip == null ? string.Join("; ", r.Ops.Select(x => x.Words).Take(3)) + (r.Ops.Count > 3 ? $"; {r.Ops.Count - 3} more" : "") : "left out - " + r.Skip));
                 if (plan.Records.Count > 12) Console.WriteLine($"  ... {plan.Records.Count - 12} more records (the report has all)");
-                foreach (var m in plan.MissingMasters) Console.WriteLine($"  {m.Plugin} misses {string.Join(", ", m.Masters)}: install it, or turn the plugin off ({m.Off})");
+                foreach (var m in plan.MissingMasters) Console.WriteLine($"  {m.Plugin} misses {string.Join(", ", m.Masters)}: {m.Get}, or turn the plugin off ({m.Off})");
                 foreach (var n in plan.Notes) Console.WriteLine("  Note: " + n);
                 if (plan.Fixed > 0) Console.WriteLine("  write it: the same command with --apply (MO2 and the game closed); it goes into a NEW mod folder, and undo moves it out again");
                 Console.WriteLine($"-> {md}");

@@ -1,25 +1,28 @@
 # Concord
 
-![Concord, new in 0.2.2: all mod settings on one page, and a button in Mod Organizer. A window app, no AI needed](docs/images/concord-banner.png)
+![Concord, new in 0.2.3: a page for a game that won't start, and three more. A window app, no AI needed](docs/images/concord-banner.png)
 
 **The whole picture of your Skyrim modlist, in plain words.**
 
 **Download:** [Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/204041) · [GitHub releases](https://github.com/Dopem00/Concord/releases)
 
-## New in 0.2.2: a button in Mod Organizer, and all your mod settings on one page
+## New in 0.2.3: a page for a game that won't start, and three more
 
-- **Open Concord from Mod Organizer.** Tools > Concord opens the window for the list you have open there. Concord adds the
-  button with one click, and Remove takes it out again.
-- **All settings on one page.** The settings in your mods' menus, their files and the game's INI files, with a search. Many
-  can be changed right there. For the others it says where.
-- **Mods on or off.** A mod goes off together with its plugins, and Concord tells you first when another plugin needs it.
-- **A shorter second check, and far less memory** on big lists.
+- **Skyrim won't start.** Concord checks eight things in a few seconds and shows what to fix first. If it finds nothing, it
+  says so and names the logs to look at.
+- **Take a mod out.** Before you turn a mod off: which of your other mods use it, and what it leaves behind in a save.
+- **What changed this place.** Type a place, for example Riverwood: which mods change it, which one the game uses, and since
+  when you have them, as far as Concord knows.
+- **Find patches.** Pick two to five of your mods. Concord looks for files that make them work together, first on your PC,
+  then on Nexus. You download them yourself.
+- From 0.2.2: a button in Mod Organizer, all your mod settings on one page, and mods on or off together with their plugins.
 - **Fixes with a preview and an Undo.** Concord can do many of the fixes itself, when you say yes.
   [What it can change for you](#fix-it-what-concord-can-change-for-you)
 
-**Not tried yet:** nobody has pressed the button in a running Mod Organizer (it passed our tests with Mod Organizer's own
-files). Changed settings are read back from the file, not yet looked at in the game. The new parts of Concord Companion have
-not run in the game.
+**Not tried yet:** Skyrim won't start was tested with faults we put into made-up lists, not yet with a real list that does not
+open. The answers of Take a mod out and What changed this place were checked against other tools, not in the running game.
+Still open from 0.2.2: the button in a running Mod Organizer, changed settings in the running game, and the new parts of
+Concord Companion.
 
 **Concord is a window app and works fully without AI.** Set it up, run the checks, read what was found, fix it, all by
 clicking. No AI app, no account, no command line. If you do use Claude Code or Codex, Concord still works with them too.
@@ -118,7 +121,8 @@ the window and ask your AI about it.
   and install them yourself.
 - **Settings:** the settings of your mods on one page, with a search, and where each one can be changed.
 - **Hotkeys:** keys bound by more than one mod, the free ones, and how each key can be changed.
-- **Patches:** patches you already have but did not install, and patches older than the mod they patch.
+- **Patches:** patches you already have but did not install, patches older than the mod they patch, and patches on Nexus
+  for the mods you pick.
 - **Ask Nexus:** which downloads hold a file of a given name, and which mods need a given mod.
 - **History:** what changed in your list and when.
 
@@ -127,8 +131,9 @@ the window and ask your AI about it.
 **Safe:** a check only reads. Your mods, your saves and Mod Organizer are never changed by a check. Anything that
 changes Mod Organizer, the game or other running programs asks first in the window and through an AI app; on the
 command line the command itself is your yes. The only thing Concord ever sends is a Nexus lookup (your mods' Nexus
-numbers and, for some mods, the numbers of their installed files; or the file name, mod number or checksum you ask
-about; no account, no key). The window asks first. Concord downloads one thing, and only when you press "Install it for me": houseCARL, from its author's
+numbers and, for some mods, the numbers of their installed files; the names of the mods you pick in Find patches; or the
+file name, mod number or checksum you ask about; no account, no key). By default the
+window asks first. Concord downloads one thing, and only when you press "Install it for me": houseCARL, from its author's
 GitHub page. Through an AI app or the command line a check makes that lookup by itself, unless Internet is set to Never in the
 window's Settings, or you pass `--offline` or set `CONCORD_OFFLINE=1`.
 
@@ -140,7 +145,7 @@ Organizer's lists when you turn a mod on or off, a setting an update undid, a ga
 keeps a backup first. Undo takes a fix back, and each one is written down in History.
 
 - **Fix it from the window:** a patch for broken links, and a mod or plugin turned on, off or moved. Each with a preview
-  and Undo.
+  and Undo. For a mod or plugin turned on, off or moved, Undo works until you open Mod Organizer again.
 - **Mods on or off:** a mod together with its plugins, as one change.
 - **All settings:** change a setting where a file is known to be read. The new value goes into a copy of the file in the mod
   `Concord - Settings`, or into the game's INI with a backup. SkyrimNet's settings are changed in its own files. On our list
@@ -159,7 +164,7 @@ keeps a backup first. Undo takes a fix back, and each one is written down in His
 - **SPID, KID and SkyPatcher lines:** written from a short recipe and checked against each tool's own rules first. A
   line the tool could not read is refused with the reason, instead of doing nothing in game.
 - **Install a batch:** mods you already downloaded, installed one after another through MO2's own installer, with a
-  check after each and a stop at the first error. Concord never downloads anything.
+  check after each and a stop at the first error. Concord does not download mods.
 - **Record clashes:** pick a mod and see which of its records another plugin changes, and what your game uses in the
   end. For the clashes you choose, Concord can write a small patch.
 - **Change a key:** a new key for a mod's hotkey, where the mod's settings file is known to be read. For the others it
@@ -168,6 +173,15 @@ keeps a backup first. Undo takes a fix back, and each one is written down in His
 
 ### When something breaks
 
+- **Skyrim won't start:** eight quick checks for a game that does not open: the game's files, SKSE, Address Library, missing
+  files that a plugin needs, too many plugins, plugins for a newer game version, SKSE plugins that did not load, and the
+  newest crash log. It shows the first thing to fix. If a plugin needs a file you don't have, one button turns it off with
+  every plugin that needs it.
+- **Take a mod out:** which of your other mods use a mod, and what it leaves behind in a save. It also lists what it could
+  not check.
+- **What changed this place:** the mods that change the ground, the objects, the paths for NPCs and the light and weather of
+  one place, whose version is used, what is lost, and when each mod came into your list. It reads plugins: replaced models
+  and textures, distant land, and what scripts do while you play are not looked at.
 - **Health check and fix plan:** one summary you can read in a minute, and every finding as one list of fixes, worst
   first, each with how safe it is and how to undo it.
 - **What changed since it last worked:** mods and plugins added, removed or moved since your last session without a
@@ -186,7 +200,8 @@ there, and can write a patch that sends the game's long NPC routes around broken
 
 ## What's next
 
-- **A first real try of what is new:** the button in a running Mod Organizer, and the new parts of the in-game helper.
+- **A first real try of what is new:** the four new pages on lists other than ours, the button in a running Mod Organizer,
+  and the new parts of the in-game helper.
 - **The navmesh generator** below.
 
 ### In development: a navmesh generator
@@ -210,7 +225,7 @@ read your plugins' records through it.
   menus' hotkeys, patch tracking, and the record-based checks your AI app can ask for. In the window, three check
   screens use it for their main part (Plugin check, Hotkeys and Patch tracking); each still shows what it can without
   it.
-- **Works without it:** crashes and their known fixes, SKSE plugins, saves, missing masters, LOOT's notes, the hotkeys
+- **Works without it:** the four new pages of 0.2.3, crashes and their known fixes, SKSE plugins, saves, missing masters, LOOT's notes, the hotkeys
   in mods' config files, which mod wins, updates, the daily Nexus facts on your mods (Concord asks Nexus itself),
   patches you already have, and patch age.
 
@@ -298,15 +313,15 @@ What the list covers: the signatures of **67 known crashes and problems**, and t
 - [Chicken Soup](https://www.nexusmods.com/skyrimspecialedition/mods/198862) by Asciim0v: 22 crashes, the address per game version from its page and its ini.
 - [Havok Solver Crash Fix](https://www.nexusmods.com/skyrimspecialedition/mods/194392) by Zzyxzz, [Water Collision Crash Fix NG](https://www.nexusmods.com/skyrimspecialedition/mods/190886) by Monitor221hz, [BGSWaterCollision - CrashFix](https://www.nexusmods.com/skyrimspecialedition/mods/181562) by Tesfantom (the two water fixes: use one, not both), [Keyboard Offset Crash Fix](https://www.nexusmods.com/skyrimspecialedition/mods/187246) by Ormcloakstay, and [Address Library for SKSE Plugins](https://www.nexusmods.com/skyrimspecialedition/mods/32444) by meh321 (named when a plugin needs it and the file for your game build is missing).
 - New in 0.2.2: [Racemenu(SKEE) cosave Load Crash Fix](https://www.nexusmods.com/skyrimspecialedition/mods/173617) by Acro, [Broken Armor and Mesh Crash Fix - NiTriShape Data (SKSE)](https://www.nexusmods.com/skyrimspecialedition/mods/191619) by Nyrquel, [OStim Node Diet](https://www.nexusmods.com/skyrimspecialedition/mods/195354) by htdshadow, [Shape Buffer Release Null Fix 1.6.1170 (AE)](https://www.nexusmods.com/skyrimspecialedition/mods/203192) by kozkdnqkd, [Fix - crush on change equip](https://www.nexusmods.com/skyrimspecialedition/mods/201287) by EvilCreator, [JContainers Save Wipe Fix](https://www.nexusmods.com/skyrimspecialedition/mods/198366) by Yuof, [Biped Root UAF CTD Fix](https://www.nexusmods.com/skyrimspecialedition/mods/204295) by RandyLua, [Keyboard Buffer Crash fix](https://www.nexusmods.com/skyrimspecialedition/mods/203356) by kezc, [Combat Pathing Revolution NG](https://www.nexusmods.com/skyrimspecialedition/mods/196650) by cidalex and [Maximum Carnage Null Guard](https://www.nexusmods.com/skyrimspecialedition/mods/183610) by tonycubed2.
-- Three by Concord's author, and the answer says so plainly: [Door Path Null Cell Fix](https://www.nexusmods.com/skyrimspecialedition/mods/203747) (crashes at SkyrimSE.exe+01B4D9F with TeleportDoorSearch on the stack), [Papyrus Long String Fix](https://www.nexusmods.com/skyrimspecialedition/mods/203904) (crashes at SkyrimSE.exe+14AA7ED, and saves holding a Papyrus string of 4096+ bytes) and [FaceMorphLock Fix](https://www.nexusmods.com/skyrimspecialedition/mods/203632) (a face-morph freeze writes no crash log, so it is listed but not matched automatically).
+- Three by Concord's author, and the answer says so plainly: [Door Path Null Cell Fix](https://www.nexusmods.com/skyrimspecialedition/mods/203747) (crashes at SkyrimSE.exe+01B4D9F with TeleportDoorSearch on the stack), [Papyrus Long String Fix](https://www.nexusmods.com/skyrimspecialedition/mods/203904) (crashes at SkyrimSE.exe+14AA7ED, and saves holding a Papyrus string of 4096+ bytes) and [FaceMorphLock Fix](https://www.nexusmods.com/skyrimspecialedition/mods/203632) (a face-morph freeze writes no crash log, so it is listed but not matched automatically). All three are also in one file, together with a fix for NPC sizes: [Dopem's Fixes - All in One](https://www.nexusmods.com/skyrimspecialedition/mods/204402). Take that one if you want more than one of them. You do not need both. With it installed, Concord counts the three as installed.
 
-Crash triage, the session report, the save report and the SKSE plugin check name a matching fix first. The list is a plain file (rules\knownfixes.json): a mod author can add their own fix's signature in a private rules pack, or send it to us for the shipped list. Beyond that list, Concord passes on LOOT's own masterlist messages (requirements, incompatibilities, dirty edits) and names retired Nexus files and missing requirements. A second block in that file names causes that have no fix mod yet, as something to check: at the moment one, a marker crash seen with two mods together.
+Crash triage, the session report, the save report and the SKSE plugin check name a matching fix first. The list is a plain file (rules\knownfixes.json): a mod author can add their own fix's signature in a private rules pack, or send it to us for the shipped list. Beyond that list, Concord passes on LOOT's own masterlist messages (requirements, incompatibilities, dirty edits) and names retired Nexus files and missing requirements. A second block in that file names causes that have no fix mod yet, as something to check: at the moment one, a marker crash.
 
 ## Before and after
 
 **"My game keeps crashing."** Before: you read Crash Logger logs line by line. With Concord: **concord crashes** took our 31 crash logs (2 of them could not be read) and gave back 14 different crashes, 4 with a known fix named first, each one placed in a mod, the game, or Windows and its drivers. It took 9 to 15 seconds.
 
-**"Which of my plugins are broken?"** Before: xEdit, one plugin at a time. With Concord: **concord hccheck** ran houseCARL's check over all 3,688 plugins and found 390 broken references, 28,638 script properties nothing fills, 4,618 faces whose head mesh and skin tint come from different mods, and 8,792 NPCs with no baked face. Rerun after a change, it only sweeps what changed.
+**"Which of my plugins are broken?"** Before: xEdit, one plugin at a time. With Concord: **concord hccheck** ran houseCARL's check over all 3,688 plugins and found 390 broken references, 28,638 script properties nothing fills, 4,618 faces whose head mesh and skin tint come from different mods, and 8,792 NPCs with no baked face. The window shows first what you can act on: on that list 396 problems in 96 plugins. Rerun after a change, it only sweeps what changed.
 
 ![concord hccheck over 3,688 plugins: 390 broken references, 28,638 script properties nothing fills, 4,618 mixed faces, 8,792 NPCs with no baked face](docs/images/shot3_hccheck.png)
 
@@ -319,6 +334,16 @@ Crash triage, the session report, the save report and the SKSE plugin check name
 **"Ask in plain words."** In Claude Code: "My game crashed a few times this week, check the logs with Concord." Claude calls Concord's tool, reads the answer, and tells you which fix to install.
 
 ![Claude Code asks Concord about 31 crash logs and answers: 14 different crashes, 4 of them with a fix you can install](docs/images/shot4_claude_code.png)
+
+## The new commands in 0.2.3
+
+- **Skyrim won't start**: `concord wontstart [--json]`: eight quick checks, no scan needed. `wontstart off --plugin NAME | --needs FILE` shows which plugins would go off together; `--apply --sha CODE` (the code from that preview) does it, and `mo2 undo ID --apply` takes it back.
+- **Take a mod out**: `concord takeout MOD [--save NAME | --no-save] [--json]`: what needs the mod and what it leaves in a save (the newest one, if you name none). It reads only.
+- **What changed this place**: `concord place NAME | X,Y | ID [--world NAME] [--since yesterday|played|DATE] [--json]`, or `place --crash [LOG]` and `place --save [SAVE]`. `place --survey` counts where the ground does not meet the next cell in the whole list.
+- **Find patches**: `concord patches find "MOD A" "MOD B" [more] [--online] [--refresh] [--json]`: two to five mods, on this PC first, then on Nexus. It asks you before it asks Nexus; `--online` is that yes. Nexus' answers are kept for a day. It downloads nothing.
+- **Your own words**: `concord symptom "won't attack"` finds the same check as `concord symptom npc-no-attack`.
+- **Helper programs**: `concord tools` names a zip in the `tools` folder that only needs unpacking.
+- **For AI apps**: `concord_look` has `place`, and `patches` in `concord_steward` can `find`. Skyrim won't start and Take a mod out are in the window and on the command line only.
 
 ## The new commands in 0.2.2
 
@@ -355,7 +380,7 @@ The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Everything it does
 
-Every name in bold is a real command in 0.2.2. On the command line it is **concord NAME**; in Claude Code it is part of one of eleven grouped MCP tools.
+Every name in bold is a real command in 0.2.3. On the command line it is **concord NAME**; in Claude Code it is part of one of eleven grouped MCP tools.
 
 ![Everything Concord does, in groups](docs/images/shot0_features.png)
 
@@ -369,6 +394,7 @@ Every name in bold is a real command in 0.2.2. On the command line it is **conco
 - **hotkeys**: every key binding the menus and configs show, the clash candidates and the free keys (on our list: 109 bindings on 73 keys, 22 keys bound by more than one mod). `hotkeys set SETTING --key F7` previews a new key; `--apply` writes it into the mod `Concord - Hotkeys`, with `hotkeys changes` and `hotkeys undo ID` (the window's Change key). Only keys whose file is proven to be read are written; the others name the menu, or what is missing.
 - **dlls**: will each SKSE plugin load on your game and SKSE build, judged by SKSE's own rules (on ours: 478 plugins, 477 fine). **hooks**: which DLLs patch the same Address Library id.
 - **patches local, pool, fomod**: the patch you already have. A plugin that masters both mods, active, installed but switched off, or in another MO2 list on your PC; a download you never installed whose plugin would install now; an installer option the FOMOD itself recommends for your active plugins that you did not take. Every hit is a candidate, not a fix, and what was not searched is listed. (from SkySteward by Piranha91)
+- **patches find**: patches between two to five mods of your list, on this PC first, then on Nexus, each with the reason and how sure it is.
 - **patches search, candidates**: a patch for two mods on the Nexus pages Concord holds (each mod's page and the patch collections you name), with every call and answer kept, every archive listing or page it could not read listed, and whether "no patch" may be said at all. One record per pair joins those finds with the ones already on your PC; each stays a candidate, not a fix, until a named check verifies or rejects it. (from SkySteward by Piranha91)
 - **nexus find-file, nexus dependents** (also `patches wham search-files | dependents`): which Nexus archives hold a file with this exact name (a patch buried in a collection), and which Nexus pages declare that they need a mod. Concord asks Nexus itself, keyless, a few requests 3 seconds apart; nothing else to install (the method of WHAM nexus-api-tool by Cecell). In the window: Patch search, Ask Nexus, and "Who needs this mod" on a page row. Each answer is saved in the workspace with its date and Nexus's raw replies; every match is a candidate page to read, not a patch, and what was not covered is listed. Offline (Internet = Never) nothing is asked and the answer saved before is shown with its date. `--use-wham-exe` runs WHAM's own program instead, to compare. (The saved record and its handoff to patch search: from SkySteward by Piranha91)
 - **patches age, review**: which of your patches were uploaded before the master upload you have, by the exact Nexus upload that holds each plugin (a file inside a patch collection, not the page's last update); one pair then compared record by record with Concord's own reader and field by field by houseCARL, against the earlier master staged outside MO2. A date is a reason to check, not proof; Concord downloads nothing, it names the exact file to fetch. (from SkySteward by Piranha91)
@@ -391,6 +417,8 @@ Every name in bold is a real command in 0.2.2. On the command line it is **conco
 
 **Diagnose**
 
+- **wontstart**: why Skyrim does not start: eight quick checks, the first thing to fix, in which mod.
+- **place**: every mod that changes one place, who wins, what is lost, and since when you have it.
 - **crashes**: Crash Logger and Trainwreck logs grouped by signature, known fixes first, the DLLs and plugins near each, Lean Crash Helper NG's explanation of each crash, and your verdict per signature (a "fixed" crash that comes back is reopened). Hangs, stalls, freezes and slow loading screens from BlackBox, The Watcher and SkyrimDiag too; one event seen by several recorders is one row.
 - **session**: one play session's report from the crash, Papyrus, SKSE and SkyrimNet logs, against the previous one. **bisect**: the changes between a good and a bad session, most likely cause first, with halving steps.
 - **papyrus**: Papyrus log errors grouped by kind, script and mod. **papyrus lint**: every winning script checked against Papyrus Pitfalls and known slow patterns.
@@ -399,11 +427,12 @@ Every name in bold is a real command in 0.2.2. On the command line it is **conco
 
 **Change safely**
 
+- **takeout**: before you turn a mod off: what needs it and what it leaves in a save.
 - **mo2 begin, check, end, rollback**: around any MO2 change: the MO2 lock, a backup of the mod and plugin lists, exactly what changed, a warning when the ticked-plugin count drops, a ledger entry, and a full restore.
 - **mo2 queue**: install several archives you downloaded in one safe window, each through MO2's own installer with its FOMOD choices, its plugins ticked and a check after each; it stops at the first error and rolls back in one step (needs MO2 Agent Control and Concord Install in MO2).
 - **mo2 set, changes, undo**: Concord's own change to the lists: turn a mod or plugin on or off, or move it before or after another one. You see a preview in plain words first (with a note when other plugins need the one you untick). The change runs inside the same safe window, with MO2 and the game closed, and is undone in one step.
 - **fixit**: what to install, from the checks that ran. It names SKSE when plugins need a newer one, and the right file of a mod whose DLL SKSE will not load on your game, with the mod's page. It also names each known fix for your crashes that is not installed. Concord changes no game file for these.
-- **fixit** also names a cleaned copy of your newest save when ReSaver++ found something to clean (the copy only; your save stays as it is), and a missing master (install it, or turn the plugin off).
+- **fixit** also names a cleaned copy of your newest save when ReSaver++ found something to clean (the copy only; your save stays as it is), and a missing master (turn it on if you have it, install it if not, or turn the plugin off).
 - **fixit links, changes, undo**: the plugin check's broken links fixed in ONE new patch plugin, written by houseCARL into a new mod folder. You see every edit first (an entry removed, a field cleared, or pointed at a record you name); links in conditions are left to you. Your plugins stay as they are, and undo moves the folder out again.
 - **launch-check**: before you launch: is the game or MO2 running, is the ticked count above your floor, is MO2 locked; and for a save, which plugins it lists that your profile lacks.
 - **updates plan**: live Nexus versions, changelogs, the redo steps each update needs, safety tiers and download lists. **update status**: what changed since your last accepted run, and renamed mods.
@@ -518,7 +547,7 @@ Measured on our list when it had 4,222 mods (3,688 plugins), first run: extract 
 ## How it is tested
 
 - Two months of development, since October 2026; the changelog lists every version.
-- 1,883 automated tests on the 0.2.2 build (1,718 for Concord, 165 for the window), plus the window's page tests and end-to-end runs of the real window. Before the first release, harnesses drove the MCP server end to end: 60 tools and 52 calls with 0 problems, 261 grouped-tool checks with 0 problems, and every MCP form the skills use, called for real.
+- 2,117 automated tests on the 0.2.3 build (1,928 for Concord, 189 for the window), plus the window's page tests and end-to-end runs of the real window. Before the first release, harnesses drove the MCP server end to end: 60 tools and 52 calls with 0 problems, 261 grouped-tool checks with 0 problems, and every MCP form the skills use, called for real.
 - Built against our real list of over 4,200 mods, not a sample. Its own crash logs, plugins and saves found the bugs that became our three fixes.
 - The first release zip was installed fresh, as a new user would, and run end to end before upload.
 
@@ -633,7 +662,8 @@ Updating: close the window and your AI app first (its MCP server runs `concord.e
 `plugin\` and, if it is there, `companion\`. Then open the new zip's `Concord` folder and copy everything in it into your old
 folder, replacing the files; `concord.exe` must stay where it was, because your AI app starts it from there. The program
 files are in `app` now: the old .dll and .json files at the top are not used any more, and you can delete them.
-Your workspaces and the tools you unzipped into `tools\` stay. Update the Companion through MO2 to the same version.
+Your workspaces and the tools you unzipped into `tools\` stay. Update the Companion through MO2 to the same version. The first
+plugin check after an update can take as long as the very first one.
 
 Uninstalling, three steps (also in `REMOVE.txt` in the zip). Want something back that Concord changed? Undo it first.
 
@@ -647,14 +677,16 @@ Concord does not keep everything in its own folder. Its notes about a list are i
 `Concord\<profile>` (the index, the history, your decisions, the undo list), and its settings are in
 `%LOCALAPPDATA%\Concord`. If you delete only the program, a new Concord finds those notes and goes on with them. Step 1
 moves them to the Recycle Bin. It never touches your mods, profiles and saves, and it leaves what you had Concord
-make (patch mods, a copy of a profile, cleaned save copies) and lists it.
+make (patch mods, a copy of a profile, cleaned save copies) and lists it. Since 0.2.3 Concord writes down which lists it opened
+(`%LOCALAPPDATA%\Concord\lists.txt`), so step 1 also finds a second Mod Organizer. A list you last opened with an older version
+may be missing: open it once first.
 
 Already deleted the program? Close Mod Organizer and delete the two folders by hand: the folder `Concord` inside your MO2
 instance folder (only that one, not the whole folder), and `%LOCALAPPDATA%\Concord`.
 
 Starting again with one list: Settings > Concord's data > **Start fresh**, or `concord workspace fresh`. Concord forgets
 what it knows about that list. Your settings and tool paths stay, and so do your own answers and decisions
-(`--decisions` clears them too). While a change can still be undone, both keep the undo list, unless you untick it
+(`--decisions` clears them too). The install history of Concord Capture stays as well, because all your profiles share it. While a change can still be undone, both keep the undo list, unless you untick it
 (`--drop-undo`).
 
 ## First run
@@ -750,8 +782,10 @@ before the expensive steps
 - Concord's checks run on this PC. The only thing it sends is the Nexus lookups, keyless: your mods' Nexus
   numbers (for a mod with a very long file list, also the numbers of the files you installed), the numbers of saved
   pages and their files, the file name or mod number you ask about, and a tool download's MD5 (Compare with Nexus, when
-  you install a tool). "Install it for me" (`concord tools get housecarl`) downloads houseCARL from its author's GitHub page,
-  only when you ask for it. No user name, path or profile is sent. The window asks first (Settings > Internet). On the command
+  you install a tool). Find patches (`patches find`) also sends the names of the mods you picked: the name on Nexus, or the name in
+  Mod Organizer for a mod without a Nexus number. The lookups Concord sends itself carry its name and version. "Install it for me" (`concord tools get housecarl`) downloads houseCARL from its author's GitHub page,
+  only when you ask for it. No user name, path or profile is sent. By default the window asks first (Settings > Internet), and
+  `patches find` asks on the command line too. On the command
   line and through an AI app they run with `extract`, `nexus`, `updates plan`, `upstream check`,
   `patches search` and `catalog add / refresh` unless Internet is Never in the window, or you pass `--offline` or set
   `CONCORD_OFFLINE=1`. They go through houseCARL's keyless lookups (or, without
@@ -783,7 +817,8 @@ has only been tested outside the game: use a test profile, or wait. If you do no
 
 - Tested on two modlists (about 600 and 4,200 mods) on one machine. Game versions, Windows, MO2 and houseCARL: see
   Compatibility.
-- Not tried yet: the button in a running Mod Organizer, a look in the running game at settings Concord changed, and the new
+- Not tried yet: Skyrim won't start on a real list that does not open, playing on after Take a mod out, the places of What
+  changed this place in the game, the button in a running Mod Organizer, a look in the running game at settings Concord changed, and the new
   parts of Concord Companion.
 - Plugin records, MCM menu decompiling and `hccheck` need houseCARL (see Compatibility).
 - Delivery (`deliver install`), the generated bridges and the Chronicle have been built and checked offline but not yet
@@ -791,6 +826,9 @@ has only been tested outside the game: use a test profile, or wait. If you do no
 - Companion: a full dump of every MCM menu on a large list takes several minutes or more; a write MCM Bridge answers
   "busy" is retried for up to 10 seconds and then reported as not done. Menus MCM Bridge does not host (SKSE Menu
   Framework, PrismaUI, ImGui) are out of its reach; Concord reads those offline. No help texts from the live menus.
+- Find patches can list files that have nothing to do with your mods. It says how sure it is: read the page before you use one.
+- What changed this place knows when a mod was turned on or moved only since Concord first looked at your list, or since Mod
+  Organizer's oldest backup of it.
 - Record clashes reads plugins only. Changes that SkyPatcher or SPID make while the game runs are not seen. "Put mine
   back" writes people and where they stand, placed objects, items (weapons, armor, ammo, books, potions, ingredients,
   scrolls, keys, soul gems and the like), outfits and leveled lists. Other kinds (cells, land, spells, perks, recipes,

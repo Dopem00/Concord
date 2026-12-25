@@ -89,6 +89,17 @@ public static class EspRecords
         return Encoding.GetEncoding(1252).GetString(end < 0 ? d : d[..end]);
     }
 
+    /// <summary>A plugin's name as a header holds it (MAST), read as plugins.txt is: the game knows plugins by the names Windows' own code
+    /// page gives them. Read as code page 1252, a name with Cyrillic, Turkish, Polish or Japanese letters is no plugin of the list.</summary>
+    public static string PluginName(ReadOnlySpan<byte> d)
+    {
+        var end = d.IndexOf((byte)0);
+        return Util.ListText.Decode((end < 0 ? d : d[..end]).ToArray());
+    }
+
+    /// <summary>The bytes PluginName reads back, with the 0 at the end; UTF-8 for a name this Windows' code page has no letters for.</summary>
+    public static byte[] PluginNameBytes(string name) => [.. Util.ListText.EncodeAnsi(name) ?? Encoding.UTF8.GetBytes(name), 0];
+
     /// <summary>Walks the file at path; false when the file is not a plugin or breaks off (records up to the break were
     /// visited). want: the signatures to inflate and hand on (null = every record).</summary>
     public static bool Walk(string path, Func<uint, bool>? want, Action<EspRecord> visit)

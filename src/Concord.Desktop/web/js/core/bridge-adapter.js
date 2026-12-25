@@ -4,8 +4,13 @@
 // "run" per step and the run.* events into the job the pages draw.
 window.Concord = window.Concord || {};
 (function (C) {
-  const LOG_KEEP = 400;
+  const LOG_KEEP = 400, LINE_KEEP = 300;
+  // a JSON answer comes on one line, up to several MB (OneLineJson): the log shows its beginning, the answer itself stays whole
+  const logLine = (l) => (String(l || "").length > LINE_KEEP ? String(l).slice(0, LINE_KEEP) + " …" : l);
   // the pages' setting names (snake_case, as web B reads them) <-> the host's (WindowSettings, camelCase)
+  // does this job read a list? Getting or installing a helper program does not, and may go on while the list is changed
+  C.checksList = (job) => (job.steps || []).some((s) => (s.args || [])[0] !== "tools");
+
   const TO_HOST = { show_commands: "showCommands", light_theme: "lightTheme", larger_text: "largerText", reduce_motion: "reduceMotion", check_on_start: "checkOnStart",
     internet: "internet", mode: "mode", housecarl: "houseCarl", resaver: "reSaver", workspace: "workspace", picked_folders: "pickedFolders",
     ai_apps: "aiApps" };
@@ -67,10 +72,17 @@ window.Concord = window.Concord || {};
     async info() {
       const h = await this.b.call("hello");
       this.hello = h;
+      this.nowOn(h.settings && h.settings.workspace);
       if (h.running && h.running.adopted) this.adopt(h.running.adopted);
+      (h.jobs || []).forEach((k) => this.goOn(k));
       if (h.settings && h.settings.workspace) await this.loadHistory();
       return { app: h.app, concord: h.concord, capabilities: h.capabilities || [], workspace: (h.settings && h.settings.workspace) || null, settings: fromHost(h.settings), open: h.open || null, known: h.known || null };
     }
+    // a job made for the list the window is on now; getting a helper program is for every list
+    // (a job that says no list was made before the window knew its own)
+    ofThisList(job) { return job.list == null || job.list === (this.listNow || "") || !C.checksList(job); }
+    // the list the window is on: a check keeps the one it was started on (jobs(): elsewhere)
+    nowOn(w) { this.listNow = String((w && w.root) || "").toLowerCase(); }
     async read(path) {
       try {
         const r = await this.b.call("read", { path });
@@ -101,9 +113,9 @@ window.Concord = window.Concord || {};
       // only writes "still working" lines looked frozen at its last count (test_noai finding 10)
       if (step.t0 && step.state === "running") step.elapsed_s = Math.max(step.elapsed_s || 0, d.elapsedS || 0, (Date.now() - step.t0) / 1000);
       if (ev === "run.output") {
-        job.log.push(d.line);
+        job.log.push(logLine(d.line));
         if (job.log.length > LOG_KEEP) job.log.splice(0, job.log.length - LOG_KEEP);
-        if (String(d.line || "").trim()) step.last = String(d.line).slice(0, 200);
+        if (String(d.line || "").trim() && !(d.stream === "stdout" && /^(\{|\[[[{"])/.test(d.line))) step.last = String(d.line).slice(0, 200);
         if (d.stream === "stdout") job.stdout.push(d.line);
       } else if (ev === "run.progress") {
         // the count of the step's current part; a new part starts its count and its estimate again (C.util.noteProgress)
@@ -115,7 +127,7 @@ window.Concord = window.Concord || {};
       } else if (ev === "run.started") {
         step.state = "running";
         step.waiting = null;
-        step.t0 = Date.now();
+        step.t0 = Date.now() - (d.seconds || 0) * 1000;
         this.ticking(job);
       } else if (ev === "run.exit") {
         step.elapsed_s = d.seconds;
@@ -172,12 +184,36 @@ window.Concord = window.Concord || {};
 
     async run(plan, opts) {
       const o = opts || {};
-      const job = { id: "j" + this.nextJob++, title: plan.title, state: "running", started: new Date().toISOString(), offline: !o.online,
+      const job = { id: "j" + this.nextJob++, title: plan.title, list: this.listNow, state: "running", started: new Date().toISOString(), offline: !o.online,
         steps: plan.steps.map((s) => ({ id: s.id, label: s.label, args: s.args, state: "wait", done: 0, total: 0, elapsed_s: 0 })), log: [], stdout: [] };
       this.jobList.push(job);
       this.emit("job", { job: this.view(job) });
+      // the host keeps it until it is over: a new page in the place of this one goes on with it (goOn)
+      this.b.call("runs.keep", { key: this.keyOf(job), job: this.view(job), online: !!o.online, tokens: o.tokens || null }).catch(() => null);
       this.drive(job, plan, o);
       return { job_id: job.id };
+    }
+    keyOf(job) { return job.id + "|" + job.started; }
+
+    // a check of the page before this one (the window replaced it because it answered no more): asked for again step by
+    // step; the host answers with the runs that are there and starts only what had not started yet
+    goOn(k) {
+      if (this.jobList.some((j) => this.keyOf(j) === k.key)) return;
+      const job = Object.assign({}, k.job, { log: [], stdout: [], takenOver: true });
+      this.nextJob = Math.max(this.nextJob, Number(job.id.slice(1)) + 1);
+      this.jobList.push(job);
+      this.emit("job", { job: this.view(job) });
+      this.drive(job, null, { online: k.online, tokens: k.tokens });
+    }
+    // what that run did before this page was there, put in front of what came since
+    before(job, r) {
+      if (r.was.end) {
+        job.log.push(...(r.was.end.tail || []));
+        job.stdout.push(...(r.was.end.tail || []));
+        this.early.set(r.runId, [["run.exit", r.was.end]]);
+      } else if (r.was.state === "running") {
+        this.early.set(r.runId, [["run.started", { runId: r.runId, seconds: r.was.seconds }]].concat(this.early.get(r.runId) || []));
+      }
     }
 
     // the steps in their order; once only the plugin check and quick checks are left, the quick ones run beside it instead
@@ -201,15 +237,24 @@ window.Concord = window.Concord || {};
       job.ended = new Date().toISOString();
       this.emit("job", { job: this.view(job) });
       this.remember(job);
+      this.b.call("runs.keep", { key: this.keyOf(job), over: true }).catch(() => null);
     }
 
     async driveSteps(job, steps, o) {
       for (const step of steps) {
         if (job.stopping) { step.state = "skipped"; continue; }
+        // the host builds a command for the list that is open now: a step of another list's check would read the wrong one
+        if (!this.ofThisList(job)) {
+          step.state = "failed";
+          job.error = { exit_code: null, first_line: "Another list was opened while this check was running, so its other steps were not started. Open the first list again and start the check there.", tail: [] };
+          job.stopping = true;
+          continue;
+        }
         if (C.noHc.follows(job, step)) { C.noHc.leave(job, step); continue; }
         try {
           const r = await this.b.call("run", { args: forHost(step.args), track: true, steps: job.steps.map((s) => s.id), allowNexusOnce: !!o.online,
-            token: (o.tokens && o.tokens[step.id]) || null });
+            token: (o.tokens && o.tokens[step.id]) || null, job: this.keyOf(job), step: job.steps.indexOf(step) });
+          if (r.was) this.before(job, r);
           step.runId = r.runId;
           if (r.queued === true) step.waiting = r.waiting || "waiting for the check before this one to finish";
           const done = new Promise((resolve) => { step.resolve = resolve; });
@@ -241,7 +286,8 @@ window.Concord = window.Concord || {};
       this.stepTimes = h.times || {};
       this.past = kept.concat(unwatched).sort((p, q) => String(p.ended || p.started).localeCompare(String(q.ended || q.started)));
     }
-    remember(job) { if (job.state !== "running") this.b.call("runs.remember", { job: this.view(job) }).catch(() => null); }
+    // a check of another list is not one of this list's
+    remember(job) { if (job.state !== "running" && this.ofThisList(job)) this.b.call("runs.remember", { job: this.view(job) }).catch(() => null); }
 
     // another Concord writing this list, in the host's words ("busy: concord extract (pid 123, since 03:10:00)"); null
     // when nobody does, or when the holder is one of this window's own runs
@@ -257,7 +303,7 @@ window.Concord = window.Concord || {};
 
     // a check an earlier window started and that still runs (gui\running.json): shown, Stop reaches it
     adopt(a) {
-      const job = { id: "j" + this.nextJob++, title: "A check started before this window opened", state: "running", adopted: true, started: a.started,
+      const job = { id: "j" + this.nextJob++, title: "A check started before this window opened", list: this.listNow, state: "running", adopted: true, started: a.started,
         steps: (a.steps || []).map((s) => ({ id: s, label: s, args: [s], state: s === a.step ? "running" : "wait", done: 0, total: 0, elapsed_s: 0, runId: a.runId })),
         log: ["This check runs in a Concord that an earlier window started. Its live lines are in its run folder; its results show on the cards when it ends."], stdout: [] };
       if (!job.steps.length) job.steps.push({ id: "check", label: (a.argv || []).join(" "), args: a.argv || [], state: "running", done: 0, total: 0, elapsed_s: 0, runId: a.runId });
@@ -292,11 +338,12 @@ window.Concord = window.Concord || {};
     // this window's own jobs first (in the order they started), then the kept ones; Running sorts by time itself. A kept
     // job that IS one of this window's (remembered when it ended, read back by a later loadHistory: same id and start, or
     // one of its runs) is left out, so Finished today lists it once (re-tests 21 Dec: every check twice until a restart)
+    // elsewhere: this window checked another list then. Running shows it; what a page says about this list leaves it out
     async jobs() {
       const own = new Set(this.jobList.map((j) => j.id + "|" + j.started));
       const runs = new Set(this.jobList.flatMap((j) => [j.runId].concat((j.steps || []).map((s) => s.runId))).filter(Boolean));
       const past = (this.past || []).filter((p) => !(p.orig && own.has(p.orig + "|" + p.started)) && !(p.runId && runs.has(p.runId)));
-      return this.jobList.map((j) => this.view(j)).concat(past.map((j) => JSON.parse(JSON.stringify(j))));
+      return this.jobList.map((j) => Object.assign(this.view(j), { elsewhere: j.list != null && j.list !== (this.listNow || "") })).concat(past.map((j) => JSON.parse(JSON.stringify(j))));
     }
 
     async stop(jobId) {
@@ -374,6 +421,7 @@ window.Concord = window.Concord || {};
     // the kept checks of the list just picked (hello reads them only when a list was set at start; Grok p357 (2))
     async useWorkspace(w) {
       const r = await this.b.call("workspace.use", { instance: w.instance, profile: w.profile });
+      this.nowOn(r.workspace);
       this.emit("workspace", { instance: w.instance, profile: w.profile });
       await this.loadHistory();
       return Object.assign({ root: r.workspace && r.workspace.root }, r);

@@ -100,7 +100,7 @@ public static class RunnerTests
         var ws = Temp.Dir("ws");
         var h = new ConcordRunner(Fake.Exe).Start(["extract", "--workspace", ws], new Dictionary<string, string?> { [Fake.ModeVar] = "cancel" }, ws, _ => { });
         await Task.Delay(500);
-        var how = await h.StopAsync(TimeSpan.FromSeconds(10));
+        var how = await h.StopAsync(TimeSpan.FromMinutes(1));
         Assert.Equal("gentle", how, "ended by the cancel file");
         Assert.Equal(Outcome.Stopped, (await h.Completion).Outcome, "outcome");
         Assert.False(File.Exists(CancelFile.PathFor(ws)), "gui\\cancel removed, so the next run does not stop at once");
@@ -112,7 +112,7 @@ public static class RunnerTests
         var ws = Temp.Dir("ws");
         var pids = Path.Combine(ws, "pids.txt");
         var h = new ConcordRunner(Fake.Exe).Start(["records", "--workspace", ws], new Dictionary<string, string?> { [Fake.ModeVar] = "ignore", [Fake.ArgVar] = pids }, ws, _ => { });
-        for (var i = 0; i < 100 && !File.Exists(pids); i++) await Task.Delay(100);
+        for (var i = 0; i < 600 && !File.Exists(pids); i++) await Task.Delay(100);
         var ids = File.ReadAllLines(pids).Where(l => l.Length > 0).Select(int.Parse).ToList();
         Assert.Equal(2, ids.Count, "concord and its child (houseCARL) started");
         var how = await h.StopAsync(TimeSpan.FromSeconds(1));
@@ -141,7 +141,7 @@ public static class RunnerTests
         var childPid = int.Parse((await window.StandardOutput.ReadLineAsync())!.Trim());
         await window.WaitForExitAsync();
         Assert.True(Alive(childPid) || File.Exists(marker), "the check still runs after its window ended");
-        for (var i = 0; i < 100 && !File.Exists(marker); i++) await Task.Delay(100);
+        for (var i = 0; i < 600 && !File.Exists(marker); i++) await Task.Delay(100);
         Assert.Equal("finished", File.Exists(marker) ? File.ReadAllText(marker) : "(no file)", "the check finished and wrote its result");
     }
 

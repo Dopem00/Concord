@@ -219,6 +219,17 @@ public sealed partial class RunLog
 
         private void Beat()
         {
+            // one heartbeat at a time: while a line waits to be written (the PC or the console stalled), the timer comes again
+            // and again, and each of them printed the same line when the stall ended (62 in one second, 0.2.2)
+            if (!Monitor.TryEnter(_beating)) return;
+            try { BeatOnce(); }
+            finally { Monitor.Exit(_beating); }
+        }
+
+        private readonly object _beating = new();
+
+        private void BeatOnce()
+        {
             if (Volatile.Read(ref _ended) != 0) return;
             var last = Jsonl ? Interlocked.Read(ref RunLog._lastEmit) : Interlocked.Read(ref _log._lastLine);
             if (Environment.TickCount64 - last < (long)HeartbeatEvery.TotalMilliseconds) return;

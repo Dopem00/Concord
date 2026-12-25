@@ -74,6 +74,8 @@ window.Concord = window.Concord || {};
     s.checks = (s.checks || []).filter((c) => c.id !== "housecarl").concat(Object.assign({}, row, said));
   }
   const offBox = (off) => `<label class="small"><input type="checkbox" data-b-tooloff="housecarl"${off ? " checked" : ""}> <b>Do not use houseCARL</b> <span class="muted">Nothing is deleted. The other checks work without it.</span></label>`;
+  // to its row in Settings, where "Install it for me", the zip and its Nexus page stand side by side (main.js scrolls there)
+  const getIt = () => `<a class="btn" href="#settings/tools">Get houseCARL&hellip;</a>`;
   const goWithout = () => `<button class="btn" data-b-tooloff-go="housecarl">Go on without it</button>`;
   const useAgain = () => `<button class="btn" data-b-tooloff-go="housecarl" data-on="1">Use houseCARL again</button>`;
 
@@ -87,8 +89,10 @@ window.Concord = window.Concord || {};
       C.B.houseCarlSwitched(off);
       if (off) { know("off", OFF_DETAIL); app.setupAgain(); }
       else await app.freshTools();
-      C.B.toast(off ? "Concord goes on without houseCARL. You can change it in Settings." : C.util.houseCarlGone(rowOf(app.setup))
-        ? "The switch is on again. Concord does not find houseCARL on this PC." : "Concord uses houseCARL again.");
+      const row = off ? null : rowOf(app.setup);
+      C.B.toast(off ? "Concord goes on without houseCARL. You can change it in Settings."
+        : C.B.notStarting(row) ? "The switch is on again. houseCARL is on this PC, but it does not start."
+          : C.util.houseCarlGone(row) ? "The switch is on again. Concord does not find houseCARL on this PC." : "Concord uses houseCARL again.");
     } catch (e) {
       C.B.toast(`Nothing was changed: ${C.util.esc((e && e.message) || e)}`);
     } finally { turning = false; }
@@ -118,5 +122,5 @@ window.Concord = window.Concord || {};
       broke ? ` It ${j.state === "failed" ? "stopped with an error" : "was stopped"} at: ${label(broke)}.` : ""}${left ? ` Left out: the plugin check (${why}).` : ""} <a href="#jobs">Details</a></p>`;
   }
 
-  C.noHc = { isHc, alone, leaves, leave, follows, reason, button, againSteps, lastLeft, homeLine, rowOf, isOff, know, keep, offBox, goWithout, useAgain, endLine };
+  C.noHc = { isHc, alone, leaves, leave, follows, reason, button, againSteps, lastLeft, homeLine, rowOf, isOff, know, keep, offBox, getIt, goWithout, useAgain, endLine };
 })(window.Concord);

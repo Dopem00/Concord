@@ -223,6 +223,15 @@ public static class InsightTests
         (code, text) = s.Run("refs", "fChance");
         Assert.Equal(0, code, text);
         Assert.Contains("config", text, "the config files that hold the key");
+        // people say a mod's name, and 0 would read as "nobody needs it" (an AI app told so, 25 Dec)
+        (code, text) = s.Run("refs", "Helper Mod");
+        Assert.Contains("That is the name of a mod without a plugin. 0 does not mean that nobody uses its files.", text, "a mod without a plugin");
+        s.Write("mods/Helper Mod/Helper.esp", "TES4");
+        s.Write("mods/Helper Mod/Readme.txt", "x");
+        (code, text) = s.Run("refs", "helper mod");
+        Assert.Contains("That is the name of a mod. 0 does not mean that nobody needs it: ask for its plugins (Helper.esp).", text, "names its plugins");
+        (code, text) = s.Run("refs", "NobodyKnowsThis");
+        Assert.False(text.Contains("the name of a mod"), text);
     }
 
     // ---------------------------------------------------------------- 3. deadkeys

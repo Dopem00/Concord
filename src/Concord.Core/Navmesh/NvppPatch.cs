@@ -267,7 +267,7 @@ public sealed class NaviPatchPlan
                 $"Concord NAVI patch: navmesh info and preferred pathing merged and repaired for {A.Plugins.Count} plugin(s). Load it after them."));
             foreach (var m in Masters)
             {
-                NaviFraming.Write(hw, NaviSig.Mast, NaviFraming.ZString(m));
+                NaviFraming.Write(hw, NaviSig.Mast, Formats.EspRecords.PluginNameBytes(m));
                 NaviFraming.Write(hw, NaviSig.Data, new byte[8]);
             }
         }

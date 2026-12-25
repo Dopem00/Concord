@@ -452,6 +452,20 @@
       $('#modal [data-answer="offline"]').click();
       const lk = await H.waitFor(async () => (await a().jobs()).find((j) => j.title === "Nexus: who needs mod 12604"), 2000);
       ok(lk && lk.offline === true, "Not now runs the lookup offline");
+      // Find patches (0.2.3, lane nexus1): asked once per search; Never does not ask and stays offline
+      const fp = (title) => C.app.startPlan({ title, steps: [{ id: "find-patches", label: "Looking for patches", args: ["patches", "find", "Harbour Lights", "Riverside Village"] }] });
+      const ran = (title) => H.waitFor(async () => (await a().jobs()).find((j) => j.title === title), 3000);
+      fp("Patches 1");
+      await H.waitFor(() => C.ui.modalOpen(), 3000);
+      ok(/Ask Nexus for patches\?/.test($("#modal").textContent), "Find patches asks first");
+      $('#modal [data-answer="offline"]').click();
+      const fp1 = await ran("Patches 1");
+      ok(fp1 && fp1.offline === true, "Not now looks for patches on this PC only");
+      await a().setSetting("internet", "never"); C.app.settings.internet = "never";
+      fp("Patches 2");
+      const fp2 = await ran("Patches 2");
+      ok(fp2 && fp2.online !== true && !C.ui.modalOpen(), "Never: no question, and Nexus is not asked for patches");
+      await a().setSetting("internet", "ask"); C.app.settings.internet = "ask";
 
       current = "running: bars, Stop, Run the rest";
       a().speed = 0;   // hold the next check where it is
@@ -1057,7 +1071,7 @@
       await H.go("home");
       const more = $('.side details[data-navgroup="more"]');
       ok(!!more && !more.open, "the full screens are one closed group on Home");
-      ok(["full/fixit", "full/switch", "card/recordclashes", "full/allsettings"].every((x) => { const l = $(`.side a[href="#${x}"]`); return l && !l.closest("details") && l.offsetParent; }), "the pages for your mods are in view, outside the group");
+      ok(["full/wontstart", "full/fixit", "full/switch", "card/recordclashes", "full/allsettings"].every((x) => { const l = $(`.side a[href="#${x}"]`); return l && !l.closest("details") && l.offsetParent; }), "the pages for your mods are in view, outside the group");
       ok(!!$('.side a[href="#settings"]'), "Settings is in the menu");
       const s = $('.side a[href="#settings"]');
       ok(s && s.getBoundingClientRect().bottom <= window.innerHeight, "Settings is within the window's height");
@@ -1112,6 +1126,36 @@
         C.app.a.emit("open", { instance: was.instance, profile: "New", ready: false, same: false, route: null });
         await H.waitFor(() => /^#setup/.test(location.hash), 4000);
         ok(/^#setup/.test(location.hash) && used.length === 1, "a list without notes: the setup, and the list shown stays");
+        // a check runs, on the list shown or on one that was open before: the list is not changed under it
+        const jobs = C.app.a.jobs, seat = sessionStorage.getItem("concord.setup");
+        const job = (elsewhere, args) => ({ id: "j90", title: "Check my list", state: "running", elsewhere, steps: [{ id: args[0], label: "x", args, state: "running" }] });
+        for (const [elsewhere, who] of [[false, was.profile], [true, "another list"]]) {
+          C.app.a.jobs = async () => [job(elsewhere, ["extract"])];
+          C.app.a.emit("open", { instance: was.instance, profile: "Other", ready: true, same: false, route: null });
+          await H.waitFor(() => !!$("#modal [data-part='open-later']"), 3000);
+          ok($("#modal").textContent.includes(`still checking ${who}.`) && used.length === 1, `a check on ${who}: the list stays (${$("#modal").textContent.slice(0, 120)})`);
+          C.ui.closeModal();
+        }
+        sessionStorage.setItem("concord.setup", JSON.stringify({ instance: was.instance, profile: "New" }));
+        await H.go("setup/profile");
+        await H.waitFor(() => !!$("[data-b-init]"), 4000);
+        const picked = $$('input[name="prof"]').find((i) => i.value !== was.profile);
+        ok(!!picked, "the setup offers another profile");
+        if (picked) {
+          picked.click();
+          $("[data-b-init]").click();
+          await H.waitFor(() => !!$("[data-part='still-checking']"), 3000);
+          const say = $("[data-part='still-checking']");
+          ok(!!say && /Then press Next again/.test(say.textContent) && used.length === 1 && !$("[data-b-init]").disabled, "the setup's Next: the list stays, and it says what to do");
+          C.app.a.jobs = async () => [job(false, ["tools", "get", "housecarl"])];
+          $("[data-b-init]").click();
+          await H.waitFor(() => used.length === 2, 4000);
+          eq(used.length, 2, "a download of a helper program does not hold it up");
+        }
+        C.app.a.jobs = jobs;
+        // that Next made Concord's notes for the list: a check too, so the next part waits for its end
+        await H.waitFor(() => !(C.app.jobs || []).some((j) => j.state === "running") && /ready/.test(location.hash), 8000);
+        sessionStorage.setItem("concord.setup", seat == null ? "{}" : seat);
         // the list's folder is gone: the window says so (review022b)
         C.app.a.useWorkspace = async () => { throw new Error("The folder D:\\Oyunlar\\MO2 is not there."); };
         C.app.a.emit("open", { instance: "D:\\Oyunlar\\MO2", profile: "Gone", ready: true, same: false, route: null });
@@ -1743,7 +1787,7 @@
 
       const ROUTES = ["home", "jobs", "settings", "setup/mode", "setup/mo2", "setup/profile", "setup/ready", "setup/first", "tools", "card/crashes", "card/dlls", "card/saves", "card/plugins", "card/updates", "card/conflicts", "card/conflicts/scripts%2Fski_configbase.pex",
         "card/hotkeys", "card/changes", "history", "history/decisions", "history/edits", "full/tips", "install", "full/codex", "full/devbench", "full/perf", "card/patches", "card/pages", "card/pages/9200",
-        "card/search", "card/age", "card/installs", "card/author", "card/tracking", "full/fixit", "full/switch", "full/allsettings", "full/maintain", "full/navmesh"];
+        "card/search", "card/age", "card/installs", "card/author", "card/tracking", "full/fixit", "full/findpatches", "full/switch", "full/wontstart", "full/takeout", "card/place", "full/allsettings", "full/maintain", "full/navmesh"];
       const dialogs = new Set();
       await clean();
       for (const route of ROUTES) {
@@ -1908,6 +1952,109 @@
       EventTarget.prototype.addEventListener = add; EventTarget.prototype.removeEventListener = rem;
     },
 
+    // a dropped zip is looked into in sight, a refused pick is said, "Does not start", no copy no promise (fixtool_1224)
+    async tool4() {
+      const text = (e) => e ? e.textContent.replace(/\s+/g, " ") : "", modal = () => text($("#modal"));
+      const row = (t) => $(`[data-row="${t}"]`), msg = (w) => $(`[data-part="tooldrop-msg"][data-for="${w}"]`);
+      const ZIP = "C:\\Users\\you\\Downloads\\houseCARL 2.2.3-181738-2-2-3-1765200000.zip";
+      const call = a().call;
+      let open = null;
+      const hold = () => {
+        const wait = new Promise((r) => { open = r; });
+        a().call = async (args, o) => { if (args[1] === "install" && args.includes("--dry-run")) await wait; return call.call(a(), args, o); };
+      };
+
+      current = "a dropped zip: the window says at once that Concord looks into it";
+      await H.go("settings");
+      hold();
+      await a().simulateDrop("settool:housecarl", ZIP);
+      await H.sleep(100);
+      ok(/Looking into/.test(modal()) && /houseCARL 2\.2\.3/.test(modal()) && !!$("#modal [data-close]"), "said at once: " + modal().slice(0, 120));
+      open(); await H.waitFor(() => /Install houseCARL/.test(modal()), 3000);
+      ok(/Install houseCARL/.test(modal()), "then the question: " + modal().slice(0, 80));
+      C.full.shell.closeModal();
+
+      current = "Cancel while Concord looks: nothing comes after it";
+      hold();
+      await a().simulateDrop("settool:housecarl", ZIP);
+      await H.sleep(100);
+      const no = $("#modal [data-close]"); if (no) no.click();
+      open(); await H.sleep(300);
+      ok(!C.ui.modalOpen(), "no dialog after Cancel: " + modal().slice(0, 80));
+
+      current = "another page while Concord looks: the late answer is not drawn over it";
+      hold();
+      await a().simulateDrop("settool:housecarl", ZIP);
+      await H.sleep(100);
+      await H.go("home");
+      open(); await H.sleep(300);
+      ok(!C.ui.modalOpen(), "no dialog over Home: " + modal().slice(0, 80));
+      a().call = call;
+      C.full.shell.closeModal();
+
+      current = "Pick the .exe: a refusal is said on the tool's row";
+      const pick = a().pickTool, why = "notes.exe is not ReSaver++'s resaverpp-cli.exe";
+      for (const page of ["settings", "tools"]) {
+        await H.go(page);
+        await H.waitFor(() => $('[data-ways="resaver"] [data-b-settool]'), 4000);
+        for (const f of [async () => { throw new Error(why); }, async () => ({ refused: why })]) {
+          a().pickTool = f;
+          const box = msg("resaver"); if (box) box.innerHTML = "";
+          $('[data-ways="resaver"] [data-b-settool]').click();
+          await H.sleep(150);
+          ok(/Not set: notes\.exe is not ReSaver/.test(text(msg("resaver"))) && /Nothing was changed/.test(text(msg("resaver"))), page + ": " + text(msg("resaver")));
+        }
+      }
+      a().pickTool = pick;
+
+      current = "a folder that cannot be copied: no word of Concord's own copy";
+      await H.go("settings");
+      const ask = (more) => a().emit("drop", { target: "settool:resaver", tool: Object.assign({ target: "settool", tool: "resaver", label: "ReSaver++",
+        exe: "C:\\Users\\you\\Downloads\\resaverpp-cli.exe", ask: true, folder: "C:\\Users\\you\\Downloads", recommend: true, dropId: "x" }, more) });
+      ask({ can_copy: false }); await H.sleep(50);
+      let m = msg("resaver");
+      ok($("[data-b-usetool]", m) && !$("[data-b-copytool]", m) && !/own copy stays/.test(text(m)) && /cannot copy it/.test(text(m)), "says so: " + text(m));
+      ask({ can_copy: true }); await H.sleep(50);
+      m = msg("resaver");
+      ok($("[data-b-copytool]", m) && /own copy stays/.test(text(m)), "with the copy button it is true");
+
+      current = "houseCARL is there but does not start";
+      const rows = (ch) => {
+        a().call = async (args, o) => {
+          const r = await call.call(a(), args, o);
+          if (args[0] !== "setup") return r;
+          const d = JSON.parse(r.stdout);
+          (d.rows || d.checks).forEach((c) => { if (ch[c.id]) Object.assign(c, ch[c.id]); });
+          return Object.assign({}, r, { stdout: JSON.stringify(d) });
+        };
+        C.B.forgetSetup();
+      };
+      for (const status of ["missing", "warn"]) {
+        rows({ housecarl: { status, found_in: "Concord's tools folder", detail: "found in C:\\Concord\\tools\\houseCARL, but it does not start: no answer in 30 s" },
+          pitfalls: { status: "missing", detail: "C:\\Concord\\tools\\papyrus-pitfalls.exe is there, but it does not start: no answer" } });
+        await H.go("home"); await H.go("settings");
+        await H.waitFor(() => /does not start/i.test(text(row("housecarl"))), 3000);
+        const s = text(row("housecarl"));
+        ok(/Does not start/.test(text($(".badge", row("housecarl")))) && !/could not find/.test(s) && /no answer in 30 s/.test(s), `Settings (${status}): ` + s.slice(0, 160));
+        await H.go("tools");
+        await H.waitFor(() => $('tr[data-tool="housecarl"]'), 3000);
+        for (const id of ["housecarl", "papyrus_pitfalls"]) {
+          const l = text($(`tr[data-tool="${id}"]`));
+          ok(/Does not start/.test(l) && !/Not found/.test(l), `Your tools (${status}), ${id}: ` + l.slice(0, 140));
+        }
+      }
+
+      current = "houseCARL in Concord's tools folder is Found, whoever wrote the setting";
+      rows({ housecarl: { status: "ok", found_in: "Concord's tools folder", where: undefined, detail: "answers" } });
+      await H.go("home"); await H.go("settings");
+      await H.waitFor(() => /Found/.test(text(row("housecarl"))), 3000);
+      ok(/Found/.test(text($(".badge", row("housecarl")))) && !$('[data-b-cleartool="housecarl"]'), text(row("housecarl")).slice(0, 120));
+      a().call = call;
+      C.B.forgetSetup();
+      const pit = C.B.ways("pitfalls", null, {});
+      ok(/nexusmods\.com\/skyrimspecialedition\/mods\/204994/.test(pit) && !/no public download/.test(pit), "Papyrus Pitfalls has its page");
+      noStyle("tool4");
+    },
     // the three ways, a zip dropped on any page, Install it for me, .NET (tooldrop_1224)
     async tool3() {
       const ways = (id) => $(`[data-ways="${id}"]`), text = (e) => e ? e.textContent.replace(/\s+/g, " ") : "";
@@ -1972,6 +2119,18 @@
       if (ask) $("[data-b-usetool]", ask).click();
       await H.waitFor(() => /Set by you/.test(text($('[data-row="housecarl"]'))), 3000);
       ok(/Set by you/.test(text($('[data-row="housecarl"]'))), "used where it is");
+
+      current = "Get ready: the question about a dropped folder is not hidden behind the Back/Next row";
+      C.B.forgetSetup();
+      await H.go("setup/ready");
+      await H.waitFor(() => $(".wiz-nav"), 3000);
+      await drop("settool:any", "C:\\Users\\you\\Downloads\\houseCARL");
+      {
+        const q = $('[data-state="ask"]'), nav = $(".wiz-nav"), qb = q ? q.getBoundingClientRect() : null, nt = nav ? nav.getBoundingClientRect().top : 0;
+        ok(!!q && qb.bottom <= nt + 1 && qb.top >= 0, `the question ends at ${qb && Math.round(qb.bottom)} px, the row starts at ${Math.round(nt)} px`);
+      }
+      await H.go("settings");
+      await H.waitFor(() => ways("housecarl"), 3000);
 
       current = "Choose the folder...";
       a().nextToolFolder = "C:\\Modding\\Tools\\ReSaverPP";
@@ -2226,7 +2385,7 @@
     ok(await H.waitFor(() => /Make this change/.test(text("#modal")), 3000), "a preview first");
     ok(/Undo works only until you open MO2 again/.test(text("#modal")), "the preview says how long Undo works");
     $('#modal [data-close="ok"]').click();
-    ok(await H.waitFor(() => /Press Undo now, before you open MO2/.test(text("#modal")), 5000), "done, with the way back");
+    ok(await H.waitFor(() => /close this message and press Undo on the page/.test(text("#modal")), 5000), "done, with the way back");
     const x = $("#modal [data-close]"); if (x) x.click();
     ok(await H.waitFor(() => $('#root [data-part="mo2-set"] [data-part="recent"] [data-undo]'), 5000), "Recent changes with Undo stand in the same panel, under the button");
     const sel = $("#fx-kind");
@@ -2681,6 +2840,13 @@
     hs["run.output"]({ runId: "s-crashes", stream: "stderr", line: "[ 1.0s] crash line" });
     let rows = C.ui.progressRows(await theJob());
     ok(/plugin line/.test(rows) && /crash line/.test(rows), "each running step shows its own last line");
+    // a JSON answer comes on one line, up to several MB: the log keeps its beginning, the step's last line stays a readable one
+    const big = `{"rows":[${"1,".repeat(5000)}2]}`;
+    hs["run.output"]({ runId: "s-hccheck", stream: "stdout", line: big });
+    const jb = await theJob();
+    ok(jb.log.every((l) => l.length < 400) && jb.log.some((l) => l.startsWith('{"rows":[1,')), "a very long line is cut in the log");
+    ok(/plugin line/.test(C.ui.progressRows(jb)) && !/rows/.test(C.ui.progressRows(jb)), "and is no step's last line");
+    eq((jb.stdout || []).join(""), big, "the answer itself is whole");
     await end("crashes");
     rows = C.ui.progressRows(await theJob());
     ok(/waiting for the SKSE plugin check to finish/.test(rows), "the waiting step says what it waits for");
@@ -3053,6 +3219,26 @@
     ok(a().owned.some((x) => x[0] === "close"), "Close Concord closes it");
   };
 
+  SUITES["own-slow"] = async function () {
+    current = "Concord is still finishing something: the dialog says so while it waits";
+    await ownOpen("remove", "own-wait");
+    ok(words("own-wait").startsWith("Looking at"), "at first: " + words("own-wait"));
+    await H.waitFor(() => part("own-goes") || words("own-wait").startsWith("One moment"), 5000);
+    ok(words("own-wait") === "One moment, Concord is finishing something…", "then: " + words("own-wait"));
+    await H.waitFor(() => part("own-goes"), 8000);
+
+    current = "done, but something is left to read about: the window waits";
+    $("[data-own-go]").click();
+    await H.waitFor(() => part("own-left"), 5000);
+    ok(words("own-left").includes("another Concord"), words("own-left"));
+    ok(!part("own-count"), "no countdown");
+    C.app.onModalClosed = null; C.ui.closeModal();
+
+    current = "nothing can go, but something stays: it is shown";
+    await ownOpen("fresh", "own-refused");
+    ok(words("own-stays").includes("too long for the Recycle Bin") && !$("[data-own-go]"), words("own-stays") || "no list of what stays");
+  };
+
   SUITES["own-known"] = async function () {
     current = "the first start with an old list";
     await H.waitFor(() => part("own-known"), 8000);
@@ -3273,6 +3459,16 @@
     await H.go("home");
     const line = $('#content [data-part="nohc-line"]');
     ok(!!line && !!$('[data-b-tooloff-go="housecarl"]', line) && /Go on without it/.test(line.textContent), "Home offers Go on without it");
+    const way = line && $('a[href="#settings/tools"]', line);
+    ok(!!way && /^Get houseCARL/.test(way.textContent) && !$("a[data-ext]", line), "Get houseCARL leads to its row in Settings, not to a web page: " + (line && line.textContent));
+    C.B.forgetSetup();
+    await H.go("settings/tools");
+    await H.waitFor(() => $('[data-part="tools-panel"]'), 3000);
+    await H.sleep(100);
+    const tools = $('[data-part="tools-panel"]'), topBar = $(".top");
+    const top = tools && tools.getBoundingClientRect().top, bar = topBar ? topBar.getBoundingClientRect().bottom : 0;
+    ok(!!tools && top >= bar - 1 && top < innerHeight / 2, `Settings opens at Tools Concord uses: ${Math.round(top)} px, the bar ends at ${Math.round(bar)} px`);
+    ok(!!$('[data-part="tools-panel"] [data-b-get="housecarl"]'), "with Install it for me");
 
     current = "Get ready: Go on without it stands with the ways to get houseCARL, and is not asked again";
     C.B.forgetSetup();
@@ -3286,6 +3482,26 @@
     await H.waitFor(() => { row = $('#root tr[data-row="housecarl"]'); return row && /Switched off/.test(row.textContent); }, 3000);
     ok(!!row && /Switched off/.test(row.textContent) && !$('a[data-ext]', row), "remembered: no Get houseCARL any more");
     ok(!!row && !!$('[data-b-tooloff-go="housecarl"][data-on]', row), "Use houseCARL again is there");
+    // switched on again: a houseCARL that is there but does not start is not called missing
+    const S = [], toastWas = C.B.toast, freshWas = C.app.freshTools, setupWas = C.app.setup;
+    C.B.toast = (t) => { S.push(t); return toastWas(t); };
+    for (const [status, detail, say] of [["missing", "it is there but does not start", /is on this PC, but it does not start/], ["missing", "not found", /does not find houseCARL on this PC/], ["ok", "2.2.3", /uses houseCARL again/]]) {
+      S.length = 0;
+      C.app.freshTools = async () => { C.app.setup = { checks: [{ id: "housecarl", status, detail }] }; };
+      const on = $('#root [data-b-tooloff-go="housecarl"][data-on]');
+      if (on) on.click();
+      await H.waitFor(() => S.length, 3000);
+      ok(S.length === 1 && say.test(S[0]), `switched on again, ${detail}: ${S.join(" | ")}`);
+      C.app.freshTools = freshWas;
+      C.app.setup = setupWas;
+      await a().toolOff("housecarl", true);
+      C.B.houseCarlSwitched(true);
+      C.B.forgetSetup();
+      await H.go("home");
+      await H.go("setup/ready");
+      await H.waitFor(() => $('#root [data-b-tooloff-go="housecarl"][data-on]'), 3000);
+    }
+    C.B.toast = toastWas;
     await H.go("setup/first");
     ok(!/houseCARL is recommended|get houseCARL/i.test($("#root").textContent), "First check does not ask for it either");
 
@@ -3325,6 +3541,8 @@
       const job = fake.jobList.find((j) => j.id === id);
       Object.assign(job, (more && more.job) || {});
       if (more && more.step) Object.assign(job.steps[0], more.step);
+      // the made-up checks are from 9 in the morning: in the night before they would be newer than this one
+      for (const j of fake.jobList) if (j !== job && j.ended > job.started) j.ended = job.started.slice(0, 11) + "00:00:00";
       fake.finish(job, state);
       await H.sleep(500);
     };
@@ -3425,7 +3643,7 @@
     const fp = $("#content").textContent;
     ok(!/concord mo2 set/.test(fp), "no command line on the page");
     ok(/You already have it, in the mod "Better Doors"/.test(fp) && !!$('[data-part="health-plan"] a[href="#full/switch"]'), "a master that is there: turn it on, with the way to the switch");
-    ok(/Lost Doors\.esp needs The Base Mod\.esm \(not active\)/.test(fp), "the other one as before");
+    ok(/Lost Doors\.esp needs The Base Mod\.esm\. Install it\./.test(fp), "one that is not there: install it");
     fake.files["state\\health-plan.json"] = hp;
     fake.files["state\\fixit.json"] = fx;
 
@@ -3434,6 +3652,8 @@
     C.app.status = null;
     eq(C.app.fullPlan().steps.map((s) => s.args.join(" ")).slice(-2).join(), "fixit,health plan --json", "at the end of Check my list");
     C.app.status = Object.assign({}, status, { next: ["deps"] });
+    eq(C.app.fullPlan().steps.map((s) => s.args.join(" ")).join(), "deps,fixit,health plan --json", "the masters are read first by Fix it too");
+    C.app.status = Object.assign({}, status, { next: ["loot"] });
     ok(!C.app.fullPlan().steps.some((s) => s.id === "fixit"), "not for one card that is out of date and that Fix it does not read first");
     C.app.status = status;
     await H.go("setup/first");
@@ -3477,6 +3697,155 @@
     eq(await silent("updates plan (x): 4 Nexus-linked mods, 0 pages; Nexus did not answer: 4 page(s) not looked up"), "Nexus did not answer", "an update check without an answer says so when it ends");
     eq(await silent("updates plan (x): 4 Nexus-linked mods, 4 pages"), undefined, "with an answer it does not");
     fake.speed = 20;
+  };
+
+  // the window itself (fixwin_1224): one full stop, the list a kept check belongs to, a sign while a press looks first
+  SUITES.window023 = async function () {
+    // the window put a new page in the place of a deaf one: it goes on with the check, step by step, and starts nothing twice
+    {
+      const pages = [], ran = new Map(), started = [], kept = new Map();
+      // as the host does it (BridgeHost.RunAsync, KeepJob): a step asked for again is the run that is there
+      const page = () => {
+        const on = {};
+        const b = { inWindow: true, on: (ev, f) => { on[ev] = f; }, call: async (type, f) => {
+          if (type === "hello") return { app: "x", settings: { workspace: { root: "C:/ws" } }, capabilities: [], jobs: [...kept.values()] };
+          if (type === "runs.history") return { jobs: [], unwatched: [] };
+          if (type === "runs.keep") { if (f.over) kept.delete(f.key); else kept.set(f.key, JSON.parse(JSON.stringify(f))); return {}; }
+          if (type !== "run") return {};
+          const key = f.job + "/" + f.step, was = ran.get(key);
+          if (was) return { runId: was.runId, queued: false, was: { state: was.end ? "ended" : "running", seconds: 40, end: was.end || null } };
+          const run = { runId: "n" + (ran.size + 1) };
+          ran.set(key, run);
+          started.push(f.args[0]);
+          return { runId: run.runId, queued: false };
+        } };
+        const p = { on, ad: new C.BridgeAdapter(b) };
+        pages.push(p);
+        return p;
+      };
+      const step = (s) => ({ id: s, label: s, args: [s] });
+      const ends = (p, d) => { [...ran.values()].find((r) => r.runId === d.runId).end = d; p.on["run.exit"](d); };
+      const one = page();
+      await one.ad.run({ title: "Full check", steps: ["extract", "records", "sheet"].map(step) }, { online: true });
+      await H.waitFor(() => started.length === 1, 1000);
+      one.on["run.started"]({ runId: "n1" });
+      ends(one, { runId: "n1", code: 0, outcome: "ok", seconds: 3 });
+      await H.waitFor(() => started.length === 2, 1000);
+      // the old page hears nothing from here on
+      const two = page();
+      await two.ad.info();
+      await H.sleep(50);
+      let job = (await two.ad.jobs())[0];
+      eq(job && job.title, "Full check", "the new page shows the running check");
+      ok(job && job.takenOver, "and knows that it took it over (main.js draws a page of the full version again when it ends)");
+      eq(job.steps.map((s) => s.state).join(), "done,running,wait", "each step as it is");
+      eq(job.steps[0].elapsed_s, 3, "the time of the step that ended");
+      ok(job.steps[1].elapsed_s >= 39 || await H.waitFor(async () => (await two.ad.jobs())[0].steps[1].elapsed_s >= 39, 1500), "the running step's time goes on");
+      eq(started.join(), "extract,records", "nothing is started twice");
+      await two.ad.info();
+      eq((await two.ad.jobs()).length, 1, "asked again: still one check");
+      ends(two, { runId: "n2", code: 0, outcome: "ok", seconds: 60 });
+      await H.waitFor(() => started.length === 3, 1000);
+      eq(started.join(), "extract,records,sheet", "the next step starts by itself");
+      two.on["run.started"]({ runId: "n3" });
+      ends(two, { runId: "n3", code: 0, outcome: "ok", seconds: 1 });
+      await H.sleep(50);
+      job = (await two.ad.jobs())[0];
+      eq(job.state, "done", "the check ends");
+      eq(kept.size, 0, "and is not handed on any more");
+      await two.ad.run({ title: "Next", steps: [step("saves")] }, {});
+      eq(new Set((await two.ad.jobs()).map((j) => j.id)).size, 2, "a later check gets an id of its own");
+    }
+    // and a check that was over by then is among the kept ones (loadHistory gives them another id)
+    {
+      const text = (s) => (document.querySelector(s) || {}).textContent || "", fake = C.app.a, jobs = fake.jobs, over = (n, state, ended) => ({ id: "h-j77-" + n, orig: "j77", past: true, title: "Quick look", state, started: ended, ended, steps: [{ id: "extract", label: "x", args: ["extract"], state }], log: [], stdout: [] });
+      fake.jobs = async () => [over(1, "stopped", "2026-12-20T10:00:00Z"), over(2, "done", "2026-12-24T10:00:00Z")];
+      try {
+        await H.go("setup/checking/j77");
+        ok(/Your list is checked/.test(text("#b-head")), "a check that ended before the new page came is shown as ended, the newest of that name: " + text("#b-head").slice(0, 80));
+        ok(!/is starting/.test(text("#b-job")), "and not as starting");
+      } finally { fake.jobs = jobs; await H.go("home"); }
+    }
+    const end = () => { const t = $('#runtoast [data-part="check-ended"] p'); return t ? t.textContent.replace(/\s+/g, " ").trim() : ""; };
+    const fake = a();
+    fake.jobList.filter((j) => j.state === "running").forEach((j) => fake.finish(j, "done"));
+    fake.speed = 0;
+    const check = async (state, more) => {
+      const id = await C.app.startPlan({ title: "Full check", steps: [{ id: "crashes", label: "crashes", args: ["crashes"] }] }, { tell: true });
+      const job = Object.assign(fake.jobList.find((j) => j.id === id), more);
+      fake.finish(job, state);
+      await H.sleep(300);
+    };
+    current = "the end of a check: one full stop";
+    await H.go("home");
+    await check("done", { left: { steps: ["hccheck"], error: { first_line: "error: houseCARL server not found", exit_code: 1 } } });
+    ok(/Running says why\.$/.test(end()), `left out: "${end()}"`);
+    await check("failed", { error: { first_line: "error: something new", exit_code: 1, tail: [] } });
+    ok(/[^.]\.$/.test(end()), `failed: "${end()}"`);
+
+    current = "a check of the list before says nothing about this one";
+    const hs = {};
+    let history = [];
+    const b = new C.BridgeAdapter({ on: (ev, h) => { hs[ev] = h; }, inWindow: true, call: async (type, body) => {
+      if (type === "hello") return { settings: { workspace: { root: "C:\\ws\\one", instance: "C:\\MO2", profile: "One" } } };
+      if (type === "workspace.use") return { workspace: { root: "C:\\ws\\" + body.profile } };
+      if (type === "runs.history") return { jobs: history, unwatched: [] };
+      return type === "run" ? { runId: "k-" + body.args[0] } : {};
+    } });
+    await b.info();
+    await b.run({ title: "Saves", steps: [{ id: "saves", label: "Saves", args: ["saves"] }] }, {});
+    await H.sleep(10);
+    hs["run.exit"]({ runId: "k-saves", code: 1, outcome: "failed", errorKey: "no-saves", errorLine: "no save (.ess) in C:\\Saves", seconds: 1 });
+    await H.sleep(10);
+    ok(!(await b.jobs())[0].elsewhere, "of this list while it is open");
+    history = [{ id: "j9", title: "Kept", state: "done", started: "2026-12-20T08:00:00", ended: "2026-12-20T08:01:00", steps: [] }];
+    await b.useWorkspace({ instance: "C:\\MO2", profile: "Two" });
+    const two = await b.jobs();
+    ok(two.length === 2 && two[0].elsewhere && !two[1].elsewhere, "with another list open it is that list's, and the kept one of the new list is not");
+    await b.useWorkspace({ instance: "C:\\MO2", profile: "one" });
+    ok(!(await b.jobs())[0].elsewhere, "back on the first list it counts again");
+
+    const files = fake.files, list = fake.jobList;
+    fake.files = Object.fromEntries(Object.entries(files).filter(([k]) => !/^state\\(saves\\|cosave)/i.test(k)));
+    const job = { id: "j900", title: "Saves", state: "done", started: "2099-01-01T00:00:00", ended: "2099-01-01T00:00:01", log: [], stdout: [],
+      steps: [{ id: "saves", label: "Saves", args: ["saves"], state: "done", note: "No saves yet", where: "C:\\Users\\you\\First list saves" }] };
+    fake.jobList = [job];
+    await H.go("home"); await H.go("card/saves");
+    ok(/First list saves/.test($("#root").textContent), "its own empty saves folder is named");
+    fake.jobList = [Object.assign({}, job, { elsewhere: true })];
+    await H.go("home"); await H.go("card/saves");
+    ok(!/First list saves/.test($("#root").textContent), "the folder of the list before is not");
+    fake.files = files; fake.jobList = list;
+    C.app.jobs = await fake.jobs();
+
+    current = "Check again on a slow disk: a sign within a second";
+    await H.go("home");
+    const ended = $('#runtoast [data-action="ended-close"]');
+    if (ended) ended.click();
+    const json = C.B.callJson;
+    let answer;
+    C.B.callJson = (x, args) => args[0] === "tools" ? new Promise((r) => { answer = () => r({ ok: false }); }) : json(x, args);
+    const press = $('[data-action="check-all"]');
+    ok(!!press, "there is Check again");
+    press.click();
+    await H.sleep(900);
+    ok(/about to start/i.test(($("#runtoast") || {}).textContent || ""), "it says that the check is about to start");
+    C.B.callJson = json;
+    if (answer) answer();
+    await H.sleep(300);
+    ok(!/about to start/i.test(($("#runtoast") || {}).textContent || ""), "and stops saying it once the look is over");
+  };
+
+  // the notice lines on Home keep a readable width (the owner's 1366x768 at 150 percent: one or two words a line)
+  SUITES.notice = SUITES.notice1024 = SUITES.notice1400 = async function () {
+    current = "houseCARL not installed, " + innerWidth + " px";
+    await H.go("home");
+    const row = $('[data-part="nohc-line"]');
+    ok(!!row, "the notice is there");
+    const words = $(".grow1", row), box = words.getBoundingClientRect();
+    ok(box.width >= 420, `its words have ${Math.round(box.width)} px, want 420`);
+    ok(box.height <= 110, `and are ${Math.round(box.height)} px high, want 110 at most`);
+    ok($$("#root .nowrap-row").every((r) => r.scrollWidth <= r.clientWidth + 1), "nothing sticks out");
   };
 
   (async () => {

@@ -15,9 +15,9 @@ window.Concord = window.Concord || {};
     if (t.id === "skyrimnet" && got.every((r) => r.status !== "ok")) return "grey";
     // the Nexus facts are read by a check, not installed: "not read yet" is no Not found
     if (t.id === "nexus" && got.every((r) => r.status !== "ok")) return "unread";
-    return got.some((r) => r.status === "ok") ? "found" : got.some((r) => r.status === "warn") ? "check" : got.some((r) => r.status === "off") ? "off" : "missing";
+    return got.some((r) => r.status === "ok") ? "found" : got.some(B.notStarting) ? "broken" : got.some((r) => r.status === "warn") ? "check" : got.some((r) => r.status === "off") ? "off" : "missing";
   }
-  const BADGE = { found: ["green", "Found"], check: ["amber", "Check"], off: ["amber", "Switched off"], missing: ["amber", "Not found"], grey: ["grey", "Not in this profile"], unread: ["grey", "Not read yet"] };
+  const BADGE = { found: ["green", "Found"], check: ["amber", "Check"], off: ["amber", "Switched off"], missing: ["amber", "Not found"], broken: ["amber", "Does not start"], grey: ["grey", "Not in this profile"], unread: ["grey", "Not read yet"] };
   const toolName = (t) => t.get || t.name;
   // a page as a button (Get <tool>, as Settings' Get houseCARL) or, for a tool that is there, a quieter link
   const getBtn = (t) => ext(t.page, "Get " + toolName(t)).replace("<a ", '<a class="btn" ');
@@ -38,7 +38,7 @@ window.Concord = window.Concord || {};
     const what = long ? `<details class="b-mt4"><summary class="small muted">${s === "missing" ? "Where Concord looked" : "What Concord read"}</summary>${said}</details>` : said;
     // a Check or Switched off row says what to do (its fix); a missing one has its buttons and the line below
     const fix = got.filter((r) => (r.status === "warn" || r.status === "off") && r.fix).map((r) => `<div class="small b-mt4">${B.ticks(r.fix[0].toUpperCase() + r.fix.slice(1))}${/[.!?]$/.test(r.fix) ? "" : "."}</div>`).join("");
-    const how = there || s === "check" || s === "off" ? "" : t.goes === "mo2" ? `<div class="small b-mt4">A mod: install it through Mod Organizer, like your other mods, then press Check again.</div>`
+    const how = there || s === "broken" || s === "check" || s === "off" ? "" : t.goes === "mo2" ? `<div class="small b-mt4">A mod: install it through Mod Organizer, like your other mods, then press Check again.</div>`
       : t.goes === "mo2plugin" ? `<div class="small b-mt4">A Mod Organizer plugin: put its folder into Mod Organizer's plugins folder (beside ModOrganizer.exe), restart Mod Organizer, then press Check again.</div>`
       : "";
     const none = !there && !t.page && t.no_page ? `<div class="small muted b-mt4">${esc(t.no_page)}</div>` : "";

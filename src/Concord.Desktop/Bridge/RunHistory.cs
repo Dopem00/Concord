@@ -50,6 +50,16 @@ public static class RunHistory
         return times;
     }
 
+    /// <summary>What is kept already; empty only when there is no file or it is broken. While another program has it open this waits, and
+    /// after a second it gives up (throws): one check less is better than all of them.</summary>
+    private static JsonArray Kept(string path)
+    {
+        for (var attempt = 0; ; attempt++)
+            try { return JsonNode.Parse(File.ReadAllText(path)) as JsonArray ?? []; }
+            catch (Exception e) when (e is JsonException or FileNotFoundException or DirectoryNotFoundException) { return []; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 20) { Thread.Sleep(50); }
+    }
+
     /// <summary>Adds one finished job (the same id and start replace the older copy: the window counts its ids from j1
     /// again after every start, so an id alone would drop an earlier start's check; Grok p357 (2)); a running one or an
     /// oversized one is refused.</summary>
@@ -57,9 +67,7 @@ public static class RunHistory
     {
         if (job["id"]?.GetValueKind() != JsonValueKind.String || job["state"]?.GetValue<string>() is null or "running") return false;
         if (job.ToJsonString().Length > MaxJobBytes) return false;
-        JsonArray all;
-        try { all = JsonNode.Parse(File.ReadAllText(PathFor(workspaceRoot))) as JsonArray ?? []; }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { all = []; }
+        var all = Kept(PathFor(workspaceRoot));
         var id = job["id"]!.GetValue<string>();
         var started = Str(job, "started");
         var kept = all.OfType<JsonObject>().Where(j => j["id"]?.GetValueKind() != JsonValueKind.String || j["id"]!.GetValue<string>() != id || Str(j, "started") != started)

@@ -39,7 +39,7 @@ public sealed record EspHeader(uint Flags, bool MasterFlag, bool Light, bool Loc
                     version = MathF.Round(BitConverter.ToSingle(v[..4]), 2);
                     records = BitConverter.ToUInt32(v[4..8]);
                     break;
-                case "MAST": masters.Add(cp.GetString(v).TrimEnd('\0')); break;
+                case "MAST": masters.Add(EspRecords.PluginName(v)); break;
                 case "CNAM": author = cp.GetString(v).TrimEnd('\0'); break;
                 case "SNAM":
                     description = cp.GetString(v).TrimEnd('\0');

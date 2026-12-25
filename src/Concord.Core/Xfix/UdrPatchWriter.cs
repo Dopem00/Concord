@@ -377,7 +377,7 @@ public static class UdrPatchWriter
                                          "(xEdit's Undelete and Disable References). Load it after its masters."));
         foreach (var m in plan.Masters)
         {
-            WriteSub(hs, S("MAST"), ZString(m));
+            WriteSub(hs, S("MAST"), EspRecords.PluginNameBytes(m));
             WriteSub(hs, S("DATA"), new byte[8]);
         }
         return RecordBytes(EspRecords.Tes4, plan.Esl ? 0x200u : 0u, 0, hs.ToArray());
@@ -516,9 +516,9 @@ public static class UdrPatchVerifier
             }
             else if (sig == Mast)
             {
-                r.Masters.Add(EspRecords.ZString(d));
+                r.Masters.Add(EspRecords.PluginName(d));
                 if (i + 1 >= hsubs.Count || hsubs[i + 1].Sig != Data || hsubs[i + 1].Data.Length != 8)
-                    r.Problems.Add($"master {EspRecords.ZString(d)} has no 8-byte DATA after it");
+                    r.Problems.Add($"master {EspRecords.PluginName(d)} has no 8-byte DATA after it");
             }
         }
         if (r.HedrCount == null) r.Problems.Add("no HEDR in the TES4 header");

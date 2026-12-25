@@ -69,9 +69,9 @@ public sealed class DependencyGraph
             if (have.TryGetValue(master, out var said)) return said;
             var w = v.Winner(master);
             if (w is { Loose: true })
-                return have[master] = w.Layer is VirtualData.GameLayer or VirtualData.OverwriteLayer ? "" : $": the mod \"{w.Layer}\" has it, but the plugin is switched off";
-            var mod = off.FirstOrDefault(x => File.Exists(Path.Combine(profile.Instance.ModsDir, x, master)));
-            return have[master] = mod == null ? "" : $": the mod \"{mod}\" has it, but that mod is switched off";
+                return have[master] = $": {(w.Layer switch { VirtualData.GameLayer => "your game folder", VirtualData.OverwriteLayer => "MO2's Overwrite", var mod => $"the mod \"{mod}\"" })} has it, but the plugin is switched off";
+            var there = off.FirstOrDefault(x => File.Exists(Path.Combine(profile.Instance.ModsDir, x, master)));
+            return have[master] = there == null ? "" : $": the mod \"{there}\" has it, but that mod is switched off";
         }
         foreach (var p in Plugins)
         {

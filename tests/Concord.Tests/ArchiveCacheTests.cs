@@ -10,7 +10,7 @@ namespace Concord.Tests;
 public static class ArchiveCacheTests
 {
     /// <summary>A minimal SE archive (v105, folder and file names stored) listing the given paths; contents are empty.</summary>
-    private static void WriteBsa(string file, params string[] paths)
+    internal static void WriteBsa(string file, params string[] paths)
     {
         var folders = paths.Select(p => p.Replace('/', '\\')).GroupBy(p => p[..p.LastIndexOf('\\')]).ToList();
         var cp = Encoding.Latin1;

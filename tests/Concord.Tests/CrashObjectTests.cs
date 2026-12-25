@@ -110,6 +110,8 @@ public static class CrashObjectTests
         var r = KnownCauseRef.Of(c, null);
         Assert.Equal("known cause, check if you have both mods", r.Head, "never as a verdict");
         Assert.Contains("Dynamic Candles NG: not in this list; Dynamic Footprints: not in this list", r.Have, "which of them is here");
+        // seen only after coc from the main menu; with a loaded save the count was given back (markercrash_1222): nobody has to turn a mod off
+        Assert.True(r.Say.Contains("coc from the main menu") && r.Do.Contains("Then load a save") && r.Do.Contains("You do not need to turn off either mod"), r.Say + " | " + r.Do);
         Assert.True(r.Source.Length > 0 && r.Mods.All(m => m.Url.StartsWith("https://www.nexusmods.com/skyrimspecialedition/mods/", StringComparison.Ordinal)), "source and pages");
         Assert.Equal("known cause, check if you have both mods: A marker whose holder count ran over", HelpText.Cause(new CrashGroup { KnownCauses = [r] })!, "copy for help");
     }

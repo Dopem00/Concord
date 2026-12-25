@@ -14,6 +14,8 @@ body:not(:has(.app)) { overflow-y: auto; }
    letter, and the table gave a long column (a changelog) all the room ("YO U H AV E", 6. 2. 0 down the Updates table;
    updates020). Names with no spaces in them (a file, a path, a save, a form id) still break anywhere in their own cells:
    .mono, td.path. A table still wider than its panel scrolls inside the panel, never the page. */
+/* a word longer than its line (a path, a file name) breaks there instead of making the page scroll sideways */
+.content { overflow-wrap: break-word; }
 .content td, .content th { overflow-wrap: break-word; }
 .content td.mono, .content td .mono, .content td.path, .content td .path { overflow-wrap: anywhere; }
 .content .panel:has(> table) { overflow-x: auto; }
@@ -32,6 +34,8 @@ body:not(:has(.app)) { overflow-y: auto; }
 .wizard > .steps, .wizard > .wiz-nav { position: sticky; z-index: 6; background: var(--navy-10); box-shadow: 0 0 0 100vmax var(--navy-10); clip-path: inset(0 -100vmax); }
 .wizard > .steps { top: 0; margin: 0 0 22px; padding-top: 18px; padding-bottom: 6px; border-bottom: 1px solid var(--navy-19); }
 .wizard > .wiz-nav { bottom: 0; padding: 12px 0 14px; border-top: 1px solid var(--navy-19); }
+/* what a page scrolls to must not end up under the bar on top or the wizard's Back/Next row */
+[data-part="tooldrop-msg"], [data-part="tools-panel"] { scroll-margin: 90px 0; }
 /* the start splash (index.html; the window's native one looks the same until the page has drawn) */
 .splash { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 20px; text-align: center; }
 .splash img { width: 96px; height: 96px; border-radius: 18px; }
@@ -60,6 +64,9 @@ body:not(:has(.app)) { overflow-y: auto; }
 .spread { justify-content: space-between; }
 .end { justify-content: flex-end; }
 .nowrap-row { flex-wrap: nowrap; }
+/* on a narrow window the words take a line of their own and the buttons go below them: beside three buttons they had
+   72 px (1366x768 at 150 percent) */
+@media (max-width: 1250px) { .nowrap-row { flex-wrap: wrap; } .nowrap-row > .grow1 { flex: 1 1 100%; } }
 .grow1 { flex: 1; }
 .mt6 { margin-top: 6px; }
 .mt8 { margin-top: 8px; }

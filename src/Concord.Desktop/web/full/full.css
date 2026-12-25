@@ -150,6 +150,11 @@ button.tab { background: none; border-width: 0 0 2px; font: inherit; cursor: poi
 .homemore > summary { cursor: pointer; padding: 10px 2px; }
 .homemore > .cards { margin-top: 8px; }
 
+/* Find patches (lane nexus1) */
+.fp-gap { margin-top: 10px; }
+.fp-x { padding: 0 6px; border: 0; }
+[data-part="fp-found"] h3 { margin-top: 0; overflow-wrap: anywhere; }
+
 /* Fix it (lane clear021b): the list to pick a mod from, and the plan's steps */
 .fx-list { list-style: none; margin: 6px 0 10px; padding: 0; max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }
 .fx-list li { display: flex; align-items: center; gap: 8px; padding: 2px 8px; }
@@ -157,3 +162,5 @@ button.tab { background: none; border-width: 0 0 2px; font: inherit; cursor: poi
 .fx-list li .btn[aria-pressed="true"] { border-color: var(--gold); }
 [data-part="health-plan"] ul.plan { list-style: none; margin: 10px 0; padding: 0; }
 [data-part="health-plan"] ul.plan > li { border-top: 1px solid var(--line); padding: 10px 0; }
+[data-place-form] { flex-wrap: wrap; }
+#placesince { background: transparent; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 14px; }

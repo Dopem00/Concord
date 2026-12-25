@@ -154,7 +154,7 @@ public static partial class Program
                 ? Mo2Edit.PlanWithPlugins(profileDir, name, on!.Value, PluginsOf, x => PluginElsewhere(inst, profileDir, name, x),
                     // a mod that is off is not among the enabled ones: its plugins' masters come from its own folder
                     x => MastersOf(x) ?? (Path.Combine(inst.ModsDir, name, x) is var own && File.Exists(own) ? Concord.Core.Steward.PatchFind.PatchIndex.TryReadMasters(own) : null))
-                : Mo2Edit.Plan(profileDir, kind, name, on, o.GetValueOrDefault("before"), o.GetValueOrDefault("after"), MastersOf, PluginsOf);
+                : Mo2Edit.Plan(profileDir, kind, name, on, o.GetValueOrDefault("before"), o.GetValueOrDefault("after"), MastersOf, PluginsOf, x => PluginElsewhere(inst, profileDir, name, x));
         }
         catch (InvalidOperationException e) { return Fail(e.Message); }
         if (kind == "plugin" && on == true && EslSlots.SlotWarning(EslSlots.FullWith(new Profile(inst, Path.GetFileName(profileDir)), plan.Name)) is { } slots) plan.Warnings.Add(slots);
@@ -166,7 +166,7 @@ public static partial class Program
             Console.WriteLine("Preview: nothing has changed yet.");
             foreach (var l in plan.Lines) Console.WriteLine("  " + l);
             foreach (var w in plan.Warnings) Console.WriteLine("  Note: " + w);
-            Console.WriteLine($"  run it: the same command with --apply (MO2 and the game closed); it can be undone in one step");
+            Console.WriteLine("  run it: the same command with --apply (MO2 and the game closed). Undo works only until you open MO2 again");
             Console.WriteLine($"-> {md}");
             return 0;
         }
@@ -193,8 +193,8 @@ public static partial class Program
         return File.Exists(f) ? File.ReadLines(f).Where(l => l.StartsWith('+')).Select(l => l[1..].Trim()).ToList() : [];
     }
 
-    /// <summary>concord fixit [--json]: what to install (ROADMAP 2.2) from the checks that ran: SKSE plugins SKSE will not
-    /// load, the known fixes for the crashes and findings, each with its page; the cleaned save copy (2.4) and the
+    /// <summary>concord fixit [--json]: what to install (ROADMAP 2.2) from the checks that ran: what stops the start first
+    /// (missing masters, from Concord's own check too), SKSE plugins SKSE will not load, the known fixes for the crashes and findings, each with its page; the cleaned save copy (2.4) and the
     /// broken-link patch / missing masters (2.5) as steps Concord does itself. -> state\fixit.json, state\fixit.md</summary>
     private static int RunFixIt(Workspace ws, Dictionary<string, string> o)
     {
@@ -203,7 +203,8 @@ public static partial class Program
         var crashFile = Path.Combine(ws.StateDir, "crashes.json");
         var dlls = File.Exists(dllFile) ? Json.Read<Concord.Core.Deps.SkseDllReport>(dllFile) : null;
         var crashes = File.Exists(crashFile) ? Json.Read<CrashReport>(crashFile) : null;
-        var r = FixIt.Build(dlls, crashes, mod => FixIt.PageOf(inst.ModsDir, mod), DateTime.Now, NewestReSaver(ws), SavedLinkPlan(ws));
+        var r = FixIt.Build(dlls, crashes, mod => FixIt.PageOf(inst.ModsDir, mod), DateTime.Now, NewestReSaver(ws), LinkPlanOrClean(ws),
+            Concord.Core.Deps.MasterCheck.Read(ws), HasSaves(ws, inst, o));
         Json.Write(FixIt.FileFor(ws), r);
         var md = Path.Combine(ws.StateDir, "fixit.md");
         AtomicFile.WriteAllText(md, FixIt.Render(r));
@@ -216,9 +217,16 @@ public static partial class Program
             if (i.Url != null) Console.WriteLine($"     page: {i.Url}");
             if (i.Command != null) Console.WriteLine($"     Concord does it (after a preview and your yes): {i.Command}");
         }
+        foreach (var m in r.Old) Console.WriteLine("  OLD: " + m);
         foreach (var m in r.Missing) Console.WriteLine("  NOT CHECKED: " + m);
         Console.WriteLine($"-> {md}");
         return 0;
+    }
+
+    private static bool HasSaves(Workspace ws, Instance inst, Dictionary<string, string> o)
+    {
+        try { return CoSave.SavesFolder(ws.OpenProfile(inst), o.GetValueOrDefault("my-games")) is var f && Directory.Exists(f) && Directory.EnumerateFiles(f, "*.ess").Any(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { return false; }
     }
 
     /// <summary>The programs running now (process names); tests put their own list here.</summary>

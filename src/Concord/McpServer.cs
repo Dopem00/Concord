@@ -202,7 +202,7 @@ public static partial class McpServer
                 ("conflicts", "boolean", "Only paths whose copies DIFFER (SHA-256; identical copies are no conflict), with winner > loser " +
                     "counts; under= / mod= narrow it. Writes state\\conflicts.md + .jsonl.", false),
                 ("mod", "string", "With conflicts: only paths this mod provides.", false),
-                ("budget", "integer>=1", "With conflicts: MB of archive copies to read for hashing (default 1024).", false)),
+                ("budget", "integer>=1", "MB of archive copies to read. With conflicts, for hashing (default 1024).", false)),
             a =>
             {
                 var l = With(a, "which").ToList();
@@ -212,6 +212,19 @@ public static partial class McpServer
                 if (a["paths"] is JsonArray ps) l.AddRange(ps.Select(x => x!.GetValue<string>()));
                 if (a["under"]?.GetValue<string>() is { Length: > 0 } u) l.AddRange(["--under", u]);
                 if (a["out"]?.GetValue<string>() is { Length: > 0 } o) l.AddRange(["--out", o]);
+                return l.ToArray();
+            }),
+        new("concord_place",
+            "What changed one place of the game, and when: every mod that changes its land, objects, navmesh, light and weather, who wins, " +
+            "what is lost, and when each mod came into this list, was updated, turned on or moved. since= answers \"it was fine yesterday, " +
+            "what changed here?\". It cannot see game settings, the save, or scripts that name no place. Read-only for the game, MO2 and the mods.",
+            Schema(WorkspaceProp, ("name", "string", "Record, script, event, key or plugin (place: a place's name, X,Y or cell ID; X,Y are grid numbers of Skyrim, so in another world use a name or an ID; crash or save: where the newest crash log or save was).", true),
+                ("since", "string", "yesterday, played or yyyy-MM-dd. Only what changed since then; played is the last game.", false)),
+            a =>
+            {
+                var place = a["name"]!.GetValue<string>();
+                var l = (place is "crash" or "save" ? With(a, "place", "--" + place) : With(a, "place", place)).ToList();
+                if (a["since"]?.GetValue<string>() is { Length: > 0 } s) l.AddRange(["--since", s]);
                 return l.ToArray();
             }),
         new("concord_clashes",
@@ -603,8 +616,8 @@ public static partial class McpServer
             "mod's dossier to catalog\\<mod>\\<fingerprint>.dossier.md instead of printing.",
             Schema(WorkspaceProp, ("mods", "string[]", "MO2 mod folder names.", false),
                 ("full", "boolean", "No size cap.", false), ("all", "boolean", "Write every dossier to the catalog.", false),
-                ("dialogue", "boolean", "Every dialogue line of the mods instead of the dossier.", false),
-                ("quest", "string", "With dialogue=true: only this quest's lines (editor id).", false)),
+                ("dialogue", "boolean", "Every dialogue line of the mods. Instead of the dossier.", false),
+                ("quest", "string", "Only this quest's lines. With dialogue=true; the quest's editor id.", false)),
             a =>
             {
                 var l = With(a, ["dossier", .. (a["mods"] as JsonArray ?? []).Select(x => x!.GetValue<string>())]).ToList();
@@ -1096,13 +1109,15 @@ public static partial class McpServer
                 return Offline(a, l.ToArray());
             }),
         new("concord_patches",
-            "Patches already on this PC, no network, nothing installed (from SkySteward by Piranha91). action=local: every " +
+            "Patches, nothing installed (from SkySteward by Piranha91). Between two or more mods: args=[find, MOD A, MOD B], this " +
+            "PC and saved Nexus answers; Nexus itself when Internet is Allow, or with --online after the user's yes. search, wham may " +
+            "ask Nexus: ask the user first. The rest: no network. action=local: every " +
             "plugin of this and the user's other MO2 instances indexed by the master pairs it declares; per pair (pairs=): " +
-            "active, installed but off, in another list, a download whose name fits, which other lists ship both mods with or " +
-            "without a patch; no pair: what other lists ship that would apply here (or one master short). action=pool: " +
+            "active, off, in another list, a download whose name fits, which other lists ship both mods with or " +
+            "without a patch; no pair: what other lists ship that would apply here. action=pool: " +
             "never-installed downloads opened with 7-Zip, their plugins that would install now (long: background=true). " +
             "action=fomod: installer options the FOMOD recommends for your active plugins that you did not take. Every hit is a " +
-            "candidate, not a fix, with its sha256; what was not searched is listed. Writes state\\patches\\<probe>.json. " +
+            "candidate, not a fix. Writes state\\patches\\<probe>.json. " +
             "args = the words after 'concord patches ACTION' (its options: --roots, --downloads, --list), or without action " +
             "the other parts (concord help patches): [search, ...] / [candidates, ...]: a patch of two mods in the held Nexus " +
             "pages; [wham, ...]: the two Nexus lookups (concord_lookup); [age, ...] / [review, prepare|local|housecarl|collect, ...]: patch age; " +
@@ -1486,7 +1501,7 @@ public static partial class McpServer
                 ("file", "string", "set: the Data path of the file to change, when several hold the name.", false),
                 ("mod", "string", "set: the mod that owns the setting, when several do.", false),
                 ("into", "string", "set: the staged folder's name (default 'Concord Settings Patch'; later changes add to it).", false),
-                ("all_json", "boolean", "Every StorageUtil JSON, not only *settings* / *config* files.", false),
+                ("all_json", "boolean", "Every StorageUtil JSON. Not only *settings* / *config* files.", false),
                 ("my_games", "string", MyGamesText + " Its game INIs are read there.", false)),
             a =>
             {
@@ -1531,7 +1546,7 @@ public static partial class McpServer
             "names are 'menu'. A lead, not a removal list. Read-only; state\\deadkeys.md.",
             Schema(WorkspaceProp, ("mods", "string[]", "Only keys of these mods (default: every mod).", false),
                 ("configs", "boolean", "Also the mods' INI / TOML settings keys.", false),
-                ("all_json", "boolean", "Every StorageUtil JSON, not only *settings* / *config* files.", false)),
+                ("all_json", "boolean", "Every StorageUtil JSON. Not only *settings* / *config* files.", false)),
             a =>
             {
                 var l = With(a, "deadkeys").ToList();
@@ -1722,7 +1737,11 @@ public static partial class McpServer
                                 if (noPlace != null) { refused = noPlace; failed = true; }
                                 else if (pathRefusal != null) { refused = pathRefusal; failed = true; }
                                 else if (call.Own == null && call.Outside != null)
-                                    (refused, approved) = await Approval(call.Outside, call.Confirm, cmd!, WorkspaceOf(cmd!), cancel.Token);
+                                {
+                                    var (no, what) = await LookFirst(call.Outside, cmd!, c => RunChild(c, TimeoutFor(call.Tool, c), cancel.Token));
+                                    if (what == null) (refused, failed) = (no, true);
+                                    else (refused, approved) = await Approval(what, call.Confirm, cmd!, WorkspaceOf(cmd!), cancel.Token);
+                                }
                                 // a write that waits on a job writing the same workspace, or a read of its half-done state
                                 var (busyRefusal, busyNote) = call.Own == null ? JobConflict(call, cmd!) : (null, null);
                                 // the server's own actions (help, jobs, ask user) start no long concord process: no slot

@@ -129,6 +129,8 @@ window.Concord = window.Concord || {};
   const saidLines = (lines) => lines.map((l) => l.replace(/;?[ ]*undo: concord .*$/, "").replace(/;?[ ]*ledger(?: entry|:)[ ]+(?:[0-9a-f]{12}|written)[ ]*$/i, "")
     .replace(/the lists as they were: .+$/, "Concord kept a copy of the lists as they were.").replace(/^Done [(]change [^)]*[)]:$/, "Done:")
     .replace(/^Undone [0-9][^:]*: /, "Undone: ").replace(/ The undo is change .*$/, "")).filter((l) => l.trim());
+  // the dialog has only Close: the Undo button stands on the page behind it
+  const UNDO_MO2 = "close this message and press Undo on the page, before you open MO2. MO2 then writes its lists again, so after that change it back in MO2 itself.";
   async function result(ctx, title, j, o) {
     if (!j) return null;
     const opt = o || {}, done = j.state === "done";
@@ -252,6 +254,9 @@ window.Concord = window.Concord || {};
   // rollback | failed
   const MB = (b) => b == null ? "" : b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(b < 10 * 1048576 ? 1 : 0)} MB`;
   const UNSAFE = [[/password/i, "password"], [/link|reparse/i, "link"], [/bomb|unpack.*far|times|ratio|entries/i, "bomb"]];
+  // the kinds the CLI names since 0.2.3; an older concord.exe gives only its words (UNSAFE)
+  const UNSAFE_KIND = { escape: "zip-slip", link: "link", bomb: "bomb", password: "password", twice: "twice", name: "name", big: "big" };
+  const TOOL_EXE = { housecarl: "housecarl-mcp.exe", resaver: "resaverpp-cli.exe", ffmpeg: "ffmpeg.exe", pitfalls: "papyrus-pitfalls.exe", wham: "nexus-api-tool.exe" };
   R.install = (r, tool) => {
     if (!r) return null;
     if (r.tool && !r.format) return r; // already the page's shape
@@ -265,7 +270,7 @@ window.Concord = window.Concord || {};
       version: r.version || "", is_mod: !!r.looks_like_mod,
       inside: ((r.holds && r.holds.programs) || []).concat(r.holds ? [r.holds.plugins ? `${r.holds.plugins} plugins` : "", r.holds.meshes ? `${r.holds.meshes} meshes` : "", r.holds.textures ? `${r.holds.textures} textures` : ""] : []).filter(Boolean),
       fingerprint: { state: fp.state === "matched" ? "match" : fp.state === "no-match" ? "nomatch" : fp.state || "skipped", nexus: fp.mod_name ? `${fp.mod_name}${fp.version ? " " + fp.version : ""}` : "", offline: fp.state === "offline" },
-      other: r.found_label ? { tool: r.found_label, name: r.found_tool, exe: r.found_program || r.program || "" } : null,
+      other: r.found_label ? { tool: r.found_label, name: r.found_tool, exe: r.found_program || r.program || TOOL_EXE[r.found_tool] || "its program" } : null,
       old: { version: r.old_version || "the installed copy", kept_as: r.old_kept || `tools\\${label}.old-<time>` },
       error: [r.message].concat(r.notes || []).filter(Boolean).join("\n"),
       profile: r.start && r.start.line ? r.start.line : null, start_ok: r.start ? !!r.start.ok : null, exit_code: r.exit_code,
@@ -276,7 +281,7 @@ window.Concord = window.Concord || {};
     // back (Grok p332: "nothing is installed"), so it is said as a failed install, not as "the old one is back"
     if (r.state === "rollback" && !r.old_kept && !r.installed_exists) { v.state = "failed"; v.first = true; }
     const u = (r.unsafe || [])[0];
-    if (v.state === "unsafe") { v.offending = u ? u.entry : ""; v.reason = u ? ((UNSAFE.find(([re]) => re.test(u.why)) || [])[1] || "zip-slip") : "zip-slip"; v.why = u ? u.why : r.message; }
+    if (v.state === "unsafe") { v.offending = u ? u.entry : ""; v.reason = u ? (UNSAFE_KIND[u.kind] || (UNSAFE.find(([re]) => re.test(u.why)) || [])[1] || "zip-slip") : "zip-slip"; v.why = u ? u.why : r.message; }
     return v;
   };
 
@@ -313,5 +318,5 @@ window.Concord = window.Concord || {};
   // session --list --json
   R.sessions = (o) => ((o && o.sessions) || []).map((s) => Object.assign({}, s, { crashed: s.crashed != null ? s.crashed : /crash|ctd|froze|freeze/i.test(s.ended_note || "") }));
 
-  Object.assign(F, { detail, toast, toastEnd, bestFirst, namesFor, MO2_SHOW, start, runRead, redraw, write, ended, result, ledgerOf, lastJson, firstLine, needsHouseCarl, noHcBadge, lineHtml, HOUSECARL_PAGE, read: R, MB, cachedCall, forgetCall, forgetList });
+  Object.assign(F, { detail, toast, toastEnd, bestFirst, namesFor, MO2_SHOW, start, runRead, redraw, write, ended, result, UNDO_MO2, ledgerOf, lastJson, firstLine, needsHouseCarl, noHcBadge, lineHtml, HOUSECARL_PAGE, read: R, MB, cachedCall, forgetCall, forgetList });
 })(window.Concord);

@@ -180,7 +180,7 @@ public sealed class ClashIndex : IClashSource, IDisposable
     /// <summary>Why the load order left a plugin out.</summary>
     private static string WhyNoHeader(string path)
     {
-        if (!File.Exists(path)) return "The file is missing.";
+        if (!File.Exists(path)) return "Its file is not there: the mod is off or was removed.";
         try { EspHeader.Read(path); }
         catch (Exception e) when (e is InvalidDataException or EndOfStreamException) { return "The file is not a Skyrim plugin, or its start is damaged."; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return CannotOpen(e); }

@@ -166,13 +166,14 @@ public static class GuiFix2Tests
         finally { Clean(t); }
     }
 
-    /// <summary>no-AI re-test A20: Papyrus Pitfalls had no download link, and its row said "download" it from nowhere.</summary>
+    /// <summary>no-AI re-test A20: Papyrus Pitfalls had no download link, and its row said "download" it from nowhere. It is
+    /// public now, so every tool names its page.</summary>
     [Test]
-    public static void A_tool_without_a_public_page_is_not_sent_to_a_download()
+    public static void A_missing_tool_names_its_page()
     {
         var m = ToolFinder.Missing("pitfalls");
-        Assert.Contains("no public download yet", m, "said plainly");
-        Assert.False(m.StartsWith("download", StringComparison.OrdinalIgnoreCase), "no 'download it' without a page: " + m);
+        Assert.Contains("download Papyrus Pitfalls from https://www.nexusmods.com/skyrimspecialedition/mods/204994", m, "its page (public since 0.2.3)");
+        Assert.True(ToolFinder.Known.All(t => t.Page.StartsWith("https://", StringComparison.Ordinal)), "no tool without a page");
         Assert.Contains("nexusmods.com", ToolFinder.Missing("resaver"), "a tool with a page still names it");
     }
 

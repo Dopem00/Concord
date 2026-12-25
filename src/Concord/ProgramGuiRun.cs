@@ -38,8 +38,14 @@ public static partial class Program
          "mo2-list",
          // lane startfresh_1224: workspace fresh / remove-data (--json, --expect)
          "workspace-fresh",
+         // lane takeout: takeout MOD --json (state\takeout\MOD.json)
+         "takeout",
          // lane fix022: fixit files (state\fixit-files.json)
          "fixit-files",
+         // lane wontstart: wontstart (state\wontstart.json), wontstart off
+         "wontstart",
+         // lane nexus1: patches find (state\find-patches.json)
+         "find-patches",
          // the Wave 1-2 cards (lane concord_desktop_wave2_ui): ledger since-good --json / mark-good, eslifier slots / check
          // (state\eslifier-*.json), darkface status / plan --json, itm status --json
          "ledger-since-good", "eslifier-slots", "darkface", "itm-json",
@@ -66,7 +72,9 @@ public static partial class Program
          // decisions\record-clashes.json
          "record-clashes",
          // its "Put mine back" (lane w022-clash-join): clashes fix [--yes | --drop], undone with xfix undo
-         "record-clashes-fix"];
+         "record-clashes-fix",
+         // the "What changed this place?" page (lane place): place NAME / --crash / --save -> state\place.json
+         "place"];
 
     /// <summary>concord status --json (M2): the same facts as one JSON object on stdout, for a window's top bar and its
     /// "Check again": each step's and each card file's last time, the game and SKSE versions of the last DLL check, the

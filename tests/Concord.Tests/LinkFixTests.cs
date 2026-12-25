@@ -427,8 +427,8 @@ public static class LinkFixTests
         var world = World();
         var plan = LinkFix.Plan(Findings(), null, null, new Dictionary<string, string>(), 100, ids => Records(ids, world), null, _ => null, DateTime.Now);
         var r = FixIt.Build(null, null, _ => (null, null), DateTime.Now, ("Save 212 - Lydia.ess", "t", rs), plan);
-        Assert.Equal("save links masters", string.Join(" ", r.Items.Select(i => i.Kind)), "the three steps Concord can do");
-        Assert.Equal("concord fixit links", r.Items[1].Command, "the patch's preview command");
+        Assert.Equal("masters save links", string.Join(" ", r.Items.Select(i => i.Kind)), "the three steps Concord can do");
+        Assert.Equal("concord fixit links", r.Items[2].Command, "the patch's preview command");
         var none = FixIt.Build(null, null, _ => (null, null), DateTime.Now);
         Assert.True(none.Missing.Any(m => m.Contains("broken-link plan")), "says the link plan was not made");
         Assert.Contains("Concord does it", FixIt.Render(r), "the report names the command");

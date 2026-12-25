@@ -32,15 +32,19 @@ public static class NexusLive
     public const string Endpoint = "https://api.nexusmods.com/v2/graphql";
     public const int Batch = 15;
 
+    internal static HttpClient Client() => NexusClient.New("updates", TimeSpan.FromSeconds(90));
+
     /// <summary>POST one query; null after four failed tries. Offline (CONCORD_OFFLINE=1 / --offline, M17): null at once,
     /// no request.</summary>
-    public static string? Http(string query)
+    public static string? Http(string query) => Http(query, Client, Thread.Sleep);
+
+    internal static string? Http(string query, Func<HttpClient> make, Action<TimeSpan> wait)
     {
-        if (Offline.On) return null;
-        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(90) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Concord-updates/1.0");
+        using var client = make();
         for (var attempt = 0; attempt < 4; attempt++)
         {
+            // before every try: Internet can be set to Never while this one waits
+            if (Offline.On) return null;
             try
             {
                 var body = new StringContent(new JsonObject { ["query"] = query }.ToJsonString(), Encoding.UTF8, "application/json");
@@ -49,7 +53,7 @@ public static class NexusLive
                 if (text.TrimStart().StartsWith('{')) return text;
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { }
-            if (attempt < 3) Thread.Sleep(TimeSpan.FromSeconds(5 * (attempt + 1)));
+            if (attempt < 3) wait(TimeSpan.FromSeconds(5 * (attempt + 1)));
         }
         return null;
     }

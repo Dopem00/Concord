@@ -51,11 +51,28 @@ public static class Symptoms
         catch (System.Text.Json.JsonException e) { throw new InvalidDataException($"{file}: not valid JSON ({e.Message})"); }
     }
 
-    /// <summary>The symptom with this id, title or search word; null when none has it.</summary>
+    // small words count for nothing; every way to say no is one word, and so is every kind of NPC
+    private static readonly HashSet<string> Skip = [.. "a an the my me i im is am are be been was were it its she they them their this that these those there here to of in on at with and or but so just some any all one do does doing did will would when while if then".Split(' ')];
+    private static readonly HashSet<string> Not = [.. "not no never none nobody noone cant cannot wont dont doesnt didnt wouldnt isnt arent aint refuse refuses".Split(' ')];
+    private static readonly HashSet<string> Npc = [.. "npc npcs enemy enemies foe foes bandit bandits guard guards follower followers companion companions people everyone everybody someone anyone".Split(' ')];
+
+    /// <summary>A player's sentence as its words without apostrophes and endings: "won't attack" and "not attacking" are the same.
+    /// The window's search (web/full/fixit/symptom.js) has the same rule and lists.</summary>
+    private static HashSet<string> Keys(string said) =>
+        Regex.Split(Regex.Replace(said.ToLowerInvariant(), "['’‘`´]", ""), @"[^\p{L}\p{N}]+").Where(w => w.Length > 0 && !Skip.Contains(w) && !Regex.IsMatch(w, "^h[ei][sm]?$"))
+            .Select(w => Not.Contains(w) ? "not" : Npc.Contains(w) ? "npc"
+                : Regex.Replace(Regex.Replace(Regex.Replace(Regex.Replace(w, "^(.{3,})(?:ing|ed)$", "$1"), "^(.{2,}[^s])s$", "$1"), @"([^aeiou])\1$", "$1"), "^(.{3,})e$", "$1")).ToHashSet();
+
+    /// <summary>The symptom with this id, title or search word, else the only one that has every word said; null when none or
+    /// more than one has.</summary>
     public static Symptom? Find(IEnumerable<Symptom> all, string said)
     {
         said = said.Trim();
-        return all.FirstOrDefault(s => s.Words.Append(s.Id).Append(s.Title).Contains(said, StringComparer.OrdinalIgnoreCase));
+        var list = all.ToList();
+        if (list.FirstOrDefault(s => s.Words.Append(s.Id).Append(s.Title).Contains(said, StringComparer.OrdinalIgnoreCase)) is { } same) return same;
+        var keys = Keys(said);
+        var fit = keys.Count == 0 ? [] : list.Where(s => keys.IsSubsetOf(Keys(string.Join(' ', s.Words.Append(s.Title).Append(s.Describe))))).ToList();
+        return fit.Count == 1 ? fit[0] : null;
     }
 
     // ---------------------------------------------------------------- the checks

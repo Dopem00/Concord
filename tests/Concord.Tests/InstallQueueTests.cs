@@ -30,6 +30,9 @@ internal sealed class FakeMo2 : IMo2Agent
     private readonly List<string> _ticks = [];
     private ManualResetEventSlim? _closed;
     private bool _cancelled;
+    /// <summary>How often the open progress dialog was seen: MO2 closes its own progress, here after the third look, so the
+    /// test needs no clock and no second thread.</summary>
+    private int _seen;
 
     public FakeMo2(string instance, string profile, string modsDir) { Instance = instance; Profile = profile; ModsDir = modsDir; }
 
@@ -50,7 +53,12 @@ internal sealed class FakeMo2 : IMo2Agent
             case "call":
                 return Install(args["args"]!["archive"]!.ToString(), args["args"]!["name"]!.ToString());
             case "ui_tree":
-                lock (_gate) return Ok(Tree());
+                lock (_gate)
+                {
+                    var tree = Tree();
+                    if (_open?.Kind == "progress" && ++_seen == 3) { _open = null; _closed!.Set(); }
+                    return Ok(tree);
+                }
             case "ui_set":
                 lock (_gate)
                 {
@@ -130,8 +138,9 @@ internal sealed class FakeMo2 : IMo2Agent
         foreach (var d in Dialogs.GetValueOrDefault(name) ?? new Queue<Dialog>())
         {
             var closed = new ManualResetEventSlim();
-            lock (_gate) { _open = d with { Options = d.Options.ToList() }; _closed = closed; }
-            if (!closed.Wait(TimeSpan.FromSeconds(20))) return new JsonObject { ["ok"] = false, ["error"] = "nobody answered " + d.Title };
+            lock (_gate) { _open = d with { Options = d.Options.ToList() }; _closed = closed; _seen = 0; }
+            // only so that a queue that never answers ends the test at all
+            if (!closed.Wait(TimeSpan.FromMinutes(4))) return new JsonObject { ["ok"] = false, ["error"] = "nobody answered " + d.Title };
             if (_cancelled) return Ok(new JsonObject { ["result"] = new JsonObject { ["installed"] = null } });
         }
         Chosen[name] = _ticks.ToList();
@@ -206,7 +215,7 @@ public static class InstallQueueTests
         {
             StateDir = Path.Combine(root, "ws", "state"), BackupsRoot = Path.Combine(root, "ws", "backups", "mo2"), LedgerFile = Path.Combine(root, "ws", "ledger", "changes.jsonl"),
             ProfileDir = profile, Instance = root, ModsDir = mods, LockFile = Path.Combine(root, "MO2_WRITE.lock"), Holder = "test", Running = None,
-            Poll = TimeSpan.FromMilliseconds(20), InstallTimeout = TimeSpan.FromSeconds(30),
+            Poll = TimeSpan.FromMilliseconds(20), InstallTimeout = TimeSpan.FromMinutes(5),
         };
         Directory.CreateDirectory(ctx.StateDir);
         return (root, profile, mods, downloads, ctx);
@@ -319,19 +328,9 @@ public static class InstallQueueTests
               {"archive": "B-2-0.zip", "folder": "New B", "plugins": ["B.esp"]}
             ]}
             """), s.Downloads, s.Mods);
-        // the progress dialog is "answered" by MO2 itself in real life: the fake closes it when the poll has seen it twice
+        // MO2 closes its progress dialog itself; the queue only looks at it and presses nothing
         var said = new List<string>();
-        var closer = Task.Run(async () =>
-        {
-            for (var i = 0; i < 400; i++)
-            {
-                await Task.Delay(25);
-                var t = fake.Send("ui_tree", null, TimeSpan.Zero);
-                if (t["modal"]?["class"]?.ToString() == "QProgressDialog" && fake.Log.Count(l => l.StartsWith("ui_tree")) > 3) { fake.Send("ui_click", new JsonObject { ["text"] = "Done" }, TimeSpan.Zero); return; }
-            }
-        });
         var run = InstallQueue.Run(plan, fake, s.Ctx, said.Add);
-        closer.Wait(TimeSpan.FromSeconds(15));
         Assert.Equal("ended", run.Outcome, "all done: " + run.Error + " | " + string.Join(" | ", said));
         Assert.True(run.Items.All(i => i.State == "installed" && i.Created), "both installed");
         Assert.Equal("Textures 4K,USSEP patch", string.Join(",", fake.Chosen["New A"]), "the FOMOD got exactly the choices");

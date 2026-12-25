@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Concord.Core.Update;
+using Concord.Core.Util;
 
 namespace Concord.Core.Steward.Catalog;
 
@@ -180,11 +181,12 @@ public sealed class LiveSource : INexusSource, IDisposable
     public LiveSource(HttpClient? http = null, TimeSpan? gap = null, Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         _ownsHttp = http == null;
-        _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-        if (_ownsHttp) _http.DefaultRequestHeaders.UserAgent.ParseAdd("Concord-catalog/1.0");
+        _http = http ?? NexusClient.New("catalog", TimeSpan.FromSeconds(30));
         _gap = gap ?? TimeSpan.FromMilliseconds(700);
         _delay = delay ?? ((t, c) => Task.Delay(t, c));
     }
+
+    internal HttpClient Client => _http;
 
     public bool ReadsContents => true;
 

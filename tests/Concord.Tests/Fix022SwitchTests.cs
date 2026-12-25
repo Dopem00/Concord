@@ -94,6 +94,32 @@ public static class Fix022SwitchTests
         finally { Directory.Delete(root, true); }
     }
 
+    /// <summary>The missing master that is turned on ("Skyrim won't start": Turn on Better Doors) stood behind the plugin that needs it.</summary>
+    [Test]
+    public static void A_new_plugin_never_stands_behind_one_that_needs_it()
+    {
+        var (root, profile) = Lists("early", "-Better Doors\n+Dark Doors\n", "*Base.esm\n*Road.esp\n*DarkDoors.esp\n*Last.esp\n", "Base.esm\nRoad.esp\nDarkDoors.esp\nLast.esp\n");
+        try
+        {
+            var masters = new Dictionary<string, IReadOnlyList<string>> { ["DarkDoors.esp"] = ["Skyrim.esm", "BetterDoors.esp"], ["BetterDoors.esp"] = ["Skyrim.esm"], ["Last.esp"] = ["BetterDoors.esp"] };
+            Mo2EditPlan On(params string[] plugins) => Mo2Edit.PlanWithPlugins(profile, "Better Doors", true, _ => plugins, _ => null, x => masters.GetValueOrDefault(x));
+            var p = On("BetterDoors.esp", "Extra.esp");
+            Assert.Equal("*Base.esm\n*Road.esp\n*BetterDoors.esp\n*DarkDoors.esp\n*Last.esp\n*Extra.esp\n", Text(p, "plugins.txt"), "before the first that needs it; the other one at the end");
+            Assert.Equal("Base.esm\nRoad.esp\nBetterDoors.esp\nDarkDoors.esp\nLast.esp\nExtra.esp\n", Text(p, "loadorder.txt"), "loadorder.txt the same");
+            Assert.Contains("\"BetterDoors.esp\" stands before \"DarkDoors.esp\", which needs it.", string.Join("|", p.Lines), "says so");
+            // its own master stands behind the one that needs it: after its master, which nothing can put right here
+            masters["BetterDoors.esp"] = ["Last.esp"];
+            Assert.Equal("*Base.esm\n*Road.esp\n*DarkDoors.esp\n*Last.esp\n*BetterDoors.esp\n", Text(On("BetterDoors.esp"), "plugins.txt"), "never before its own master");
+            // listed already, without a tick: it keeps its place, and the preview says that it is the wrong one
+            masters["BetterDoors.esp"] = [];
+            File.WriteAllText(Path.Combine(profile, "plugins.txt"), "*DarkDoors.esp\nBetterDoors.esp\n");
+            p = On("BetterDoors.esp");
+            Assert.Equal("*DarkDoors.esp\n*BetterDoors.esp\n", Text(p, "plugins.txt"), "ticked where it is");
+            Assert.Contains("\"BetterDoors.esp\" stands behind \"DarkDoors.esp\", which needs it", string.Join("|", p.Warnings), "warns");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [Test]
     public static void A_mod_that_is_on_already_still_gets_its_plugins_ticked()
     {

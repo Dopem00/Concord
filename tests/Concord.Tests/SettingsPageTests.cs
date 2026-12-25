@@ -240,6 +240,19 @@ public static class SettingsPageTests
         Assert.Equal(SettingsPage.Line, Find(sb, "Import settings").State & SettingsPage.Line, "a button is no setting");
     });
 
+    /// <summary>0.2.3: 876 help texts of a big list showed the two signs a menu writes for a line break.</summary>
+    [Test]
+    public static void A_menus_line_break_is_one_and_a_path_stays() => With(sb =>
+    {
+        var help = Page(sb)["more"]!.AsObject().Select(m => S(m.Value![0])).ToList();
+        Assert.True(help.Contains("Lights the beacon.\nDefault: on"), "a line break: " + string.Join(" | ", help));
+        Assert.True(help.Any(h => h.Contains(@"meshes\new\rain.nif")), "a folder's name in a file's note is no line break: " + string.Join(" | ", help));
+    }, m =>
+    {
+        m["mods/Beacon/MCM/Config/Beacon_Id/config.json"] = Menu("Beacon_Id", Toggle("bBeaconOn:General", "Beacon on", "ModSettingBool").Replace("\"type\"", "\"help\":\"Lights the beacon.\\\\nDefault: on\",\"type\""));
+        m["mods/Rainfall/SKSE/Plugins/Rainfall.ini"] = "[Main]\n; uses meshes\\new\\rain.nif\nfRainRate = 1.5\n";
+    });
+
     [Test]
     public static void A_change_that_cannot_be_recorded_is_not_written() => With(sb =>
     {

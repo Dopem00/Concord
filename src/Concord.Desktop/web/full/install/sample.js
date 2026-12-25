@@ -42,8 +42,8 @@ window.Concord = window.Concord || {};
     const match = { state: "matched", mod_name: "houseCARL", mod_id: 181738, file: "houseCARL 2.2.3", version: "2.2.3" };
     if (/ffmpeg/i.test(file)) return real(f._installed ? "needs-update" : "check", "ffmpeg", file, { program: "bin/ffmpeg.exe", destination: ROOT + "\\ffmpeg", archive: { path: file, bytes: 96500000, type: "zip", files: 9, unpacked_bytes: 215000000, zone_mark: true }, page: "https://ffmpeg.org/download.html", installed_exists: !!f._installed });
     if (file === V.wrong.file) return real("wrong", name, file, { message: "This is not houseCARL: housecarl-mcp.exe is not in it", looks_like_mod: true, holds: { plugins: 1, skse_dlls: 1, meshes: 40, textures: 61, scripts: 0, programs: [] }, exit_code: 10 });
-    if (file === V.other.file) return real("other", name, file, { found_tool: "resaver", found_label: "ReSaver++", program: "resaverpp-cli.exe", exit_code: 11 });
-    if (file === V.unsafe.file) return real("unsafe", name, file, { unsafe: [{ entry: "..\\..\\concord.exe", why: "a name that leaves the tool's folder" }], exit_code: 12 });
+    if (file === V.other.file) return real("other", name, file, { found_tool: "resaver", found_label: "ReSaver++", found_program: "resaverpp-cli.exe", exit_code: 11 });
+    if (file === V.unsafe.file) return real("unsafe", name, file, { unsafe: [{ kind: "escape", entry: "..\\..\\concord.exe", why: "a name that leaves the tool's folder" }], exit_code: 12 });
     if (file === V.check.file) return real(f._installed ? "needs-update" : fp || f._internetAllow ? "check" : "nonet", name, file, { program: "server/housecarl-mcp.exe", destination: ROOT + "\\houseCARL",
       fingerprint: fp || f._internetAllow ? match : { state: "skipped" }, installed_exists: !!f._installed, exit_code: f._installed ? 14 : 0 });
     return real("wrong", name, file, { message: "Not the tool", holds: { plugins: 0, skse_dlls: 0, meshes: 0, textures: 0, scripts: 0, programs: [] }, exit_code: 10 });

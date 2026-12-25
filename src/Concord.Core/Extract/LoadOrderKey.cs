@@ -12,7 +12,10 @@ namespace Concord.Core.Extract;
 /// (the inventory already hashed the plugins), so computing the key reads almost nothing.</summary>
 public static class LoadOrderKey
 {
-    public static string Compute(Profile profile, VirtualData v, Work.HashCache hashes)
+    public static string Compute(Profile profile, VirtualData v, Work.HashCache hashes) => Hashing.Lines(Lines(profile, v, hashes));
+
+    /// <summary>What the key is made of, a line each: "housecarl VERSION", "plugin *X.esp" (* = on), "order X.esp", "file x.esp HASH".</summary>
+    public static List<string> Lines(Profile profile, VirtualData v, Work.HashCache hashes)
     {
         var lines = new List<string> { "housecarl " + HouseCarlVersion() };
         lines.AddRange(profile.Plugins().Select(p => $"plugin {(p.Active ? "*" : "")}{p.Name}"));
@@ -25,7 +28,7 @@ public static class LoadOrderKey
             if (providers[^1] is { Loose: true } w && new FileInfo(w.FullPath) is { Exists: true } fi)
                 lines.Add($"file {rel} {hashes.Get(w.FullPath, fi.Length, fi.LastWriteTimeUtc.Ticks)}");
         }
-        return Hashing.Lines(lines);
+        return lines;
     }
 
     /// <summary>One plugin's content hash (its winning copy), or null when it is not a loose file.</summary>

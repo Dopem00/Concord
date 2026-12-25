@@ -398,10 +398,10 @@ public static partial class McpServer
         ("perf", "next game") => PerfOnWhat + " for the next game only (it ends when the game exits)",
         ("perf", "off") => "turn Performance mode OFF: stop its watcher and put the game's and the helper programs' cores and priority back",
         ("mo2", "set") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
-            $"CHANGE the MO2 profile's lists: {(Text(own["mod"]) is { } m ? $"the mod '{m}'" : $"the plugin '{Text(own["plugin"])}'")} " +
+            (own["on"]?.GetValueKind() is JsonValueKind.True or JsonValueKind.False ? "turn " : "CHANGE the MO2 profile's lists: ") +
+            $"{(Text(own["mod"]) is { } m ? $"the mod '{m}'" : $"the plugin '{Text(own["plugin"])}'")} " +
             (own["on"]?.GetValueKind() == JsonValueKind.True ? "on" : own["on"]?.GetValueKind() == JsonValueKind.False ? "off"
-                : Text(own["after"]) is { } af ? $"moved after '{af}'" : $"moved before '{Text(own["before"])}'") +
-            " (backed up first; undo in one step; MO2 and the game must be closed)",
+                : Text(own["after"]) is { } af ? $"moved after '{af}'" : $"moved before '{Text(own["before"])}'") + SetLimits,
         ("mo2", "undo") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
             $"UNDO the MO2 change {Text(own["id"])}: put modlist.txt / plugins.txt / loadorder.txt back as they were before it (MO2 and the game must be closed)",
         ("fixit", "links") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
@@ -442,6 +442,27 @@ public static partial class McpServer
             : "write a CLEANED COPY of a save with ReSaver++ - but no single save is named (saves=[\"NAME\"]), so the call will refuse",
         _ => null,
     };
+
+    private const string SetLimits = " (MO2's lists are backed up first; undo works only until you open MO2 again; MO2 and the game must be closed)";
+
+    /// <summary>A change to MO2's lists, looked at before the user is asked: one that cannot be made is refused without a
+    /// question, and the question names the plugin that stops the game afterwards. run: a concord command line to its exit
+    /// code and text. What: the question, null = nothing to ask (Refused says why).</summary>
+    internal static async Task<(string? Refused, string? What)> LookFirst(string what, string[] cmd, Func<string[], Task<(int Code, string Text)>> run)
+    {
+        if (cmd is not ["mo2", "set" or "undo", ..] || !cmd.Contains("--apply")) return (null, what);
+        var open = Concord.Core.Verify.Mo2Change.Game.Append("ModOrganizer").Where(Program.RunningNow().Contains).ToList();
+        if (open.Count > 0) return ($"nothing was changed: {string.Join(", ", open)} is running. Close MO2 and the game first, then call again.", null);
+        var set = cmd[1] == "set";
+        string[] look = [.. cmd.Where(c => c != "--apply"), .. set ? ["--json"] : Array.Empty<string>()];
+        var (code, text) = await run(look);
+        if (code != 0) return ("nothing was changed: " + text.Replace("(finished with warnings - see above)", "").Replace("Preview: nothing has changed yet. ", "").Trim(), null);
+        if (!set) return (null, what);
+        string? stops;
+        try { stops = text.IndexOf('{') is >= 0 and var at ? Text(JsonNode.Parse(text[at..])?["plan"]?["wont_start"]) : null; }
+        catch (JsonException) { stops = "Concord could not look if the game still starts then."; }
+        return (null, stops == null ? what : what.Replace(SetLimits, "") + ". " + stops.TrimEnd('.') + SetLimits);
+    }
 
     private const string PerfOnWhat = "turn Performance mode ON: a hidden watcher gives the game the fast cores and High priority and " +
                                       "moves the listed helper programs to the slow cores while it runs (all put back when it ends)";

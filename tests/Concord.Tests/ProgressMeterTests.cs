@@ -128,6 +128,43 @@ public static class ProgressMeterTests
         finally { RunLog.Jsonl = false; }
     }
 
+    /// <summary>A console that takes no line for a while: every write waits until it is let go.</summary>
+    private sealed class Stuck(StringWriter to) : TextWriter
+    {
+        public readonly ManualResetEventSlim Go = new(false);
+        public int Waiting;
+        public override System.Text.Encoding Encoding => System.Text.Encoding.UTF8;
+        public override void WriteLine(string? s) { Interlocked.Increment(ref Waiting); Go.Wait(); lock (to) to.WriteLine(s); }
+    }
+
+    [Test]
+    public static void A_stall_does_not_print_the_same_line_many_times()
+    {
+        // 0.2.2: after a stall of 1 min 46 s the extract step printed one line 62 times in one second
+        var err = Console.Error;
+        var sw = new StringWriter();
+        var stuck = new Stuck(sw);
+        (RunLog.Jsonl, RunLog.Step) = (true, "extract");
+        var m = new RunLog { Quiet = true }.Part("reading mod data", 4225, "mods");
+        try
+        {
+            Console.SetError(stuck);
+            Thread.Sleep(4500); // the heartbeat is due after 2 s and asked for every 250 ms
+        }
+        finally
+        {
+            stuck.Go.Set();
+            Thread.Sleep(50);
+            m.Dispose();
+            Console.SetError(err);
+            (RunLog.Jsonl, RunLog.Step) = (false, "");
+        }
+        string all;
+        lock (sw) all = sw.ToString();
+        var count = all.Split((char)10).Count(l => l.Contains("reading mod data", StringComparison.Ordinal));
+        Assert.True(count is >= 1 and <= 4, $"one stall, a line or two when it ends: {count}");
+    }
+
     /// <summary>R4: houseCARL 2.2.3 sends nothing inside a housecarl_check call (no notifications/progress for a
     /// progressToken, its to_file written at the end; tested 22 Dec), so between part ends the check gives an "about"
     /// estimate from the parts answered so far, over the processes that run side by side.</summary>

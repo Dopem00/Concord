@@ -14,6 +14,8 @@ public sealed class Mo2EditPlan
     public string? Anchor { get; set; }
     public List<string> Lines { get; set; } = [];
     public List<string> Warnings { get; set; } = [];
+    /// <summary>"The game will not start then: A.esp needs B.esp.": the change leaves a ticked plugin without a master. Null: it does not.</summary>
+    public string? WontStart { get; set; }
     public List<string> Changes { get; set; } = [];
     /// <summary>Each list the plan writes, by its sha256 when the plan read it: Apply refuses (and rolls back) when the
     /// list is no longer that file, so a plan never writes over an edit made after it.</summary>
@@ -127,9 +129,10 @@ public static partial class Mo2Edit
     /// in plain words) when the name is not in the list, the change is not one MO2 allows, or nothing would change.
     /// kind: mod | plugin. on: true / false to turn on / off; else a move: after = it loads after (wins over) the anchor,
     /// before = it loads before (loses to) it. mastersOf: a plugin's masters (null = not known), for the warnings;
-    /// pluginsOfMod: the plugin files a mod folder holds.</summary>
+    /// pluginsOfMod: the plugin files a mod folder holds; elsewhere: where the game still finds one with the mod off
+    /// (PlanWithPlugins), null = nowhere.</summary>
     public static Mo2EditPlan Plan(string profileDir, string kind, string name, bool? on, string? before, string? after,
-        Func<string, IReadOnlyList<string>?>? mastersOf = null, Func<string, IReadOnlyList<string>>? pluginsOfMod = null)
+        Func<string, IReadOnlyList<string>?>? mastersOf = null, Func<string, IReadOnlyList<string>>? pluginsOfMod = null, Func<string, string?>? elsewhere = null)
     {
         if (kind is not ("mod" or "plugin")) throw new InvalidOperationException($"'{kind}': say mod or plugin");
         if (string.IsNullOrWhiteSpace(name)) throw new InvalidOperationException($"name the {kind}");
@@ -139,14 +142,14 @@ public static partial class Mo2Edit
         var anchor = before ?? after;
         var p = new Mo2EditPlan { Kind = kind, Name = name.Trim(), Action = on == true ? "on" : on == false ? "off" : after != null ? "after" : "before", Anchor = anchor?.Trim() };
         if (anchor != null && Same(anchor, name)) throw new InvalidOperationException($"\"{name}\" cannot move next to itself");
-        return kind == "mod" ? PlanMod(profileDir, p, on, after != null, mastersOf, pluginsOfMod) : PlanPlugin(profileDir, p, on, after != null, mastersOf);
+        return kind == "mod" ? PlanMod(profileDir, p, on, after != null, mastersOf, pluginsOfMod, elsewhere) : PlanPlugin(profileDir, p, on, after != null, mastersOf);
     }
 
     private static InvalidOperationException Already(string mod, bool on) => new($"the mod \"{mod}\" is already {(on ? "on" : "off")}: nothing to change");
 
     /// <param name="maySit">a mod whose tick box is right already is no refusal: its plugins may still change</param>
     private static Mo2EditPlan PlanMod(string profileDir, Mo2EditPlan p, bool? on, bool after, Func<string, IReadOnlyList<string>?>? mastersOf,
-        Func<string, IReadOnlyList<string>>? pluginsOfMod, bool maySit = false)
+        Func<string, IReadOnlyList<string>>? pluginsOfMod, Func<string, string?>? elsewhere = null, bool maySit = false)
     {
         var file = Path.Combine(profileDir, "modlist.txt");
         if (!File.Exists(file)) throw new InvalidOperationException($"no modlist.txt in {profileDir}: not an MO2 profile folder");
@@ -173,12 +176,15 @@ public static partial class Mo2Edit
             if (!on.Value && plugins.Count > 0)
             {
                 var ticked = TickedPlugins(profileDir);
-                var gone = plugins.Where(x => ticked.Contains(x)).ToList();
+                var stay = plugins.Where(x => ticked.Contains(x) && elsewhere?.Invoke(x) != null).ToList();
+                foreach (var x in stay) p.Lines.Add(Stays(x, elsewhere!(x)!));
+                var gone = plugins.Where(x => ticked.Contains(x) && !stay.Contains(x)).ToList();
                 if (gone.Count > 0)
                 {
                     p.Warnings.Add($"Its plugin{(gone.Count > 1 ? "s" : "")} {Names(gone)} {(gone.Count > 1 ? "are" : "is")} ticked: the game will not find {(gone.Count > 1 ? "them" : "it")} while the mod is off, and MO2 unticks {(gone.Count > 1 ? "them" : "it")} when it next starts.");
                     var needs = Dependents(ticked, gone, mastersOf);
-                    if (needs.Count > 0) p.Warnings.Add($"These ticked plugins need {(gone.Count > 1 ? "them" : "it")} as a master, and the game will not start without {(gone.Count > 1 ? "them" : "it")}: {Names(needs)}.");
+                    p.WontStart = WontStart(needs, gone, mastersOf);
+                    if (needs.Count > 0) p.Warnings.Insert(0, $"These ticked plugins need {(gone.Count > 1 ? "them" : "it")} as a master, and the game will not start without {(gone.Count > 1 ? "them" : "it")}: {Names(needs)}.");
                 }
             }
             if (on.Value && plugins.Count > 0)
@@ -227,13 +233,14 @@ public static partial class Mo2Edit
             p.Lines.Add($"{(on.Value ? "Tick" : "Untick")} the plugin \"{p.Name}\" (its tick box in MO2's right pane).");
             p.Changes.Add("plugins.txt");
             var tickedNow = TickedPlugins(profileDir);
-            if (!on.Value && Dependents(tickedNow, [p.Name], mastersOf) is { Count: > 0 } needs)
+            if (!on.Value && Dependents(tickedNow, [p.Name], mastersOf) is { Count: > 0 } needs && (p.WontStart = WontStart(needs, [p.Name], mastersOf)) != null)
                 p.Warnings.Add($"These ticked plugins need it as a master, and the game will not start without it: {Names(needs)}.");
             if (on.Value && mastersOf?.Invoke(p.Name) is { } masters)
             {
                 var all = Plugins(profileDir).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var missing = masters.Where(m => !tickedNow.Contains(m) && !HcCheck.BaseMasters.Contains(m, StringComparer.OrdinalIgnoreCase)
                                                  && !IsImplicit(m, all)).ToList();
+                if (missing.Count > 0) p.WontStart = $"The game will not start then: \"{p.Name}\" needs {Names(missing)}, and your list does not load {(missing.Count > 1 ? "them" : "it")}.";
                 if (missing.Count > 0) p.Warnings.Add($"It needs {Names(missing)} as {(missing.Count > 1 ? "masters" : "a master")}, and {(missing.Count > 1 ? "they are" : "it is")} not ticked: the game will not start until {(missing.Count > 1 ? "they are" : "it is")}.");
             }
         }
@@ -293,12 +300,27 @@ public static partial class Mo2Edit
     private static HashSet<string> TickedPlugins(string profileDir) =>
         Mo2Change.ReadPlugins(Path.Combine(profileDir, "plugins.txt")).Where(x => x.On).Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Every ticked plugin that cannot load without these: who needs one of them, then who needs that one, until
+    /// nobody new comes (as TakeOut counts them for the page).</summary>
     private static List<string> Dependents(ISet<string> ticked, IReadOnlyList<string> gone, Func<string, IReadOnlyList<string>?>? mastersOf)
     {
-        if (mastersOf == null) return [];
+        var found = new List<string>();
+        if (mastersOf == null) return found;
         var g = gone.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return ticked.Where(t => !g.Contains(t) && mastersOf(t) is { } m && m.Any(g.Contains)).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
+        while (ticked.Where(t => !g.Contains(t) && mastersOf(t) is { } m && m.Any(g.Contains)).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList() is { Count: > 0 } more)
+        {
+            found.AddRange(more);
+            g.UnionWith(more);
+        }
+        return found;
     }
+
+    /// <summary>A plugin of a mod that goes off, but that the game still finds somewhere else.</summary>
+    private static string Stays(string plugin, string where) => $"\"{plugin}\" stays ticked: {where} has a plugin of that name too, and the game uses that one then.";
+
+    /// <summary>needs: ticked plugins that stay on; gone: what goes off, of which only the ones they need are named.</summary>
+    private static string? WontStart(IReadOnlyList<string> needs, IReadOnlyList<string> gone, Func<string, IReadOnlyList<string>?>? mastersOf) => needs.Count == 0 ? null
+        : $"The game will not start then: {Names(needs)} {(needs.Count > 1 ? "need" : "needs")} {Names([.. gone.Where(g => needs.Any(n => mastersOf!(n)!.Any(m => Same(m, g))))])}.";
 
     private static string Names(IReadOnlyList<string> names) =>
         string.Join(", ", names.Take(8).Select(n => $"\"{n}\"")) + (names.Count > 8 ? $" and {names.Count - 8} more" : "");
@@ -312,7 +334,7 @@ public static partial class Mo2Edit
         sb.AppendLine($"- Files: {string.Join(", ", p.Changes)} in the profile folder; every other line stays as it is.");
         sb.AppendLine(applied
             ? $"- Undo: concord mo2 undo {id} (puts the lists back as they were, while nothing else has changed them since)."
-            : "- Concord keeps a copy of the lists first, writes the ledger and can undo it in one step. MO2 and the game must be closed.");
+            : "- Concord keeps a copy of the lists first and writes the ledger. Undo works only until you open MO2 again. MO2 and the game must be closed.");
         return sb.ToString();
     }
 
@@ -343,13 +365,13 @@ public static partial class Mo2Edit
             if (Mo2Change.PutBack(stateDir, ledgerFile, s, running, source, now, e) is var said && said != e) throw said;
             throw;
         }
-        var d = Mo2Change.Check(s, running);
+        var d = Mo2Change.Check(s, running, p.Files);
         if (d.Errors.Count > 0)
         {
             Mo2Change.Rollback(stateDir, ledgerFile, s, running, source, now);
             throw new InvalidOperationException("not changed (the lists are back as they were): " + string.Join("; ", d.Errors));
         }
-        Mo2Change.End(stateDir, ledgerFile, s, running, source, false, now);
+        Mo2Change.End(stateDir, ledgerFile, s, running, source, false, now, p.Files);
         return s;
     }
 

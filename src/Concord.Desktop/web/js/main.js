@@ -29,9 +29,17 @@ window.Concord = window.Concord || {};
     ["jobs", "&#x23F3;", "Running"]
   ];
   // of the full version's screens (plug.js), the ones shown below without opening a group
-  const FRONT = ["full/fixit", "full/switch", "card/recordclashes", "full/allsettings"];
+  const FRONT = ["full/wontstart", "full/fixit", "full/switch", "card/recordclashes", "full/allsettings"];
 
+  // the checks of the open list: Home, the cards and what is due do not go by one of a list that was open before
+  // app.others: what still runs for such a list. The Running number and the notice count it, and the list is not changed under it
+  async function jobsHere() {
+    const all = await app.a.jobs();
+    app.others = all.filter((j) => j.elsewhere && j.state === "running");
+    return all.filter((j) => !j.elsewhere);
+  }
   function running() { return (app.jobs || []).filter((j) => j.state === "running"); }
+  function runningAll() { return running().concat(app.others || []); }
 
   function topBar() {
     const st = app.status, ws = app.info && app.info.workspace;
@@ -39,7 +47,7 @@ window.Concord = window.Concord || {};
     const counts = st && st.mods ? ` &middot; ${C.util.n(st.mods)} mods${st.plugins ? ` &middot; ${C.util.n(st.plugins)} plugins` : ""}` : "";
     const last = st && st.steps && st.steps.length ? st.steps.map((s) => s.at).filter(Boolean).sort().pop() : null;
     const facts = [last ? `Checked ${when(last, app.now())}` : "Not checked yet", st && st.runtime ? `Skyrim ${esc(st.runtime)}` : "", st && st.skse ? `SKSE ${esc(st.skse)}` : ""].filter(Boolean).join(" &middot; ");
-    const r = running().length;
+    const r = runningAll().length;
     return `<div class="top">
       <a class="chip" href="#settings" title="Change profile"><span class="dot"></span>${esc(profile)}${counts}</a>
       <span class="muted small" data-part="checked">${facts}</span>
@@ -217,7 +225,11 @@ window.Concord = window.Concord || {};
     ctx.missed = null;
     $$("details", root).forEach((d) => { if (d.querySelector(".livelog")) d.addEventListener("toggle", () => { app.logOpen = d.open; }); });
     const lg = $(".livelog", root); if (lg) lg.scrollTop = lg.scrollHeight;
-    if (!o.keepScroll && !o.keepCtx) { const c = $("#content"); if (c) c.focus({ preventScroll: true }); }
+    if (!o.keepScroll && !o.keepCtx) {
+      const c = $("#content"), at = name === "settings" && parts[0] === "tools" && $('[data-part="tools-panel"]');
+      if (c) c.focus({ preventScroll: true });
+      if (at) at.scrollIntoView({ block: "start" });
+    }
   }
 
   // ---------- the page that is still loading ----------
@@ -327,26 +339,26 @@ window.Concord = window.Concord || {};
     const e = app.ended;
     if (!e) return "";
     const bad = e.state === "failed";
-    return `<div data-part="check-ended"${bad ? ' role="alert"' : ""}><p>${bad ? "&#x2716;" : e.state === "stopped" ? "&#x25A0;" : "&#x2714;"} <b>${esc(e.title)}: ${bad ? "did not finish" : e.state === "stopped" ? "stopped" : "finished"}.</b>${e.say ? ` ${esc(e.say)}.` : ""}</p>
+    return `<div data-part="check-ended"${bad ? ' role="alert"' : ""}><p>${bad ? "&#x2716;" : e.state === "stopped" ? "&#x25A0;" : "&#x2714;"} <b>${esc(e.title)}: ${bad ? "did not finish" : e.state === "stopped" ? "stopped" : "finished"}.</b>${e.say ? ` ${esc(e.say.replace(/\.$/, ""))}.` : ""}</p>
       <div class="row">${bad || e.left ? `<a href="#jobs">${bad ? "What happened" : "What was left out"}</a>` : "<span></span>"}<button class="btn ghost" data-action="ended-close">Close</button></div></div>`;
   }
   function drawToast() {
     drawChecking();
     let t = $("#runtoast");
-    const r = running()[0];
+    const r = runningAll()[0];
     const p = parse();
     // the Running page and the wizard's Checking page show the same bars themselves (test_noai finding 22)
     const onJobs = p.name === "jobs" || (p.name === "setup" && p.parts[0] === "checking");
     if (onJobs) app.ended = null;
-    if ((!r && !app.ended) || onJobs || ui.modalOpen()) { if (t) t.remove(); return; }
+    if ((!r && !app.ended && !app.looks) || (onJobs && !(app.looks && !r)) || ui.modalOpen()) { if (t) t.remove(); return; }
     if (!t) { t = document.createElement("div"); t.id = "runtoast"; t.className = "toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
     // a good end goes by itself, one that did not finish stays until it is read
     const e = app.ended;
     if (e && !e.at) { e.at = Date.now(); if (e.state === "done" && !e.left) setTimeout(() => { if (app.ended === e) { app.ended = null; drawToast(); } }, 8000); }
-    if (!r) { t.innerHTML = endedHtml(); return; }
+    if (!r) { t.innerHTML = endedHtml() + (app.looks ? `<p data-part="looks-first">&#x23F3; The check is about to start: Concord looks at your tools first.</p>` : ""); return; }
     const pct = ui.jobPct(r);
     const steps = r.steps.filter((s) => s.state === "running" || (s.state === "wait" && s.waiting));
-    t.innerHTML = `${endedHtml()}<div class="row"><b>&#x23F3; ${esc(r.title)}</b><span class="muted">${ui.jobPctText(r)}</span></div><div class="bar inline"><i data-pct="${pct}"></i></div>
+    t.innerHTML = `${endedHtml()}<div class="row"><b>&#x23F3; ${esc(r.title)}</b>${r.elsewhere ? ` <span class="muted">(another list)</span>` : ""}<span class="muted">${ui.jobPctText(r)}</span></div><div class="bar inline"><i data-pct="${pct}"></i></div>
       <div class="row"><span class="muted">${app.stopping[r.id] ? "Stopping&hellip; the current item finishes first" : steps.length ? steps.map((s) => s.waiting ? `${esc(s.label)}: ${esc(ui.waitWords(s))}` : `${esc(s.label)}, ${esc(ui.runningWords(s))}`).join("<br>") : "starting"}</span><a href="#jobs">Details</a></div>`;
     applyBars(t);
   }
@@ -370,6 +382,8 @@ window.Concord = window.Concord || {};
 
   // the exact file of each Fix it step (0.2.2): asks for the pages named in the steps
   const isFixFiles = (a) => a[0] === "fixit" && a[1] === "files";
+  // Find patches (0.2.3): patches between the picked mods
+  const isFindPatches = (a) => a[0] === "patches" && a[1] === "find";
   // Install it for me (0.2.2): its own dialog asked and named the download, so its answer has to reach the run
   const isToolGet = (a) => a[0] === "tools" && a[1] === "get";
 
@@ -377,8 +391,8 @@ window.Concord = window.Concord || {};
   async function gate(plan, opts) {
     const o = opts || {};
     const internet = app.settings.internet || "ask";
-    const updates = hasStep(plan, isUpdates), facts = hasStep(plan, isFacts), catalog = hasStep(plan, isCatalog), lookup = hasStep(plan, isLookup), files = hasStep(plan, isFixFiles), get = hasStep(plan, isToolGet);
-    if (!updates && !facts && !catalog && !lookup && !files && !get) return { online: false };
+    const updates = hasStep(plan, isUpdates), facts = hasStep(plan, isFacts), catalog = hasStep(plan, isCatalog), lookup = hasStep(plan, isLookup), files = hasStep(plan, isFixFiles), patches = hasStep(plan, isFindPatches), get = hasStep(plan, isToolGet);
+    if (!updates && !facts && !catalog && !lookup && !files && !patches && !get) return { online: false };
     // Never wins over a yes from a dialog that was still open when the setting changed: nothing is downloaded
     if (get && internet === "never") return { online: false };
     if (o.online != null) return { online: o.online };
@@ -389,6 +403,7 @@ window.Concord = window.Concord || {};
     if (catalog) return askNexus("catalog");
     if (lookup) return askNexus("lookup");
     if (files) return askNexus("files");
+    if (patches) return askNexus("patches");
     if (!updates) { const f = await factsStale(); if (!f.stale) return { online: false }; return askNexus("facts", f.nx); }
     return askNexus("updates");
   }
@@ -407,6 +422,12 @@ window.Concord = window.Concord || {};
         <ul><li>What is sent: the Nexus numbers of those pages. No account, no key, nothing about your PC or your list.</li>
           <li>How: straight to api.nexusmods.com, up to 15 pages in one request. The answers are kept for a day.</li>
           <li>If you say Not now, nothing is asked: Concord uses the file lists it saved before, with their date, when it has them.</li></ul>`
+      : kind === "patches"
+      ? `<h2 id="modal-title">Ask Nexus for patches?</h2>
+        <p>Concord looks on Nexus for files that make the mods you picked work together. It downloads nothing.</p>
+        <ul><li>What is sent: the names and Nexus numbers of the mods you picked. No account, no key, nothing about your PC or the rest of your list.</li>
+          <li>How: straight to api.nexusmods.com, about a dozen requests (24 at most, more only when Nexus does not answer one), 3 seconds apart. The answers are kept for a day.</li>
+          <li>If you say Not now, nothing is asked: Concord looks on this PC and uses the answers it saved before, when it has them.</li></ul>`
       : kind === "catalog"
       ? `<h2 id="modal-title">Ask Nexus for the saved pages?</h2>
         <p>Refreshing the saved Nexus pages asks Nexus again for the pages Concord already holds, so their files and dates are current.</p>
@@ -448,7 +469,7 @@ window.Concord = window.Concord || {};
     if (!g) { if (!(opts && opts.fromStart)) C.B.toast("Nothing was started: the Internet question was closed without an answer."); return null; }
     try {
       const r = await app.a.run(plan, { online: g.online, tokens: (opts && opts.tokens) || null });
-      app.jobs = await app.a.jobs();
+      app.jobs = await jobsHere();
       if (opts && opts.tell) { app.ended = null; app.tell.add(r.job_id); noteEnd(app.jobs.find((j) => j.id === r.job_id)); }
       drawToast();
       refreshTop();
@@ -530,8 +551,10 @@ window.Concord = window.Concord || {};
   async function checkAfterLook(make, opts) {
     if (looksFirst) { C.B.toast("One moment: Concord is about to start."); return null; }
     looksFirst = true;
+    // that look takes a moment on a slow disk: past half a second the window says what it waits for
+    const say = setTimeout(() => { app.looks = true; drawToast(); }, 500);
     let plan;
-    try { await freshTools(); plan = make(); } finally { looksFirst = false; }
+    try { await freshTools(); plan = make(); } finally { looksFirst = false; clearTimeout(say); if (app.looks) { app.looks = false; drawToast(); } }
     return startPlan(plan, opts);
   }
 
@@ -555,8 +578,8 @@ window.Concord = window.Concord || {};
     if (left && !names.includes("hccheck")) names = names.concat("hccheck");
     if (names.includes("hccheck") && (unread() || missing === "records" || (left && left.job.steps.some((s) => (s.args || [])[0] === "records" && s.state !== "done"))) && !names.includes("records")) names = names.flatMap((s) => s === "hccheck" ? ["records", s] : [s]);
     if (unread() && !names.includes("extract")) names = ["extract"].concat(names);
-    // Fix it reads the crash and the SKSE check: with them it is filled too, instead of "Not made yet" after a full check
-    if (names.includes("crashes") || names.includes("dlls")) names = names.filter((s) => s !== "fixit").concat("fixit", "health-plan");
+    // Fix it reads the crash check, the SKSE check and the masters: with them it is filled too, instead of "Not made yet" after a full check
+    if (["crashes", "dlls", "deps", "extract"].some((s) => names.includes(s))) names = names.filter((s) => s !== "fixit").concat("fixit", "health-plan");
     return { title: next && next.length ? "Check again" : "Full check", steps: names.map((s) => ({ id: s, label: STEP_LABEL[s] || s, args: STEP_ARGS[s] || [s] })) };
   }
 
@@ -622,7 +645,7 @@ window.Concord = window.Concord || {};
       if (K.houseCarlMissing({ setup: app.setup })) {
         const off = C.noHc.isOff(app.setup);
         ui.openModal(`<h2 id="modal-title">The plugin check cannot run</h2><p data-part="hc-gone">${off ? "houseCARL is switched off (Do not use houseCARL)." : "Concord does not find houseCARL on this PC any more."} The other checks work without it. Settings &gt; Tools Concord uses is the place to change that.</p>
-          <div class="row end"><button class="btn ghost" data-safe data-action="close-modal">Close</button><a class="btn primary" href="#settings">Settings</a></div>`);
+          <div class="row end"><button class="btn ghost" data-safe data-action="close-modal">Close</button><a class="btn primary" href="#settings/tools">Settings</a></div>`);
         return null;
       }
       return startPlan({ title: "Plugin check", steps: j ? C.noHc.againSteps(j) : [] }, { tell: true });
@@ -704,7 +727,7 @@ window.Concord = window.Concord || {};
     // tips and Concord in Codex are read again on their next open
     if (d && d.job && d.job.state !== "running") { if (C.B && C.B.forgetSetup) C.B.forgetSetup(); if (C.full && C.full.forgetCall) C.full.forgetCall(); }
     if (d && d.job) { noteEnd(d.job); if (d.job.state !== "running" && d.job.steps.some((s) => s.note)) onChanged(); }   // "No saves yet" writes no file the page would hear about
-    app.jobs = await app.a.jobs();
+    app.jobs = await jobsHere();
     if (d && d.job && d.job.state !== "running" && (d.job.steps || []).some((s) => (s.args || [])[0] === "tools")) freshTools().then(() => { if (parse().name === "home") onChanged(); });
     for (const id of Object.keys(app.stopping)) if (!app.jobs.some((j) => j.id === id && j.state === "running")) delete app.stopping[id];
     if (app.cleanJob && d.job.id === app.cleanJob && ui.modalOpen()) {
@@ -718,6 +741,8 @@ window.Concord = window.Concord || {};
       if (parse().name === "jobs" && !ui.modalOpen()) render({ keepScroll: true, keepCtx: app.ctx });
       // Home's last line says what the check did, also when no result changed (a check that failed or was stopped)
       else if (parse().name === "home" && !ui.modalOpen() && d && d.job && d.job.state !== "running" && $('[data-part="cards"]')) render({ keepScroll: true });
+      // the page that started this check is gone (the window replaced it), so nobody else draws its result on a page of the full version
+      else if (parse().name === "full" && !ui.modalOpen() && d && d.job && d.job.takenOver && d.job.state !== "running") render({ keepScroll: true });
       else { drawToast(); refreshTop(); }
     }, 250);
   }
@@ -742,8 +767,10 @@ window.Concord = window.Concord || {};
     const go = (h) => { if (location.hash === "#" + h) return render(); location.hash = "#" + h; };
     if (!o.instance || o.same) { if (o.route && app.info.workspace) { ui.closeModal(); await go(o.route); } return; }
     // a check belongs to the list it was started on: never change the list under it
-    if (running().length) {
-      ui.openModal(`<h2 id="modal-title">Concord is still checking</h2><p data-part="open-later">Concord is still checking ${esc((app.info.workspace && app.info.workspace.profile) || "your list")}. When it is done, press the button in Mod Organizer again for ${esc(o.profile)}.</p>
+    const still = (await app.a.jobs()).filter((j) => j.state === "running" && C.checksList(j));
+    if (still.length) {
+      const which = still.some((j) => !j.elsewhere) ? (app.info.workspace && app.info.workspace.profile) || "your list" : "another list";
+      ui.openModal(`<h2 id="modal-title">Concord is still checking</h2><p data-part="open-later">Concord is still checking ${esc(which)}. When it is done, press the button in Mod Organizer again for ${esc(o.profile)}.</p>
         <div class="row end"><button class="btn" data-safe data-action="close-modal">Close</button></div>`);
       return;
     }
@@ -802,7 +829,7 @@ window.Concord = window.Concord || {};
     splashWait("Concord's notes on your list (concord status and setup)");
     if (app.info.workspace) await Promise.all([loadStatus(), loadSetup()]);
     splashWait("the list of running checks");
-    app.jobs = await app.a.jobs();
+    app.jobs = await jobsHere();
     splashWait("the first page (it asks concord.exe what it found)");
     await render();
     up = true;
@@ -814,7 +841,7 @@ window.Concord = window.Concord || {};
     // for the person's first check (several minutes; rctest1221)
     // and for the answer to "Concord already knows this list"
     const checkOnStart = async () => {
-      if (!(app.info.workspace && app.settings.check_on_start && !running().length && app.status && dueNext() && !unread())) return;
+      if (!(app.info.workspace && app.settings.check_on_start && !runningAll().length && app.status && dueNext() && !unread())) return;
       await freshTools();
       if (dueNext()) startPlan(fullPlan({ start: true }), { fromStart: true });
     };

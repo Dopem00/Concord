@@ -29,6 +29,7 @@ public static class CommandLineTests
         new(["bisect", "--good", "1", "--bad", "2", "--symptom", "a crash"]),
         new(["nexus"]), new(["nexus", "--refresh"]), new(["nexus", "find-file", "A Patch.esp"]), new(["nexus", "dependents", "12604"]), new(["nexus", "dependents", "12604", "--max-pages", "25"]),
         new(["crashes"]), new(["crashes", "verdict", "1", "fixed"]),
+        new(["takeout", "Some Mod", "--json"]), new(["takeout", "Some Mod", "--json", "--save", "Save 212"]), new(["takeout", "Some Mod", "--json", "--no-save"]),
         new(["saves"]), new(["saves", "list"]), new(["saves", "Save 212"]), new(["saves", "clean", "Save 212", "--yes"]),
         new(["ledger", "show"]), new(["ledger", "import", "--mo2", "--dry-run"]), new(["ledger", "import", "--mo2"]), new(["ledger", "record", "--kind", "setting", "--what", "a change", "--source", "user", "--why", "a test"]),
         new(["ignore", "list"]), new(["ignore", "add", "Some Mod"]), new(["ignore", "remove", "Some Mod"]),
@@ -42,7 +43,7 @@ public static class CommandLineTests
         new(["devbench", "status", "--json"]), new(["devbench", "run", "a-test", "--json", "--set", "a=1"], Game),
         new(["perf", "status", "--json"]), new(["perf", "explain"]), new(["perf", "on", "--until-exit", "--elevated"], Game), new(["perf", "off"], Game), new(["perf", "ab", "--log", "x.csv", "--arm", "A", "--note", "n"], Game),
         new(["test", "plan"]), new(["test", "export"]),
-        new(["patches", "local"]), new(["patches", "pool"]), new(["patches", "fomod"]), new(["patches", "facts", "--out", "facts-1.json"]),
+        new(["patches", "local"]), new(["patches", "find", "Mod A", "Mod B"]), new(["patches", "find", "Mod A", "Mod B", "--refresh"]), new(["patches", "pool"]), new(["patches", "fomod"]), new(["patches", "facts", "--out", "facts-1.json"]),
         new(["patches", "age", "--facts", "{ws}\\state\\facts-1.json", "--master", "A.esp", "--out", "age-1.json"]), new(["patches", "compare", "--current", "s.json"]),
         new(["patches", "search", "--pair", "A.esp=12=Mod A", "--pair", "B.esp=34=Mod B"]), new(["patches", "candidates", "build"]),
         new(["patches", "candidates", "mark", "candidates.json", "--pair", "A.esp", "B.esp", "--file", "P.esp", "--status", "verified", "--by", "you (Concord Desktop)", "--what", "a test", "--evidence", "https://www.nexusmods.com/skyrimspecialedition/mods/12"]),
@@ -56,7 +57,7 @@ public static class CommandLineTests
         new(["connect", "codex", "--part", "server", "--dry-run", "--json"]), new(["connect", "codex", "--part", "guide", "--agents-note", "--dry-run", "--json"]), new(["connect", "claude-code", "--part", "server", "--replace", "--dry-run", "--json"]), new(["connect", "codex", "--part", "guide", "--undo", "--dry-run", "--json"]), new(["connect", "claude-desktop", "--print"]),
         new(["connect", "codex", "--part", "server", "--yes", "--json"], "changes an AI app's settings"),
         // 0.2.1's commands
-        new(["lightid"]), new(["lightid", "--json"]), new(["health"]), new(["health", "--json"]), new(["health", "plan", "--json"]),
+        new(["lightid"]), new(["lightid", "--json"]), new(["place", "Riverwood", "--json"]), new(["place", "5,-3", "--world", "Skyrim", "--json"]), new(["place", "--crash", "--json"]), new(["place", "--save", "--json"]), new(["health"]), new(["health", "--json"]), new(["health", "plan", "--json"]),
         new(["logs", "check"]), new(["logs", "fix", "papyrus-on"]), new(["logs", "fix", "papyrus-off"]),
         new(["ledger", "since-good", "--json"]), new(["ledger", "since-good", "--json", "--since", "good"]), new(["ledger", "mark-good"]), new(["ledger", "mark-good", "--note", "a test"]),
         new(["ledger", "repair", "--notes", "{notes}", "--dry-run"]), new(["ledger", "repair", "--notes", "{notes}"]),
@@ -69,6 +70,7 @@ public static class CommandLineTests
         new(["crash", "loop", "status", "--json"]), new(["crash", "loop", "plan", "--json"]), new(["crash", "loop", "verify", "--json", "--sessions", "3"]), new(["crash", "loop", "checkin", "--json", "--note", "a test"]),
         new(["bisect", "cell", "status", "--json"]), new(["bisect", "cell", "init", "--cell", "Tamriel:5,-1", "--candidates", "A.esp;B.esp"]), new(["bisect", "cell", "record", "--verdict", "clean"]), new(["bisect", "cell", "abort"]),
         new(["crash", "loop", "track", "--crash-log", "crash-2026-12-22-21-04-11.log", "--fix", "a test"]),
+        new(["wontstart", "--json"]), new(["wontstart", "off", "--plugin", "A.esp", "--json"]), new(["wontstart", "off", "--needs", "B.esm", "--apply", "--sha", "3f9a1c5e7b2d4860"]),
         new(["fixit"]), new(["fixit", "files"]), new(["fixit", "files", "--refresh"]), new(["fixit", "links", "--json"]), new(["fixit", "links", "--apply"]), new(["fixit", "changes", "--json"]), new(["fixit", "undo", "20261222-120000-a1b2"]), new(["fixit", "undo", "20261222-120000-a1b2", "--apply"]),
         new(["mo2", "status"]), new(["mo2", "check"]), new(["mo2", "changes", "--json"]), new(["mo2", "list", "--json"]), new(["mo2", "set", "--mod", "Some Mod", "--off", "--with-plugins", "--json"]), new(["mo2", "set", "--mod", "Some Mod", "--on"]), new(["mo2", "set", "--mod", "Some Mod", "--off", "--apply"]),
         new(["mo2", "set", "--plugin", "A.esp", "--before", "B.esp"]), new(["mo2", "set", "--plugin", "A.esp", "--after", "B.esp"]), new(["mo2", "undo", "20261222-120000-a1b2"]), new(["mo2", "undo", "20261222-120000-a1b2", "--apply"]),
@@ -266,7 +268,7 @@ public static class CommandLineTests
         // 0.2.1's commands as concord.exe itself lists them (Program.Subcommands): in one of the two tables
         var program = File.ReadAllText(Path.Combine(Repo()!, "src", "Concord", "Program.cs"));
         var all = pairs.Concat(OutsideTheWindow.Select(r => (Cmd: r.Args[0], Sub: (string?)r.Args[1]))).ToHashSet();
-        foreach (var cmd in new[] { "navmesh", "plugin", "mo2", "fixit", "itm", "redo", "logs", "installs", "xfix", "eslifier", "darkface", "recipe", "crash", "health", "hotkeys", "settings" })
+        foreach (var cmd in new[] { "navmesh", "plugin", "mo2", "fixit", "wontstart", "itm", "redo", "logs", "installs", "xfix", "eslifier", "darkface", "recipe", "crash", "health", "hotkeys", "settings" })
         {
             var list = Regex.Match(program, $@"\[""{cmd}""\] = \[([^\]]*)\]");
             Assert.True(list.Success, $"Program.cs lists {cmd}'s subcommands");

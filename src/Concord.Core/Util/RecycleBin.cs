@@ -84,7 +84,7 @@ public static class RecycleBin
         : !Directory.Exists(path) ? null
         : Directory.EnumerateFileSystemEntries(path, "*", SearchOption.AllDirectories).FirstOrDefault(p => p.Length > LongestPath);
 
-    private const int LongestPath = 259;
+    internal const int LongestPath = 259;
 
     private static long Size(string path) => File.Exists(path) ? new FileInfo(path).Length
         : !Directory.Exists(path) ? 0

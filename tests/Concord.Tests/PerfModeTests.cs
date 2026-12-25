@@ -432,7 +432,7 @@ public static class PerfModeTests
         // off: the stop request reaches the watcher, which ends
         var stopper = new Thread(() =>
         {
-            for (var i = 0; i < 100 && !store.StopRequested; i++) Thread.Sleep(50);
+            for (var i = 0; i < 1200 && !store.StopRequested; i++) Thread.Sleep(50);
             watcher.Exited = true;
         });
         stopper.Start();

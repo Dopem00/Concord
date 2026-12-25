@@ -25,7 +25,7 @@ window.Concord = window.Concord || {};
 
   function preview(scope, p, ticks) {
     const goes = p.goes || [], stays = p.stays || [], blockers = p.blockers || [];
-    if (p.refused || !goes.length) return `<h2 id="modal-title">${TITLE[scope]}</h2><p data-part="own-refused">${esc(p.refused || "Concord keeps nothing here that it could clear.")}</p><div class="row end">${close}</div>`;
+    if (p.refused || !goes.length) return `<h2 id="modal-title">${TITLE[scope]}</h2><p data-part="own-refused">${esc(p.refused || (stays.length ? "Nothing here can be cleared." : "Concord keeps nothing here that it could clear."))}</p>${stays.length ? `<h3>Stays</h3><div class="own-scroll" data-part="own-stays">${rows(stays, (x) => esc(x.why))}</div>` : ""}<div class="row end">${close}</div>`;
     const tick = (key, label, note) => `<label class="own-tick"><input type="checkbox" data-own-tick="${key}" ${ticks[key] ? "checked" : ""}> <b>${label}</b><br><span class="small muted">${note}</span></label>`;
     return `<h2 id="modal-title">${TITLE[scope]}${scope === "fresh" ? `: ${esc(p.profile || "this list")}` : ""}</h2>
       ${blockers.length ? `<div class="doit" data-part="own-blockers"><b>Not yet.</b><ul>${blockers.map((b) => `<li>${esc(b.what)}: ${esc(b.close)}.</li>`).join("")}</ul></div>` : ""}
@@ -50,10 +50,13 @@ window.Concord = window.Concord || {};
 
       async function look() {
         show(`<h2 id="modal-title">${TITLE[scope]}</h2><p role="status" data-part="own-wait"><span class="spin" aria-hidden="true"></span> Looking at what Concord keeps&hellip;</p><div class="row end"><button class="btn" data-safe data-action="close-modal">Cancel</button></div>`);
+        // a command that is just ending is waited for (up to 10 seconds): say why it takes longer
+        const wait = $('[data-part="own-wait"]'), late = setTimeout(() => { wait.lastChild.textContent = " One moment, Concord is finishing something\u2026"; }, 2000);
         try {
           const p = await a.ownShow({ scope, ...ticks });
           if (shown) show(preview(scope, p, ticks), (m) => bind(m, p));
         } catch (e) { if (shown) failed(e); }
+        finally { clearTimeout(late); }
       }
       function bind(m, p) {
         $$("[data-own-tick]", m).forEach((i) => i.addEventListener("change", () => { ticks[i.dataset.ownTick] = i.checked; look(); }));
@@ -87,13 +90,14 @@ window.Concord = window.Concord || {};
   // After Remove the window has nothing to show any more: it closes itself, or waits when something is left to read about.
   function gone(r) {
     const a = C.app.a;
+    const alone = r.state === "done" && !(r.left || []).length;
     let n = 10, timer = 0;
     const end = () => { clearInterval(timer); C.app.onModalClosed = null; a.ownClose(); };
     C.app.onModalClosed = end;
     C.ui.openModal(`<h2 id="modal-title">${r.state === "done" ? "Concord's data is removed" : "Not all of it could go"}</h2><p data-part="own-result">${esc(r.message)}</p>${left(r)}
-      <p class="small">Last step: delete Concord's own folder.${r.state === "done" ? ` <span class="muted" data-part="own-count">This window closes in ${n} seconds.</span>` : ""}</p>
+      <p class="small">Last step: delete Concord's own folder.${alone ? ` <span class="muted" data-part="own-count">This window closes in ${n} seconds.</span>` : ""}</p>
       <div class="row end"><button class="btn primary" data-safe data-own-close>Close Concord</button></div>`, (m) => $("[data-own-close]", m).addEventListener("click", end));
-    if (r.state === "done") timer = setInterval(() => {
+    if (alone) timer = setInterval(() => {
       const p = $('[data-part="own-count"]');
       if (--n <= 0) end(); else if (p) p.textContent = `This window closes in ${n} second${n === 1 ? "" : "s"}.`;
     }, 1000);

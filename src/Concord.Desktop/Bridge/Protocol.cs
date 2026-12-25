@@ -18,7 +18,7 @@ public static class Protocol
     public static readonly IReadOnlySet<string> Types = new HashSet<string>
     {
         "hello", "settings.get", "settings.set", "settings.pickTool", "settings.clearTool", "settings.toolOff", "workspace.use",
-        "run", "run.preview", "stop", "runs.current", "runs.history", "runs.remember", "confirm.request",
+        "run", "run.preview", "stop", "runs.current", "runs.history", "runs.remember", "runs.keep", "confirm.request",
         "read", "list", "openExternal", "openPath", "pickFolder", "drop.route", "mo2.selectedProfile", "tools.open",
         "logs.where", "logs.pick", "logs.reset", "pickFile",
         "own.show", "own.do", "own.close",

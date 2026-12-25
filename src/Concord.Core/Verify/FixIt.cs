@@ -20,6 +20,9 @@ public sealed record FixItem(string Kind, string Do, string? Url, string Why, st
     public string? Command { get; init; }
     /// <summary>save: the save's file name (the window's clean button names it).</summary>
     public string? Save { get; init; }
+    /// <summary>masters: the plugin that stops the start, and what it needs ("A.esm and B.esm").</summary>
+    public string? Plugin { get; init; }
+    public string? Needs { get; init; }
 }
 
 public sealed class FixItReport
@@ -30,6 +33,8 @@ public sealed class FixItReport
     public List<FixItem> Items { get; set; } = [];
     /// <summary>What was not read (a check that has not run yet), in plain words.</summary>
     public List<string> Missing { get; set; } = [];
+    /// <summary>What was read, but is from before the list changed, in plain words.</summary>
+    public List<string> Old { get; set; } = [];
 }
 
 /// <summary>Builds "Fix it" from the checks that already ran (skse-dlls.json, crashes.json): every SKSE plugin SKSE refuses
@@ -50,10 +55,14 @@ public static partial class FixIt
     /// <summary>pageOf: a mod folder's page (meta.ini url or Nexus id) and the version MO2 recorded; null = none known.</summary>
     /// <param name="save">the newest save ReSaver++ read, with its report (the Saves check)</param>
     /// <param name="links">the broken-link plan (state\linkfix.json), when it was made</param>
+    /// <param name="masters">Concord's own check of the masters, which needs no houseCARL; null = it has not run</param>
+    /// <param name="hasSaves">there is a save to look at</param>
     public static FixItReport Build(SkseDllReport? dlls, CrashReport? crashes, Func<string, (string? Url, string? Version)> pageOf, DateTime now,
-        (string File, string Written, ReSaverReport Report)? save = null, LinkFixPlan? links = null)
+        (string File, string Written, ReSaverReport Report)? save = null, LinkFixPlan? links = null, MasterCheck? masters = null, bool hasSaves = false)
     {
         var r = new FixItReport { Taken = now.ToString("s"), Runtime = dlls?.Runtime, Skse = dlls?.Skse };
+        if (masters == null) r.Missing.Add("The check for missing masters has not run yet (concord deps): a plugin that stops the game at its start is not named here.");
+        else if (masters.Old) r.Old.Add($"Your list has changed since the check for missing masters ({masters.When:yyyy-MM-dd HH:mm}). Run it again: concord deps");
         if (dlls == null) r.Missing.Add("The SKSE plugin check has not run yet (concord dlls): no DLL advice.");
         if (crashes == null) r.Missing.Add("The crash check has not run yet (concord crashes): no crash fixes.");
         if (dlls != null)
@@ -114,7 +123,10 @@ public static partial class FixIt
         }
         // the same step twice (two crash groups and a DLL finding naming one fix): once
         r.Items = r.Items.GroupBy(i => (i.Kind == "check" ? "check" : "install", i.Do)).Select(x => x.First()).ToList();
+        // nothing else matters while the game does not start
+        r.Items.InsertRange(0, MasterItems(links, masters, pageOf));
         if (SaveItem(save) is { } s) r.Items.Add(s);
+        if (hasSaves && save is not { Report.Error: null }) r.Missing.Add("ReSaver++ has not read a save yet (concord saves): what removed mods left in it is not known.");
         if (links != null)
         {
             if (links.Fixed > 0)
@@ -123,13 +135,27 @@ public static partial class FixIt
                           $"{Count(links.Edits, "edit")} remove or repoint them" +
                           (links.Records.Count > links.Fixed ? $"; {links.Records.Count - links.Fixed} left out (the preview says why)" : "") + ".")
                     { Command = "concord fixit links" });
-            foreach (var m in links.MissingMasters)
-                r.Items.Add(new FixItem("masters", $"Install {string.Join(", ", m.Masters)} (needed by {m.Plugin}), or turn {m.Plugin} off.",
-                    m.Mod != null ? pageOf(m.Mod).Url : null, $"{m.Plugin} names {(m.Masters.Count == 1 ? "a master" : "masters")} your list does not have; " +
-                                                             $"the game does not start with it. Turning it off is undoable: {m.Off}", m.Mod) { Command = m.Off });
         }
         else r.Missing.Add("The broken-link plan has not been made yet (concord fixit links, after the plugin check): no patch for broken links.");
         return r;
+    }
+
+    /// <summary>One step for each plugin that misses a master, from Concord's own check and from houseCARL's (the broken-link
+    /// plan). A plugin both name is one step, with every master one of them misses.</summary>
+    private static IEnumerable<FixItem> MasterItems(LinkFixPlan? links, MasterCheck? own, Func<string, (string? Url, string? Version)> pageOf)
+    {
+        var need = (own?.Missing ?? []).Select(m => (m.Plugin, m.Master)).Concat((links?.MissingMasters ?? []).SelectMany(m => m.Masters.Select(x => (m.Plugin, Master: x))));
+        foreach (var g in need.GroupBy(x => x.Plugin, StringComparer.OrdinalIgnoreCase))
+        {
+            var (plugin, missing) = (g.Key, g.Select(x => x.Master).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+            var link = links?.MissingMasters.FirstOrDefault(m => m.Plugin.Equals(plugin, StringComparison.OrdinalIgnoreCase));
+            var step = link != null && own?.Missing.Any(m => m.Plugin.Equals(plugin, StringComparison.OrdinalIgnoreCase)) != true ? link.Step : MissingMaster.Do(plugin, missing, own?.Missing);
+            var mod = link?.Mod ?? own?.Mods.GetValueOrDefault(plugin);
+            var off = $"concord mo2 set --plugin \"{plugin}\" --off";
+            yield return new FixItem("masters", $"{char.ToUpperInvariant(step[0])}{step[1..]} (needed by {plugin}), or turn {plugin} off.", mod != null ? pageOf(mod).Url : null,
+                $"{plugin} names {(missing.Count == 1 ? "a master" : "masters")} your list does not load; the game does not start with it. Turning it off can be undone until you open MO2 again: {off}", mod)
+                { Command = off, Plugin = plugin, Needs = string.Join(" and ", missing) };
+        }
     }
 
     /// <summary>A cleaned copy of the newest save ReSaver++ read, when its report shows something ReSaver++ cleans: script
@@ -178,15 +204,33 @@ public static partial class FixIt
         return (null, m.Version);
     }
 
-    public static string Summary(FixItReport r) =>
-        r.Items.Count == 0 ? "Fix it: nothing to do" + (r.Missing.Count > 0 ? $" ({r.Missing.Count} check(s) not run yet)" : " - no refused SKSE plugin, no missing known fix")
-                           : $"Fix it: {Count(r.Items.Count, "step")} ({string.Join(", ", r.Items.GroupBy(i => i.Kind).Select(g => $"{g.Count()} {g.Key}"))})";
+    /// <summary>What stops the start comes first; "nothing to do" only when every check has run on the list as it is.</summary>
+    public static string Summary(FixItReport r)
+    {
+        var gaps = string.Join(", ", new[]
+        {
+            r.Missing.Count > 0 ? $"{Count(r.Missing.Count, "check")} {(r.Missing.Count == 1 ? "has" : "have")} not run yet" : "",
+            r.Old.Count > 0 ? $"{Count(r.Old.Count, "check")} {(r.Old.Count == 1 ? "is" : "are")} older than your list" : "",
+        }.Where(x => x.Length > 0));
+        if (r.Items.Count == 0) return "Fix it: nothing " + (gaps.Length > 0 ? "found, but " + gaps : "to do - no missing master, no refused SKSE plugin, no missing known fix");
+        return (Stops(r) is { } stops ? stops + " " : "") + $"Fix it: {Count(r.Items.Count, "step")} ({string.Join(", ", r.Items.GroupBy(i => i.Kind).Select(g => $"{g.Count()} {g.Key}"))})" +
+               (gaps.Length > 0 ? "; " + gaps : "");
+    }
+
+    /// <summary>"The game will not start: A.esp needs B.esm.", null when no plugin misses a master.</summary>
+    public static string? Stops(FixItReport r)
+    {
+        var l = r.Items.Where(i => i.Kind == "masters").ToList();
+        return l.Count == 0 ? null : "The game will not start: " + string.Join("; ", l.Take(2).Select(i => $"{i.Plugin} needs {i.Needs}")) + (l.Count > 2 ? $"; and {Count(l.Count - 2, "more plugin")}" : "") + ".";
+    }
 
     public static string Render(FixItReport r)
     {
         var sb = new StringBuilder("# Fix it: what to install\n\n");
         sb.AppendLine($"Game {r.Runtime ?? "?"}, SKSE {r.Skse ?? "?"}. Concord changes no game file for the install steps: each is a file to get from the page named. " +
                       "The save and broken-link steps Concord does itself after a preview and your yes: a cleaned COPY of a save, a NEW patch plugin.\n");
+        if (Stops(r) is { } stops) sb.AppendLine($"**{stops}**\n");
+        foreach (var o in r.Old) sb.AppendLine(o + "\n");
         if (r.Items.Count == 0) sb.AppendLine("Nothing to install from the checks that ran.");
         var n = 0;
         foreach (var i in r.Items)

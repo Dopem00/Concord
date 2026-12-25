@@ -63,7 +63,7 @@ public static class NaviVerifier
             }
             else if (s.Sig == NaviSig.Mast)
             {
-                r.Masters.Add(NaviFraming.FromZString(s.Data));
+                r.Masters.Add(Formats.EspRecords.PluginName(s.Data));
                 if (i + 1 >= hsubs.Count || hsubs[i + 1].Sig != NaviSig.Data || hsubs[i + 1].Data.Length != 8)
                     r.Problems.Add($"master {r.Masters[^1]} has no 8-byte DATA after it");
             }

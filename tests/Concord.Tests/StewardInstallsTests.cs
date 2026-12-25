@@ -20,7 +20,7 @@ namespace Concord.Tests;
 public static class StewardInstallsTests
 {
     /// <summary>A temp MO2 instance (mods folder, ModOrganizer.ini) with a workspace, and a capture folder in it.</summary>
-    private sealed class Capture : IDisposable
+    internal sealed class Capture : IDisposable
     {
         public readonly string Root, Mods, Records;
         public readonly Workspace Ws;

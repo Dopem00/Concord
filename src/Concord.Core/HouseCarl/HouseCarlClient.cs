@@ -172,11 +172,20 @@ public sealed class HouseCarlClient : IDisposable
         var key = loadOrderKey == null ? null : Util.Hashing.Lines([loadOrderKey, request.ToJsonString()]);
         var keyFile = workFile + ".key";
         if (key != null && File.Exists(workFile) && File.Exists(keyFile) && File.ReadAllText(keyFile).Trim() == key) return false;
-        if (File.Exists(keyFile)) File.Delete(keyFile);
+        // a call that fails and never touched the last answer leaves it, with its key
+        (long, DateTime)? Stat() => new FileInfo(workFile) is { Exists: true } f ? (f.Length, f.LastWriteTimeUtc) : null;
+        var (was, before) = (File.Exists(keyFile) ? File.ReadAllText(keyFile) : null, Stat());
+        if (was != null) File.Delete(keyFile);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(workFile))!);
         // a process that dies or stops working is replaced once (CallFresh)
         HouseCarlClient? hc = null;
         try { CallFresh(ref hc, tool, request, timeout, what ?? Path.GetFileName(workFile)); }
+        catch
+        {
+            hc?.Dispose();
+            if (was != null && before != null && Stat() == before) Util.AtomicFile.WriteAllText(keyFile, was);
+            throw;
+        }
         finally { hc?.Dispose(); }
         if (key != null) Concord.Core.Util.AtomicFile.WriteAllText(keyFile, key);
         return true;
@@ -512,6 +521,10 @@ public sealed class HouseCarlClient : IDisposable
         _lastBusy = started;
         _lastCpu = Cpu();
         var stall = StallAfter;
+        // the looks this wait took: all of them, and those since houseCARL's last sign of life
+        var looks = 0;
+        var quiet = 0;
+        var life = 0L;
         while (true)
         {
             _read ??= _proc.StandardOutput.ReadLineAsync();
@@ -521,14 +534,18 @@ public sealed class HouseCarlClient : IDisposable
                 // a stop asked for (the cancel file): the caller's using / finally disposes this process
                 Util.Cancel.Check();
                 var now = Environment.TickCount64;
+                looks++;
                 if (_proc.HasExited && !_read.Wait(Watch))
                     throw Failed($"houseCARL exited (code {_proc.ExitCode}) during {method}");
                 if (now - started > (long)timeout.TotalMilliseconds)
-                    throw Failed($"houseCARL {method} did not answer within {Span(timeout)}");
+                    throw Failed($"houseCARL {method} did not answer within {Span(timeout)}", looks: looks);
                 var cpu = Cpu();
                 if (cpu - _lastCpu >= StallCpu) { _lastCpu = cpu; _lastBusy = now; }
-                if (now - Math.Max(_lastBusy, Interlocked.Read(ref _lastOutput)) > (long)stall.TotalMilliseconds)
-                    throw Failed($"houseCARL stopped working during {method}: no output and under {StallCpu.TotalSeconds:0} s of CPU time for {Span(stall)}");
+                var last = Math.Max(_lastBusy, Interlocked.Read(ref _lastOutput));
+                quiet = last == life ? quiet + 1 : 1;
+                life = last;
+                if (now - last > (long)stall.TotalMilliseconds)
+                    throw Failed($"houseCARL stopped working during {method}: no output and under {StallCpu.TotalSeconds:0} s of CPU time for {Span(stall)}", looks: quiet);
                 continue;
             }
             string? line;
@@ -559,14 +576,14 @@ public sealed class HouseCarlClient : IDisposable
                                       "Microsoft (.NET Runtime 10, x64): https://dotnet.microsoft.com/download/dotnet/10.0 - then check again";
 
     /// <summary>A failed process's exception, with houseCARL's last stderr lines.</summary>
-    private HouseCarlFailedException Failed(string what, Exception? inner = null)
+    private HouseCarlFailedException Failed(string what, Exception? inner = null, int looks = 0)
     {
         // its exe ended before houseCARL's own code ran: Windows' .NET host says so with 0x80008081 to 0x800080FF
         if (_proc.WaitForExit(500) && (uint)_proc.ExitCode is >= 0x80008081 and <= 0x800080FF)
             return new HouseCarlFailedException($"{NeedsDotNet} (exit code 0x{(uint)_proc.ExitCode:X8})", inner) { Retry = false };
         string tail;
         lock (_stderr) tail = string.Join(" | ", _stderr.TakeLast(4));
-        return new HouseCarlFailedException(what + (tail.Length > 0 ? $"; houseCARL's last log lines: {tail}" : ""), inner);
+        return new HouseCarlFailedException(what + (tail.Length > 0 ? $"; houseCARL's last log lines: {tail}" : ""), inner) { Looks = looks };
     }
 
     /// <summary>One tool call that is asked once more on a fresh houseCARL process when the first one died, stopped working
@@ -618,4 +635,9 @@ public sealed class HouseCarlFailedException(string message, Exception? inner = 
 {
     /// <summary>False when a fresh process would end the same way (no .NET on the PC).</summary>
     public bool Retry { get; init; } = true;
+
+    /// <summary>How often the call looked at the process (every half second) before its time limit ended it: since the last
+    /// sign of life for a stuck one, since the call for one past its timeout. On a busy PC a look takes longer, so there are
+    /// fewer, never more: the tests measure the limits with it, not with a clock.</summary>
+    public int Looks { get; init; }
 }

@@ -15,7 +15,7 @@
     <AssemblyTitle>Concord</AssemblyTitle>
     <Product>Concord Desktop</Product>
     <RootNamespace>Concord.Desktop</RootNamespace>
-    <Version>0.2.2</Version>
+    <Version>0.2.3</Version>
     <InvariantGlobalization>true</InvariantGlobalization>
     <RollForward>LatestMajor</RollForward>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>

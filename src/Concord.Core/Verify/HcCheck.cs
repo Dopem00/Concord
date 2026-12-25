@@ -105,11 +105,12 @@ public static partial class HcCheck
     /// <param name="force">Ask houseCARL again for everything (no reuse), then store the answers for the next run.</param>
     /// <param name="masters">MastersOf: which low ids are the exe's own forms (EngineForm).</param>
     /// <param name="kept">The report of the last run, returned as it is while nothing it is made of changed.</param>
+    /// <param name="loadOrder">LoadOrderKey.Lines, what loadOrderKey is made of: kept beside the key to say what is different.</param>
     public static HcCheckReport Run(IReadOnlyList<(string Plugin, string Mod)> plugins, ScriptStore scripts,
         Func<string, IEnumerable<string>> usersOf, Func<string, string, int>? carriers, string workDir, string? loadOrderKey,
         bool withScripts, RunLog log, bool withFaces = false, IReadOnlyList<string>? seeds = null, Func<string, long>? weight = null,
         Func<string, int>? loadIndex = null, Func<string, string?>? pluginKey = null, HcInputs? inputs = null, bool force = false, KeptReport? kept = null,
-        IReadOnlyDictionary<string, List<string>>? masters = null)
+        IReadOnlyDictionary<string, List<string>>? masters = null, IReadOnlyList<string>? loadOrder = null)
     {
         Directory.CreateDirectory(workDir);
         HouseCarlClient.Retried = log.Warn;
@@ -155,16 +156,25 @@ public static partial class HcCheck
         var key = loadOrderKey == null ? null : Hashing.Lines([loadOrderKey, .. families, .. plugins.Select(p => p.Plugin), .. seeds,
             "pex " + (withScripts ? inputs?.ScriptAssets ?? "?" : "-"), "faces " + (withFaces ? inputs?.Faces?.Key ?? "?" : "-"),
             "dialogue " + (seeds.Count > 0 ? inputs?.DialogueAssets ?? "?" : "-")]);
+        string[] made = [.. (loadOrder ?? []).Select(l => "list\t" + l), .. plugins.Select(p => "check\t" + p.Plugin), "quests\t" + Hashing.Lines(seeds),
+            "scripts\t" + (withScripts ? inputs?.ScriptAssets : "-"), .. withFaces && inputs?.Faces is { } fi ? fi.Parts : [],
+            "voices\t" + (seeds.Count > 0 ? inputs?.DialogueAssets : "-")];
         var keyFile = file + ".key";
-        var asked = force || !(key != null && File.Exists(file) && File.Exists(keyFile) && File.ReadAllText(keyFile).Trim() == key);
+        // --force asks again, and until that is answered no older answer stands
+        if (force && File.Exists(keyFile)) File.Delete(keyFile);
+        var was = File.Exists(file) ? CheckKey.Read(keyFile) : [];
+        var asked = force || !(key != null && was.Length > 0 && was[0].Trim() == key);
         var swept = plugins.Count;
         var parts = "";
         if (asked)
         {
-            if (File.Exists(keyFile)) File.Delete(keyFile);
+            if (!force)
+                log.Info("houseCARL check: " + (was.Length == 0 ? "no finished check to compare with"
+                    : was.Length == 1 ? "the last finished check was made by an older Concord"
+                    : "different since the last finished check: " + (CheckKey.Different(was[1..], made) is { Length: > 0 } d ? d : "something this cannot name")));
             (swept, parts) = SweepChanged(request, plugins.Select(p => p.Plugin).ToList(), families, file, workDir, weight, loadIndex, pluginKey,
                 inputs, loadOrderKey, !force && loadOrderKey != null, log);
-            if (key != null) Concord.Core.Util.AtomicFile.WriteAllText(keyFile, key);
+            if (key != null) CheckKey.Write(keyFile, key, made);
         }
         if (parts.Length > 0) log.Info("houseCARL check: " + parts);
         log.Info(!asked ? "houseCARL check: the load order is unchanged since its last sweep - reused"
@@ -174,8 +184,18 @@ public static partial class HcCheck
         // the same answers read by the same code with the same scripts, mods and record counts: the same report
         var reportKey = key == null || withScripts && (baseKey == null || inputs?.ScriptAssets == null) ? null
             : Hashing.Lines([key, baseKey ?? "-", typeof(HcCheck).Module.ModuleVersionId.ToString(), kept?.CarriersKey ?? "", .. plugins.Select(p => $"{p.Plugin}|{p.Mod}")]);
-        if (kept != null && !asked && kept.Read(reportKey) is { } same) return same;
-        if (kept != null) kept.Key = reportKey;
+        if (kept != null)
+        {
+            kept.Parts = ["base\t" + baseKey, "concord\t" + typeof(HcCheck).Module.ModuleVersionId, "carriers\t" + kept.CarriersKey,
+                "mods\t" + Hashing.Lines(plugins.Select(p => $"{p.Plugin}|{p.Mod}"))];
+            if (!asked && kept.Read(reportKey) is { } same)
+            {
+                log.Info("houseCARL check, report: reused");
+                return same;
+            }
+            if (!asked) log.Info("houseCARL check, report: made again, " + kept.Why());
+            kept.Key = reportKey;
+        }
         HashSet<string>? vanilla = null;
         if (withScripts)
             vanilla = Parse(File.ReadLines(baseFile)).Findings.Where(f => f.Class.StartsWith("unbound", StringComparison.Ordinal))
@@ -192,6 +212,8 @@ public static partial class HcCheck
     {
         public string CarriersKey => carriersKey;
         public string? Key { get; set; }
+        /// <summary>What Key is made of beside houseCARL's answers (CheckKey's lines).</summary>
+        public string[] Parts { get; set; } = [];
         /// <summary>The last report still stands: nothing to write.</summary>
         public bool Same { get; private set; }
 
@@ -199,17 +221,22 @@ public static partial class HcCheck
 
         public HcCheckReport? Read(string? key)
         {
-            if (key == null || !File.Exists(keyFile) || !files.All(File.Exists) || File.ReadAllText(keyFile).Trim() != Stamp(key)) return null;
+            if (key == null || !File.Exists(keyFile) || !files.All(File.Exists) || CheckKey.Read(keyFile).FirstOrDefault()?.Trim() != Stamp(key)) return null;
             var r = Json.Read<HcCheckReport>(files[0]);
             Same = r != null;
             return r;
         }
 
+        /// <summary>Why the last report does not stand, in a player's words.</summary>
+        public string Why() => !files.All(File.Exists) ? "the last one is not there any more"
+            : CheckKey.Read(keyFile) is not { Length: > 1 } was ? "the last one was made by an older Concord"
+            : CheckKey.Different(was[1..], Parts) is { Length: > 0 } d ? "different since the last one: " + d : "the last one was changed or did not finish";
+
         /// <summary>After the report's files are there: written with their key, or (Same) only dated now, as every run dates them.</summary>
         public void Done()
         {
             if (Same) foreach (var f in files) File.SetLastWriteTimeUtc(f, DateTime.UtcNow);
-            else if (Key != null) Concord.Core.Util.AtomicFile.WriteAllText(keyFile, Stamp(Key));
+            else if (Key != null) CheckKey.Write(keyFile, Stamp(Key), Parts);
             else if (File.Exists(keyFile)) File.Delete(keyFile);
         }
     }
@@ -432,6 +459,8 @@ public static partial class HcCheck
             if (dialogueKey != null && dialogueAsked) Concord.Core.Util.Json.Write(dialogueFile, new WholeStore(dialogueKey, dialogueRows));
             note.Add(dialogueAsked ? "dialogue asked" : "dialogue reused (its key is unchanged)");
         }
+        // only now is the last answer replaced: a check that was refused or stopped before this leaves it and its key
+        if (File.Exists(file + ".key")) File.Delete(file + ".key");
         Concord.Core.Util.AtomicFile.WriteAllLines(file, Assemble(store, plugins, perPlugin, manifest, wholeLines));
         foreach (var f in fresh) if (File.Exists(f)) File.Delete(f);
         return (changed.Count, string.Join("; ", note));
@@ -512,7 +541,7 @@ public static partial class HcCheck
             var w = providers[^1];
             lines[i] = w.Loose
                 ? $"{rel} {w.Layer} {(stat ? Stat(w.FullPath) : "")}"
-                : $"{rel} {w.Layer} bsa {w.FullPath} {Id(w.FullPath, Stat)}";
+                : $"{rel} {w.Layer} bsa {CheckKey.PathId(w.FullPath)} {Id(w.FullPath, Stat)}";
         });
         return Hashing.Lines(lines);
     }

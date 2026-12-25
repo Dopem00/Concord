@@ -110,9 +110,11 @@ public static class FakeHouseCarl
 
 public static class HangTests
 {
-    private static (string? Error, List<string> Retries, double Seconds) Call(string mode, int stallS, TimeSpan timeout, CancellationToken cancel = default)
+    /// <summary>Looks: how often the last try looked at the process before its limit (HouseCarlFailedException.Looks).</summary>
+    private static (string? Error, List<string> Retries, double Seconds, int Looks) Call(string mode, int stallS, TimeSpan timeout, CancellationToken cancel = default)
     {
         string? error = null;
+        var looks = 0;
         var retries = new List<string>();
         var sw = Stopwatch.StartNew();
         FakeHouseCarl.With(mode, stallS, dir =>
@@ -126,32 +128,37 @@ public static class HangTests
                 HouseCarlClient.CallFresh(ref hc, "housecarl_check", r, timeout, "part 2 of 9 (A.esp, B.esp and 40 more)", cancel);
                 Assert.True(File.Exists(Path.Combine(dir, "out.jsonl")), "the answer was written");
             }
-            catch (InvalidOperationException e) { error = e.Message; }
+            catch (InvalidOperationException e) { error = e.Message; looks = (e.InnerException as HouseCarlFailedException)?.Looks ?? 0; }
             finally
             {
                 hc?.Dispose();
                 HouseCarlClient.Retried = was;
             }
         });
-        return (error, retries, sw.Elapsed.TotalSeconds);
+        return (error, retries, sw.Elapsed.TotalSeconds, looks);
     }
 
     [Test]
     public static void A_stuck_houseCARL_is_noticed_asked_again_once_then_named()
     {
-        var (error, retries, s) = Call("hang", 3, TimeSpan.FromMinutes(5));
+        // on a very busy PC houseCARL needs more than 3 s for its first word: the silence that counts as stuck is as long as a
+        // whole call that is answered takes here and now, 3 s at least
+        var (answered, _, s, _) = Call("ok", 300, TimeSpan.FromMinutes(5));
+        Assert.Null(answered, "a call that is answered");
+        var stall = Math.Max(3, (int)Math.Ceiling(s));
+        var (error, retries, _, looks) = Call("hang", stall, TimeSpan.FromMinutes(5));
         var e = Assert.NotNull(error, "a houseCARL that never answers fails");
         Assert.Contains("failed twice for part 2 of 9 (A.esp, B.esp and 40 more)", e, "the part and its plugins are named");
         Assert.Contains("stopped working", e, "why: no output and no CPU time");
         Assert.Contains("fake houseCARL: tools/call -> hang", e, "houseCARL's last log lines are in the message");
         Assert.Equal(1, retries.Count, "asked once more on a fresh process");
-        Assert.True(s < 40, $"noticed within the stall time, not the 5-minute wall ({s:0} s)");
+        Assert.True(looks > 0 && looks <= 2 * stall + 4, $"noticed after the {stall} s of silence (two looks a second), not at the 5-minute wall ({looks} looks)");
     }
 
     [Test]
     public static void A_houseCARL_that_dies_fails_fast_with_its_exit_code()
     {
-        var (error, retries, s) = Call("close", 3, TimeSpan.FromMinutes(5));
+        var (error, retries, s, _) = Call("close", 3, TimeSpan.FromMinutes(5));
         var e = Assert.NotNull(error, "a houseCARL that exits fails");
         Assert.Contains("closed the connection", e, "said as a closed connection");
         Assert.Contains("OutOfMemoryException", e, "its last stderr line is kept");
@@ -197,16 +204,16 @@ public static class HangTests
     [Test]
     public static void A_busy_houseCARL_stops_at_the_part_timeout()
     {
-        var (error, _, s) = Call("busy", 300, TimeSpan.FromSeconds(4));
+        var (error, _, _, looks) = Call("busy", 300, TimeSpan.FromSeconds(4));
         var e = Assert.NotNull(error, "a call that never ends fails");
         Assert.Contains("did not answer within 4 s", e, "the wall of the part, not 30 minutes");
-        Assert.True(s < 40, $"two tries of 4 s ({s:0} s)");
+        Assert.True(looks is > 0 and <= 12, $"at 4 s, two looks a second ({looks} looks)");
     }
 
     [Test]
     public static void A_part_that_hangs_once_is_answered_by_a_fresh_process()
     {
-        var (error, retries, _) = Call("hang-first", 3, TimeSpan.FromMinutes(5));
+        var (error, retries, _, _) = Call("hang-first", 3, TimeSpan.FromMinutes(5));
         Assert.Null(error, "the second process answered");
         Assert.Equal(1, retries.Count, "one retry");
         Assert.Contains("asking again on a fresh houseCARL process", retries[0], "said in the log");

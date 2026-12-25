@@ -104,6 +104,7 @@ public static class PolicyTests
         (argv, _) = CommandPolicy.Build(["extract"], Ctx(true));
         Assert.False(argv.Contains("--offline"), "Allow: extract asks Nexus as the CLI does");
         (argv, env) = CommandPolicy.Build(["crashes"], Ctx(online: false));
+        Assert.Equal("line", env["CONCORD_JSON"], "every child: a JSON answer comes on one line (24 Dec: 256,645 lines for one answer)");
         Assert.Equal("1", env["CONCORD_OFFLINE"], "every child, not only the Nexus ones");
     }
 

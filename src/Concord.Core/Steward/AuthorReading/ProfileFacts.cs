@@ -157,10 +157,9 @@ public static class ProfileFacts
                     int end = i + 6 + len;
                     int stop = end;
                     while (stop > i + 6 && body[stop - 1] == 0) stop--;          // trailing NUL
-                    // Latin1, not GetEncoding(1252): code-page encodings need a provider registered
-                    // on .NET Core, and the two differ only in 0x80-0x9F, absent from plugin names.
                     if (stop == i + 6) return null;
-                    masters.Add(System.Text.Encoding.Latin1.GetString(body, i + 6, stop - (i + 6)));
+                    // read as every plugin name is here (SkySteward reads Latin1): a name in other letters must match plugins.txt
+                    masters.Add(Formats.EspRecords.PluginName(body.AsSpan(i + 6, stop - (i + 6))));
                 }
                 i += 6 + len;
             }

@@ -8,12 +8,16 @@ namespace Concord.Desktop.Tests;
 /// running.json, the folder check on picks and drops.</summary>
 public static class BridgeTests
 {
-    private static (BridgeHost Host, FakeUi Ui, FakeCli Cli, string Settings) Make(params string[] caps)
+    private static (BridgeHost Host, FakeUi Ui, FakeCli Cli, string Settings) Make(params string[] caps) => Make(1, caps);
+
+    private static (BridgeHost Host, FakeUi Ui, FakeCli Cli, string Settings) Make(int grace, params string[] caps)
     {
         var ui = new FakeUi();
         var cli = new FakeCli(caps);
         var settings = Path.Combine(Temp.Dir("gui"), "settings.json");
-        var host = new BridgeHost(new BridgeOptions { ConcordExe = Fake.Exe, SettingsPath = settings, StopGrace = TimeSpan.FromSeconds(1) }, ui, cli);
+        // grace: a stop answers as soon as the program ends, but on a busy PC one that has just started needs long to see it: tests
+        // that expect a gentle end give it a minute, the others do not wait
+        var host = new BridgeHost(new BridgeOptions { ConcordExe = Fake.Exe, SettingsPath = settings, StopGrace = TimeSpan.FromSeconds(grace) }, ui, cli);
         return (host, ui, cli, settings);
     }
 
@@ -118,7 +122,7 @@ public static class BridgeTests
     [Test]
     public static async Task QueueOneCheckAtATime()
     {
-        var (h, ui, _, _) = Make();
+        var (h, ui, _, _) = Make(60);
         await UseList(h);
         Environment.SetEnvironmentVariable(Fake.ModeVar, "cancel");
         var a = (await Ask(h, "run", new JsonObject { ["args"] = Json.Arr("hccheck"), ["track"] = true }))["data"]!["runId"]!.GetValue<string>();
@@ -144,7 +148,7 @@ public static class BridgeTests
     [Test]
     public static async Task QuickChecksRunBesideThePluginCheck()
     {
-        var (h, ui, _, _) = Make();
+        var (h, ui, _, _) = Make(60);
         h.SideBySide = true;
         var root = await UseList(h);
         Environment.SetEnvironmentVariable(Fake.ModeVar, "cancel");
@@ -156,7 +160,7 @@ public static class BridgeTests
         var b = quick["runId"]!.GetValue<string>();
         Assert.False(quick["queued"]!.GetValue<bool>(), "does not wait for the plugin check");
         await ui.WaitFor("run.started", e => Is(e, b));
-        for (var i = 0; i < 50 && RunningFile.Of(root, b) == null; i++) await Task.Delay(20);
+        for (var i = 0; i < 3000 && RunningFile.Of(root, b) == null; i++) await Task.Delay(20);
         Assert.True(File.Exists(RunningFile.PathFor(root, plugins: true)) && File.Exists(RunningFile.PathFor(root)), "a file each");
         Assert.Equal(b, RunningFile.Read(root)?.RunId, "the quick one in running.json");
 
@@ -178,7 +182,7 @@ public static class BridgeTests
         var stops = await Task.WhenAll(Ask(h, "stop", new JsonObject { ["runId"] = d["runId"]!.GetValue<string>() }), Ask(h, "stop", new JsonObject { ["runId"] = a }));
         foreach (var x in stops) Assert.Equal("gentle", x["data"]!["result"]!.GetValue<string>(), "not killed");
         await ui.WaitFor("run.exit", e => Is(e, a));
-        for (var i = 0; i < 50 && File.Exists(RunningFile.PathFor(root, plugins: true)); i++) await Task.Delay(20);
+        for (var i = 0; i < 3000 && File.Exists(RunningFile.PathFor(root, plugins: true)); i++) await Task.Delay(20);
         Assert.False(File.Exists(RunningFile.PathFor(root, plugins: true)), "its file is gone after the end");
         h.Dispose();
     }

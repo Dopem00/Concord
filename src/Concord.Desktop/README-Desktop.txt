@@ -11,9 +11,9 @@ Install
   Do not start it from inside the zip: nothing happens then.
 - Keep it outside your Mod Organizer 2 folder. Your notes go into a Concord folder there,
   and the two should not be one folder.
-- You had 0.2.1 or older: close Concord and unzip the new one over the old folder. The older versions kept about 240 files
-  at the top of the folder. They are not used any more, and you can delete them: every .dll and .json file at the top.
-  Keep the tools folder.
+- You have an older Concord: close it and your AI app, and unzip the new one over the old folder. 0.2.1 and older kept about
+  240 files at the top of the folder. They are not used any more, and you can delete them: every .dll and .json file at
+  the top. Keep the tools folder.
 - Start ConcordDesktop.exe. The first start asks how you use Concord, finds your Mod Organizer 2 and its profiles, and
   lists what Concord needs and what each optional tool adds.
 

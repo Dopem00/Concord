@@ -33,7 +33,7 @@ public static class ToolFinder
         new("housecarl", "housecarl-mcp.exe", "houseCARL", "https://www.nexusmods.com/skyrimspecialedition/mods/181738"),
         new("resaver", "resaverpp-cli.exe", "ReSaver++", "https://www.nexusmods.com/skyrimspecialedition/mods/196293") { Folders = ["ReSaverPP"], Also = ["ReSaverPP.exe"] },
         new("ffmpeg", "ffmpeg.exe", "ffmpeg", "https://ffmpeg.org/download.html"),
-        new("pitfalls", "papyrus-pitfalls.exe", "Papyrus Pitfalls", ""),
+        new("pitfalls", "papyrus-pitfalls.exe", "Papyrus Pitfalls", "https://www.nexusmods.com/skyrimspecialedition/mods/204994"),
         new("7z", "7z.exe", "7-Zip", "https://www.7-zip.org/download.html"),
         new("wham", "nexus-api-tool.exe", "WHAM nexus-api-tool", "https://github.com/cecell/wham-nexus-api-tool/releases"),
         // the user's own ESLifier (MaskPlague): Concord finds it and reads its output, never ships or changes it
@@ -162,8 +162,15 @@ public static class ToolFinder
         return had;
     }
 
+    /// <summary>How long a change of tools.json waits for another Concord that is writing it.</summary>
+    public static TimeSpan LockWait { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>One change of tools.json: read, changed and written while tools.json.lock is held, so two programs (the
+    /// window and a command, or two AI apps) never write over each other's change. Windows frees the lock when its program ends.</summary>
     private static void Write(Action<Dictionary<string, string>> change)
     {
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(SettingsFile)!);
+        using var held = Lock();
         Dictionary<string, string> all;
         try { all = Load(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -173,8 +180,24 @@ public static class ToolFinder
         change(all);
         var o = new JsonObject();
         foreach (var (k, v) in all.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)) o[k] = v;
-        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(SettingsFile)!);
         Util.AtomicFile.WriteAllText(SettingsFile, o.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private static FileStream Lock()
+    {
+        var file = SettingsFile + ".lock";
+        var since = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+            try { return new FileStream(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Windows says "denied" for a folder nobody may write to, and also for a lock that is just being taken away
+                if (since.Elapsed > LockWait && e is UnauthorizedAccessException)
+                    throw new UnauthorizedAccessException($"Concord may not write to {SettingsFile}, so nothing was changed in it. Look at the folder's permissions ({e.Message})", e);
+                if (since.Elapsed > LockWait)
+                    throw new IOException($"{SettingsFile} is being changed by another Concord, so nothing was changed in it. Try again in a moment ({e.Message})", e);
+                Thread.Sleep(20);
+            }
     }
 
     /// <summary>The program file itself, or the first one in a folder (InFolder); null when neither.</summary>
@@ -241,6 +264,12 @@ public static class ToolFinder
 
     private static string Letters(string s) => string.Concat(s.Where(char.IsLetterOrDigit)).ToLowerInvariant();
 
+    /// <summary>Where a remembered path points, in words: Concord remembers the copy it installed itself in its tools folder,
+    /// and that is not a path the person set.</summary>
+    public static string SetWords(string path) =>
+        System.IO.Path.GetFullPath(path).StartsWith(System.IO.Path.GetFullPath(ToolsDir) + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            ? "Concord's tools folder" : "the path you set (concord tools set)";
+
     /// <summary>One tool: the remembered path, then Concord\tools\, then a folder of its name next to Concord's folder (the
     /// label or another spelling, Tool.Folders), then later (each: where, in words, and how to look; a look that throws
     /// FileNotFoundException ends the search with its message as a note).</summary>
@@ -250,7 +279,7 @@ public static class ToolFinder
         var notes = new List<string>();
         if (Remembered(tool.Name) is { } set)
         {
-            if (Resolve(set, tool.Program) is { } p) return new Found(p, "the path you set (concord tools set)", notes);
+            if (Resolve(set, tool.Program) is { } p) return new Found(p, SetWords(p), notes);
             notes.Add($"the path set for {tool.Label} is gone ({set}), so Concord looked in its other places (concord tools set {tool.Name} <path> to fix it)");
         }
         if (InFolder(ToolsDir, tool.Program) is { } inTools) return new Found(inTools, "Concord's tools folder", notes);
@@ -280,11 +309,7 @@ public static class ToolFinder
     public static string Missing(string name)
     {
         var tool = Get(name);
-        // a tool with no public download (Papyrus Pitfalls): never "download it from" nowhere (no-AI re-test 21 Dec, A20)
-        if (tool.Page.Length == 0)
-            return $"{tool.Label} has no public download yet: if you have a copy, put it into its own folder inside Concord's tools folder " +
-                   $"({OwnFolder(tool.Name)}), or point Concord at it with concord tools set {tool.Name} <path>";
-        return $"download {tool.Label}{(tool.Page.Length > 0 ? $" from {tool.Page}" : "")} and drop the zip on Concord's window, or concord tools install <zip>, or unzip it into its own folder inside Concord's tools folder ({OwnFolder(tool.Name)})" +
+        return $"download {tool.Label} from {tool.Page} and drop the zip on Concord's window, or concord tools install <zip>, or unzip it into its own folder inside Concord's tools folder ({OwnFolder(tool.Name)})" +
                $"{(tool.Name == "housecarl" ? " (do not run houseCARL-Setup.exe, it is only for AI apps)" : "")}, or point Concord at it with concord tools set {tool.Name} <path>";
     }
 }

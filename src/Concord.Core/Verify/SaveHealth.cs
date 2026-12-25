@@ -654,7 +654,11 @@ public static class SaveHealth
         if (File.Exists(sk))
         {
             try { (o.CoSaveBytes, o.CoSaveBlocks, o.Storage) = ReadCoSave(sk, families, th.Top); }
-            catch (ParseException e) { o.ParseError = (o.ParseError != null ? o.ParseError + "; " : "") + e.Message; }
+            // the .skse is a file of its own: in use or damaged, it must not take the reading of the save with it
+            catch (Exception e) when (e is ParseException or IOException or UnauthorizedAccessException or ArgumentException or OverflowException)
+            {
+                o.ParseError = (o.ParseError != null ? o.ParseError + "; " : "") + (e is ArgumentException or OverflowException ? $"{System.IO.Path.GetFileName(sk)} is damaged or cut short" : e.Message);
+            }
         }
         // the verdict
         var why = new List<string>();

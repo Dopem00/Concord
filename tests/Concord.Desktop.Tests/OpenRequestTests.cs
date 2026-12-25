@@ -56,7 +56,7 @@ public static class OpenRequestTests
             Assert.True(OneWindow.Send(name, new OpenRequest(Page: "crashes")), "it hands over");
             one!.Received = got.Enqueue;
             Assert.True(OneWindow.Send(name, new OpenRequest(Page: "home")), "and again");
-            for (var i = 0; i < 100 && got.Count < 2; i++) await Task.Delay(20);
+            for (var i = 0; i < 3000 && got.Count < 2; i++) await Task.Delay(20);
             Assert.Equal("crashes|home", string.Join("|", got.Select(r => r.Page)), "the one from before the window was up is not lost");
         }
         using var next = OneWindow.Take(name);

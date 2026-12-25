@@ -11,7 +11,7 @@ namespace Concord.Tests;
 /// Bin is a folder and the running programs are a list; nothing of the test machine is read or moved.</summary>
 public static class StartFreshTests
 {
-    private sealed class Pc : IDisposable
+    internal sealed class Pc : IDisposable
     {
         public readonly string Root = Directory.CreateTempSubdirectory("concord-fresh-").FullName;
         public readonly AppEnv Env;
@@ -23,7 +23,7 @@ public static class StartFreshTests
         public List<OwnProcess> Running = [];
         public string? NoBin;
         public Action<string>? Before;
-        private readonly (Action<string>, Func<string, string?>, Func<List<OwnProcess>>) _was = (OwnData.Recycle, OwnData.NoBin, OwnData.Processes);
+        private readonly (Action<string>, Func<string, string?>, Func<List<OwnProcess>>, TimeSpan) _was = (OwnData.Recycle, OwnData.NoBin, OwnData.Processes, OwnData.Patience);
 
         public Pc()
         {
@@ -56,6 +56,7 @@ public static class StartFreshTests
             };
             OwnData.NoBin = _ => NoBin;
             OwnData.Processes = () => Running;
+            OwnData.Patience = TimeSpan.Zero;
         }
 
         public void Write(string rel, string text)
@@ -81,7 +82,7 @@ public static class StartFreshTests
 
         public void Dispose()
         {
-            (OwnData.Recycle, OwnData.NoBin, OwnData.Processes) = _was;
+            (OwnData.Recycle, OwnData.NoBin, OwnData.Processes, OwnData.Patience) = _was;
             foreach (var l in Directory.EnumerateDirectories(Root, "*", new EnumerationOptions { RecurseSubdirectories = false }).Append(Path.Combine(Ws, "xfix")).Append(Path.Combine(Mo2, "Concord", "Linked")))
                 if (Directory.Exists(l) && new DirectoryInfo(l).LinkTarget != null) Directory.Delete(l);
             Directory.Delete(Root, true);
@@ -116,10 +117,12 @@ public static class StartFreshTests
     public static void FreshForgetsThisListAndNoOther()
     {
         using var pc = new Pc();
+        // a test before this one that asked houseCARL leaves its note in the tests' home, and it would go to the bin too
+        if (Path.Combine(Concord.Core.Util.UserFolders.LocalAppData(), "Concord", "housecarl-binding.json") is var note && File.Exists(note)) File.Delete(note);
         var r = OwnData.DoFresh(pc.Ws);
         Assert.Equal("done", r.State, r.Message);
         Assert.False(File.Exists(Path.Combine(pc.Ws, "state", "inventory.json")), "the old results are gone");
-        Assert.False(File.Exists(Path.Combine(pc.Ws, "installs", "installs.jsonl")), "the install history too");
+        Assert.True(File.Exists(Path.Combine(pc.Ws, "installs", "installs.jsonl")), "the install history stays: all profiles use it");
         Assert.True(File.Exists(Path.Combine(pc.Ws, "answers", "a.json")), "your answers stay: not ticked");
         Assert.True(File.Exists(Path.Combine(pc.Ws, "decisions", "d.json")), "your decisions stay: not ticked");
         Assert.Equal("Main", Workspace.Open(pc.Ws).Config.Profile, "the list can be used at once");
@@ -134,6 +137,7 @@ public static class StartFreshTests
     public static void FreshWithDecisionsTakesTheWholeFolder()
     {
         using var pc = new Pc();
+        File.Delete(Path.Combine(pc.Ws, "installs", "installs.jsonl"));     // an install history would stay
         Assert.Equal("done", OwnData.DoFresh(pc.Ws, decisions: true).State, "done");
         Assert.False(File.Exists(Path.Combine(pc.Ws, "answers", "a.json")), "ticked: the answers go");
         Assert.True(File.Exists(Path.Combine(pc.Bin, "0", "workspace.json")), "the whole folder lies in the bin, ready to be put back");
@@ -213,7 +217,7 @@ public static class StartFreshTests
         Assert.Equal(before, pc.All(), "all as it was");
         pc.NoBin = "This drive has no Recycle Bin";
         var none = OwnData.DoFresh(pc.Ws);
-        Assert.Equal("failed", none.State, "no bin: nothing is deleted for good");
+        Assert.Equal("refused", none.State, "no bin: nothing is deleted for good");
         Assert.Contains(pc.Ws, none.Message, "and the folder is named");
         Assert.Equal(before, pc.All(), "all as it was");
     }
@@ -371,7 +375,7 @@ public static class StartFreshTests
 
     // ---------------- the command line ----------------
 
-    private static (int Code, string Text) Cli(Pc pc, params string[] args)
+    internal static (int Code, string Text) Cli(Pc pc, params string[] args)
     {
         var sw = new StringWriter();
         var (o, e) = (Console.Out, Console.Error);

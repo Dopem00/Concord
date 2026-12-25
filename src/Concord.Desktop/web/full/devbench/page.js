@@ -110,7 +110,7 @@ window.Concord = window.Concord || {};
     const ok = await ctx.openModal(`<h2 id="modal-title">${esc(title)}?</h2>${body}
       <p class="small muted">Concord writes only its own notes (state\\bisect\\cell.json). Nothing in the game or in MO2 changes.</p>
       <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-close="ok">${what === "init" ? "Start" : what === "abort" ? "Stop it" : "Note it"}</button></div>
-      ${cmd(args.map((x) => /[ ;]/.test(x) ? `"${x}"` : x).join(" "))}`);
+      ${cmd(args.map((x) => /^[\p{L}\p{N}._-]+$/u.test(x) ? x : `"${x}"`).join(" "))}`);
     if (ok !== "ok") return;
     const j = await F.write(ctx, title, args, { id: "bisect" });
     if (!j) return;

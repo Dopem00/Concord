@@ -233,6 +233,23 @@ public static class ToolDropTests
         h.Dispose();
     }
 
+    /// <summary>A big folder takes a while to look through: the window's own thread does not wait for it.</summary>
+    [Test]
+    public static async Task ABigFolderIsLookedThroughAside()
+    {
+        var (h, ui, _) = Make(Capability.LogsFolder);
+        var big = Temp.Dir("big");
+        for (var i = 0; i < 40; i++)
+            for (var k = 0; k < 40; k++) Directory.CreateDirectory(Path.Combine(big, "d" + i, "e" + k));
+        h.Drop([big], 5, 5);
+        var drop = await ui.WaitFor("drop");
+        var t = h.HandleAsync(Json.Req("drop.route", new JsonObject { ["dropId"] = drop["data"]!["dropId"]!.DeepClone(), ["target"] = "settool:any" }));
+        Assert.False(t.IsCompleted, "the call comes back before the folder is searched");
+        var r = Json.Parse(await t);
+        Assert.True(r["data"]?["refused"] != null, "then the answer: " + Json.Text(r));
+        h.Dispose();
+    }
+
     /// <summary>A program lying loose in Downloads: its folder is never copied. A drive neither.</summary>
     [Test]
     public static void ALooseFolderIsNotCopied()

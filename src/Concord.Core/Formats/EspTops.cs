@@ -19,7 +19,7 @@ public static class EspTops
             if (24L + headerSize > fs.Length) return null;
             var header = new byte[headerSize];
             fs.ReadExactly(header);
-            var masters = new EspRecord { Body = header }.Subs().Where(s => s.Sig == EspRecords.Sig("MAST")).Select(s => EspRecords.ZString(s.Data.Span)).ToList();
+            var masters = new EspRecord { Body = header }.Subs().Where(s => s.Sig == EspRecords.Sig("MAST")).Select(s => EspRecords.PluginName(s.Data.Span)).ToList();
             var self = Path.GetFileName(path);
             var list = new List<(string, EspRecord)>();
             for (var pos = 24L + headerSize; pos < fs.Length;)

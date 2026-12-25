@@ -10,8 +10,8 @@ const SCRIPTS = ["_local/util.js", "_local/fake-adapter.js", "../js/core/errors.
   "history/ledger.js", "whichwins/page.js", "hotkeys/page.js", "hotkeys/keys.js", "allsettings/page.js", "changes/page.js", "history/page.js", "tips/tips.js", "tips/page.js",
   "install/page.js", "codex/page.js", "devbench/page.js", "perf/page.js", "steward/sample.js", "steward/common.js", "steward/patches.js",
   "steward/pages.js", "steward/search.js", "steward/age.js", "steward/installs.js", "steward/author.js", "steward/tracking.js", "steward/tools.js",
-  "switch/sample.js", "fixit/sample.js", "fixit/files-sample.js", "fixit/symptom-sample.js", "fixit/files.js", "fixit/symptom.js", "fixit/page.js", "switch/page.js", "maintain/sample.js", "maintain/page.js", "maintain/writers.js", "navmesh/sample.js", "navmesh/page.js",
-  "recordclashes/sample.js", "recordclashes/page.js"];
+  "switch/sample.js", "wontstart/sample.js", "takeout/sample.js", "fixit/sample.js", "fixit/files-sample.js", "fixit/symptom-sample.js", "findpatches/sample.js", "findpatches/page.js", "fixit/files.js", "fixit/symptom.js", "fixit/page.js", "switch/page.js", "wontstart/page.js", "takeout/page.js", "maintain/sample.js", "maintain/page.js", "maintain/writers.js", "navmesh/sample.js", "navmesh/page.js",
+  "recordclashes/sample.js", "recordclashes/page.js", "place/sample.js", "place/page.js"];
 
 // the scripts listed in preview.html must be exactly these (plus start.js), so the test covers what the page loads
 const html = fs.readFileSync(path.join(ROOT, "preview.html"), "utf8");
@@ -36,8 +36,8 @@ const strip = (h) => h.replace(/<[^>]+>/g, " "); // text only: attribute values 
 const ROUTES = ["card/conflicts", "card/conflicts/scripts%2Fski_configbase.pex", "card/conflicts/nothing%2Fhere.nif", "card/conflicts//riverwood",
   "card/hotkeys", "full/allsettings", "card/changes", "history", "history/decisions", "history/edits", "full/tips", "full/tips/open", "install", "full/codex",
   "full/devbench", "full/perf", "card/patches", "card/pages", "card/pages/9200", "card/pages/search/Armour", "card/search", "card/age", "card/installs",
-  "card/author", "card/tracking", "full/fixit", "full/switch", "full/maintain", "full/navmesh",
-  "card/recordclashes", "card/recordclashes/AI%20Overhaul%20SSE", "card/recordclashes/AI%20Overhaul%20SSE%7CSome%20Unread%20Mod"];
+  "card/author", "card/tracking", "full/fixit", "full/findpatches", "full/switch", "full/wontstart", "full/takeout", "full/maintain", "full/navmesh",
+  "card/recordclashes", "card/recordclashes/AI%20Overhaul%20SSE", "card/recordclashes/AI%20Overhaul%20SSE%7CSome%20Unread%20Mod", "card/place", "card/place/Riverwood"];
 const SCEN = ["normal", "nohc", "empty", "old", "override"];
 
 (async () => {
@@ -298,6 +298,28 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   const RU = F.read.install({ format: "concord-tools-install/1", state: "unsafe", name: "resaver", label: "ReSaver++", archive: { path: "x.7z", bytes: 216, type: "7z", files: 1, unpacked_bytes: 9 },
     unsafe: [{ entry: "ReSaverPP/link", why: "a link (symbolic link or reparse point) that can point anywhere" }], message: "Concord will not unpack this archive", notes: [], exit_code: 12 }, "ReSaver++");
   ok(RU.reason === "link" && RU.offending === "ReSaverPP/link" && /link/.test(F.install.state(RU, "ask")[1]), "real unsafe answer: the link entry is named");
+  // fixtool_1224: only a real danger is said like one; what is only big or odd is calm and names the way out
+  const un = (kind, entry, why) => F.read.install({ format: "concord-tools-install/1", state: "unsafe", name: "resaver", label: "ReSaver++",
+    archive: { path: "C:\\Users\\you\\Downloads\\x.7z", bytes: 5e8, type: "7z", files: 9, unpacked_bytes: 5e9 }, unsafe: [{ kind, entry, why }], message: "m", notes: [], exit_code: 12 }, "ReSaver++");
+  for (const [k, why, word] of [["password", "protected by a password", /password/], ["twice", "in the archive twice (one would overwrite the other)", /twice/], ["name", "Windows cannot make a file with this name", /Windows cannot make/], ["big", "30,000 entries, more than a tool ships (20,000)", /30,000 entries/]]) {
+    const v = un(k, "a/b.txt", why), [t, body] = F.install.state(v, "ask");
+    ok(v.reason === k && word.test(body) && !/never do this|Stop<\//.test(body) && /tools\\ReSaver\+\+/.test(body) && /Nothing was unpacked/.test(body), `install: ${k} is not called dangerous`, strip(t + " | " + body));
+  }
+  for (const [k, re] of [["escape", /would land outside/], ["link", /is a link/], ["bomb", /far more than/]]) {
+    const body = F.install.state(un(k, "..\\x.exe", "some words"), "ask")[1];
+    ok(re.test(body) && /never do this/.test(body) && /Stop<\//.test(body), `install: ${k} is still a danger`, strip(body));
+  }
+  ok(!/tools\\this file/.test(F.install.state(Object.assign(un("escape", "..\\x.exe", "w"), { tool: "this file" }), "ask")[1]), "install: a zip of no known tool has no tools folder of that name");
+  // the program found inside is named, also when an older concord.exe does not send it
+  const oth = (more) => strip(F.install.state(F.read.install(Object.assign({ format: "concord-tools-install/1", state: "other", name: "resaver", label: "ReSaver++", found_tool: "housecarl", found_label: "houseCARL", archive: { path: "a.zip" }, notes: [] }, more || {}), "ReSaver++"), "ask")[1]);
+  ok(/server\/housecarl-mcp\.exe\s+is inside/.test(oth({ found_program: "server/housecarl-mcp.exe" })), "install: the program found inside", oth({ found_program: "server/housecarl-mcp.exe" }));
+  ok(/housecarl-mcp\.exe\s+is inside/.test(oth()), "install: the program found inside, older concord.exe", oth());
+  // unpacking says how far it is
+  const up = F.install.state({ state: "unpack", tool: "ffmpeg", files: 3 }, "ask")[1];
+  ok(/data-getbar/.test(up) && /data-getsay/.test(up), "install: the Unpacking dialog has a bar and a line that move");
+  const said = F.install.progressWords || (() => null);
+  ok(said({ part: "Unpacking ffmpeg", done: 43, total: 100 }) === "Unpacking ffmpeg: 43%" && said({ part: "Downloading", done: 1, total: 0 }) === "", "install: what the line says");
+  ok(!/no public download/i.test(fs.readFileSync(path.join(ROOT, "install/page.js"), "utf8")), "install: no tool is said to have no download");
   for (const st of ["busy", "unreadable", "failed", "rollback", "wrong", "other"]) {
     const v = F.read.install({ format: "concord-tools-install/1", state: st, name: "housecarl", label: "houseCARL", message: "msg " + st, archive: { path: "a.zip", bytes: 10, type: "zip", files: 1 },
       found_tool: st === "other" ? "resaver" : undefined, found_label: st === "other" ? "ReSaver++" : undefined, holds: { plugins: 1, skse_dlls: 0, meshes: 0, textures: 0, scripts: 0, programs: [] }, notes: [], exit_code: 3 }, "houseCARL");
@@ -780,6 +802,49 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   try { await fa.run({ title: "x", steps: [{ id: "mo2", label: "x", args: ["mo2", "set", "--mod", "Snowy Paths", "--off", "--apply"] }] }, {}); } catch (e) { fxRefused = e.code === "no-token"; }
   ok(fxRefused, "fixit: applying a change needs the dialog's token");
 
+  // Find patches (lane nexus1)
+  {
+    const P = F.findPatches, pa = new C.FullFakeAdapter({});
+    const draw = () => F.pages.find((p) => p.route.test("full/findpatches")).render({ adapter: pa }, ["full", "findpatches"]);
+    const startWas = F.start, hereWas = P.here;
+    F.start = async (c, plan) => (await c.adapter.run(plan, {})).job_id;
+    P.here = () => true;
+    F.forgets.forEach((f) => f());
+    const p0 = await draw();
+    ok(/Pick two or more mods/.test(p0) && /data-fp-go="first" disabled/.test(p0) && !/data-part="fp-result"/.test(p0), "find patches: nothing picked, so nothing to press");
+    const lists = await F.mo2Lists(pa);
+    ok(/data-fp-add="Warm Lanterns"/.test(P.hitsHtml(lists, "lantern", [])) && !/data-fp-add="Warm Lanterns"/.test(P.hitsHtml(lists, "lantern", ["Warm Lanterns"])), "find patches: the box finds a mod, a picked one is not offered again");
+    ok(/Better Candle Smoke &lt;b&gt;/.test(P.hitsHtml(lists, "candle", [])) && !/Smoke <b>/.test(P.hitsHtml(lists, "candle", [])), "find patches: a mod's name is text, not HTML");
+    ok((P.hitsHtml(lists, "village", []).match(/data-fp-add/g) || []).length === 8 && /5 mods are the most/.test(P.hitsHtml(lists, "lantern", ["a", "b", "c", "d", "e"])), "find patches: at most 8 names shown, at most 5 mods picked");
+    P.state.picked = ["Riverside Village", "Warm Lanterns"];
+    ok((await draw()).match(/data-fp-drop=/g).length === 2 && !/data-fp-go="first" disabled/.test(await draw()), "find patches: two chips, and the button is on");
+    let busy = "", drawn = 0;
+    await P.go({ adapter: pa, rerender: async () => { if (!drawn++) busy = await draw(); } }, P.state.picked, false);
+    ok(/Looking for patches\.\.\./.test(busy) && drawn === 2, "find patches: it says that it is looking, and draws the page when it ended");
+    ok(pa.log.filter((l) => l.run).map((l) => l.run.steps[0].args.join("|")).join() === "patches|find|Riverside Village|Warm Lanterns", "find patches: one read with the picked mods, and no --online from the page");
+    const p1 = await draw(), t1 = strip(p1);
+    ok(p1.indexOf('data-part="fp-found"') < p1.indexOf('data-part="fp-doubtful"') && /Installed, turned off[\s\S]*For your game version[\s\S]*For another game version[\s\S]*1 doubtful find/.test(t1), "find patches: turned off first, doubtful last and folded");
+    ok((p1.match(/Open the file&#39;s page|Open the file's page/g) || []).length === 4 && /mods\/9312\?tab=files&amp;file_id=822"/.test(p1), "find patches: each file has the link to its page");
+    ok(!/hand|premium|nxm|nmm=1/i.test(t1.replace(/undo/gi, "")) && !/nxm:|nmm=1/.test(p1), "find patches: no word and no link of a hand-over to Mod Organizer");
+    ok(/Patch Collection &lt;b&gt;AE/.test(p1) && !/Collection <b>AE/.test(p1), "find patches: a file name from Nexus is text, not HTML");
+    ok(/It may be a mod of its own, not a patch/.test(t1) && /Why it is here:/.test(t1), "find patches: why each is there, and the doubt");
+    ok(/8 Nov 2026, by SampleAuthor/.test(t1), "find patches: the day of a file, without an hour nobody gave");
+    await P.go({ adapter: pa }, P.state.picked, true);
+    ok(pa.log.filter((l) => l.run).pop().run.steps[0].args.includes("--refresh"), "find patches: look again asks Nexus now");
+    P.state.picked = ["Harbour Lights", "Village Clutter Part 1"];
+    ok(/This is the last answer, for Riverside Village and Warm Lanterns/.test(strip(await draw())), "find patches: other mods picked: the old answer says whose it is");
+    await P.go({ adapter: pa }, P.state.picked, false);
+    const p2 = await draw();
+    ok(/No patch found between Harbour Lights and Village Clutter Part 1/.test(p2) && /data-part="fp-searched" open/.test(p2) && /Not searched/.test(p2), "find patches: nothing found, with what was searched");
+    const r2 = await pa.read("state\\find-patches.json"), off = Object.assign({}, r2, { nexus: "no", asked: null });
+    ok(/Internet is set to Never[\s\S]*this PC only/.test(P.resultHtml(off, P.state.picked, "never")) && /not asked this time/.test(P.resultHtml(off, P.state.picked, "ask")), "find patches: why Nexus was not asked");
+    F.start = async () => null;
+    await P.go({ adapter: pa }, P.state.picked, false);
+    ok(!P.state.busy, "find patches: the question was closed, so the button is free again");
+    F.forgets.forEach((f) => f());
+    F.start = startWas; P.here = hereWas;
+  }
+
   // the exact file of each step (lane fix022): the button, the read that fills the page, the two links
   const fixitPage = (ad) => F.pages.find((p) => p.route.test("full/fixit")).render({ adapter: ad }, ["full", "fixit"]);
   ok(/data-find-files="first"/.test(fx) && /look at 3 pages/.test(fx) && !/data-part="fix-file"/.test(fx), "fixit files: the button, and no file before it was pressed");
@@ -825,7 +890,12 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   ok(/data-part="symptom"[\s\S]*What do you see in the game\?[\s\S]*data-symptom="npc-no-attack"[^>]*>NPCs don(&#39;|')t attack</.test(fx), "symptom: the button is on Fix it");
   ok(fx.indexOf('data-part="symptom"') < fx.indexOf('data-part="install"'), "symptom: it stands before the other panels");
   for (const w of ["not attacking", "stand", "circle", "block only", "ATTACK npcs", "don’t attack"]) ok(Y.find(Y.now.all, w).length === 1, "symptom: found by the words: " + w);
-  ok(Y.find(Y.now.all, "dragons fly backwards").length === 0, "symptom: other words find nothing");
+  // the shipped words, not the sample's
+  Y.now.all = JSON.parse(fs.readFileSync(path.join(__dirname, "../../../../../rules/symptoms.json"), "utf8")).symptoms;
+  for (const w of ["won't attack", "npcs dont attack", "h" + "e won't attack", "NPCs won’t fight", "wont fight back", "enemies just stand there", "bandits don't hit me", "nobody attacks me", "followers not attacking", "they stopped fighting", "enemy doesnt swing", "guards are doing nothing", "standing still in combat", "combat ai broken", "stuck in combat stance", "no one attacks", "npc wont attack!", "npcs not hitting me", "enemies stopped swinging", "enemies circle me and never strike"])
+    ok(Y.find(Y.now.all, w).length === 1, "symptom: found by a player's own words: " + w);
+  for (const w of ["att", "won", "fighti", "npcs do", "npcs don't att", "the", ""]) ok(Y.find(Y.now.all, w).length === 1, "symptom: stays while it is typed: " + w);
+  for (const w of ["dragons fly backwards", "followers dont follow me", "npcs dont talk", "combat music wont stop", "my horse is gone", "doors dont open"]) ok(Y.find(Y.now.all, w).length === 0, "symptom: other words find nothing: " + w);
   const yr = await Y.look(fa, "npc-no-attack"), yh = Y.panel();
   const yo = ["symptom-found", "symptom-possible", "symptom-fine", "symptom-unseen"].map((p) => yh.indexOf(`data-part="${p}"`));
   ok(yr && yo.every((x, i) => x > (i ? yo[i - 1] : 0)), "symptom: found, possible, fine, unseen, in this order");
@@ -1495,7 +1565,7 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     ok(/href="#history\/entry\/3b7e9d1c5a20"/.test(cf2.modals[1]) && /your save was not changed/.test(cf2.modals[1]), "fixit: the cleaned save's result and its entry");
     const cf3 = wctx(fa2, ["ok"]);
     await F.fixit.preview(cf3, { kind: "mod", name: "Snowy Paths", act: "off", other: "" });
-    ok(/&#x2714; Change your mod list/.test(cf3.modals[1]) && /href="#history\/entry\/8a2d4c6e0f11"/.test(cf3.modals[1]) && /Press Undo now, before you open MO2/.test(cf3.modals[1]) && /Undo works only until you open MO2 again/.test(cf3.modals[1]), "fixit: the load order change's result, entry and undo");
+    ok(/&#x2714; Change your mod list/.test(cf3.modals[1]) && /href="#history\/entry\/8a2d4c6e0f11"/.test(cf3.modals[1]) && /close this message and press Undo on the page, right under the button/.test(cf3.modals[1]) && /Undo works only until you open MO2 again/.test(cf3.modals[1]), "fixit: the load order change's result, entry and undo");
     const cf4 = wctx(fa2, ["ok"]);
     await F.fixit.undo(cf4, "20261221-205000", "Turn the mod off");
     ok(/href="#history\/entry\/9e1f3a5c7b20"/.test(cf4.modals[1]), "fixit: the undo's result links its own entry");
@@ -1630,7 +1700,7 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     {
       // All settings (lane w023-settings)
       const ASP = F.pages.find((p) => p.route.test("full/allsettings")), AS = F.allsettings;
-      const draw = (ad) => { AS.forget(); return ASP.render({ adapter: ad, openModal: async () => null, closeModal() {} }, ["full", "allsettings"]); };
+      const draw = (ad, setup) => { AS.forget(); return ASP.render({ adapter: ad, setup, openModal: async () => null, closeModal() {} }, ["full", "allsettings"]); };
       const RAIN = "config:skse/plugins/rainfall.ini#Main.fRainAmount", STYLE = "mcmhelper:FrostArmour|iStyle:Main", LEDGER = "mcm:Ledger Menu|Town|Curfew hour#0", CAMP = "mcm:Quiet Camp Followers|Camp|Campfire size#0", KEY = "mcmhelper:FrostArmour|iHoodKey:Controls";
       const PG = "state\\settings-page.json", sa = new C.FullFakeAdapter({});
       const v0 = await draw(sa), has = (h, id) => h.includes(`data-as-change="${C.util.esc(id)}"`);
@@ -1717,6 +1787,15 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
       delete so.files[PG];
       const vo = await draw(so);
       ok(/Not read yet/.test(vo) && /data-steps="[^"]*settings/.test(vo), "settings: not read yet, Check again does it");
+      // reading the menus takes minutes the first time: said before it is started, and only then
+      const slow = /about 3 minutes the first time/;
+      const hc = { checks: [{ id: "housecarl", status: "ok" }] };
+      ok(slow.test(strip(await draw(so, hc))) && !slow.test(strip(vo)), "settings: not read yet, how long the menus take when houseCARL reads them");
+      const sm = new C.FullFakeAdapter({});
+      delete sm.files["state\\menus.json"];
+      const vm1 = await draw(sm, hc);
+      ok(/data-part="as-nomenus"/.test(vm1) && slow.test(strip(vm1)), "settings: menus not read, how long they take");
+      ok(!slow.test(strip(await draw(new C.FullFakeAdapter({}), hc))), "settings: menus read, no word of it");
       const sh = F.shell;
       F.shell = { allowed: () => false };
       ok(!/data-as-change=|data-as-reapply/.test(await draw(ss)), "settings: no change without the capability");
@@ -1884,7 +1963,7 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
       vm.runInContext(fs.readFileSync(path.join(ROOT, "../js/core/bridge-adapter.js"), "utf8"), sandbox, { filename: "bridge-adapter.js" });
       const run = async (net, exit, args) => {
         const h = {}, sent = [];
-        const bb = new C.BridgeAdapter({ on: (ev, f) => { h[ev] = f; }, call: async (type, f) => { sent.push([type, f]); return type === "run" ? { runId: "rl" + sent.length } : {}; } });
+        const bb = new C.BridgeAdapter({ on: (ev, f) => { h[ev] = f; }, call: async (type, f) => { sent.push([type, f]); return type === "run" ? { runId: "rl" + sent.filter(([t]) => t === "run").length } : {}; } });
         const files = new C.FullFakeAdapter({ scenario: "empty" });
         for (const m of ["read", "list", "info"]) bb[m] = files[m].bind(files);
         bb.settings = async () => ({ internet: net });
@@ -2056,6 +2135,100 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     W.S.data = null; W.S.error = ""; W.S.at = 0;
   }
 
+  // Take a mod out (lane takeout): the look, its three answers, the switch with its undo, the cleaned copy
+  {
+    const T = F.takeout, W = F.switch, ad = new C.FullFakeAdapter({ scenario: "normal" }), at = (x) => strip(x).replace(/\s+/g, " ");
+    const ctxOf = (answers) => { const m = []; return { adapter: ad, modals: m, openModal: async (h) => { m.push(h); return answers.shift() || null; }, closeModal() {} }; };
+    const runs = () => ad.log.filter((x) => x.run).length, last = () => ad.log.filter((x) => x.run).pop().run;
+    const look = async (mod, save) => { T.S.mod = mod; T.S.save = save || ""; await T.look(ctxOf([])); return T.reportHtml(); };
+    const button = (what) => ({ dataset: { to: what } });
+    const seen = [];
+    F.forgets.forEach((f) => f());
+    W.S.data = null; W.S.at = 0;
+    await W.load(ad); await T.loadSaves(ctxOf([]));
+    ok(T.reportHtml() === "" && /Your newest save/.test(T.savesHtml()) && /Save 211 - Lydia\.ess/.test(T.savesHtml()) && /only the list/.test(T.savesHtml()), "take out: before a look there is no answer, and your saves are offered");
+    const r0 = runs();
+    await look("  ");
+    ok(runs() === r0, "take out: no name, no look");
+
+    let h = await look("Village Clutter Part 1");
+    ok(JSON.stringify(last()).includes('["takeout","Village Clutter Part 1","--json"]'), "take out: a look is one read, the newest save without a name", JSON.stringify(last()));
+    ok(/data-answer="nothing"/.test(h) && /Nothing found in the save\./.test(at(h)) && /data-to="off"/.test(h) && !/data-to="clean"/.test(h), "take out: nothing found", at(h).slice(0, 300));
+    seen.push(h);
+    h = await look("Warm Lanterns", "Save 211 - Lydia.ess");
+    ok(JSON.stringify(last()).includes('"--save","Save 211 - Lydia.ess"'), "take out: the picked save is the one looked at");
+    ok(/data-answer="leaves"/.test(h) && /WL_LanternScript on 12 things/.test(at(h)) && /In the middle of a call/.test(h) && /1 running, 2 waiting/.test(h) && /Lantern Oil_DISTR\.ini, line 4/.test(h) && /Files nobody else has \(14\)/.test(h) && /Its items the save knows \(2\)/.test(h), "take out: what it leaves, counted in things", at(h).slice(0, 600));
+    ok(!/data-to="clean"/.test(h) && /save under a new name/.test(h), "take out: no cleaned copy of a save made with the mod, but the way to one");
+    ok(/the game says that content is missing/.test(h), "take out: what the game says when it loads this save without the mod");
+    seen.push(h);
+    h = await look("Riverside Village");
+    ok(/data-answer="do-not"/.test(h) && /b-red/.test(h) && /Village Clutter 10\.esp needs Riverside Village\.esp/.test(h) && /Turn it off anyway/.test(h), "take out: another mod needs it", at(h).slice(0, 400));
+    seen.push(h);
+    h = await look("Riverside Village", "-");
+    ok(JSON.stringify(last()).includes('"--no-save"') && !/In the save/.test(h) && /data-answer="do-not"/.test(h), "take out: the list alone");
+    h = await look("Village Clutter Part 1", "-");
+    ok(/data-answer="none"/.test(h) && /No answer/.test(h), "take out: without a save there is no answer about one");
+    seen.push(h);
+    h = await look("Nobody <b>");
+    ok(/role="alert"/.test(h) && /no mod &#39;Nobody &lt;b&gt;&#39;/.test(h) && !/Nobody <b>/.test(h) && !/data-to="off"/.test(h), "take out: an unknown mod says why, as text", h);
+
+    // texts of a mod, a script and a save are text
+    await look("Warm Lanterns");
+    const bad = "<img src=x>", d = T.S.data;
+    d.mod = d.save.file = d.save.scripts[0].name = d.lines[0].file = d.gone[0].examples[0] = d.not_checked[0] = bad;
+    d.not_read = [bad]; d.save.items[0].names = [bad]; d.save.scripts_only_listed = [bad]; d.patches_by_name = [bad];
+    d.save.others_scripts = [{ name: bad, count: 1 }]; d.save.blocks = [{ id: "WLAN", bytes: 8, file: bad, also_in: [bad] }]; d.leans = [{ mod: bad, what: bad, count: 1, examples: [bad] }];
+    ok(!/<img/.test(T.reportHtml()) && (T.reportHtml().match(/&lt;img/g) || []).length >= 14, "take out: every name is escaped");
+    d.patches_by_name = Array.from({ length: 30 }, (_, i) => "Patch " + i);
+    ok(/Show 18 more/.test(T.reportHtml()) && !/Patch 29/.test(T.reportHtml()), "take out: a long list shows its first rows");
+    await T.act(ctxOf([]), { dataset: { to: "open", key: "patches" } });
+    ok(/Patch 29/.test(T.reportHtml()), "take out: and the others with one click");
+    d.save.opened = false; d.answer = "none";
+    ok(/could not be read/.test(T.reportHtml()) && !/WL_|data-to="clean"/.test(T.reportHtml()), "take out: a broken save shows no findings");
+
+    // the switch: that page's own dialog, change and undo
+    await look("Warm Lanterns");
+    const no = ctxOf([null]), r1 = runs();
+    await T.act(no, button("off"));
+    ok(no.modals.length === 1 && runs() === r1 && /data-to="off"/.test(T.reportHtml()), "take out: Cancel changes nothing");
+    const yes = ctxOf(["ok"]);
+    await T.act(yes, button("off"));
+    ok(/together with its plugin/.test(yes.modals[0]) && W.S.data.mods.find((m) => m.name === "Warm Lanterns").on === false, "take out: turned off with its plugin");
+    h = T.reportHtml();
+    ok(/turned off since this look/.test(h) && !/data-to="off"/.test(h) && /data-sw="undo"/.test(W.recentHtml()), "take out: the old answer says so, and the undo is there");
+    // a save made without it
+    h = await look("Warm Lanterns");
+    ok(/data-to="clean">/.test(h) && /Made without this mod/.test(h) && !/data-to="off"/.test(h), "take out: the cleaned copy, once a save was made without the mod", at(h).slice(0, 400));
+    seen.push(h);
+    const c0 = ctxOf([null]), r2 = runs();
+    await T.act(c0, button("clean"));
+    ok(runs() === r2 && /Your own save is not touched/.test(c0.modals[0]) && /every mod that is gone, not only Warm Lanterns/.test(c0.modals[0]), "take out: the copy asks first, and Cancel makes none");
+    await T.act(ctxOf(["ok"]), button("clean"));
+    ok(JSON.stringify(last()).includes('["saves","clean","Save 212 - Lydia","--yes"]'), "take out: the copy is the existing step", JSON.stringify(last()));
+    // the mod is on again, the save is still the one made without it: ReSaver++ would remove nothing
+    T.S.data.enabled = true;
+    ok(!/data-to="clean"/.test(T.reportHtml()) && /once the mod is off/.test(T.reportHtml()), "take out: no cleaned copy while the mod is on");
+    T.S.data.enabled = false;
+    T.S.canClean = false;
+    ok(/data-to="clean" disabled/.test(T.reportHtml()) && /needs ReSaver\+\+/.test(T.reportHtml()), "take out: without ReSaver++ the button says why it is off");
+
+    seen.push(T.view());
+    ok(!seen.some((x) => /\bsafe/i.test(at(x))), "take out: the page promises nothing");
+    ok(!seen.some((x) => /\sstyle=/.test(x)), "take out: no inline style");
+    // another list while the look runs
+    T.S.mod = "Village Clutter Part 1"; T.S.save = "";
+    const late = T.look(ctxOf([]));
+    ok(/Looking at Village Clutter Part 1/.test(T.reportHtml()), "take out: says that it looks");
+    F.forgets.forEach((f) => f());
+    await late;
+    ok(T.S.data === null && T.S.mod === "" && T.reportHtml() === "", "take out: an answer for the list before is dropped");
+    const ea = new C.FullFakeAdapter({ scenario: "empty" });
+    await T.loadSaves({ adapter: ea }, true);
+    ok(/no save \(\.ess\)/.test(T.view()), "take out: no saves, and it says where it looked");
+    F.forgets.forEach((f) => f());
+    W.S.data = null; W.S.error = ""; W.S.at = 0;
+  }
+
   // record clashes (w022-clash-page): the states, the words, the folding and the answers. Clicks and keys: recordclashes.chrome.js
   {
     const R = F.recordclashes, SAVED = "decisions\\record-clashes.json";
@@ -2142,9 +2315,28 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     const fx = (a) => F.homeCards.find((c) => c.id === "fixit").render({ adapter: a });
     let h = await fx(at([], [{ severity: "Warning" }, { severity: "Advisory" }, { severity: "Info" }]));
     ok(/2 to fix/.test(h) && /has 2 things to fix/.test(strip(h)) && !/card good/.test(h), "fixit card: counts the open steps of the fix plan");
+    ok(!/Nothing to install/.test(h), "fixit card: a step of the plan can be a mod to install, so the card does not say that there is none", strip(h));
     h = await fx(at([], [{ severity: "Info" }])); ok(/card good/.test(h) && /Nothing to install/.test(h), "fixit card: a plan with nothing to fix stays green");
     h = await fx(at([], null)); ok(/card good/.test(h), "fixit card: no plan yet, only the install check speaks");
     h = await fx(at([{ do: "Update SKSE" }], [{ severity: "Warning" }])); ok(/1 step/.test(strip(h)) && /Update SKSE/.test(h), "fixit card: something to install still comes first");
+    // what stops the start comes from fixit.json alone too, and "nothing" is said only when every check ran on the list as it is (25 Dec)
+    const card = (r, actions) => F.homeCards.find((c) => c.id === "fixit").render({ adapter: { read: async (f) => { if (/fixit\.json$/.test(f)) return Object.assign({ taken: "2026-12-23T08:44:00", items: [] }, r); if (actions) return { taken: "2026-12-23T10:26:00", actions }; throw new Error("no file"); } } });
+    const lost = { kind: "masters", do: "Install Snow.esp (needed by Patch.esp), or turn Patch.esp off.", plugin: "Patch.esp", needs: "Snow.esp" };
+    h = await card({ items: [lost, { kind: "dll", do: "Get the file" }] }); ok(/card urgent/.test(h) && /The game will not start: Patch\.esp needs Snow\.esp\./.test(strip(h)) && /2 to fix/.test(h) && /Then: Get the file/.test(strip(h)), "fixit card: the missing master, without a plan", strip(h));
+    h = await card({ items: [lost] }, [{ id: "fixit-masters", severity: "Critical", title: "1 plugin needs a master" }]); ok(/1 to fix/.test(h) && /1 plugin needs a master\./.test(strip(h)) && !/Then:/.test(strip(h)), "fixit card: said once, not again under Then", strip(h));
+    h = await card({ items: [lost], old: ["x"] }); ok(/Your list has changed since this check/.test(strip(h)), "fixit card: an old answer is named as one");
+    h = await card({ missing: ["a", "b"] }); ok(!/card good/.test(h) && /Not all checked yet/.test(h) && /2 checks have not run yet/.test(strip(h)), "fixit card: no green tick while checks are open", strip(h));
+    h = await card({ old: ["x"] }); ok(!/card good/.test(h) && /changed since the last check/.test(strip(h)), "fixit card: nor on another list than the one checked", strip(h));
+
+    const page = async (r, plan, links) => { const a = new C.FullFakeAdapter({}); a.files["state\\fixit.json"] = Object.assign({ taken: "2026-12-23T08:44:00", runtime: "1.6.1170.0", items: [] }, r); a.files["state\\health-plan.json"] = { taken: "2026-12-23T10:26:00", sources: [], actions: plan || [] };
+      a.files["state\\linkfix.json"] = { records: [], missing_masters: links || [] }; return strip(await F.pages.find((p) => p.route.test("full/fixit")).render({ adapter: a }, ["full", "fixit"])).replace(/\s+/g, " "); };
+    const both = [{ plugin: "Patch.esp", masters: ["Snow.esp"], get: "install Snow.esp" }], step = { id: "fixit-masters", severity: "Critical", tier: "PreviewRequired", title: "1 plugin needs a master", steps: ["Patch.esp needs Snow.esp (not active): install the master"] };
+    let t = await page({ items: [lost] }, [], both); ok((t.match(/Snow\.esp/g) || []).length === 1 && /Missing master/.test(t), "fixit page: a master both checks miss stands there once", t.match(/.{40}Snow\.esp.{40}/g));
+    t = await page({ items: [lost] }, [step], both); ok((t.match(/Snow\.esp/g) || []).length === 1 && /Patch\.esp needs Snow\.esp\. Install it/.test(t), "fixit page: and only in the plan, when the plan has it", t.match(/.{40}Snow\.esp.{40}/g));
+    t = await page({ items: [] }, [], both); ok(/A needed file is missing Patch\.esp needs Snow\.esp\. Install Snow\.esp/.test(t), "fixit page: what only the plugin check found still stands with the links");
+    t = await page({ missing: ["The crash check has not run yet (concord crashes): no crash fixes."] }); ok(!/All your SKSE mods fit/.test(t) && /Nothing found so far/.test(t) && /The crash check has not run yet/.test(t), "fixit page: no praise for what nobody looked at", t);
+    t = await page({ old: ["Your list has changed since the check for missing masters (2026-12-24 21:10). Run it again: concord deps"] }); ok(/Older than your list Your list has changed since the check for missing masters \(2026-12-24 21:10\)\. Run it again\. /.test(t) && /Nothing found so far/.test(t), "fixit page: an old answer is marked", t);
+    t = await page({ missing: ["The broken-link plan has not been made yet (concord fixit links, after the plugin check): no patch for broken links."] }); ok(/All your SKSE mods fit/.test(t), "fixit page: the links have a panel of their own");
   }
 
   // "I checked it" pressed after the comparison shown: page and card say so, and do not call it unchecked (24 Dec)
@@ -2162,6 +2354,31 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     ok(/you checked it/.test(home) && !/have not checked it yet|to look at/.test(home), "track: and the Home card too", home);
     review("decisions-20261221-020000-123.json", "Another Patch.esp");
     ok(/You have not checked this patch yet/.test((await both())[0]), "track: a review of another patch does not count");
+  }
+
+  // All settings reads its big file again only when that file changed, not for every other file in the state folder (24 Dec)
+  {
+    const AS = F.allsettings, a = new C.FullFakeAdapter({}), ASP = F.pages.find((p) => p.route.test("full/allsettings")), P = "state\\settings-page.json";
+    let reads = 0, stamp = "2026-12-20T09:21:00", menus = true;
+    const read = a.read.bind(a), list = a.list.bind(a);
+    a.read = (p) => { if (p === P) reads++; return read(p); };
+    a.list = async (d, o) => (await list(d, o)).filter((f) => f.name !== "menus.json").map((f) => f.name === "settings-page.json" ? Object.assign({}, f, { modified: stamp }) : f).concat(menus ? [{ name: "menus.json", bytes: 2, modified: "x" }] : []);
+    const ctx = { adapter: a, openModal: async () => null, closeModal() {} };
+    const draw = async () => { const r = reads; ASP.bind({ querySelector: () => null, querySelectorAll: () => [], addEventListener() {} }, ctx); await ASP.render(ctx, ["full", "allsettings"]); return reads - r; };
+    AS.forget();
+    ok(await draw() === 1, "all settings: the first draw reads the file");
+    a.emit("changed", { paths: ["state", "state\\crashes.json"] });
+    ok(await draw() === 0, "all settings: another file of the folder changed: what was read stays");
+    ok(await draw() === 0, "all settings: and the next draw keeps it too");
+    a.emit("changed", { paths: ["state\\settings-page.json"] });
+    ok(await draw() === 1, "all settings: its own file changed: read again");
+    stamp = "2026-12-20T10:00:00"; a.emit("changed", { paths: ["state\\"] });
+    ok(await draw() === 1, "all settings: only the folder was named, but the file is a new one: read again");
+    stamp = "2026-12-20T11:00:00"; a.emit("changed", { paths: ["*"] });
+    ok(await draw() === 1, "all settings: too many changes to name them: looked at, and read again");
+    menus = false; a.emit("changed", { paths: ["state"] });
+    ok(await draw() === 1, "all settings: the menus' file came or went: read again");
+    AS.forget();
   }
 
   // another list picked in the open window: nothing of the list before stays on a page (review022b, B1 to B3)
@@ -2233,6 +2450,45 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     const odd = await ask(STYLE, "7", "0");
     ok(/<option value="7" selected>7/.test(odd) && /<option value="0">Short/.test(odd), "change: a value outside the choices is shown, not another one picked for it", odd);
     AS.forget();
+  }
+
+  await require("./wontstart.test.js")(C, ok);
+  // a missing master (0.2.3): what is here only needs to be turned on, the rest is installed, and a plugin gets one off button
+  {
+    const by = (f) => `: turn it on, or turn ${f} off (concord mo2 set --plugin "${f}" --off --apply)`;
+    const plan = { taken: "2026-12-24T20:00:00", sources: [], actions: [{ id: "fixit-masters", severity: "Critical", tier: "ManualOnly", title: "2 plugins need a master", steps: [
+      `Doors.esp needs Big.esm (not active: your game folder has it, but the plugin is switched off)${by("Doors.esp")}`,
+      `Doors.esp needs Gone.esm (not active)${by("Doors.esp")}`,
+      `Lamp.esp needs Oil.esm (not active: the mod "Oil & Co" has it, but that mod is switched off)${by("Lamp.esp")}`,
+      `Rug.esp needs Wool.esm: install it, or turn Rug.esp off (x)`] }] };
+    const h = F.fixit.healthPanel(plan), t = strip(h).replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\s+/g, " ");
+    ok(/Doors\.esp needs Big\.esm\. You already have it, in your game folder, but the plugin is switched off\. Turn it on\./.test(t), "missing master: here, in the game folder: turn it on", t);
+    const rows = h.split('<div class="row">').slice(1), row = (f) => rows.find((x) => x.includes(`data-off="${f}"`)) || "";
+    ok(/^<a class="btn" href="#full\/switch">Go to Mods on or off<\/a><button class="btn ghost" data-off="Lamp\.esp"/.test(row("Lamp.esp")) && /Go to Mods on or off/.test(row("Doors.esp")), "missing master: turning it on is the first button, turning the plugin off the second", row("Lamp.esp"));
+    ok(/^<button class="btn" data-off="Rug\.esp"/.test(row("Rug.esp")), "missing master: not here: only the off button", row("Rug.esp"));
+    ok(/Doors\.esp needs Gone\.esm\. Install it\./.test(t) && /Rug\.esp needs Wool\.esm\. Install it\./.test(t), "missing master: not here: install it", t);
+    ok(/Lamp\.esp needs Oil\.esm\. You already have it, in the mod "Oil & Co", but that mod is switched off\. Turn it on/.test(t), "missing master: here, in a mod that is off: turn it on", t);
+    ok((h.match(/data-off="?[^>]*Doors\.esp/g) || []).length === 1 && (h.match(/data-off="?[^>]*Lamp\.esp/g) || []).length === 1, "missing master: one off button per plugin", h.match(/data-off[^>]*/g));
+
+    // the window's own cards, with its own scripts
+    const box = { console, setTimeout, clearTimeout, setInterval, clearInterval, document: { addEventListener() {} } };
+    box.window = box;
+    vm.createContext(box);
+    for (const s of ["util", "errors", "components", "nohc", "cards"].map((x) => `core/${x}`).concat("pages/crashes", "pages/plugins")) vm.runInContext(fs.readFileSync(path.join(ROOT, `../js/${s}.js`), "utf8"), box, { filename: s });
+    const card = (id) => box.Concord.cards.byId[id];
+    const off = 'A.esp needs B.esm (not active: your game folder has it, but the plugin is switched off)';
+    const pm = { state: "gone", level: "needs", masters: [off, "A.esp needs C.esm (not active)"], lootPlugins: [], loot: null, light: null, health: {} };
+    const errs = card("plugins").page(pm, { setup: {}, status: {} }, "masters").split('data-part="master"').slice(1).map(strip);
+    ok(/You already have this one\. Turn it on/.test(errs[0]) && !/Install/.test(errs[0]) && /Install the master/.test(errs[1]), "plugin check: a master in the game folder is turned on, another one installed", errs.join(" | "));
+
+    // a crash in a DLL is named by its file
+    const crash = (number, where, location) => ({ number, where, location, exception: "E", files: ["a.log"], first: "2026-12-20T10:00:00", last: "2026-12-20T10:00:00", dlls: [], plugins: [] });
+    const cm = { state: "ok", level: "open", c: { logs: 4 }, withFix: [], groups: [crash(1, "a DLL no mod of this list has", "CleanWalk.dll+001B4E0"), crash(2, "mod 'Snowy Paths'", "SnowyPaths.dll+12"),
+      crash(3, "Windows / DirectX / driver", "d3d11.dll+5"), crash(4, "the game", "SkyrimSE.exe+6")] };
+    const heads = card("crashes").page(cm, { setup: {}, status: {} }).match(/<span class="t">[^<]*<\/span>/g).map(strip).join(" | ");
+    ok(/CleanWalk\.dll, which no mod of this list has/.test(heads), "crashes: a DLL no mod has is named", heads);
+    ok(/mod &#0?39;Snowy Paths&#0?39; \(SnowyPaths\.dll\)|mod 'Snowy Paths' \(SnowyPaths\.dll\)/.test(heads) && /In Windows or the graphics driver \(d3d11\.dll\)/.test(heads), "crashes: the mod's and the driver's DLL are named", heads);
+    ok(/Cause not known/.test(heads) && !/SkyrimSE\.exe/.test(heads), "crashes: the game's own file says nothing", heads);
   }
 
   ok(F.coresSaid("0x0", 32) === "no cores", "cores: none ticked", F.coresSaid("0x0", 32));

@@ -675,7 +675,7 @@ public static class CellObjectBisect
             "A test plugin: never keep it in a real playthrough; remove it when the hunt is over."));
         foreach (var m in plan.Masters)
         {
-            UdrPatchWriter.WriteSub(hs, S("MAST"), UdrPatchWriter.ZString(m));
+            UdrPatchWriter.WriteSub(hs, S("MAST"), EspRecords.PluginNameBytes(m));
             UdrPatchWriter.WriteSub(hs, S("DATA"), new byte[8]);
         }
         using var ms = new MemoryStream();
@@ -723,9 +723,9 @@ public static class CellObjectBisect
             }
             else if (sig == S("MAST"))
             {
-                v.Masters.Add(EspRecords.ZString(d));
+                v.Masters.Add(EspRecords.PluginName(d));
                 if (i + 1 >= hsubs.Count || hsubs[i + 1].Sig != Data || hsubs[i + 1].Data.Length != 8)
-                    v.Problems.Add($"master {EspRecords.ZString(d)} has no 8-byte DATA after it");
+                    v.Problems.Add($"master {EspRecords.PluginName(d)} has no 8-byte DATA after it");
             }
         }
         if (v.HedrCount == null) v.Problems.Add("no HEDR in the TES4 header");

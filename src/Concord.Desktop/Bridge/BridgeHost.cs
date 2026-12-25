@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 
 namespace Concord.Desktop.Bridge;
@@ -136,6 +137,24 @@ public sealed partial class BridgeHost : IDisposable
     private WorkspaceReader Reader() =>
         Settings.Workspace is { } w ? new WorkspaceReader(w.Root) : throw new BridgeError("no-workspace", "pick a Mod Organizer profile first");
 
+    /// <summary>What reads files runs beside the window's thread, four at a time: a big file or a slow disk held up every other
+    /// answer, Stop's too.</summary>
+    private readonly SemaphoreSlim _reads = new(4, 4);
+
+    private async Task<object?> Beside(Func<object?> read)
+    {
+        await _reads.WaitAsync().ConfigureAwait(false);
+        try { return await Task.Run(read).ConfigureAwait(false); }
+        finally { _reads.Release(); }
+    }
+
+    // the list of the moment the page asked: another one may be picked before the read gets its turn
+    private Task<object?> ReadAsync(Func<WorkspaceReader, object?> read)
+    {
+        var reader = Reader();
+        return Beside(() => read(reader));
+    }
+
     /// <summary>The page's message in, the reply out. Never throws.</summary>
     public async Task<string> HandleAsync(string json)
     {
@@ -164,17 +183,18 @@ public sealed partial class BridgeHost : IDisposable
         "run" => await RunAsync(r).ConfigureAwait(false),
         "run.preview" => await PreviewAsync(r).ConfigureAwait(false),
         "stop" => await StopAsync(r).ConfigureAwait(false),
-        "runs.current" => Current(),
-        "runs.history" => History(),
-        "runs.remember" => Remember(r),
+        "runs.current" => await Beside(Current).ConfigureAwait(false),
+        "runs.history" => await Beside(History).ConfigureAwait(false),
+        "runs.remember" => await Beside(() => Remember(r)).ConfigureAwait(false),
+        "runs.keep" => KeepJob(r),
         "confirm.request" => await ConfirmAsync(r).ConfigureAwait(false),
-        "read" => Reader().Read(r.Need("path")),
-        "list" => Reader().List(r.Str("path") ?? ""),
+        "read" => await ReadAsync(x => x.Read(r.Need("path"))).ConfigureAwait(false),
+        "list" => await ReadAsync(x => x.List(r.Str("path") ?? "")).ConfigureAwait(false),
         "openExternal" => OpenExternal(r),
         "openPath" => OpenPath(r),
         "pickFolder" => await PickFolderAsync(r).ConfigureAwait(false),
         "drop.route" => await RouteDropAsync(r).ConfigureAwait(false),
-        "mo2.selectedProfile" => SelectedProfile(r),
+        "mo2.selectedProfile" => await Beside(() => SelectedProfile(r)).ConfigureAwait(false),
         "tools.open" => OpenToolsFolder(r),
         "logs.where" => await LogsWhereAsync().ConfigureAwait(false),
         "logs.pick" => await LogsPickAsync().ConfigureAwait(false),
@@ -200,6 +220,7 @@ public sealed partial class BridgeHost : IDisposable
             settings = SettingsView(),
             settingsNote = Settings.LoadNote,
             running = Current(),
+            jobs = KeptJobs(),
             open = TakeOpen(),
             known = TakeKnown(),
         };
@@ -341,9 +362,14 @@ public sealed partial class BridgeHost : IDisposable
     {
         _watcher?.Dispose();
         _watcher = null;
-        _adopted = [];
+        lock (_adoptedGate) _adopted = [];
         if (Settings.Workspace is not { } w || !Directory.Exists(w.Root)) return;
-        try { _adopted = new[] { true, false }.Select(p => RunningFile.Adopt(w.Root, p)).OfType<RunningInfo>().ToList(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        try
+        {
+            var adopted = new[] { true, false }.Select(p => RunningFile.Adopt(w.Root, p)).OfType<RunningInfo>().ToList();
+            lock (_adoptedGate) _adopted = adopted;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         try { _watcher = new WorkspaceWatcher(w.Root, paths => _ui.Post(Protocol.Event("files.changed", new { paths }))); }
         catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { }
     }
@@ -415,6 +441,8 @@ public sealed partial class BridgeHost : IDisposable
     {
         var args = r.Strings("args");
         OnlyPickedFiles(args);
+        var key = r.Str("job") is { Length: > 0 } job ? StepKey(job, r.Body["step"]?.ToString()) : null;
+        if (key != null && _steps.TryGetValue(key, out var was)) return was.Again();
         var write = CommandPolicy.NeedsToken(args);
         // the command line first: a refused one (no list yet, ...) does not use up the confirm (Grok p327 note 2)
         var ctx = await ContextAsync(r).ConfigureAwait(false);
@@ -436,12 +464,15 @@ public sealed partial class BridgeHost : IDisposable
             _ => [],
         };
         var waiting = lanes.FirstOrDefault(l => l.Busy)?.Waiting;
+        var kept = new StepRun { RunId = runId, Argv = argv, Online = ctx.Online, Waiting = waiting };
+        // the page before and the new one asked at the same moment: one run
+        if (key != null && !_steps.TryAdd(key, kept)) return _steps[key].Again();
         if (track) _waiting[runId] = new CancellationTokenSource();
-        _ = Task.Run(() => DriveAsync(runId, argv, env, root, track, lanes, CommandPolicy.NameOf(args), steps));
+        _ = Task.Run(() => DriveAsync(runId, argv, env, root, track, lanes, CommandPolicy.NameOf(args), steps, kept));
         return new { runId, argv, online = ctx.Online, queued = waiting != null, waiting };
     }
 
-    private async Task DriveAsync(string runId, List<string> argv, Dictionary<string, string?> env, string? root, bool track, Lane[] lanes, string name, List<string> steps)
+    private async Task DriveAsync(string runId, List<string> argv, Dictionary<string, string?> env, string? root, bool track, Lane[] lanes, string name, List<string> steps, StepRun kept)
     {
         var held = new List<Lane>();
         if (lanes.Length > 0)
@@ -454,7 +485,8 @@ public sealed partial class BridgeHost : IDisposable
                 {
                     if (!await lane.Turn.WaitAsync(0).ConfigureAwait(false))
                     {
-                        _ui.Post(Protocol.Event("run.waiting", new { runId, reason = "queued", line = lane.Waiting }));
+                        kept.Waiting = lane.Waiting;
+                        _ui.Post(Protocol.Event("run.waiting", new { runId, reason = "queued", line = kept.Waiting }));
                         await lane.Turn.WaitAsync(wait).ConfigureAwait(false);
                     }
                     lane.Holder = name;
@@ -466,7 +498,7 @@ public sealed partial class BridgeHost : IDisposable
                 // stopped while it waited: it never started
                 GiveBack(held);
                 _waiting.TryRemove(runId, out _);
-                PostStoppedBeforeStart(runId);
+                PostStoppedBeforeStart(kept);
                 return;
             }
             if (AfterQueueTurn is { } hook) await hook(runId).ConfigureAwait(false);
@@ -483,22 +515,26 @@ public sealed partial class BridgeHost : IDisposable
                     _waiting.TryRemove(runId, out var cts);
                     if (cts?.IsCancellationRequested == true)
                     {
-                        PostStoppedBeforeStart(runId);
+                        PostStoppedBeforeStart(kept);
                         return;
                     }
                 }
                 try { h = _runner.Start(argv, env, root, OnRunEvent, runId); }
                 catch (BridgeError e)
                 {
-                    _ui.Post(Protocol.Event("run.exit", new { runId, code = -1, outcome = Outcome.Failed, errorKey = e.Code, errorLine = e.Message }));
+                    kept.End = new { runId, code = -1, outcome = Outcome.Failed, errorKey = e.Code, errorLine = e.Message };
+                    _ui.Post(Protocol.Event("run.exit", kept.End));
                     return;
                 }
                 _runs[runId] = (h, track, steps);
+                kept.Clock = Stopwatch.StartNew();
             }
             _ui.Post(Protocol.Event("run.started", new { runId, pid = h.Pid, argv }));
             if (track && root != null)
                 TryWriteRunning(root, new RunningInfo { RunId = runId, Pid = h.Pid, StartTicks = h.StartTicks, Argv = argv, Steps = steps, Started = DateTime.Now.ToString("s") });
             var res = await h.Completion.ConfigureAwait(false);
+            // the same fields as the event run.exit
+            kept.End = new { runId, code = res.Code, outcome = res.Outcome, errorKey = res.ErrorKey, errorLine = res.ErrorLine, seconds = Math.Round(res.Took.TotalSeconds, 1), tail = res.Tail ?? [] };
             if (track && root != null && RunningFile.Of(root, runId) is { } info)
                 try { RunningFile.Finish(root, info, res.Outcome, res.Code); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             // init made the workspace: watch it from now on
@@ -520,8 +556,62 @@ public sealed partial class BridgeHost : IDisposable
         }
     }
 
-    private void PostStoppedBeforeStart(string runId) =>
-        _ui.Post(Protocol.Event("run.exit", new { runId, code = -1, outcome = Outcome.Stopped, errorKey = (string?)null, errorLine = "stopped before it started", seconds = 0.0, tail = Array.Empty<string>() }));
+    private void PostStoppedBeforeStart(StepRun kept)
+    {
+        kept.End = new { runId = kept.RunId, code = -1, outcome = Outcome.Stopped, errorKey = (string?)null, errorLine = "stopped before it started", seconds = 0.0, tail = Array.Empty<string>() };
+        _ui.Post(Protocol.Event("run.exit", kept.End));
+    }
+
+    // ---- a new page in the place of one that answers no more (PageGuard): it goes on with the checks of the one before ----
+
+    /// <summary>One step of a check the page told about (runs.keep): the page asks for the step, and a new page that asks for
+    /// it again gets this run and how far it is, not a second one.</summary>
+    private sealed class StepRun
+    {
+        public required string RunId;
+        public required List<string> Argv;
+        public bool Online;
+        public volatile string? Waiting;
+        public volatile Stopwatch? Clock;
+        /// <summary>What the event run.exit said; null while it waits or runs.</summary>
+        public volatile object? End;
+
+        public object Again()
+        {
+            var (end, clock) = (End, Clock);
+            var queued = end == null && clock == null;
+            return new
+            {
+                runId = RunId, argv = Argv, online = Online, queued, waiting = queued ? Waiting : null,
+                was = new { state = end != null ? "ended" : queued ? "queued" : "running", seconds = Math.Round(clock?.Elapsed.TotalSeconds ?? 0, 1), end },
+            };
+        }
+    }
+
+    private readonly ConcurrentDictionary<string, StepRun> _steps = new();
+    /// <summary>The checks that are not over, as the page started them; oldest first.</summary>
+    private readonly List<(string Key, JsonObject Job)> _jobs = [];
+
+    private static string StepKey(string job, string? step) => job + "\n" + step;
+
+    /// <summary>The page tells about a check before its first step and once more when it is over.</summary>
+    private object KeepJob(Request r)
+    {
+        var key = r.Need("key");
+        lock (_jobs)
+        {
+            _jobs.RemoveAll(j => j.Key == key);
+            if (!r.Bool("over"))
+                _jobs.Add((key, new JsonObject { ["key"] = key, ["job"] = r.Body["job"]?.DeepClone(), ["online"] = r.Bool("online"), ["tokens"] = r.Body["tokens"]?.DeepClone() }));
+            else foreach (var k in _steps.Keys.Where(k => k.StartsWith(key + "\n", StringComparison.Ordinal))) _steps.TryRemove(k, out _);
+        }
+        return new { };
+    }
+
+    private JsonArray KeptJobs()
+    {
+        lock (_jobs) return new JsonArray(_jobs.Select(j => j.Job.DeepClone()).ToArray());
+    }
 
     private static void TryWriteRunning(string root, RunningInfo info)
     {
@@ -571,7 +661,7 @@ public sealed partial class BridgeHost : IDisposable
         if (_adopted.FirstOrDefault(x => x.RunId == id) is { } a && Settings.Workspace is { } w)
         {
             var result = await RunningFile.StopAdoptedAsync(w.Root, a, _o.StopGrace).ConfigureAwait(false);
-            _adopted = _adopted.Where(x => x != a).ToList();
+            Drop(a);
             return new { runId = id, result };
         }
         return new { runId = id, result = "ended" };
@@ -597,10 +687,15 @@ public sealed partial class BridgeHost : IDisposable
             if (RunningFile.IsAlive(a)) return a;
             if (Settings.Workspace is { } w && RunningFile.Of(w.Root, a.RunId) is { } info)
                 try { RunningFile.Finish(w.Root, info, null, null); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-            _adopted = _adopted.Where(x => x != a).ToList();
+            Drop(a);
         }
         return null;
     }
+
+    private readonly object _adoptedGate = new();
+
+    // taken out of the list as it is now: another profile may have been picked meanwhile
+    private void Drop(RunningInfo a) { lock (_adoptedGate) _adopted = _adopted.Where(x => x != a).ToList(); }
 
     /// <summary>Who holds the workspace's write lock (state\.write.lock, its holder line in .write.lock.who; checks that hold
     /// it shared have a lock and a line of their own), or null when nobody does. The same file convention Concord.Core's WorkspaceLock uses; no lock is taken.</summary>
@@ -635,14 +730,17 @@ public sealed partial class BridgeHost : IDisposable
     {
         var root = Settings.Workspace?.Root;
         if (root == null) return new { jobs = new JsonArray(), unwatched = new JsonArray(), times = new JsonObject() };
-        return new { jobs = RunHistory.Read(root), unwatched = RunHistory.Unwatched(root), times = RunHistory.Times(root) };
+        lock (_history) return new { jobs = RunHistory.Read(root), unwatched = RunHistory.Unwatched(root), times = RunHistory.Times(root) };
     }
+
+    /// <summary>One read or write of the kept checks at a time.</summary>
+    private readonly object _history = new();
 
     private object Remember(Request r)
     {
         var root = Settings.Workspace?.Root ?? throw new BridgeError("no-workspace", "no list is open");
         if (r.Body["job"] is not JsonObject job) throw new BridgeError("bad-field", "'runs.remember' needs the object field 'job'");
-        return new { kept = RunHistory.Remember(root, job) };
+        lock (_history) return new { kept = RunHistory.Remember(root, job) };
     }
 
     // ---- links, files ----
@@ -791,7 +889,8 @@ public sealed partial class BridgeHost : IDisposable
         // a helper program works on every page (tooldrop_1224): its zip, its .exe, or a folder that is no Mod Organizer folder
         if (ToolDrop.IsArchive(path) || ToolDrop.IsToolFile(path)) return await SetDroppedToolAsync(path, null).ConfigureAwait(false);
         var folderCheck = await _cli.CheckFolderAsync(path).ConfigureAwait(false);
-        if (folderCheck.Verdict is "not-mo2" or "not-a-folder" && Directory.Exists(path) && ToolDrop.Resolve(path, null).Matches.Count > 0)
+        if (folderCheck.Verdict is "not-mo2" or "not-a-folder" && Directory.Exists(path)
+            && (await Task.Run(() => ToolDrop.Resolve(path, null)).ConfigureAwait(false)).Matches.Count > 0)
             return await SetDroppedToolAsync(path, null).ConfigureAwait(false);
         return await CheckAndRememberAsync(path, target, "dropped", folderCheck).ConfigureAwait(false);
     }
@@ -808,7 +907,8 @@ public sealed partial class BridgeHost : IDisposable
     {
         var reply = new JsonObject { ["target"] = "settool", ["how"] = how, ["path"] = path, ["tool"] = name == null ? null : ToolDrop.Get(name)!.Name };
         if (ToolDrop.IsArchive(path)) { reply["archive"] = true; return reply; }
-        var answer = ToolDrop.Resolve(path, name);
+        // a big folder or a slow drive takes seconds: never on the window's own thread
+        var answer = await Task.Run(() => ToolDrop.Resolve(path, name)).ConfigureAwait(false);
         if (answer.Refused != null) { reply["refused"] = answer.Refused; return reply; }
         if (answer.Matches.Count > 1)
         {

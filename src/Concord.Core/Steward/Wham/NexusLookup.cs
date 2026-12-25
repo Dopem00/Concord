@@ -15,6 +15,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Concord.Core.Steward.Catalog;
 using Concord.Core.Update;
+using Concord.Core.Util;
 
 namespace Concord.Core.Steward.Wham;
 
@@ -59,12 +60,7 @@ public static class NexusLookup
     /// <summary>One POST of {query, variables} (tests: recorded replies). Never throws (NexusPost's contract).</summary>
     public delegate Task<NexusReply> Poster(string query, JsonObject variables, CancellationToken ct);
 
-    private static readonly Lazy<HttpClient> Http = new(() =>
-    {
-        var h = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-        h.DefaultRequestHeaders.UserAgent.ParseAdd("Concord-lookup/1.0");
-        return h;
-    });
+    internal static readonly Lazy<HttpClient> Http = new(() => NexusClient.New("lookup", TimeSpan.FromSeconds(30)));
 
     /// <summary>The live poster: Concord's keyless one-attempt POST to api.nexusmods.com/v2/graphql.</summary>
     public static Poster Live => (q, v, ct) => NexusPost.OnceAsync(Http.Value, q, v, ct);

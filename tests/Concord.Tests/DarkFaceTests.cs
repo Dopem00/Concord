@@ -9,7 +9,7 @@ namespace Concord.Tests;
 
 /// <summary>Dark faces (ROADMAP 2.7, concord-darkface): which NPC, which plugin wins its record and which mod its two face
 /// files, the fix in words, and the override mod's plan / apply / undo, which never changes a source mod's file.</summary>
-public static class DarkFaceTests
+public static partial class DarkFaceTests
 {
     // ---- fixtures ----
 

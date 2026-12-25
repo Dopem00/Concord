@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Concord.Core.Mo2;
+using Concord.Core.Verify;
 using Concord.Core.Work;
 
 namespace Concord.Tests;
@@ -402,6 +403,27 @@ public static class SymptomTests
         var (bad, _, err) = l.Run("symptom", "dragons-sing");
         Assert.True(bad != 0, "an unknown one is an error");
         Assert.Contains("npc-no-attack", err, "and the error names those there are");
+    }
+
+    /// <summary>The same phrases as the window's search (web/full/tests/pages.test.js).</summary>
+    [Test]
+    public static void A_symptom_is_found_by_a_players_own_words()
+    {
+        var all = Symptoms.Load();
+        foreach (var w in new[] { "won't attack", "npcs dont attack", "he won't attack him", "NPCs won’t fight", "wont fight back", "enemies just stand there", "bandits don't hit me", "nobody attacks me", "followers not attacking", "they stopped fighting", "enemy doesnt swing", "guards are doing nothing", "standing still in combat", "combat ai broken", "stuck in combat stance", "no one attacks", "npc wont attack!", "npcs not hitting me", "enemies stopped swinging", "enemies circle me and never strike" })
+            Assert.Equal("npc-no-attack", Symptoms.Find(all, w)?.Id, "found by: " + w);
+        foreach (var w in new[] { "", "the", "dragons fly backwards", "followers dont follow me", "npcs dont talk", "combat music wont stop", "my horse is gone", "doors dont open" })
+            Assert.True(Symptoms.Find(all, w) == null, "finds nothing: " + w);
+    }
+
+    [Test]
+    public static void A_word_that_fits_two_symptoms_picks_none()
+    {
+        static Symptom S(string id, params string[] words) => new(id, id, "", [.. words], [], []);
+        Symptom[] all = [S("a", "doors stay shut"), S("b", "shut", "eyes shut")];
+        Assert.Equal("b", Symptoms.Find(all, "shut")?.Id, "a whole search word comes first");
+        Assert.True(Symptoms.Find(all, "shuts") == null, "two fit");
+        Assert.Equal("a", Symptoms.Find(all, "the door shuts")?.Id, "one fits");
     }
 
     [Test]

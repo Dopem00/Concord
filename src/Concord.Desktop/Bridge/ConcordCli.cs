@@ -81,7 +81,7 @@ public sealed partial class ConcordCli(ConcordRunner runner) : IConcordCli
     {
         var o = new StringBuilder();
         var e = new StringBuilder();
-        var env = new Dictionary<string, string?> { ["CONCORD_UTF8"] = "1", ["CONCORD_WORKSPACE"] = null, ["CONCORD_OFFLINE"] = "1" };
+        var env = new Dictionary<string, string?> { ["CONCORD_UTF8"] = "1", ["CONCORD_JSON"] = "line", ["CONCORD_WORKSPACE"] = null, ["CONCORD_OFFLINE"] = "1" };
         var h = runner.Start(argv, env, null, ev =>
         {
             if (ev is RunEvent.Output { Stream: "stdout" } so) lock (o) o.AppendLine(so.Line);

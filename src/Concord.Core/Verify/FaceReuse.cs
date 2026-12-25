@@ -26,6 +26,10 @@ public static partial class HcCheck
         /// <summary>All of it as one hash (the plugins' content is in the load order key).</summary>
         public string Key { get; } = Hashing.Lines([State, .. Plugins.Select(p => $"{p.Name} {p.Layer}"),
             .. Files.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => $"{f.Key} {f.Value}")]);
+
+        /// <summary>The same apart, for the check's key file (CheckKey).</summary>
+        internal string[] Parts => ["faces\t" + Hashing.Lines(Files.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => $"{f.Key} {f.Value}")),
+            "skypatcher\t" + State, "mods\t" + Hashing.Lines(Plugins.Select(p => $"{p.Name} {p.Layer}"))];
     }
 
     /// <summary>The facegen family's rows at its last sweep (FaceOrder) and everything they answer for.</summary>
@@ -70,7 +74,7 @@ public static partial class HcCheck
     private static string FileId(Provider p)
     {
         var f = new FileInfo(p.FullPath);
-        return $"{p.Layer} {(p.Loose ? "" : "bsa " + p.FullPath)} {(f.Exists ? $"{f.Length} {f.LastWriteTimeUtc.Ticks}" : "gone")}";
+        return $"{p.Layer} {(p.Loose ? "" : "bsa " + CheckKey.PathId(p.FullPath))} {(f.Exists ? $"{f.Length} {f.LastWriteTimeUtc.Ticks}" : "gone")}";
     }
 
     /// <summary>Per NPC (IdKey) one hash over its head mesh and tint files as the game sees them, and over the copies

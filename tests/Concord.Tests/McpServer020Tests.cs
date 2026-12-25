@@ -173,7 +173,8 @@ public static class McpServer020Tests
 
     /// <summary>Review 22 Dec, S1: the release check asked for by an AI app hung. git inherited the server's input, on which
     /// the server is always reading, and waited there. A real 'concord mcp', a client that keeps its side open and says
-    /// nothing more, one release check of a 3-file folder: the answer comes within 30 s (2 s on the command line).</summary>
+    /// nothing more, one release check of a 3-file folder. The limit is measured on this PC at this moment: the same check on
+    /// the command line, which cannot wait on that input, 20 times over and 30 s more.</summary>
     [Test]
     public static void The_release_check_answers_while_the_client_keeps_its_side_open_and_silent()
     {
@@ -193,6 +194,19 @@ public static class McpServer020Tests
         }
         psi.Environment["CONCORD_OFFLINE"] = "1";
         psi.Environment.Remove("CONCORD_WORKSPACE");
+        var own = new System.Diagnostics.ProcessStartInfo(psi.FileName) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        foreach (var a in new[] { "release", "check", mod }) own.ArgumentList.Add(a);
+        foreach (var v in new[] { "LOCALAPPDATA", "APPDATA", "USERPROFILE", "CONCORD_OFFLINE" }) own.Environment[v] = psi.Environment[v];
+        own.Environment.Remove("CONCORD_WORKSPACE");
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        using (var c = System.Diagnostics.Process.Start(own)!)
+        {
+            c.StandardInput.Close();
+            var err = c.StandardError.ReadToEndAsync();
+            Assert.Contains("release check", c.StandardOutput.ReadToEnd() + err.Result, "the same check on the command line");
+            c.WaitForExit();
+        }
+        var limit = TimeSpan.FromSeconds(30) + 20 * sw.Elapsed;
         using var answered = new ManualResetEventSlim();
         string? answer = null;
         using var p = System.Diagnostics.Process.Start(psi)!;
@@ -213,7 +227,7 @@ public static class McpServer020Tests
             Send(new JsonObject { ["method"] = "notifications/initialized" });
             Send(new JsonObject { ["id"] = 2, ["method"] = "tools/call", ["params"] = new JsonObject { ["name"] = "concord_release",
                 ["arguments"] = new JsonObject { ["action"] = "release", ["paths"] = new JsonArray(mod) } } });
-            Assert.True(answered.Wait(TimeSpan.FromSeconds(30)), "no answer in 30 s: a program the release check started waits on the server's input");
+            Assert.True(answered.Wait(limit), $"no answer in {limit.TotalSeconds:0} s: a program the release check started waits on the server's input");
             Assert.Contains("release check", answer!, "the release check's own answer");
         }
         finally

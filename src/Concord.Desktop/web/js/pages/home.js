@@ -3,7 +3,6 @@
 (function (C) {
   const { esc, badge, n, when, plural } = C.util;
   const ui = C.ui, K = C.cards;
-  const HOUSECARL = "https://www.nexusmods.com/skyrimspecialedition/mods/181738";
 
   async function home(ctx) {
     const models = await Promise.all(K.list.map(async (c) => ({ card: c, m: await c.load(ctx) })));
@@ -46,7 +45,7 @@
         <div class="stat"><div class="n teal">${dl && dl.state === "ok" ? n(dl.fine) : "&ndash;"}</div><div class="l">SKSE plugins fine</div></div>
         <div class="stat"><div class="n">${st && st.mods ? n(st.mods) : "&ndash;"}</div><div class="l">${st && st.paths ? `mods read, ${plural(st.paths, "file")}` : "mods read"}</div></div>
       </div>
-      ${noHc && !hcOff ? `<div class="panel small row nowrap-row" role="status" data-part="nohc-line">${badge("amber", "houseCARL not installed")} <span class="grow1">The plugin check is greyed out. Crashes, saves, SKSE plugins and updates work without it. Your MCM menus' hotkeys are off too. Concord asks Nexus itself for the facts on your mods (mods with a very long file list wait for houseCARL).</span><a class="btn" href="${HOUSECARL}" data-ext="1">Get houseCARL &#x2197;</a>${C.noHc.goWithout()}<a class="btn ghost" href="#settings">Add it&hellip;</a></div>` : ""}
+      ${noHc && !hcOff ? `<div class="panel small row nowrap-row" role="status" data-part="nohc-line">${badge("amber", "houseCARL not installed")} <span class="grow1">The plugin check is greyed out. Crashes, saves, SKSE plugins and updates work without it. Your MCM menus' hotkeys are off too. Concord asks Nexus itself for the facts on your mods (mods with a very long file list wait for houseCARL).</span>${C.noHc.getIt()}${C.noHc.goWithout()}</div>` : ""}
       ${noHc ? "" : C.noHc.homeLine(C.app.jobs)}
       ${C.noHc.endLine(C.app.jobs, ctx.setup, C.app.now())}
       ${((st && st.half_done) || []).map((h) => `<div class="panel small row nowrap-row" role="status" data-part="half-done">${badge("amber", "Half done")} <span class="grow1">${esc(h.text)}${h.next ? ` To put it right, run: <span class="mono">${esc(h.next)}</span>` : ""}</span></div>`).join("")}

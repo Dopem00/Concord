@@ -37,15 +37,21 @@ window.Concord = window.Concord || {};
         <div class="big">What to install for the problems Concord found.</div><div class="small muted">Reads the SKSE plugin check and the crash check.</div>
         <div class="foot"><span>Fix it</span><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("fixit")}</a>`;
       const items = r.items || [];
+      const stop = items.filter((i) => i.kind === "masters"), rest = items.filter((i) => i.kind !== "masters"), gaps = (r.missing || []).length, old = (r.old || []).length;
       // nothing to install, but the fix plan on the page has steps: the card says so instead of a green tick
       const plan = await ctx.adapter.read(PLAN).catch(() => null), todo = ((plan || {}).actions || []).filter((q) => q.severity !== "Info").length;
       // a missing master stops the game at its start: it comes before a mod to install
-      const first = items.length && ((plan || {}).actions || []).find((q) => q.id === "fixit-masters");
-      if (first) return `<a class="card urgent" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${badge("red", `${n(todo)} to fix`)}</div>
-        <div class="big">${esc(first.title)}.</div><div class="small muted">Then: ${esc(items[0].do)} Plan made ${esc(day(plan.taken))}.</div>
+      const first = ((plan || {}).actions || []).find((q) => q.id === "fixit-masters");
+      if (first || stop.length) return `<a class="card urgent" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${badge("red", `${n(todo || items.length)} to fix`)}</div>
+        <div class="big">${esc(first ? first.title : `The game will not start${stop[0].plugin ? `: ${stop[0].plugin} needs ${stop[0].needs}` : ""}${stop.length > 1 ? ` (and ${plural(stop.length - 1, "more")})` : ""}`)}.</div>
+        <div class="small muted">${old ? "Your list has changed since this check. " : ""}${rest.length ? `Then: ${esc(rest[0].do)} ` : ""}${plan ? `Plan made ${esc(day(plan.taken))}` : `Checked ${esc(day(r.taken))}`}.</div>
         <div class="foot"><span>Fix it</span><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("fixit")}</a>`;
       if (todo && !items.length) return `<a class="card warn" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${badge("amber", `${n(todo)} to fix`)}</div>
-        <div class="big">Your fix plan has ${plural(todo, "thing")} to fix.</div><div class="small muted">Nothing to install. Plan made ${esc(day(plan.taken))}.</div>
+        <div class="big">Your fix plan has ${plural(todo, "thing")} to fix.</div><div class="small muted">Plan made ${esc(day(plan.taken))}.</div>
+        <div class="foot"><span>Fix it</span><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("fixit")}</a>`;
+      // "nothing to install" only when every check has run on the list as it is
+      if (!items.length && gaps + old) return `<a class="card" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${badge("grey", "Not all checked yet")}</div>
+        <div class="big">Nothing found so far.</div><div class="small muted">${gaps ? `${plural(gaps, "check has", "checks have")} not run yet. ` : ""}${old ? "Your list has changed since the last check. " : ""}Checked ${esc(day(r.taken))}.</div>
         <div class="foot"><span>Fix it</span><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("fixit")}</a>`;
       return `<a class="card ${items.length ? "warn" : "good"}" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${items.length ? badge("amber", plural(items.length, "step")) : badge("green", "Nothing to install")}</div>
         <div class="big">${items.length ? esc(items[0].do) : "No SKSE plugin is refused and no known fix is missing."}</div>
@@ -60,9 +66,10 @@ window.Concord = window.Concord || {};
   const UNTIL = "Undo works only until you open MO2 again.";
   const names = (c, name) => String(c.reason || "").includes(`"${name}"`);
   // the button for a finding that is cured by switching something off, with the change it made and its Undo right under it
-  function offButton(kind, name, done) {
+  // here: what it needs is there and only switched off; turning that on comes first then, and this is the other way
+  function offButton(kind, name, done, here) {
     const made = (done || []).find((c) => c.can_undo && names(c, name));
-    return `<div class="row"><button class="btn" data-off="${esc(name)}" data-kind="${kind}">Turn this ${kind} off&hellip;</button></div>${made ? changeLine(made) : ""}`;
+    return `<div class="row">${here ? `<a class="btn" href="#full/switch">Go to Mods on or off</a>` : ""}<button class="btn${here ? " ghost" : ""}" data-off="${esc(name)}" data-kind="${kind}">Turn this ${kind} off&hellip;</button></div>${made ? changeLine(made) : ""}`;
   }
   const changeLine = (c) => `<p class="small" data-part="made">${badge("green", "Changed")} ${esc(plain(c.reason))} <span class="muted">${when(c.started)}</span>
       ${c.can_undo ? `<button class="btn ghost" data-undo="${esc(c.id)}" data-reason="${esc(c.reason)}">Undo&hellip;</button> <span class="muted">${UNTIL}</span>` : `<span class="muted">${c.outcome === "undone" ? "Undone." : "Too late to undo here: MO2 has saved its lists since. Change it back in MO2."}</span>`}</p>`;
@@ -79,12 +86,15 @@ window.Concord = window.Concord || {};
       ${crash ? authors(`<p>${esc(plain(i.why))}</p>`) : ""}</div>`;
   }
 
+  // what to do about the masters a plugin misses, as the command line says it ("turn on ...", "install ...")
+  const masterDo = (m) => { const t = String(m.get || "Install it"); return esc(t[0].toUpperCase() + t.slice(1)); };
+
   // the steps Concord does itself: a button that previews first
   function action(i, done) {
     if (i.kind === "save" && i.save) return `<div class="row"><button class="btn" data-clean="${esc(i.save)}">Make a cleaned copy&hellip;</button></div>`;
     if (i.kind === "masters") {
       const plugin = String(i.command || "").match(/--plugin "([^"]+)"/);
-      return plugin ? offButton("plugin", plugin[1], done) : "";
+      return (/^Turn on /.test(i.do) ? go("#full/switch", "Mods on or off") : "") + (plugin ? offButton("plugin", plugin[1], done) : "");
     }
     if (i.kind === "dll" && i.mod) return `<p class="small muted">No matching file on its page? Turn the mod off until there is one.</p>${offButton("mod", i.mod, done)}`;
     return "";
@@ -108,9 +118,10 @@ window.Concord = window.Concord || {};
   }
 
   // the broken-link panel: the last preview's summary, its records, the patches written with their undo
-  function linksPanel(p, written, done) {
+  // told: the missing masters stand in the plan or above already, once is enough
+  function linksPanel(p, written, done, told) {
     const recs = (p && p.records) || [];
-    const ok = recs.filter((r) => !r.skip), out = recs.filter((r) => r.skip), masters = (p && p.missing_masters) || [];
+    const ok = recs.filter((r) => !r.skip), out = recs.filter((r) => r.skip), masters = (!told && p && p.missing_masters) || [];
     const per = {};
     ok.forEach((r) => { per[r.plugin] = (per[r.plugin] || 0) + 1; });
     const mods = Object.keys(per).sort((x, y) => per[y] - per[x]);
@@ -125,7 +136,7 @@ window.Concord = window.Concord || {};
       ${!p ? `<p class="small muted">No preview yet. The preview changes nothing: it shows what Concord would repair.</p>`
         : `<p>${ok.length ? `${badge("amber", plural(ok.length, "thing") + " to repair")} in ${mods.slice(0, 5).map((x) => `${esc(x)} (${n(per[x])})`).join(", ")}${mods.length > 5 ? ` and ${plural(mods.length - 5, "more mod")}` : ""}.` : badge("green", "Nothing Concord can repair")}
            ${out.length ? ` <span class="small muted">${plural(out.length, "other")} left out: a repair could change how that mod works.</span>` : ""}</p>
-           ${masters.map((m) => `<div class="panel" role="alert">${badge("red", "A needed file is missing")} ${esc(m.plugin)} needs ${esc((m.masters || []).join(", "))}. Install it, or turn the plugin off. ${offButton("plugin", m.plugin, done)}</div>`).join("")}`}
+           ${masters.map((m) => `<div class="panel" role="alert">${badge("red", "A needed file is missing")} ${esc(m.plugin)} needs ${esc((m.masters || []).join(", "))}. ${masterDo(m)}, or turn ${esc(m.plugin)} off. ${offButton("plugin", m.plugin, done)}</div>`).join("")}`}
       <div class="row">${ok.length ? `<button class="btn primary" data-links="apply">Write the repair mod&hellip;</button>` : ""}<button class="btn${ok.length ? " ghost" : ""}" data-links="preview">${p ? "Look again" : "See what Concord would repair"}</button></div>
       ${had ? `<h4>Repair mods Concord wrote</h4><ul class="small">${had}</ul>` : ""}
       ${rows ? authors(`<ul>${rows}</ul>${recs.length > 12 ? `<p class="muted">${plural(recs.length - 12, "more record")} in the full report.</p>` : ""}<div class="row"><button class="btn ghost" data-act="report" data-path="state\\linkfix.md">Full report</button></div>`) : ""}</div>`;
@@ -230,9 +241,9 @@ window.Concord = window.Concord || {};
       why: "Some mods point to an item, a person or a spell that is in none of your mods. Often you never notice. Sometimes a thing is missing, or the game crashes at that spot. This is not urgent. Concord repairs only what is safe to repair and leaves the rest alone. You see first how many it can repair. Afterwards you open MO2 and turn the new mod on in the left list.",
       act: (x, m) => m.links ? jump("links", "Show the repair") : `<div class="row"><button class="btn" data-links="preview">See what Concord would repair</button></div>`,
       undo: "The repairs go into one new mod. An Undo button for it then appears on this page." },
-    "fixit-masters": { why: "The game does not start while a file that a plugin needs is missing. Install what is missing, or turn the plugin off.",
-      act: (x, m) => (x.steps || []).map((t) => String(t).match(/^(.+?\.es[pml])\b.*?needs (.+?)(?: \(not active: the (mod ".+?") has it, but (that mod|the plugin) is switched off\).*|: install.*|$)/i)).filter(Boolean).slice(0, 10)
-        .map((t) => `<p class="small"><b>${esc(t[1])}</b> needs ${esc(t[2])}.${t[3] ? ` You already have it, in the ${esc(t[3])}, but ${esc(t[4])} is switched off. Turn it on: <a href="#full/switch">Mods on or off</a>.` : ""}</p>${offButton("plugin", t[1], m.done)}`).join("") },
+    "fixit-masters": { why: "The game does not start while a file that a plugin needs is missing. Turn on what you have, install what you do not have, or turn the plugin off.",
+      act: (x, m) => (x.steps || []).map((t) => String(t).match(/^(.+?\.es[pml])\b.*?needs (.+?)(?: \(not active: (?:the )?(.+?) has it, but (that mod|the plugin) is switched off\).*| \(not active\).*|: install.*|$)/i)).filter(Boolean).slice(0, 10)
+        .map((t, k, all) => `<p class="small"><b>${esc(t[1])}</b> needs ${esc(t[2])}.${t[3] ? ` You already have it, in ${esc(/^mod "/.test(t[3]) ? `the ${t[3]}` : t[3])}, but ${esc(t[4])} is switched off. Turn it on.` : " Install it."}</p>${all.slice(k + 1).some((o) => o[1] === t[1]) ? "" : offButton("plugin", t[1], m.done, all.some((o) => o[1] === t[1] && o[3]))}`).join("") },
     "darkface-plan": { why: "Their head comes from one mod and their skin colour from another. Often that is fine: a hair mod changes only the head. Sometimes the face looks dark or grey. Do this only if you saw such a face in the game. Concord then copies a head and a skin colour that belong together into a new mod. The catch: if a hair mod gave this person a new hair, that hair is lost and the old one comes back. You see the names first, then you decide. Afterwards you open MO2 and turn the new mod on in the left list.",
       act: () => `<div class="row"><button class="btn" data-face="plan">Show me these faces&hellip;</button></div>`, undo: "Do you want the old faces back? The Maintenance page has an Undo for it." },
     "itm-stale": { title: (x) => `${(String(x.title || "").match(/^\d+/) || ["Some"])[0]} cleaned plugin copies need a look`, why: "You cleaned these plugins earlier. The mods behind them have changed since, so the cleaned copy may hide an update.", act: () => go("#full/maintain", "Open Maintenance") },
@@ -329,24 +340,26 @@ window.Concord = window.Concord || {};
     lists = ml;
     // files found for another game version are no longer the right ones
     const files = found && r && found.runtime === r.runtime ? found : null;
-    const m = { done, links: !!lp, busy: (jobs || []).some((j) => j.state === "running" && isPlan(j)) };
-    // the link repair has its own panel, and the plan its step
-    const items = ((r && r.items) || []).filter((i) => i.kind !== "links");
+    const m = { done, links: !!lp, busy: (jobs || []).some((j) => !j.elsewhere && j.state === "running" && isPlan(j)) };
+    // the link repair has its own panel, and the plan its step; the plan has one for the missing masters too
+    const mastersInPlan = !!hp && (hp.actions || []).some((x) => x.id === "fixit-masters");
+    const items = ((r && r.items) || []).filter((i) => i.kind !== "links" && !(mastersInPlan && i.kind === "masters"));
     const planLinks = hp && (hp.actions || []).some((x) => x.id === "fixit-links");
     const game = String((r && r.runtime) || "").replace(/\.0$/, "");
-    const missing = ((r && r.missing) || []).filter((t) => !/broken-link plan/.test(t)).map(plain).filter(Boolean);
+    const missing = ((r && r.missing) || []).filter((t) => !/broken-link plan/.test(t)).map(plain).filter(Boolean), old = ((r && r.old) || []).map(plain).filter(Boolean);
     const inst = `<div class="panel" data-part="install"><h3>What to install</h3>${!r
       ? `<p role="status">${badge("grey", "Not checked yet")} Press Check for problems again. Concord looks at your SKSE mods and your crash logs, then says what to install.</p>`
       : `${can("fixit-files") ? F.fixitFiles.panel(files, items) : ""}${items.length ? `<p class="small">Get each file from its page and install it with MO2 as usual. Concord installs nothing by itself.</p>${items.map((i) => itemHtml(i, files, done)).join("")}`
+        : missing.length + old.length ? `<p role="status">${badge("grey", "Nothing found so far")} Not everything has been looked at yet:</p>`
         : `<p role="status">${badge("green", "Nothing to install")} All your SKSE mods fit your game version${game ? ` (${esc(game)})` : ""}. Every crash fix Concord knows for you is installed.</p>`}
-         ${missing.map((t) => `<p class="small muted">${esc(t)}</p>`).join("")}`}
+         ${old.map((t) => `<p class="small" data-part="old">${badge("amber", "Older than your list")} ${esc(t)}</p>`).join("")}${missing.map((t) => `<p class="small muted">${esc(t)}</p>`).join("")}`}
       ${r ? authors(`<button class="btn ghost" data-act="report" data-path="state\\fixit.md">Full report as a text file</button>`) : ""}</div>`;
-    return F.detail({ title: "Fix it", again: "Check for problems again", steps: [["dlls"], ["crashes"], ["fixit"]].concat(can("health-plan-json") ? [PLAN_ARGS] : []),
+    return F.detail({ title: "Fix it", again: "Check for problems again", steps: [["deps"], ["dlls"], ["crashes"], ["fixit"]].concat(can("health-plan-json") ? [PLAN_ARGS] : []),
       what: `<p>What Concord found wrong in your list, and how to put it right.</p>`,
       why: `<p>Some faults you see in the game, like a dark face. Others show up only later, as a crash. Concord looks for both.</p>`,
       todo: `<p>Start with the first step of the plan. Each step has a button. Concord always shows you a change first, and you can undo it.</p>`,
       body: (can("symptom") ? F.symptom.panel() : "") + (can("health-plan-json") ? healthPanel(hp, m) : "") + inst + (cl ? crashLoopPanel(cl) : "")
-        + (!lp && !written.length && planLinks ? "" : linksPanel(lp, written, done)) + handHtml(ml, done) });
+        + (!lp && !written.length && planLinks ? "" : linksPanel(lp, written, done, mastersInPlan || items.some((i) => i.kind === "masters"))) + handHtml(ml, done) });
   }
 
   // the part of the page a button or a finished job leads to
@@ -398,12 +411,12 @@ window.Concord = window.Concord || {};
     const ok = await ctx.openModal(`<h2 id="modal-title">Make a cleaned copy of ${esc(save)}?</h2>
       <p>ReSaver++ removes what old mods left behind from a <b>copy</b> of this save.</p>
       <ul><li>Your own save is not touched.</li>
-        <li>The copy goes into Concord's folder for this list. Load the copy in the game and look around before you keep playing on it.</li></ul>
+        <li>The copy goes into Concord's notes folder for this list, not into your saves folder. To try it, put it into your saves folder under a new name, load it and look around before you keep playing on it.</li></ul>
       <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-close="ok">Make the copy</button></div>`);
     if (ok !== "ok") return;
     const j = await F.write(ctx, `Cleaned copy of ${save}`, ["saves", "clean", save, "--yes"], { id: "saves-clean", label: "Making the cleaned copy (ReSaver++)" });
-    await F.result(ctx, `Cleaned copy of ${save}`, j, { next: "Load the copy in the game (under a new name in the saves folder) and check it before you use it.",
-      undo: "Nothing to undo: your save was not changed. Delete the copy from Concord's staging folder when you no longer need it." });
+    await F.result(ctx, `Cleaned copy of ${save}`, j, { next: "Put the copy into your saves folder under a new name, load it in the game and look around before you keep playing on it.",
+      undo: "Nothing to undo: your save was not changed. Delete the copy from Concord's notes folder when you no longer need it." });
   }
 
   function setArgs(o) {
@@ -427,8 +440,8 @@ window.Concord = window.Concord || {};
     if (ok !== "ok") return false;
     const j = await F.write(ctx, "Change your mod list", args.concat(["--apply"]), { id: "mo2" });
     again();
-    await F.result(ctx, "Change your mod list", j, { lines: j && j.state === "done" ? (p.lines || []).map(plain) : [], next: "Want it back? Press Undo now, before you open MO2.",
-      undo: `press Undo on this page, right under the button. ${UNTIL} After that, change it back in MO2 itself.` });
+    await F.result(ctx, "Change your mod list", j, { lines: j && j.state === "done" ? (p.lines || []).map(plain) : [], next: "Now start MO2: it reads its lists when it starts.",
+      undo: `close this message and press Undo on the page, right under the button. ${UNTIL} After that, change it back in MO2 itself.` });
     return !!(j && j.state === "done");
   }
 

@@ -43,19 +43,20 @@ public static class SaveList
         if (plugins)
         {
             var (body, _, _, _, _, _) = SaveHealth.ReadEss(b);
-            (list, light) = PluginLists(body, cp);
+            (list, light) = PluginLists(body, Util.ListText.Decode);
         }
         return new SaveRow(fi.Name, number, name, level, location, gameTime, fi.LastWriteTime, fi.Length, list, light);
     }
 
-    /// <summary>The body's plugin lists: form version, plugin info size, count + names, then (SE) the light plugins.</summary>
-    public static (List<string> Plugins, List<string> Light) PluginLists(byte[] body, Encoding cp)
+    /// <summary>The body's plugin lists: form version, plugin info size, count + names, then (SE) the light plugins. text: how a name is
+    /// read (the game writes it in the code page of the PC it runs on).</summary>
+    public static (List<string> Plugins, List<string> Light) PluginLists(byte[] body, Func<byte[], string> text)
     {
         var q = 1;
         var size = (int)BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(q));
         q += 4;
         var end = q + size;
-        string W() { int n = BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(q)); var s = cp.GetString(body, q + 2, n); q += 2 + n; return s; }
+        string W() { int n = BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(q)); var s = text(body[(q + 2)..(q + 2 + n)]); q += 2 + n; return s; }
         var count = body[q++];
         var list = new List<string>();
         for (var i = 0; i < count && q < end; i++) list.Add(W());

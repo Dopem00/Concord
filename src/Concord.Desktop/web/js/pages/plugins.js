@@ -4,7 +4,6 @@
 (function (C) {
   const { esc, badge, n, when, plural, ext } = C.util;
   const ui = C.ui, K = C.cards;
-  const HOUSECARL = "https://www.nexusmods.com/skyrimspecialedition/mods/181738";
   // LOOT writes its links as [words](address): shown as a link, the rest as plain text
   const noteHtml = (t) => String(t ?? "").split(/(\[[^\]]+\]\(https?:[^)\s]+\))/).map((s) => { const l = /^\[([^\]]+)\]\((https?:[^)\s]+)\)$/.exec(s); return l ? ext(l[2], l[1]) : esc(s).replace(/\*\*(?=\S)([^*]+?)\*\*/g, "<b>$1</b>"); }).join("");
   // houseCARL's open kinds in plain words, [colour, one, many]: the same words as the CLI's HcCheck.KindWords (the report
@@ -138,7 +137,7 @@
   const noMasterlist = (m) => !!m.loot && !(m.loot.entries > 0);
 
   // Concord's line says when the master is here but off: 'A.esp needs B.esm (not active: the mod "B" has it, but that mod is switched off)'
-  const masterOff = (x) => /\(not active: the mod ".+" has it, but (that mod|the plugin) is switched off\)$/.exec(String(x));
+  const masterOff = (x) => /\(not active: .+ has it, but (that mod|the plugin) is switched off\)$/.exec(String(x));
   // the file that is missing, not the plugin that needs it: 'A.esp needs B.esm (not active)' names B.esm
   const masterNames = (m) => { const p = [...new Set(m.masters.map((x) => String(x).replace(/^.+? needs (.+?) \(not active.*$/, "$1").split(": ")[0]))]; return `${p.slice(0, 2).map(esc).join(", ")}${p.length > 2 ? ` and ${n(p.length - 2)} more` : ""}`; };
 
@@ -227,7 +226,7 @@
         <div class="row">${C.noHc.useAgain()}<a class="btn ghost" href="#settings">Settings</a></div></div>`;
     } else if (m.state === "gone") {
       body = `<div class="panel" data-part="gone"><h3>${badge("grey", "Needs houseCARL")} The full plugin check needs houseCARL</h3><p>Broken references, empty script links and faces that turn dark in the game are read through houseCARL, which Concord could not find. LOOT's notes and missing masters work without it: see the other two tabs.</p>
-        <div class="row">${ext(HOUSECARL, "Get houseCARL")}${C.noHc.goWithout()}<a class="btn ghost" href="#settings">Add it&hellip;</a></div></div>`;
+        <div class="row">${C.noHc.getIt()}${C.noHc.goWithout()}</div></div>`;
     } else if (!h) {
       body = ui.emptyState({ title: "The full plugin check has not run yet", body: "It looks for broken links, empty script links and faces that turn dark in the game. houseCARL does the reading, so houseCARL has to be set to this Mod Organizer list, and Mod Organizer has to be open on this profile.", action: { label: "Check now", action: "check", card: "plugins" } });
     } else if (!openOf(h).rows.length) {
