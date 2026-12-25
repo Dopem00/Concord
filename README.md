@@ -8,8 +8,8 @@
 
 ## New in 0.2.3: a page for a game that won't start, and three more
 
-- **Skyrim won't start.** Concord checks eight things in a few seconds and shows what to fix first. If it finds nothing, it
-  says so and names the logs to look at.
+- **Find out why Skyrim won't start.** The page "Skyrim won't start" checks eight things in a few seconds and shows what to fix
+  first. If it finds nothing, it says so and names the logs to look at.
 - **Take a mod out.** Before you turn a mod off: which of your other mods use it, and what it leaves behind in a save.
 - **What changed this place.** Type a place, for example Riverwood: which mods change it, which one the game uses, and since
   when you have them, as far as Concord knows.
@@ -19,8 +19,15 @@
 - **Fixes with a preview and an Undo.** Concord can do many of the fixes itself, when you say yes.
   [What it can change for you](#fix-it-what-concord-can-change-for-you)
 
-**Not tried yet:** Skyrim won't start was tested with faults we put into made-up lists, not yet with a real list that does not
-open. The answers of Take a mod out and What changed this place were checked against other tools, not in the running game.
+![Skyrim won't start: the first thing to fix, and the mod it is in](docs/images/desktop-40-skyrim-wont-start.png)
+![Take a mod out: what needs the mod, and what it leaves in your save](docs/images/desktop-41-take-a-mod-out.png)
+![What changed this place: the mods that change Riverwood, and what is lost](docs/images/desktop-42-what-changed-this-place.png)
+![Find patches: a patch that was on this PC already, turned off](docs/images/desktop-43-find-patches.png)
+
+The list in these pictures is made up.
+
+**Not tried yet:** the page "Skyrim won't start" was tested with faults we put into made-up lists, not yet with a real list
+that does not open. The answers of Take a mod out and What changed this place were checked against other tools, not in the running game.
 Still open from 0.2.2: the button in a running Mod Organizer, changed settings in the running game, and the new parts of
 Concord Companion.
 
@@ -173,7 +180,7 @@ keeps a backup first. Undo takes a fix back, and each one is written down in His
 
 ### When something breaks
 
-- **Skyrim won't start:** eight quick checks for a game that does not open: the game's files, SKSE, Address Library, missing
+- **When Skyrim won't start:** the page "Skyrim won't start" has eight quick checks for a game that does not open: the game's files, SKSE, Address Library, missing
   files that a plugin needs, too many plugins, plugins for a newer game version, SKSE plugins that did not load, and the
   newest crash log. It shows the first thing to fix. If a plugin needs a file you don't have, one button turns it off with
   every plugin that needs it.
@@ -337,13 +344,13 @@ Crash triage, the session report, the save report and the SKSE plugin check name
 
 ## The new commands in 0.2.3
 
-- **Skyrim won't start**: `concord wontstart [--json]`: eight quick checks, no scan needed. `wontstart off --plugin NAME | --needs FILE` shows which plugins would go off together; `--apply --sha CODE` (the code from that preview) does it, and `mo2 undo ID --apply` takes it back.
+- **When Skyrim won't start**: `concord wontstart [--json]`: eight quick checks, no scan needed. `wontstart off --plugin NAME | --needs FILE` shows which plugins would go off together; `--apply --sha CODE` (the code from that preview) does it, and `mo2 undo ID --apply` takes it back.
 - **Take a mod out**: `concord takeout MOD [--save NAME | --no-save] [--json]`: what needs the mod and what it leaves in a save (the newest one, if you name none). It reads only.
 - **What changed this place**: `concord place NAME | X,Y | ID [--world NAME] [--since yesterday|played|DATE] [--json]`, or `place --crash [LOG]` and `place --save [SAVE]`. `place --survey` counts where the ground does not meet the next cell in the whole list.
 - **Find patches**: `concord patches find "MOD A" "MOD B" [more] [--online] [--refresh] [--json]`: two to five mods, on this PC first, then on Nexus. It asks you before it asks Nexus; `--online` is that yes. Nexus' answers are kept for a day. It downloads nothing.
 - **Your own words**: `concord symptom "won't attack"` finds the same check as `concord symptom npc-no-attack`.
 - **Helper programs**: `concord tools` names a zip in the `tools` folder that only needs unpacking.
-- **For AI apps**: `concord_look` has `place`, and `patches` in `concord_steward` can `find`. Skyrim won't start and Take a mod out are in the window and on the command line only.
+- **For AI apps**: `concord_look` has `place`, and `patches` in `concord_steward` can `find`. The pages "Skyrim won't start" and "Take a mod out" are in the window and on the command line only.
 
 ## The new commands in 0.2.2
 
@@ -817,7 +824,7 @@ has only been tested outside the game: use a test profile, or wait. If you do no
 
 - Tested on two modlists (about 600 and 4,200 mods) on one machine. Game versions, Windows, MO2 and houseCARL: see
   Compatibility.
-- Not tried yet: Skyrim won't start on a real list that does not open, playing on after Take a mod out, the places of What
+- Not tried yet: the page "Skyrim won't start" on a real list that does not open, playing on after Take a mod out, the places of What
   changed this place in the game, the button in a running Mod Organizer, a look in the running game at settings Concord changed, and the new
   parts of Concord Companion.
 - Plugin records, MCM menu decompiling and `hccheck` need houseCARL (see Compatibility).

@@ -2,12 +2,12 @@
 
 ## 0.2.3 - December 2026
 
-**In short.** Four new pages: Skyrim won't start, Take a mod out, What changed this place, and Find patches. The window helps
-itself when its page stops answering, and adding a helper program is clearer.
+**In short.** Four new pages: one that finds out why Skyrim won't start, Take a mod out, What changed this place, and Find
+patches. The window helps itself when its page stops answering, and adding a helper program is clearer.
 
 New:
 
-- **Skyrim won't start.** A page for a game that does not open. It checks eight things in a few seconds and shows what to fix first: what it is, which mod it is in when Concord can tell, and what to do. If it finds nothing, it says that it does not know the cause and names the logs to look at.
+- **Find out why Skyrim won't start** (the page "Skyrim won't start"). It checks eight things in a few seconds and shows what to fix first: what it is, which mod it is in when Concord can tell, and what to do. If it finds nothing, it says that it does not know the cause and names the logs to look at.
 - **Turn off what stops the game, in one step.** A plugin needs a file you don't have? On that page one button turns the plugin off, together with every plugin that needs it. You see the list first. Undo brings them back, until you open Mod Organizer again.
 - **Take a mod out.** Look before you turn a mod off. Pick the mod and a save, and Concord shows which of your other mods use it and what it leaves behind in that save: scripts, quests, items. It also says what it could not check. Looking changes nothing.
 - **What changed this place.** Type a place, for example Riverwood. You see which mods change the ground, the objects, the paths for NPCs and the light and weather there, which one the game uses and what is lost. It can also take the place from your newest crash log, when the log names one.
@@ -63,10 +63,10 @@ For people who use Concord Capture:
 
 Not tried yet:
 
-- Skyrim won't start: we tested it with faults we put into made-up lists. On a copy of our own list, which does start, it found nothing wrong. We have not seen it yet on a real list that does not open.
-- Take a mod out: tried on eight mods of a copy of our list. Nobody has taken a mod out this way and played on yet.
-- What changed this place: at ten places it named the same winners as houseCARL. We have not gone to these places in the game.
-- Find patches: tried with two real pairs of mods. Some finds may have nothing to do with your mods. Read the page before you use a file.
+- The page "Skyrim won't start" on a real list that does not open. We tested it with faults we put into made-up lists; on a copy of our own list, which does start, it found nothing wrong.
+- Taking a mod out this way and playing on. The page "Take a mod out" was tried on eight mods of a copy of our list.
+- Going to the places in the game. The page "What changed this place" named the same winners as houseCARL at ten places.
+- The page "Find patches" with more than a few real pairs of mods. Some finds may have nothing to do with your mods. Read the page before you use a file.
 - Dark faces: nobody has looked in the game yet at the four characters on our list for which the advice changed.
 - Still open from 0.2.2: nobody has pressed the button in a running Mod Organizer, changed settings were not looked at in the running game, and the new parts of Concord Companion have not run in the game.
 
