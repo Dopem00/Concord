@@ -62,6 +62,7 @@ public static class PatchFindRun
         if (!File.Exists(Path.Combine(target, "ModOrganizer.ini")))
             return Refuse(err, $"'{target}' holds no ModOrganizer.ini, so it is not an MO2 instance folder; pass the instance folder to --instance.");
         var roots = opt.Roots.ToList();
+        var hadRoots = roots.Count > 0;
         var hits = opt.Json is null ? null : new DiscoveryHits("patchfind", opt.Pairs.Count > 0 ? "pair" : "survey");
         // The target instance is searched even when no search root holds it.
         if (!PatchIndex.UnderAny(roots, target)) roots.Add(target);
@@ -72,6 +73,7 @@ public static class PatchFindRun
         if (index is null) return 1;
         var instances = index.Instances;
         var targetInst = index.Target;
+        var otherInstances = instances.Count(i => i != targetInst);
         var byPair = index.ByPair;
         var seenPlugin = index.SeenPlugin;
         int scanned = index.Scanned, unreadable = index.Unreadable;
@@ -108,6 +110,10 @@ public static class PatchFindRun
             if (!byPair.TryGetValue(key, out var found) || found.Count == 0)
             {
                 o.WriteLine("    NO PATCH anywhere on this machine masters both.");
+                if (otherInstances == 0)
+                    o.WriteLine(hadRoots
+                        ? $"    (no other MO2 list was found under --roots; only {targetInst.Name} was searched)"
+                        : $"    (no other MO2 list was searched; pass --roots \"DIR\" to search other lists alongside {targetInst.Name})");
             }
             else
             {
@@ -170,60 +176,73 @@ public static class PatchFindRun
             // into either bucket would lose it.
             o.WriteLine($"\n──────── patches present in ANOTHER list but not active here ────────");
 
-            var missing = seenPlugin
-                .Where(kv => !targetActive.Contains(kv.Key)
-                          && kv.Value.Any(f => f.State == Where.OtherListActive))
-                .Select(kv =>
-                {
-                    var occs = kv.Value.Where(f => f.State == Where.OtherListActive).ToList();
-                    // Per OCCURRENCE: the same filename can carry different masters in different lists, and
-                    // the applicable one is the copy you would actually install.
-                    var scored = occs.Select(f => (F: f, Absent: f.Masters
-                                        .Where(m => !string.Equals(m, kv.Key, StringComparison.OrdinalIgnoreCase))
-                                        .Where(m => !targetActive.Contains(m))
-                                        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray()))
-                                     .OrderBy(x => x.Absent.Length).ToList();
-                    return (Plugin: kv.Key,
-                            Lists: occs.Select(f => f.Instance).Distinct().ToList(),
-                            Best: scored[0]);
-                })
-                .ToList();
-
-            var applicable = missing.Where(m => m.Best.Absent.Length == 0).ToList();
-            var nearMiss = missing.Where(m => m.Best.Absent.Length == 1).ToList();
-
-            // Applicability alone still lets through body, hair, quest and head mods whose only masters are
-            // vanilla. Those are MODS, and a mod whose only
-            // masters are vanilla is trivially "applicable" while answering a question nobody asked. What
-            // makes a plugin a PATCH is that it masters something a mod author had to opt into — so the
-            // filter is: at least one master outside the set nearly everything declares.
-            bool PatchShaped(Found f) => f.Masters.Any(m => !Ubiquitous.Contains(m));
-            var patches = applicable.Where(m => PatchShaped(m.Best.F) && !Generated.Contains(m.Plugin)).ToList();
-
-            o.WriteLine($"   {missing.Count:N0} plugins are active in a curated list here but not in {targetInst.Name}");
-            o.WriteLine($"   ...APPLICABLE now (every declared master is active here) : {applicable.Count:N0}");
-            o.WriteLine($"   ...one master short                                      : {nearMiss.Count:N0}");
-            o.WriteLine($"   ...for mods this list does not have                      : {missing.Count - applicable.Count - nearMiss.Count:N0}");
-            o.WriteLine($"   ...and of the applicable, PATCH-SHAPED (masters something");
-            o.WriteLine($"      other than vanilla + USSEP, and is not tool output)   : {patches.Count:N0}   <- the answer");
-
-            o.WriteLine($"\n   ---- APPLICABLE PATCHES, most-corroborated first ----");
-            o.WriteLine($"   (the list count is the signal: N curated lists shipped this patch and {targetInst.Name} does not)");
-            if (hits is not null)
-                foreach (var m in patches.Concat(nearMiss.Where(n => PatchShaped(n.Best.F) && !Generated.Contains(n.Plugin))))
-                    FileHit(m.Best.F, "other-list", new()
+            if (otherInstances == 0)
+            {
+                var why = hadRoots
+                    ? $"no other MO2 list was found under --roots (only {targetInst.Name} was searched)"
+                    : "no --roots folder was passed, so no other MO2 list was searched";
+                o.WriteLine(hadRoots
+                    ? $"   no other MO2 list was found under --roots (only {targetInst.Name} was searched)."
+                    : "   no other MO2 list was searched (pass --roots \"DIR\" to search a folder of other MO2 instances).");
+                hits?.NotSearched("other-lists", hadRoots ? string.Join(";", opt.Roots) : "(none)", why);
+            }
+            else
+            {
+                var missing = seenPlugin
+                    .Where(kv => !targetActive.Contains(kv.Key)
+                              && kv.Value.Any(f => f.State == Where.OtherListActive))
+                    .Select(kv =>
                     {
-                        ["lists"] = m.Lists, ["absentMasters"] = m.Best.Absent, ["applicable"] = m.Best.Absent.Length == 0,
-                    });
-            foreach (var m in patches.OrderByDescending(m => m.Lists.Count).ThenBy(m => m.Plugin).Take(listN))
-                o.WriteLine($"   {m.Lists.Count,2} lists  {m.Plugin}"
-                          + $"\n           masters: {string.Join(", ", m.Best.F.Masters.Where(x => !Ubiquitous.Contains(x)))}"
-                          + $"\n           in: {string.Join(", ", m.Lists)}");
+                        var occs = kv.Value.Where(f => f.State == Where.OtherListActive).ToList();
+                        // Per OCCURRENCE: the same filename can carry different masters in different lists, and
+                        // the applicable one is the copy you would actually install.
+                        var scored = occs.Select(f => (F: f, Absent: f.Masters
+                                            .Where(m => !string.Equals(m, kv.Key, StringComparison.OrdinalIgnoreCase))
+                                            .Where(m => !targetActive.Contains(m))
+                                            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray()))
+                                         .OrderBy(x => x.Absent.Length).ToList();
+                        return (Plugin: kv.Key,
+                                Lists: occs.Select(f => f.Instance).Distinct().ToList(),
+                                Best: scored[0]);
+                    })
+                    .ToList();
 
-            o.WriteLine($"\n   ---- ONE MASTER SHORT: install that one mod and these become available ----");
-            foreach (var g in nearMiss.GroupBy(m => m.Best.Absent[0], StringComparer.OrdinalIgnoreCase)
-                                      .OrderByDescending(g => g.Count()).Take(listN))
-                o.WriteLine($"   {g.Count(),4} patches wait on   {g.Key}    e.g. {g.First().Plugin}");
+                var applicable = missing.Where(m => m.Best.Absent.Length == 0).ToList();
+                var nearMiss = missing.Where(m => m.Best.Absent.Length == 1).ToList();
+
+                // Applicability alone still lets through body, hair, quest and head mods whose only masters are
+                // vanilla. Those are MODS, and a mod whose only
+                // masters are vanilla is trivially "applicable" while answering a question nobody asked. What
+                // makes a plugin a PATCH is that it masters something a mod author had to opt into — so the
+                // filter is: at least one master outside the set nearly everything declares.
+                bool PatchShaped(Found f) => f.Masters.Any(m => !Ubiquitous.Contains(m));
+                var patches = applicable.Where(m => PatchShaped(m.Best.F) && !Generated.Contains(m.Plugin)).ToList();
+
+                o.WriteLine($"   {missing.Count:N0} plugins are active in a curated list here but not in {targetInst.Name}");
+                o.WriteLine($"   ...APPLICABLE now (every declared master is active here) : {applicable.Count:N0}");
+                o.WriteLine($"   ...one master short                                      : {nearMiss.Count:N0}");
+                o.WriteLine($"   ...for mods this list does not have                      : {missing.Count - applicable.Count - nearMiss.Count:N0}");
+                o.WriteLine($"   ...and of the applicable, PATCH-SHAPED (masters something");
+                o.WriteLine($"      other than vanilla + USSEP, and is not tool output)   : {patches.Count:N0}   <- the answer");
+
+                o.WriteLine($"\n   ---- APPLICABLE PATCHES, most-corroborated first ----");
+                o.WriteLine($"   (the list count is the signal: N curated lists shipped this patch and {targetInst.Name} does not)");
+                if (hits is not null)
+                    foreach (var m in patches.Concat(nearMiss.Where(n => PatchShaped(n.Best.F) && !Generated.Contains(n.Plugin))))
+                        FileHit(m.Best.F, "other-list", new()
+                        {
+                            ["lists"] = m.Lists, ["absentMasters"] = m.Best.Absent, ["applicable"] = m.Best.Absent.Length == 0,
+                        });
+                foreach (var m in patches.OrderByDescending(m => m.Lists.Count).ThenBy(m => m.Plugin).Take(listN))
+                    o.WriteLine($"   {m.Lists.Count,2} lists  {m.Plugin}"
+                              + $"\n           masters: {string.Join(", ", m.Best.F.Masters.Where(x => !Ubiquitous.Contains(x)))}"
+                              + $"\n           in: {string.Join(", ", m.Lists)}");
+
+                o.WriteLine($"\n   ---- ONE MASTER SHORT: install that one mod and these become available ----");
+                foreach (var g in nearMiss.GroupBy(m => m.Best.Absent[0], StringComparer.OrdinalIgnoreCase)
+                                          .OrderByDescending(g => g.Count()).Take(listN))
+                    o.WriteLine($"   {g.Count(),4} patches wait on   {g.Key}    e.g. {g.First().Plugin}");
+            }
         }
 
         o.WriteLine("\n" + CandidateNote);
