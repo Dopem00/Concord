@@ -253,6 +253,7 @@ public static class UpdatePlan
             var meta = ModMeta.Read(dir);
             if (meta.ModId == null || !long.TryParse(meta.ModId, out var id) || id <= 0) continue;
             if (meta.GameName != null && !meta.GameName.Equals("SkyrimSE", StringComparison.OrdinalIgnoreCase) &&
+                !meta.GameName.Equals("SkyrimVR", StringComparison.OrdinalIgnoreCase) &&
                 !meta.GameName.Equals("skyrimspecialedition", StringComparison.OrdinalIgnoreCase)) continue;
             var metaFile = Path.Combine(dir, "meta.ini");
             var t = File.Exists(metaFile) ? new DateTimeOffset(File.GetLastWriteTimeUtc(metaFile)).ToUnixTimeSeconds() : 0;
@@ -728,7 +729,7 @@ public static class UpdatePlan
         ("new game", new(@"(?i)\b(new game|clean save|not save[- ]safe|start a new)\b")),
         ("removes files", new(@"(?i)\b(removed|deleted|delete the folder|no longer (?:needed|required|included)|dropped|retired)\b")),
         ("new requirement", new(@"(?i)\b(now requires?|requires? (?:the )?(?:latest|new)|new requirement|needs? .{0,30}\b\d+\.\d+)")),
-        ("runtime", new(@"(?i)\b(1\.6\.\d{3,4}|1\.5\.97|1\.7\.\d+|address library|vr only|gog)\b")),
+        ("runtime", new(@"(?i)\b(1\.6\.\d{3,4}|1\.5\.97|1\.7(?:\.\d+)?|address library|vr only|gog)\b")),
         ("install rule", new(@"(?i)\b(replace,? not merge|uninstall (?:the )?old|install fresh|clean install)\b")),
     ];
 
@@ -742,10 +743,12 @@ public static class UpdatePlan
     /// <summary>From this many plugins of other mods on, an update is never "safe".</summary>
     public const int ManyDependents = 10;
 
+    private static readonly Regex VrMention = new(@"(?i)\b(?:vr|sksevr|skyrimvr)\b");
+
     /// <summary>The tier and its reasons, from code: held first, then pre-release words (a held entry the plan cleared as GO /
     /// GO-BUILD wins over them: they become a reason), the redo hits' kinds, what the changelog says. A DLL in the folder
-    /// adds a reason only (check the new DLL loads on this runtime); it does not change the tier.</summary>
-    public static void Tier(PlanRow row, IReadOnlyList<HeldItem> held, bool hasDll, int dependents = 0, bool feedsPgPatcher = false)
+    /// adds a reason only on SE/AE; on Skyrim VR (1.4.15), a flat-game SKSE DLL update without a VR mention is never Tier 1.</summary>
+    public static void Tier(PlanRow row, IReadOnlyList<HeldItem> held, bool hasDll, int dependents = 0, bool feedsPgPatcher = false, bool vr = false)
     {
         row.HasDll = hasDll;
         row.Dependents = dependents;
@@ -798,7 +801,17 @@ public static class UpdatePlan
         // PGPatcher works PBR files into its output, and that output wins over the mod: until it runs again the list shows the old ones
         if (feedsPgPatcher) { tier = 3; row.Why.Add("PBR files that PGPatcher reads: run PGPatcher again after the update"); }
         if (row.ByVersion) tier = Math.Max(tier, 2);
-        if (hasDll) row.Why.Add("SKSE DLL in the folder: check the new DLL loads on this runtime");
+        if (hasDll)
+        {
+            if (vr && !VrMention.IsMatch($"{row.Folder} {row.Page} {row.Successor?.Name} {row.Changelog}"))
+            {
+                tier = Math.Max(tier, 2);
+                row.Why.Add(row.ChangelogFlags.Contains("runtime")
+                    ? "Skyrim VR 1.4.15: update names SE/AE versions without mentioning VR - verify VR 1.4.15 support before installing"
+                    : "Skyrim VR 1.4.15: SKSE DLL update does not mention VR - verify VR 1.4.15 support before installing");
+            }
+            else row.Why.Add("SKSE DLL in the folder: check the new DLL loads on this runtime");
+        }
         if (row.ChangelogFlags.Contains("removes files") || row.ChangelogFlags.Contains("install rule")) { tier = Math.Max(tier, 2); row.Why.Add("changelog: files removed / install rule"); }
         if (row.ChangelogFlags.Contains("new requirement") || row.ChangelogFlags.Contains("new game")) { tier = Math.Max(tier, 3); row.Why.Add("changelog: " + string.Join(", ", row.ChangelogFlags.Where(f => f is "new requirement" or "new game"))); }
         // a file built for other game versions than the user's does not load, or crashes: never "safe" by itself
@@ -809,7 +822,7 @@ public static class UpdatePlan
 
     public static UpdatePlanReport Build(IReadOnlyList<InstalledMod> mods, IReadOnlyDictionary<string, LivePage> pages,
         Dictionary<string, List<(string Title, string Text)>> redo, List<Dictionary<string, string>> registry, IReadOnlyList<HeldItem> held,
-        Func<string, bool> hasDll, Func<string, int>? dependents = null, Func<string, bool>? feedsPgPatcher = null)
+        Func<string, bool> hasDll, Func<string, int>? dependents = null, Func<string, bool>? feedsPgPatcher = null, bool vr = false)
     {
         var r = new UpdatePlanReport { Taken = DateTime.Now.ToString("s"), Linked = mods.Count, Pages = pages.Count };
         var byPage = mods.ToLookup(m => m.ModId);
@@ -819,7 +832,7 @@ public static class UpdatePlan
             if (row.Successor != null || row.Verdict is "FILE-GONE" or "OUTDATED" or "FILE-REMOVED" or "NEWER-OTHER-FILE")
                 row.Redo = RedoFor(m.Folder, m.ModId, redo, registry, row.Page);
             Tier(row, held, hasDll(m.Folder), row.Successor != null && dependents != null ? dependents(m.Folder) : 0,
-                row.Successor != null && feedsPgPatcher != null && feedsPgPatcher(m.Folder));
+                row.Successor != null && feedsPgPatcher != null && feedsPgPatcher(m.Folder), vr);
             r.Rows.Add(row);
         }
         r.Verdicts = r.Rows.GroupBy(x => x.Verdict).OrderBy(g => g.Key).ToDictionary(g => g.Key, g => g.Count());

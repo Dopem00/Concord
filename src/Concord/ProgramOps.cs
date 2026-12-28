@@ -139,7 +139,8 @@ public static partial class Program
         // only a list that uses PGPatcher has an output to make again
         var pgOutput = new Lazy<bool>(() => profile.EnabledModsLowToHigh().Any(m => UpdatePlan.IsPgPatcherOutput(Path.Combine(inst.ModsDir, m))));
         bool FeedsPgPatcher(string folder) => UpdatePlan.HasPbrFiles(Path.Combine(inst.ModsDir, folder)) && pgOutput.Value;
-        var r = UpdatePlan.Build(mods, pages, redo, registry, held, HasDll, Dependents, FeedsPgPatcher);
+        var isVr = !File.Exists(Path.Combine(inst.GamePath, "SkyrimSE.exe")) && File.Exists(Path.Combine(inst.GamePath, "SkyrimVR.exe"));
+        var r = UpdatePlan.Build(mods, pages, redo, registry, held, HasDll, Dependents, FeedsPgPatcher, vr: isVr);
         r.Enabled = profile.EnabledModsLowToHigh().Count;
         r.NexusTaken = cache.Taken;
         (r.Offline, r.NoAnswer, r.NotAsked) = (offline, noAnswer, offline || noAnswer ? ids.Count : 0);

@@ -555,7 +555,7 @@ public static partial class Symptoms
             _mods ??= profile.EnabledModsLowToHigh().Where(m => Directory.Exists(data.LayerDirs.GetValueOrDefault(m))).Select(m => (m, ModMeta.Read(data.LayerDirs[m]))).ToList();
             var byName = names.ToLookup(n => n.Value!.GetValue<string>(), n => n.Key, StringComparer.OrdinalIgnoreCase);
             return _mods.Where(m => m.Meta.ModId == null ? byName.Contains(m.Folder) : names.ContainsKey(m.Meta.ModId) &&
-                                    (m.Meta.GameName == null || m.Meta.GameName.Equals("SkyrimSE", StringComparison.OrdinalIgnoreCase) || m.Meta.GameName.Contains("special", StringComparison.OrdinalIgnoreCase)))
+                                    (m.Meta.GameName == null || m.Meta.GameName.Equals("SkyrimSE", StringComparison.OrdinalIgnoreCase) || m.Meta.GameName.Equals("SkyrimVR", StringComparison.OrdinalIgnoreCase) || m.Meta.GameName.Contains("special", StringComparison.OrdinalIgnoreCase)))
                 .Select(m => m.Meta.ModId is { } id ? new KnownMod(m.Folder, id, names[id]!.GetValue<string>(), m.Meta.Version)
                     : new KnownMod(m.Folder, byName[m.Folder].First(), m.Folder, null, ByName: true)).ToList();
         }
