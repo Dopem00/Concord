@@ -177,7 +177,7 @@ public static class Mo2WriteGuard
                 r.Checks.Add(new GuardCheck("write lock", false, $"{lockFile} is held{(holder.Length > 0 ? ": " + (holder.Length > 160 ? holder[..160] : holder) : "")}"));
             else r.Checks.Add(new GuardCheck("write lock", true, $"{lockFile}: free"));
         }
-        var game = new[] { "SkyrimSE", "SkyrimVR", "SkyrimSELauncher", "skse64_loader" }.Where(running.Contains).ToList();
+        var game = new[] { "SkyrimSE", "SkyrimVR", "SkyrimSELauncher", "skse64_loader", "sksevr_loader" }.Where(running.Contains).ToList();
         r.Checks.Add(new GuardCheck("game", game.Count == 0, game.Count == 0 ? "not running" : $"running: {string.Join(", ", game)} - plugins.txt is in use"));
         var mo2 = running.Contains("ModOrganizer");
         r.Checks.Add(new GuardCheck("MO2", !mo2 || mo2MayRun, mo2 ? (mo2MayRun ? "running (a write through its own API)" : "running: it rewrites modlist.txt / plugins.txt on exit and on refresh - write through MO2, or close it") : "not running"));

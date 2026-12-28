@@ -29,7 +29,7 @@ public static partial class Program
 
     private static WontStartInput StartInput(Workspace ws, Dictionary<string, string> o) => new()
     {
-        MyGames = MyGames(o),
+        MyGames = MyGames(o, new Instance(ws.Config.Instance)),
         Marks = SinceGood.ReadMarks(SinceGood.MarksFile(ws.Root)),
         CatalogDir = NexusCatalogLocation.Resolve(),
     };

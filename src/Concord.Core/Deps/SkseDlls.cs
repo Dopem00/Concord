@@ -254,7 +254,7 @@ public static partial class SkseDlls
             _data = data;
             _mods = inst.ModsDir;
             Exe(inst.GamePath, out var vr);
-            File = Path.Combine(myGames ?? Verify.GameLogs.DefaultMyGames(), "SKSE", vr ? "sksevr.log" : "skse64.log");
+            File = Path.Combine(myGames ?? Verify.GameLogs.DefaultMyGames(inst), "SKSE", vr ? "sksevr.log" : "skse64.log");
             _said = ReadLog(File, out var top);
             (Runtime, Skse) = (top.Runtime, top.Skse);
             if (_said.Count == 0) return;

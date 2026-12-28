@@ -95,44 +95,50 @@ public static class Preflight
                 $"select '{profileName}' in MO2, or make a workspace for '{inst.SelectedProfile}' (concord init --profile)");
         Say("1 of 6: MO2 instance and profile");
         var mo2 = Mo2Running(inst);
-        var gameRunning = Process.GetProcessesByName("SkyrimSE").Length > 0;
+        var gameRunning = new[] { "SkyrimSE", "SkyrimVR", "skse64_loader", "sksevr_loader" }.Any(n => Process.GetProcessesByName(n).Length > 0);
         if (mo2 != null || gameRunning)
             Add("running", "required", "MO2 / the game running", "warn", $"{mo2}{(mo2 != null && gameRunning ? " and " : "")}{(gameRunning ? "the game" : "")} running",
                 "reading is fine; every install refuses until both are closed", "close them before installs");
 
-        var exe = Path.Combine(inst.GamePath, "SkyrimSE.exe");
+        var vr = inst.IsVr;
+        var exeName = vr ? "SkyrimVR.exe" : "SkyrimSE.exe";
+        var exe = Path.Combine(inst.GamePath, exeName);
         var runtime = File.Exists(exe) ? FileVersionInfo.GetVersionInfo(exe).FileVersion?.Replace(", ", ".") : null;
-        Add("game", "required", "Skyrim SE / AE", runtime != null ? "ok" : "missing", runtime != null ? $"SkyrimSE.exe {runtime}" : $"no SkyrimSE.exe in {inst.GamePath}",
+        Add("game", "required", vr ? "Skyrim VR" : "Skyrim SE / AE", runtime != null ? "ok" : "missing", runtime != null ? $"{exeName} {runtime}" : $"no {exeName} in {inst.GamePath}",
             "every runtime check (SKSE, Address Library, DLLs)");
 
         var parts = runtime?.Split('.') ?? [];
-        var skseDll = parts.Length >= 3 ? $"skse64_{parts[0]}_{parts[1]}_{parts[2]}.dll" : null;
-        string? Loader(string dir) => File.Exists(Path.Combine(dir, "skse64_loader.exe"))
-            ? FileVersionInfo.GetVersionInfo(Path.Combine(dir, "skse64_loader.exe")).FileVersion?.Replace(", ", ".") : null;
-        var skseOk = skseDll != null && File.Exists(Path.Combine(inst.GamePath, skseDll)) && File.Exists(Path.Combine(inst.GamePath, "skse64_loader.exe"));
+        var sksePrefix = vr ? "sksevr" : "skse64";
+        var loaderName = $"{sksePrefix}_loader.exe";
+        var skseDll = parts.Length >= 3 ? $"{sksePrefix}_{parts[0]}_{parts[1]}_{parts[2]}.dll" : null;
+        string? Loader(string dir) => File.Exists(Path.Combine(dir, loaderName))
+            ? FileVersionInfo.GetVersionInfo(Path.Combine(dir, loaderName)).FileVersion?.Replace(", ", ".") : null;
+        var skseOk = skseDll != null && File.Exists(Path.Combine(inst.GamePath, skseDll)) && File.Exists(Path.Combine(inst.GamePath, loaderName));
         var loaderVersion = Loader(inst.GamePath);
         // Root Builder (C14): an enabled mod's Root\ folder is copied or linked into the game folder when the game starts
         var skseRoot = skseOk || skseDll == null ? null
-            : With($"Root/{skseDll}").FirstOrDefault(m => files.Has(m, "Root/skse64_loader.exe"));
+            : With($"Root/{skseDll}").FirstOrDefault(m => files.Has(m, $"Root/{loaderName}"));
         if (skseRoot != null) loaderVersion = Loader(Path.Combine(inst.ModsDir, skseRoot, "Root"));
         // the file that really is not there, by its name (first-user test 23 Dec: only the loader was gone, the message named the DLL)
-        var skseGone = string.Join(" and ", new[] { skseDll, "skse64_loader.exe" }.Where(f => f != null && !File.Exists(Path.Combine(inst.GamePath, f))));
-        Add("skse", "required", "SKSE64", skseOk || skseRoot != null ? "ok" : "missing",
+        var skseGone = string.Join(" and ", new[] { skseDll, loaderName }.Where(f => f != null && !File.Exists(Path.Combine(inst.GamePath, f))));
+        Add("skse", "required", vr ? "SKSEVR" : "SKSE64", skseOk || skseRoot != null ? "ok" : "missing",
             skseOk ? $"{skseDll}, loader {loaderVersion}"
                 : skseRoot != null ? $"{skseDll}, loader {loaderVersion}, in the Root folder of the mod {skseRoot} (Root Builder)"
-                : runtime == null ? "the game version is unknown (no SkyrimSE.exe in the game folder), so the SKSE build cannot be checked"
+                : runtime == null ? $"the game version is unknown (no {exeName} in the game folder), so the SKSE build cannot be checked"
                 : $"no {skseGone} for game version {runtime}: not in the game folder, nor in an enabled mod's Root folder " +
                   "(fine if a mod puts SKSE there when the game starts)",
-            "every SKSE plugin, Concord Companion", runtime == null ? "fix the game folder first" : $"install the SKSE build for game version {runtime} (skse.silverlock.org)");
+            vr ? "every SKSEVR plugin" : "every SKSE plugin, Concord Companion", runtime == null ? "fix the game folder first" : $"install the {(vr ? "SKSEVR" : "SKSE")} build for game version {runtime} (skse.silverlock.org)");
 
         if (runtime != null)
         {
             var v = runtime.Replace('.', '-');
-            var lib = string.CompareOrdinal(runtime, "1.6") >= 0 ? $"SKSE/Plugins/versionlib-{v}.bin" : $"SKSE/Plugins/version-{v}.bin";
+            var lib = vr ? $"SKSE/Plugins/version-{v}.csv"
+                : string.CompareOrdinal(runtime, "1.6") >= 0 ? $"SKSE/Plugins/versionlib-{v}.bin" : $"SKSE/Plugins/version-{v}.bin";
             var al = With(lib);
-            Add("address_library", "required", "Address Library for SKSE Plugins", al.Count > 0 ? "ok" : "missing",
+            Add("address_library", "required", vr ? "VR Address Library for SKSEVR" : "Address Library for SKSE Plugins", al.Count > 0 ? "ok" : "missing",
                 al.Count > 0 ? $"{Path.GetFileName(lib)} from {al[0]}" : $"no {Path.GetFileName(lib)} in an enabled mod",
-                "SKSE plugins built on Address Library (most of them, and Concord Companion)", "Nexus 32444, the file for this runtime");
+                vr ? "SKSEVR plugins built on VR Address Library" : "SKSE plugins built on Address Library (most of them, and Concord Companion)",
+                vr ? "Nexus 58101, VR Address Library for SKSEVR" : "Nexus 32444, the file for this runtime");
         }
 
         Say("2 of 6: MO2 / game running, game version, SKSE, Address Library");
@@ -285,17 +291,17 @@ public static class Preflight
             (crashDetail, crashStatus) = (".NET Script Framework is enabled; it writes its crash logs into its own folder, which Concord does not read", "ok");
         // Crash Logger writes crash-<date>.log into the SKSE log folder unless its INI names another directory; Trainwreck
         // writes <date>.log into its Crashlogs subfolder
-        var crashDir = Path.Combine(Verify.GameLogs.DefaultMyGames(), "SKSE");
+        var crashDir = Path.Combine(Verify.GameLogs.DefaultMyGames(inst), "SKSE");
         var crashLogs = Verify.CrashLogs.Files(crashDir);
         var newest = crashLogs.Select(File.GetLastWriteTime).DefaultIfEmpty().Max();
         Add("crash_logger", "testing", "Crash Logger", crashStatus == "missing" ? "info" : crashStatus,
             $"{crashDetail}; {crashLogs.Count} crash logs in {crashDir}{(crashLogs.Count > 0 ? $", newest {newest:yyyy-MM-dd HH:mm}" : "")}",
             "S11 crash triage (which DLL / script / record each crash points at)");
 
-        var loot = Path.Combine(Util.UserFolders.LocalAppData(), "LOOT", "games", "Skyrim Special Edition", "masterlist.yaml");
+        var loot = Deps.Loot.DefaultMasterlist(inst);
         var lootDate = File.GetLastWriteTime(loot);
         Add("loot", "stages", "LOOT masterlist", !File.Exists(loot) ? "info" : Util.Ages.WholeDays(lootDate) > 30 ? "warn" : "ok",
-            File.Exists(loot) ? $"{loot} ({lootDate:yyyy-MM-dd}, {Util.Ages.Old(lootDate)})" : "no LOOT data for Skyrim Special Edition",
+            File.Exists(loot) ? $"{loot} ({lootDate:yyyy-MM-dd}, {Util.Ages.Old(lootDate)})" : $"no LOOT data for {(vr ? "Skyrim VR" : "Skyrim Special Edition")}",
             "S1 health / S4 facts: LOOT's known problems per plugin (dirty edits, incompatibilities, requirements) - `concord loot`",
             File.Exists(loot) ? "run LOOT once to refresh it (Concord only reads LOOT's copy)" : "run LOOT once so it downloads its list of known problems (the masterlist)");
 

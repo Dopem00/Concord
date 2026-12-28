@@ -28,7 +28,8 @@ public static partial class Program
         var json = o.ContainsKey("json");
         Workspace? ws = o.ContainsKey("store") ? TryWorkspace(o) : OpenWorkspace(o);
         var store = o.GetValueOrDefault("store") ?? CrashLoop.StoreFor(ws!);
-        var folder = o.GetValueOrDefault("dir") ?? Path.Combine(GameLogs.DefaultMyGames(), "SKSE");
+        var loopInst = ws != null ? new Instance(ws.Config.Instance) : null;
+        var folder = o.GetValueOrDefault("dir") ?? Path.Combine(GameLogs.DefaultMyGames(loopInst), "SKSE");
         switch (a[1])
         {
             case "status":

@@ -151,7 +151,7 @@ public sealed class Mo2Diff
 public static class Mo2Change
 {
     public static readonly string[] Lists = ["modlist.txt", "plugins.txt", "loadorder.txt"];
-    public static readonly string[] Game = ["SkyrimSE", "SkyrimVR", "SkyrimSELauncher", "skse64_loader"];
+    public static readonly string[] Game = ["SkyrimSE", "SkyrimVR", "SkyrimSELauncher", "skse64_loader", "sksevr_loader"];
 
     /// <summary>Who holds a change when nobody is named. Not the Windows user: the lock, the session and the ledger get
     /// shared in bug reports (review 22 Dec, C). A name in older files stays and is read like any other.</summary>

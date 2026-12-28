@@ -48,8 +48,20 @@ public sealed class LootReport
 /// findings computed from the files themselves (dangling references, missing masters); the two do not overlap.</summary>
 public static class Loot
 {
-    public static string DefaultMasterlist() => Path.Combine(Util.UserFolders.LocalAppData(),
-        "LOOT", "games", "Skyrim Special Edition", "masterlist.yaml");
+    public static string DefaultMasterlist(Instance? inst = null)
+    {
+        var games = Path.Combine(Util.UserFolders.LocalAppData(), "LOOT", "games");
+        if (inst?.IsVr == true)
+        {
+            foreach (var name in new[] { "Skyrim VR", "SkyrimVR", "Skyrim Special Edition" })
+            {
+                var path = Path.Combine(games, name, "masterlist.yaml");
+                if (File.Exists(path)) return path;
+            }
+            return Path.Combine(games, "Skyrim VR", "masterlist.yaml");
+        }
+        return Path.Combine(games, "Skyrim Special Edition", "masterlist.yaml");
+    }
 
     private sealed record LootFile(string Name, string? Display, string? Condition);
     private sealed record LootMessage(string Type, string Text, string? Condition);

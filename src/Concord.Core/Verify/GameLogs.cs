@@ -39,8 +39,8 @@ public sealed class GameLogs
     private static readonly Regex NoLoad = new(@"^couldn't load plugin (.+?\.dll) \(Error", RegexOptions.IgnoreCase);
     private static readonly Regex OurScript = new(@"\b(CB_\w+|CC_Chronicle\w*)\b", RegexOptions.IgnoreCase);
 
-    /// <summary>The "My Games\Skyrim Special Edition" folder: the parent of SKSE's log folder.</summary>
-    public static string DefaultMyGames() => Path.GetDirectoryName(SkyrimNet.SnLog.DefaultFolder().TrimEnd('\\', '/'))!;
+    /// <summary>The game's My Games folder: the parent of SKSE's log folder.</summary>
+    public static string DefaultMyGames(Mo2.Instance? inst = null) => Path.GetDirectoryName(SkyrimNet.SnLog.DefaultFolder(inst).TrimEnd('\\', '/'))!;
 
     public static GameLogs Read(string? myGames = null, DateTime? since = null)
     {

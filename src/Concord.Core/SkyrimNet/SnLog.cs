@@ -52,8 +52,8 @@ public sealed class SnLog
 
     /// <summary>The SKSE log folder: SKSE in the game's My Games folder (Util.GameFolders: the folder set, else the edition
     /// with the newest logs, else Documents\My Games\Skyrim Special Edition).</summary>
-    public static string DefaultFolder() =>
-        Path.Combine(Util.GameFolders.MyGames(), "SKSE");
+    public static string DefaultFolder(Mo2.Instance? inst = null) =>
+        Path.Combine(Util.GameFolders.MyGames(inst), "SKSE");
 
     private static readonly Regex Line = new(@"^\[(?<t>[0-9-]+ [0-9:.]+)\] \[\d+\] \[(?<lvl>\w+)\] \[(?<src>[^\]]+)\] (?<msg>.*)$", RegexOptions.Compiled);
 

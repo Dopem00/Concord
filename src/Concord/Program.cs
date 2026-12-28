@@ -1218,7 +1218,7 @@ public static partial class Program
     /// extract; `concord loot` runs it alone.</summary>
     private static Concord.Core.Deps.LootReport RunLootCheck(Workspace ws, Instance inst, VirtualData vdata, DependencyGraph g, RunLog log)
     {
-        var r = Concord.Core.Deps.Loot.Check(Concord.Core.Deps.Loot.DefaultMasterlist(), inst, vdata, g.Plugins, Path.Combine(ws.CacheDir, "crc32.json"));
+        var r = Concord.Core.Deps.Loot.Check(Concord.Core.Deps.Loot.DefaultMasterlist(inst), inst, vdata, g.Plugins, Path.Combine(ws.CacheDir, "crc32.json"));
         Json.Write(Path.Combine(ws.StateDir, "loot.json"), r);
         // LOOT's own fix suggestions (a message or requirement that links a page) as known fixes, named first
         var fixes = Concord.Core.Verify.KnownFixes.FromLoot(r);
@@ -1314,7 +1314,7 @@ public static partial class Program
     {
         var inst = new Instance(ws.Config.Instance);
         var ctx = LoadWithoutRecords(ws, inst, new RunLog { Quiet = true });
-        var folder = Path.Combine(o.GetValueOrDefault("my-games") ?? Concord.Core.Verify.GameLogs.DefaultMyGames(), "Logs", "Script");
+        var folder = Path.Combine(o.GetValueOrDefault("my-games") ?? Concord.Core.Verify.GameLogs.DefaultMyGames(inst), "Logs", "Script");
         var pick = o.GetValueOrDefault("log") ?? "0";
         var file = int.TryParse(pick, out var n) ? Path.Combine(folder, $"Papyrus.{n}.log") : pick;
         if (!File.Exists(file)) return Fail($"no Papyrus log at {file} (enable bEnableLogging under [Papyrus] in Skyrim.ini, play once)");
@@ -2897,7 +2897,8 @@ public static partial class Program
             Json.Write(verdictFile, verdicts);
             Console.WriteLine($"verdict stored: {g.Signature} -> {a[2]}{(mod != null ? $" ({mod})" : "")} -> {verdictFile}");
         }
-        var folder = o.GetValueOrDefault("dir") ?? Path.Combine(Concord.Core.Verify.GameLogs.DefaultMyGames(), "SKSE");
+        var crashInst = new Instance(ws.Config.Instance);
+        var folder = o.GetValueOrDefault("dir") ?? Path.Combine(Concord.Core.Verify.GameLogs.DefaultMyGames(crashInst), "SKSE");
         DateTime? since = null;
         if (o.TryGetValue("since", out var s))
         {
@@ -2926,7 +2927,6 @@ public static partial class Program
                 logs.Add(kl);
             }
         logs = logs.OrderBy(l => l.Time ?? Concord.Core.Verify.CrashLogs.NameTime(l.File)).ToList();
-        var crashInst = new Instance(ws.Config.Instance);
         var vdata = VirtualData.Build(ws.OpenProfile(crashInst), new RunLog { Quiet = true });
         // a log only Concord kept is not in the game's folder any more: each file name -> where it was read
         var readAt = logs.GroupBy(l => l.File, StringComparer.OrdinalIgnoreCase).ToDictionary(x => x.Key, x => x.First().FullPath, StringComparer.OrdinalIgnoreCase);

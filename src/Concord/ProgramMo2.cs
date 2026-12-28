@@ -28,7 +28,7 @@ public static partial class Program
 
     private static string RunningLine(ISet<string> running)
     {
-        var game = new[] { "SkyrimSE", "SkyrimVR", "skse64_loader" }.Where(running.Contains).ToList();
+        var game = new[] { "SkyrimSE", "SkyrimVR", "skse64_loader", "sksevr_loader" }.Where(running.Contains).ToList();
         return $"game: {(game.Count > 0 ? "RUNNING" : "not running")}; MO2: {(running.Contains("ModOrganizer") ? "running" : "not running")}";
     }
 

@@ -28,7 +28,7 @@ public static class LaunchCheck
     public static LaunchReport Run(Profile profile, VirtualData v, ISet<string> running, string? lockFile, int floor, string? saveFile)
     {
         var r = new LaunchReport();
-        var game = new[] { "SkyrimSE", "SkyrimVR", "skse64_loader", "SkyrimSELauncher" }.Where(running.Contains).ToList();
+        var game = new[] { "SkyrimSE", "SkyrimVR", "skse64_loader", "sksevr_loader", "SkyrimSELauncher" }.Where(running.Contains).ToList();
         r.Items.Add(new LaunchItem("game", game.Count == 0, game.Count == 0 ? "not running" : $"already running ({string.Join(", ", game)}): close it before a new launch"));
         r.Items.Add(new LaunchItem("MO2", true, running.Contains("ModOrganizer") ? "running (launch through it)" : "not running: start the game through MO2, or its mods are not loaded"));
 

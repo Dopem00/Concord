@@ -149,7 +149,7 @@ public static partial class HookMap
     private static partial Regex IdPlus();
     [GeneratedRegex(@"\bRelocationID\s*\(\s*\d+\s*,\s*(\d+)\s*\)|\bID\s*(\d{4,6})\b", RegexOptions.IgnoreCase)]
     private static partial Regex IdOnly();
-    [GeneratedRegex(@"\bSkyrimSE(?:\.exe)?\s*\+\s*(?:0x)?([0-9A-Fa-f]{4,8})\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\bSkyrim(?:SE|VR)(?:\.exe)?\s*\+\s*(?:0x)?([0-9A-Fa-f]{4,8})\b", RegexOptions.IgnoreCase)]
     private static partial Regex ExePlus();
     [GeneratedRegex(@"not applied|not installed|not patched|nothing patched|bytes differ|code mismatch|call site mismatch|failed to (?:patch|hook|install|apply|write)|stands? down|refused", RegexOptions.IgnoreCase)]
     private static partial Regex NotApplied();

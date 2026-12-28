@@ -4,7 +4,12 @@ namespace Concord.Core.Mo2;
 public sealed class Instance
 {
     public string Path { get; }
+    public string? GameName { get; }
     public string GamePath { get; }
+    public bool IsVr =>
+        (!string.IsNullOrEmpty(GamePath) && !File.Exists(System.IO.Path.Combine(GamePath, "SkyrimSE.exe")) && File.Exists(System.IO.Path.Combine(GamePath, "SkyrimVR.exe")))
+        || (string.Equals(GameName?.Trim(), "Skyrim VR", StringComparison.OrdinalIgnoreCase) &&
+            (string.IsNullOrEmpty(GamePath) || !File.Exists(System.IO.Path.Combine(GamePath, "SkyrimSE.exe"))));
     public string DataDir => System.IO.Path.Combine(GamePath, "Data");
     public string SelectedProfile { get; }
     public string ModsDir { get; }
@@ -18,6 +23,7 @@ public sealed class Instance
         var iniPath = System.IO.Path.Combine(Path, "ModOrganizer.ini");
         if (!File.Exists(iniPath)) throw new FileNotFoundException($"not an MO2 instance (no ModOrganizer.ini): {Path}");
         var ini = IniFile.Load(iniPath);
+        GameName = ini.Get("General", "gameName");
         GamePath = ini.Get("General", "gamePath") ?? "";
         SelectedProfile = ini.Get("General", "selected_profile") ?? "Default";
         var baseDir = ini.Get("Settings", "base_directory");

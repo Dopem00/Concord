@@ -15,5 +15,5 @@ public static class UserFolders
 
     /// <summary>The My Games folder of the global game INIs: Documents\My Games\Skyrim Special Edition, or the GOG / Epic /
     /// MS Store / VR edition's folder that holds them (GameFolders.IniFolder).</summary>
-    public static string MyGames() => GameFolders.IniFolder();
+    public static string MyGames(Mo2.Instance? inst = null) => GameFolders.IniFolder(inst);
 }

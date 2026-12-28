@@ -70,7 +70,7 @@ public static class PluginUpdateApply
 
     private static void RefuseWhileRunning(ISet<string> running, string what)
     {
-        var busy = new[] { "SkyrimSE", "SkyrimVR", "SkyrimSELauncher", "skse64_loader", "ModOrganizer" }.Where(running.Contains).ToList();
+        var busy = new[] { "SkyrimSE", "SkyrimVR", "SkyrimSELauncher", "skse64_loader", "sksevr_loader", "ModOrganizer" }.Where(running.Contains).ToList();
         if (busy.Count > 0)
             throw new InvalidOperationException($"nothing {what}: {string.Join(", ", busy)} is running. Close MO2 and the game first: " +
                                                 "MO2 does not see a mod folder made while it runs, and the game holds the plugins.");

@@ -492,11 +492,11 @@ public sealed partial class ListDates
     /// <summary>The newest save, or the game's last log when that is newer. A log of another profile does not count.</summary>
     public LastPlayed? Played(string? myGames = null)
     {
-        var games = myGames ?? GameLogs.DefaultMyGames();
+        var games = myGames ?? GameLogs.DefaultMyGames(_profile.Instance);
         var found = new List<LastPlayed>();
         if (Try(() => new DirectoryInfo(CoSave.SavesFolder(_profile, games)).GetFiles("*.ess").MaxBy(f => f.LastWriteTimeUtc)) is { } save)
             found.Add(new LastPlayed(save.LastWriteTime, "your newest save"));
-        foreach (var log in new[] { Path.Combine(games, "SKSE", "skse64.log"), Path.Combine(games, "Logs", "Script", "Papyrus.0.log") }.Where(File.Exists))
+        foreach (var log in new[] { Path.Combine(games, "SKSE", "skse64.log"), Path.Combine(games, "SKSE", "sksevr.log"), Path.Combine(games, "Logs", "Script", "Papyrus.0.log") }.Where(File.Exists))
             if (Try(() => Sessions.ProfileAt(_profile.Instance.Path, File.GetLastWriteTimeUtc(log)) ?? _profile.Name) is { } name && Same(name, _profile.Name))
                 found.Add(new LastPlayed(File.GetLastWriteTime(log), "the game's last log"));
         return found.Where(f => Sane(f.When)).MaxBy(f => f.When);

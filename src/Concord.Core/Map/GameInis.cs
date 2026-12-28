@@ -78,7 +78,7 @@ public static class GameInis
         IniFile.Load(Path.Combine(profile.Path, "settings.ini")).Get("General", "LocalSettings") is "true";
 
     /// <summary>The folder of the INIs the game reads: the profile's, or the one in My Games.</summary>
-    public static string FolderOf(Mo2.Profile profile, string? myGames = null) => Local(profile) ? profile.Path : myGames ?? Util.UserFolders.MyGames();
+    public static string FolderOf(Mo2.Profile profile, string? myGames = null) => Local(profile) ? profile.Path : myGames ?? Util.UserFolders.MyGames(profile.Instance);
 
     /// <param name="myGames">Documents\My Games\Skyrim Special Edition elsewhere (--my-games); a profile with local
     /// settings keeps its own INIs.</param>

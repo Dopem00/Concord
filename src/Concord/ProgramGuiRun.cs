@@ -177,9 +177,11 @@ public static partial class Program
     {
         var list = new List<(string, DateTime)>();
         string? saves = null;
+        Concord.Core.Mo2.Instance? cardInst = null;
         try
         {
-            var profile = ws.OpenProfile(new Concord.Core.Mo2.Instance(ws.Config.Instance));
+            cardInst = new Concord.Core.Mo2.Instance(ws.Config.Instance);
+            var profile = ws.OpenProfile(cardInst);
             // not the mod folders: MO2 rewrites every mod's meta.ini when it checks Nexus for updates, which would make every
             // card out of date after each such check; a mod updated in place without a profile change is left to Check all
             foreach (var f in new[] { "modlist.txt", "plugins.txt", "loadorder.txt" })
@@ -194,7 +196,7 @@ public static partial class Program
             return t is { } v ? [.. list, (what, v)] : [.. list];
         }
         DateTime? Newest(IEnumerable<string> files) => files.Select(File.GetLastWriteTime).DefaultIfEmpty().Max() is var m && m > DateTime.MinValue ? m : null;
-        var crashDir = Path.Combine(Concord.Core.Verify.GameLogs.DefaultMyGames(), "SKSE");
+        var crashDir = Path.Combine(Concord.Core.Verify.GameLogs.DefaultMyGames(cardInst), "SKSE");
         return new()
         {
             ["crashes"] = With("a newer crash log", () => Directory.Exists(crashDir) ? Newest(Concord.Core.Verify.CrashLogs.Files(crashDir)) : null),

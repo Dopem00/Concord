@@ -12,7 +12,7 @@ namespace Concord.Core.Deliver;
 /// profile, so it is never touched: a file there that beats the delivery is reported.</summary>
 public static class Installer
 {
-    private static readonly string[] Blocking = ["ModOrganizer", "SkyrimSE", "skse64_loader", "SkyrimSELauncher", "SkyrimVR"];
+    private static readonly string[] Blocking = ["ModOrganizer", "SkyrimSE", "skse64_loader", "sksevr_loader", "SkyrimSELauncher", "SkyrimVR"];
 
     /// <summary>What a profile made by Concord carries, so a later install may update it (and nothing else).</summary>
     public const string Marker = "concord-profile.json";

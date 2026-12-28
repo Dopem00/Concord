@@ -19,20 +19,7 @@ public static partial class Program
         if (a is ["fix", var fix]) return RunLogsFix(fix, o);
         if (a is ["keep"]) return RunLogsKeep(o);
         if (a is not ["where"]) return Fail("usage: concord logs where | check | keep [--json] [--my-games DIR] | fix papyrus-off|papyrus-on");
-        var place = GameFolders.Resolve(o.GetValueOrDefault("my-games"));
-        var g = place.MyGames;
-        var skse = Path.Combine(g, "SKSE");
-        var script = Path.Combine(g, "Logs", "Script");
-        int crashCount = Directory.Exists(skse) ? CrashLogs.Files(skse).Count : 0;
-        var readers = new List<(string Id, string Label, string Path, bool Found, string Detail)>
-        {
-            ("crashes", "Crash logs (concord crashes)", skse, crashCount > 0, crashCount > 0 ? $"{crashCount} crash log(s)" : "no crash log"),
-            ("skse", "SKSE's log (dlls, hooks)", Path.Combine(skse, "skse64.log"),
-                File.Exists(Path.Combine(skse, "skse64.log")) || File.Exists(Path.Combine(skse, "sksevr.log")), "SKSE's log of the last start"),
-            ("papyrus", "Papyrus log (papyrus, session, test)", Path.Combine(script, "Papyrus.0.log"), File.Exists(Path.Combine(script, "Papyrus.0.log")), "the last session's Papyrus log"),
-            ("skyrimnet", "SkyrimNet's log (skyrimnet)", Path.Combine(skse, "SkyrimNet.log"), File.Exists(Path.Combine(skse, "SkyrimNet.log")), "only with SkyrimNet"),
-            ("live", "Concord Companion (live)", Path.Combine(skse, "ConcordCompanion"), Directory.Exists(Path.Combine(skse, "ConcordCompanion")), "only with Concord Companion"),
-        };
+        Instance? inst = null;
         (string Folder, string Why)? saves = null;
         string? savesNote = null;
         try
@@ -40,7 +27,8 @@ public static partial class Program
             if ((o.GetValueOrDefault("workspace") ?? DefaultWorkspace()) is { } root && Directory.Exists(root))
             {
                 var ws = Workspace.Open(root);
-                saves = CoSave.SavesPlace(ws.OpenProfile(new Instance(ws.Config.Instance)), o.GetValueOrDefault("my-games"));
+                inst = new Instance(ws.Config.Instance);
+                saves = CoSave.SavesPlace(ws.OpenProfile(inst), o.GetValueOrDefault("my-games"));
             }
             else savesNote = "no workspace: the saves folder depends on the profile (concord init first, or --workspace)";
         }
@@ -48,6 +36,22 @@ public static partial class Program
         {
             savesNote = "the workspace's profile could not be read: " + e.Message;
         }
+        var place = GameFolders.Resolve(o.GetValueOrDefault("my-games"), inst);
+        var g = place.MyGames;
+        var skse = Path.Combine(g, "SKSE");
+        var script = Path.Combine(g, "Logs", "Script");
+        int crashCount = Directory.Exists(skse) ? CrashLogs.Files(skse).Count : 0;
+        var skseLogName = inst?.IsVr == true || !File.Exists(Path.Combine(skse, "skse64.log")) && File.Exists(Path.Combine(skse, "sksevr.log"))
+            ? "sksevr.log" : "skse64.log";
+        var readers = new List<(string Id, string Label, string Path, bool Found, string Detail)>
+        {
+            ("crashes", "Crash logs (concord crashes)", skse, crashCount > 0, crashCount > 0 ? $"{crashCount} crash log(s)" : "no crash log"),
+            ("skse", "SKSE's log (dlls, hooks)", Path.Combine(skse, skseLogName),
+                File.Exists(Path.Combine(skse, "skse64.log")) || File.Exists(Path.Combine(skse, "sksevr.log")), "SKSE's log of the last start"),
+            ("papyrus", "Papyrus log (papyrus, session, test)", Path.Combine(script, "Papyrus.0.log"), File.Exists(Path.Combine(script, "Papyrus.0.log")), "the last session's Papyrus log"),
+            ("skyrimnet", "SkyrimNet's log (skyrimnet)", Path.Combine(skse, "SkyrimNet.log"), File.Exists(Path.Combine(skse, "SkyrimNet.log")), "only with SkyrimNet"),
+            ("live", "Concord Companion (live)", Path.Combine(skse, "ConcordCompanion"), Directory.Exists(Path.Combine(skse, "ConcordCompanion")), "only with Concord Companion"),
+        };
         var missing = GameFolders.Missing(g);
         if (o.ContainsKey("json"))
         {
@@ -120,7 +124,7 @@ public static partial class Program
     {
         var inst = new Instance(ws.Config.Instance);
         var profile = ws.OpenProfile(inst);
-        var place = GameFolders.Resolve(o.GetValueOrDefault("my-games"));
+        var place = GameFolders.Resolve(o.GetValueOrDefault("my-games"), inst);
         var days = int.TryParse(Concord.Core.Setup.ToolFinder.Remembered(LoggingCheck.StaleDaysSetting), out var sd) && sd > 0 ? sd : 30;
         var (papyrus, iniFile) = PapyrusSettings(ws, inst, place.MyGames);
         var data = VirtualData.Build(profile, new RunLog { Quiet = true });
@@ -167,7 +171,8 @@ public static partial class Program
     {
         var ws = OpenWorkspace(o);
         var (maxSessions, maxBytes) = LogCopies.Caps();
-        var r = LogCopies.Keep(ws.Root, GameFolders.Resolve(o.GetValueOrDefault("my-games")).MyGames, LogCopies.GameRunning(), maxSessions, maxBytes);
+        var inst = new Instance(ws.Config.Instance);
+        var r = LogCopies.Keep(ws.Root, GameFolders.Resolve(o.GetValueOrDefault("my-games"), inst).MyGames, LogCopies.GameRunning(), maxSessions, maxBytes);
         var total = r.Sessions.Sum(x => x.Bytes);
         if (o.ContainsKey("json"))
         {
@@ -192,7 +197,8 @@ public static partial class Program
     private static int RunHealth(Dictionary<string, string> o)
     {
         var ws = OpenWorkspace(o);
-        var myGames = GameFolders.Resolve(o.GetValueOrDefault("my-games")).MyGames;
+        var inst = new Instance(ws.Config.Instance);
+        var myGames = GameFolders.Resolve(o.GetValueOrDefault("my-games"), inst).MyGames;
         try
         {
             var (maxSessions, maxBytes) = LogCopies.Caps();

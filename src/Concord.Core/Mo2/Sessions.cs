@@ -65,7 +65,7 @@ public static partial class Sessions
             var game = false;
             while (reader.ReadLine() is { } line)
             {
-                if (!game && line.Contains("SkyrimSE.exe", StringComparison.OrdinalIgnoreCase) && line.Contains("inithooks", StringComparison.OrdinalIgnoreCase))
+                if (!game && (line.Contains("SkyrimSE.exe", StringComparison.OrdinalIgnoreCase) || line.Contains("SkyrimVR.exe", StringComparison.OrdinalIgnoreCase)) && line.Contains("inithooks", StringComparison.OrdinalIgnoreCase))
                     game = true;
                 if (line.IndexOf("profiles", StringComparison.OrdinalIgnoreCase) < 0) continue;
                 foreach (Match m in ProfileRx().Matches(line))

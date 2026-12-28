@@ -196,7 +196,7 @@ public static class CoSave
         var settings = Path.Combine(profile.Path, "settings.ini");
         var ini = System.IO.File.Exists(settings) ? Mo2.IniFile.Load(settings) : null;
         if (ini?.Get("General", "LocalSaves") is "true") return (Path.Combine(profile.Path, "saves"), "the profile's own saves (MO2: this profile uses local saves)");
-        var games = myGames ?? GameLogs.DefaultMyGames();
+        var games = myGames ?? GameLogs.DefaultMyGames(profile.Instance);
         var localInis = ini?.Get("General", "LocalSettings") is "true";
         var skyrimIni = Path.Combine(localInis ? profile.Path : games, "Skyrim.ini");
         string? sub = null;

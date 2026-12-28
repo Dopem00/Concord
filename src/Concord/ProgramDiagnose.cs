@@ -10,7 +10,7 @@ namespace Concord.Cli;
 /// <summary>The diagnosis commands of the first new-tool batch (18 Dec): ledger, bisect, hooks, session, saves.</summary>
 public static partial class Program
 {
-    private static string MyGames(Dictionary<string, string> o) => o.GetValueOrDefault("my-games") ?? GameLogs.DefaultMyGames();
+    private static string MyGames(Dictionary<string, string> o, Instance? inst = null) => o.GetValueOrDefault("my-games") ?? GameLogs.DefaultMyGames(inst);
 
     /// <summary>The user's own script prefix and its label (a private rules pack's own_prefix / own_label; none = not grouped).</summary>
     private static string? OwnPrefix => PrivatePack.Setting("own_prefix");
@@ -261,14 +261,19 @@ public static partial class Program
             lib = AddressLibrary.Read(w.FullPath);
             libName = $"{Path.GetFileName(w.FullPath)} ({w.Layer}, {lib.Count:N0} ids)";
         }
-        var myGames = MyGames(o);
+        var myGames = MyGames(o, inst);
         DateTime? since;
         if (o.TryGetValue("since", out var s))
         {
             since = SessionReport.When(s, DateTime.Now);
             if (since == null) return Fail($"--since '{s}': use HH:mm or yyyy-MM-dd HH:mm");
         }
-        else since = SessionReport.Sessions(myGames).LastOrDefault()?.Start ?? File.GetLastWriteTime(Path.Combine(myGames, "SKSE", "skse64.log")).AddMinutes(-30);
+        else
+        {
+            var skseLog = new[] { "skse64.log", "sksevr.log" }.Select(f => Path.Combine(myGames, "SKSE", f)).FirstOrDefault(File.Exists)
+                ?? Path.Combine(myGames, "SKSE", inst.IsVr ? "sksevr.log" : "skse64.log");
+            since = SessionReport.Sessions(myGames).LastOrDefault()?.Start ?? File.GetLastWriteTime(skseLog).AddMinutes(-30);
+        }
         var r = HookMap.Build(dlls, lib, libName, runtime, Path.Combine(myGames, "SKSE"), since, Path.Combine(ws.CacheDir, "hook-scan.json"));
         ulong? onlyId = o.TryGetValue("id", out var idText) && ulong.TryParse(idText, out var id) ? id : null;
         var onlyDll = o.GetValueOrDefault("dll");

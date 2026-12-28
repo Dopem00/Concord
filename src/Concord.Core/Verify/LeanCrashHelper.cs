@@ -35,7 +35,7 @@ public static partial class LeanCrashHelper
     private static partial Regex ChangedRx();
     [GeneratedRegex(@"<[^>]+>")]
     private static partial Regex TagRx();
-    [GeneratedRegex(@"^hook SkyrimSE\.exe\+(?<rva>[0-9A-Fa-f]+) \d+ \w+ (?<dll>[^+\s]+)\+", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^hook Skyrim(?:SE|VR)\.exe\+(?<rva>[0-9A-Fa-f]+) \d+ \w+ (?<dll>[^+\s]+)\+", RegexOptions.IgnoreCase)]
     private static partial Regex HookRx();
 
     /// <summary>The page's explanation, or null when the file is not Lean Crash Helper NG's.</summary>

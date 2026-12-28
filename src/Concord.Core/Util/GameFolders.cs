@@ -9,8 +9,9 @@ namespace Concord.Core.Util;
 public static class GameFolders
 {
     /// <summary>The My Games folder names of the editions that write there.</summary>
+    public const string SeEdition = "Skyrim Special Edition", VrEdition = "Skyrim VR";
     public static readonly string[] Editions =
-        ["Skyrim Special Edition", "Skyrim Special Edition GOG", "Skyrim Special Edition EPIC", "Skyrim Special Edition MS", "Skyrim VR"];
+        [SeEdition, "Skyrim Special Edition GOG", "Skyrim Special Edition EPIC", "Skyrim Special Edition MS", VrEdition];
 
     /// <summary>The name of the setting in tools.json (concord tools set logs DIR).</summary>
     public const string SettingName = "logs";
@@ -104,8 +105,9 @@ public static class GameFolders
     /// <summary>Forgets the folder set; Concord looks for it itself again. False when none was set.</summary>
     public static bool Reset() => Setup.ToolFinder.ForgetValue(SettingName);
 
-    /// <summary>The folder the log readers use and why. flag: this run's own folder option (--my-games), which wins.</summary>
-    public static Place Resolve(string? flag = null)
+    /// <summary>The folder the log readers use and why. flag: this run's own folder option (--my-games), which wins.
+    /// inst: when given, prefers the My Games folder matching that MO2 instance's edition (Skyrim VR vs SE/AE).</summary>
+    public static Place Resolve(string? flag = null, Mo2.Instance? inst = null)
     {
         var notes = new List<string>();
         if (!string.IsNullOrWhiteSpace(flag))
@@ -116,37 +118,50 @@ public static class GameFolders
             notes.Add($"the folder set for the game's logs is gone ({set}), so Concord looked for it itself (concord tools set logs <folder> to fix it)");
         }
         var seen = Candidates();
-        var withLogs = seen.Where(c => c.Newest != null).ToList();
+        var vr = inst?.IsVr;
+        var scoped = vr == null ? seen
+            : seen.Where(c => vr.Value ? c.Edition.Equals(VrEdition, StringComparison.OrdinalIgnoreCase)
+                                       : !c.Edition.Equals(VrEdition, StringComparison.OrdinalIgnoreCase)).ToList();
+        var withLogs = scoped.Where(c => c.Newest != null).ToList();
         if (withLogs.MaxBy(c => c.Newest) is { } best)
         {
             var why = withLogs.Count > 1
                 ? $"the newest game logs of {withLogs.Count} editions' folders ({best.Edition}: {best.NewestFile}, {best.Newest:yyyy-MM-dd HH:mm})"
-                : $"the game's logs are here ({best.Edition}: {best.NewestFile}, {best.Newest:yyyy-MM-dd HH:mm})";
+                : vr != null && seen.Any(c => c.Newest != null && c.Folder != best.Folder)
+                    ? $"matches this workspace's edition ({best.Edition}: {best.NewestFile}, {best.Newest:yyyy-MM-dd HH:mm})"
+                    : $"the game's logs are here ({best.Edition}: {best.NewestFile}, {best.Newest:yyyy-MM-dd HH:mm})";
             return new Place(best.Folder, "detected", why, notes, seen);
         }
-        var fallback = Path.Combine(DocumentsRoots().FirstOrDefault() ?? UserFolders.Documents(), "My Games", "Skyrim Special Edition");
-        return new Place(fallback, "default", seen.Count > 0
-            ? "no edition's folder has a game log yet (skse64.log or Papyrus.0.log), so the Special Edition's usual folder"
-            : "no edition's folder in My Games, so the Special Edition's usual folder", notes, seen);
+        if (vr == true && scoped.FirstOrDefault() is { } vrFolder)
+            return new Place(vrFolder.Folder, "default", "Skyrim VR has no game log yet (sksevr.log or Papyrus.0.log), so Skyrim VR's folder", notes, seen);
+        var defaultEdition = vr == true ? VrEdition : SeEdition;
+        var fallback = Path.Combine(DocumentsRoots().FirstOrDefault() ?? UserFolders.Documents(), "My Games", defaultEdition);
+        return new Place(fallback, "default", scoped.Count > 0
+            ? $"no {(vr == true ? "Skyrim VR" : "edition's")} folder has a game log yet ({(vr == true ? "sksevr.log" : "skse64.log")} or Papyrus.0.log), so {(vr == true ? "Skyrim VR's" : "the Special Edition's")} usual folder"
+            : $"no {(vr == true ? "Skyrim VR" : "edition's")} folder in My Games, so {(vr == true ? "Skyrim VR's" : "the Special Edition's")} usual folder", notes, seen);
     }
 
     /// <summary>The My Games folder of the game's logs (Resolve without a flag).</summary>
-    public static string MyGames() => Resolve().MyGames;
+    public static string MyGames(Mo2.Instance? inst = null) => Resolve(null, inst).MyGames;
 
     /// <summary>The game INIs a profile without its own INIs reads (VR has SkyrimVR.ini for Skyrim.ini).</summary>
     private static readonly string[] IniNames = ["Skyrim.ini", "SkyrimPrefs.ini", "SkyrimVR.ini"];
 
     /// <summary>The My Games folder of the global game INIs (Skyrim.ini, SkyrimPrefs.ini): the logs' folder (Resolve: the
-    /// folder set, else the edition whose logs are newest) when the INIs are there; else the edition's folder, in any
-    /// Documents folder, whose INIs were written last (GOG, Epic, MS Store, VR); else the Special Edition's usual folder.
+    /// folder set, else the edition matching the workspace or whose logs are newest) when the INIs are there; else the edition's folder, in any
+    /// Documents folder, whose INIs were written last (GOG, Epic, MS Store, VR); else the edition's usual folder.
     /// Review 22 Dec, C9: deliver read only Documents\My Games\Skyrim Special Edition.</summary>
-    public static string IniFolder()
+    public static string IniFolder(Mo2.Instance? inst = null)
     {
-        var place = Resolve();
+        var place = Resolve(null, inst);
         if (place.Source != "default" && NewestIni(place.MyGames) != null) return place.MyGames;
-        if (Candidates().Select(c => (c.Folder, Newest: NewestIni(c.Folder))).Where(c => c.Newest != null).OrderByDescending(c => c.Newest)
+        var vr = inst?.IsVr;
+        var pool = vr == null ? Candidates()
+            : Candidates().Where(c => vr.Value ? c.Edition.Equals(VrEdition, StringComparison.OrdinalIgnoreCase)
+                                               : !c.Edition.Equals(VrEdition, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (pool.Select(c => (c.Folder, Newest: NewestIni(c.Folder))).Where(c => c.Newest != null).OrderByDescending(c => c.Newest)
                 .Select(c => c.Folder).FirstOrDefault() is { } best) return best;
-        return Path.Combine(DocumentsRoots().FirstOrDefault() ?? UserFolders.Documents(), "My Games", "Skyrim Special Edition");
+        return Path.Combine(DocumentsRoots().FirstOrDefault() ?? UserFolders.Documents(), "My Games", vr == true ? VrEdition : SeEdition);
     }
 
     private static DateTime? NewestIni(string dir) =>
@@ -158,8 +173,9 @@ public static class GameFolders
         var missing = new List<string>();
         var skse = Path.Combine(myGames, "SKSE");
         if (!Directory.Exists(myGames)) return [$"the folder {myGames} is not there"];
+        var vr = Path.GetFileName(myGames.TrimEnd('\\', '/')).Equals(VrEdition, StringComparison.OrdinalIgnoreCase);
         if (!File.Exists(Path.Combine(skse, "skse64.log")) && !File.Exists(Path.Combine(skse, "sksevr.log")))
-            missing.Add("no SKSE log (SKSE\\skse64.log): the game has not started through SKSE from here, or it writes to another folder");
+            missing.Add($"no SKSE log (SKSE\\{(vr ? "sksevr.log" : "skse64.log")}): the game has not started through SKSE from here, or it writes to another folder");
         if (!File.Exists(Path.Combine(myGames, "Logs", "Script", "Papyrus.0.log")))
             missing.Add("no Papyrus log (Logs\\Script\\Papyrus.0.log): Papyrus logging is off unless Skyrim.ini sets bEnableLogging=1 under [Papyrus]");
         if (!Directory.Exists(skse) || Verify.CrashLogs.Files(skse).Count == 0)

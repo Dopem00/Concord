@@ -158,13 +158,13 @@ public static partial class Program
     }
 
     /// <summary>The game's language: sLanguage in the profile's own Skyrim.ini (LocalSettings) or My Games', else english.</summary>
-    private static string GameLanguage(string profileDir)
+    private static string GameLanguage(string profileDir, Instance? inst = null)
     {
         var lang = "english";
         var settings = Path.Combine(profileDir, "settings.ini");
         var local = File.Exists(settings) && Concord.Core.Mo2.IniFile.Load(settings).Get("General", "LocalSettings") is "true";
         foreach (var name in new[] { "Skyrim.ini", "SkyrimCustom.ini" })
-            if (Path.Combine(local ? profileDir : GameLogs.DefaultMyGames(), name) is var f && File.Exists(f))
+            if (Path.Combine(local ? profileDir : GameLogs.DefaultMyGames(inst), name) is var f && File.Exists(f))
                 foreach (var (sec, key, value, dup) in Concord.Core.Map.GameInis.Parse(f))
                     if (!dup && value.Trim().Length > 0 && sec.Equals("General", StringComparison.OrdinalIgnoreCase) && key.Equals("sLanguage", StringComparison.OrdinalIgnoreCase)) lang = value.Trim();
         return lang;
