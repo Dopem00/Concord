@@ -93,7 +93,9 @@ public static class WontStartTests
 
         public WontStartReport Run()
         {
-            WontStart.FileVersion = f => Path.GetFileName(f) == "SkyrimSE.exe" ? Game : Path.GetFileName(f).StartsWith("skse64_") ? "0.2.2.6" : null;
+            WontStart.FileVersion = f => Path.GetFileName(f) is "SkyrimSE.exe" or "SkyrimVR.exe" ? Game
+                : Path.GetFileName(f).StartsWith("skse64_") ? "0.2.2.6"
+                : Path.GetFileName(f).StartsWith("sksevr_") ? "0.2.0.12" : null;
             try { return WontStart.Run(new Instance(Root).Profile("Test"), new WontStartInput { MyGames = MyGames, Now = Now, Marks = Marks, CatalogDir = Catalog }); }
             finally { WontStart.FileVersion = WontStart.WindowsVersion; }
         }
@@ -708,13 +710,16 @@ public static class WontStartTests
     [Test]
     public static void Skyrim_VR_is_not_told_that_its_exe_and_SKSE_are_missing()
     {
-        using var rig = new Rig();
+        using var rig = new Rig { Game = "1.4.15.0" };
         foreach (var f in new[] { "SkyrimSE.exe", "skse64_loader.exe", "skse64_1_6_1170.dll" }) File.Delete(rig.P("game/" + f));
         rig.Bytes("game/SkyrimVR.exe", [1]);
+        rig.Bytes("game/Data/SkyrimVR.esm", Plugin());
         rig.Bytes("game/sksevr_loader.exe", [1]);
+        rig.Bytes("game/sksevr_1_4_15.dll", [1]);
+        rig.Bytes("mods/Address Library/SKSE/Plugins/version-1-4-15-0.csv", Encoding.UTF8.GetBytes("id,offset\n1,0.324.0\n5115,0089dc0\n"));
         var r = rig.Run();
         Assert.Equal(0, r.Stops, "nothing stops it: " + string.Join(" | ", r.Findings.Select(f => f.Title)));
-        Assert.Contains("Skyrim VR", string.Join(" ", r.Findings.Select(f => f.What)), "it says which checks do not know VR");
+        Assert.Equal("1.4.15.0", r.Game, "SkyrimVR.exe version read");
     }
 
     [Test]
