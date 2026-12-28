@@ -40,6 +40,49 @@ class AfterARestart(unittest.TestCase):
         self.assertIsNone(old.window)
         refresh(old)
 
+    def test_worker_exits_cleanly_when_object_deleted_without_store(self):
+        mod = controller()
+        wake = mock.Mock()
+        changed = mock.Mock()
+        changed.emit.side_effect = RuntimeError("wrapped C/C++ object of type Controller has been deleted")
+        old = types.SimpleNamespace(
+            _wake=wake,
+            store=None,
+            session=None,
+            snapshot="stale",
+            activity=None,
+            changed=changed,
+            _recover=False,
+        )
+        old._emit_changed = lambda: mod.Controller._emit_changed(old)
+        mod.Controller._work(old)
+        self.assertIsNone(old.snapshot)
+        changed.emit.assert_called_once_with()
+
+    def test_worker_exits_cleanly_when_object_deleted_during_processing(self):
+        mod = controller()
+        wake = mock.Mock()
+        changed = mock.Mock()
+        changed.emit.side_effect = RuntimeError("wrapped C/C++ object of type Controller has been deleted")
+        store = mock.Mock()
+        store.status.return_value = {"counts": {}}
+        old = types.SimpleNamespace(
+            _wake=wake,
+            store=store,
+            session=None,
+            snapshot=None,
+            activity="working",
+            error=None,
+            changed=changed,
+            _recover=False,
+            log=mock.Mock(),
+        )
+        old._emit_changed = lambda: mod.Controller._emit_changed(old)
+        mod.Controller._work(old)
+        self.assertIsNone(old.activity)
+        self.assertEqual(old.snapshot, {"counts": {}})
+        changed.emit.assert_called_once_with()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -278,6 +278,13 @@ class Controller(QObject):
     def wake(self):
         self._wake.set()
 
+    def _emit_changed(self) -> bool:
+        try:
+            self.changed.emit()
+            return True
+        except RuntimeError:  # MO2 shut down or restarted: the C++ QObject has been deleted
+            return False
+
     def _work(self):
         while True:
             self._wake.wait(timeout=60)
@@ -285,20 +292,23 @@ class Controller(QObject):
             store = self.store
             if store is None:
                 self.snapshot = None
-                self.changed.emit()
+                if not self._emit_changed():
+                    return
                 continue
             try:
                 session = self.session
                 if session is not None and self._recover:
                     self._recover = False
                     self.activity = "finishing captures interrupted by a restart"
-                    self.changed.emit()
+                    if not self._emit_changed():
+                        return
                     recovered = session.recover()
                     if recovered:
                         self.log("info", f"recovered {len(recovered)} capture(s) after a restart")
                 if self.session is not None:
                     self.activity = "recording (hashing archives and publishing the ledger)"
-                    self.changed.emit()
+                    if not self._emit_changed():
+                        return
                     summary = store.process(lock_timeout=5.0)
                     if summary.get("conflict"):
                         self.error = summary["conflict"]
@@ -311,7 +321,8 @@ class Controller(QObject):
                     self.log("error", self.error + "\n" + traceback.format_exc())
             finally:
                 self.activity = None
-                self.changed.emit()
+                if not self._emit_changed():
+                    return
 
     # ------------------------------------------------------------ user actions (UI thread)
     def act(self, fn, *args):
