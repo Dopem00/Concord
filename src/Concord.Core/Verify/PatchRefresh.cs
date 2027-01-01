@@ -15,7 +15,7 @@ public sealed class PatchRow
 {
     /// <summary>The id of the writer's own change; an ITM copy has none, so it is the plugin's name.</summary>
     public string Id { get; set; } = "";
-    /// <summary>"xfix", "clash", "land" (named, never checked), "link" or "itm".</summary>
+    /// <summary>"xfix", "clash", "land" (named, never checked), "link", "itm", "face", "recipe" or "update".</summary>
     public string Kind { get; set; } = "";
     public string Title { get; set; } = "";
     public string Mod { get; set; } = "";
@@ -83,6 +83,12 @@ public sealed class PatchStep
     public List<string>? Stale { get; set; }
     /// <summary>Why the undo of a stopped refresh left this one as it is.</summary>
     public string? Left { get; set; }
+    /// <summary>The files of a kind that is written file by file (PatchRefreshFiles.cs).</summary>
+    public List<PatchFile>? Set { get; set; }
+    /// <summary>The undo of a stopped refresh began to note the files that stay in the writer's own records.</summary>
+    public bool Noting { get; set; }
+    /// <summary>The player took out a part of it with its own undo; the part the refresh had taken out is back.</summary>
+    public bool PartBack { get; set; }
 }
 
 public sealed class PatchRefreshSession
@@ -107,7 +113,11 @@ public sealed record PatchPlaces(string StateDir, string BackupsDir, string Ledg
 
 /// <summary>A patch to write. Write gets the step to fill in and the ledger file to use. When it throws, Apply brings the
 /// old patch back.</summary>
-public sealed record PatchJob(PatchRow Row, string ModDir, Action<PatchStep, string> Write);
+public sealed record PatchJob(PatchRow Row, string ModDir, Action<PatchStep, string> Write)
+{
+    /// <summary>The files it replaces in their place, for the kinds of PatchRefreshFiles.cs.</summary>
+    public IReadOnlyList<PatchFileJob>? Set { get; init; }
+}
 
 /// <summary>"Refresh my Concord patches": a patch holds whole records, so when the mod it was made from is updated the patch
 /// brings the old values back. Each patch is planned again without itself in the list and compared with what is there; the
@@ -278,13 +288,14 @@ public static partial class PatchRefresh
             {
                 var stale = Open(step, at).Where(x => x != step.OldId).ToList();
                 if (stale.Count > 0) step.Stale = stale;
-                if (!FileIs(Path.Combine(step.ModDir, step.Plugin), step.OldSha)) throw new InvalidOperationException($"{step.Plugin} has changed since the preview");
+                if (j.Set != null) SetUp(step, j.Set, at, s.Id, s.Steps.Count + 1);
+                else if (!FileIs(Path.Combine(step.ModDir, step.Plugin), step.OldSha)) throw new InvalidOperationException($"{step.Plugin} has changed since the preview");
                 s.Steps.Add(step);
                 begun = true;
                 Json.Write(file, s);
                 OneEntry(at, l => j.Write(step, l), step.Action == "remove" ? "revert" : "patch",
                     () => step.Action == "remove" ? "; it was not needed any more" : $"; it takes the place of the one before, kept in {step.OldKept}");
-                if (step.Action != "remove")
+                if (step.Action != "remove" && step.Set == null)
                 {
                     // MO2's own notes on the mod: category, comments
                     var dir = step.NewModDir ?? step.ModDir;
@@ -324,13 +335,13 @@ public static partial class PatchRefresh
         try
         {
             write(scratch);
-            if (Ledger.Read(scratch).LastOrDefault(x => x.Kind == kind) is not { } e) return;
+            if (Ledger.Read(scratch, raw: true).LastOrDefault(x => x.Kind == kind) is not { } e) return;
             e.What += more();   // its id stays: the writer has it in its own record
             Ledger.Append(at.LedgerFile, [e]);
         }
         catch
         {
-            if (File.Exists(scratch)) Ledger.Append(at.LedgerFile, Ledger.Read(scratch));
+            if (File.Exists(scratch)) Ledger.Append(at.LedgerFile, Ledger.Read(scratch, raw: true));
             throw;
         }
         finally { File.Delete(scratch); }
@@ -359,7 +370,7 @@ public static partial class PatchRefresh
         foreach (var f in Directory.GetFiles(SessionsDir(at.StateDir), "ledger-*.tmp"))
         {
             var there = File.Exists(at.LedgerFile) ? Ledger.Read(at.LedgerFile).Select(x => x.Id).ToHashSet() : [];
-            if (Ledger.Read(f).Where(x => !there.Contains(x.Id)).ToList() is { Count: > 0 } lost) Ledger.Append(at.LedgerFile, lost);
+            if (Ledger.Read(f, raw: true).Where(x => !there.Contains(x.Id)).ToList() is { Count: > 0 } lost) Ledger.Append(at.LedgerFile, lost);
             File.Delete(f);
         }
     }
@@ -388,22 +399,30 @@ public static partial class PatchRefresh
         if (s.Outcome != null) return (false, $"it was {s.Outcome} already");
         var stopped = HalfDone(s) != null;
         var open = s.Steps.Where(x => !x.Undone && x.Left == null).ToList();
+        var gone = "";
         if (!stopped && open.Select(x => Work.Workspace.Elsewhere(at.StateDir, x.ModDir)).FirstOrDefault(x => x != null) is { } far) return (false, far);
         List<(bool Moves, string Why)> all;
-        try { all = [.. open.Select(x => (Step: x, Block: Blocks(x, at))).Where(x => x.Block != null).Select(x => (x.Block!.Moves, Said(x.Step, x.Block.Why, at)))]; }
+        try
+        {
+            var outAlready = open.Where(x => TakenOut(x, at)).ToList();
+            open.RemoveAll(outAlready.Contains);
+            // what the player took out holds nobody else up, unless a file they can move away is in its place
+            gone = string.Join(". ", outAlready.Select(x => Said(x, ClosedBlock(x, at) is { Moves: false } lost ? CannotComeBack(lost) : TakenOutWords(x, at), at)));
+            all = [.. open.Select(x => (Step: x, Block: Blocks(x, at))).Concat(outAlready.Select(x => (Step: x, Block: ClosedBlock(x, at))).Where(x => x.Block is { Moves: true })).Where(x => x.Block != null).Select(x => (x.Block!.Moves, Said(x.Step, x.Block.Why + IfDeleted(x.Step, x.Block, stopped) + (stopped && !x.Block.Moves && Staying(x.Step, at) != null ? RestGoesBack : ""), at)))];
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (false, e.Message.TrimEnd('.')); }
-        if (all.Count == 0) return (true, "");
+        if (all.Count == 0) return (true, gone);
         if (!stopped) return (false, all[0].Why);
         var (stay, wait) = (all.Where(x => !x.Moves).Select(x => x.Why).ToList(), all.Where(x => x.Moves).Select(x => x.Why).ToList());
-        return (true, string.Join(". ", new[] { stay.Count > 0 ? "these stay as they are now: " + string.Join("; ", stay) : "", wait.Count > 0 ? "something is in the way: " + string.Join("; ", wait) : "" }.Where(x => x != "")));
+        return (true, string.Join(". ", new[] { stay.Count > 0 ? "these stay as they are now: " + string.Join("; ", stay) : "", wait.Count > 0 ? "something is in the way: " + string.Join("; ", wait) : "", gone }.Where(x => x != "")));
     }
 
     /// <summary>The patches from before that an undo would bring back now.</summary>
-    public static List<PatchStep> GoingBack(PatchRefreshSession s, PatchPlaces at) => [.. s.Steps.Where(x => !x.Undone && x.Left == null && Blocks(x, at) == null)];
+    public static List<PatchStep> GoingBack(PatchRefreshSession s, PatchPlaces at) => [.. s.Steps.Where(x => !x.Undone && x.Left == null && (TakenOut(x, at) ? ClosedFiles(x, at).Count > 0 && ClosedBlock(x, at) == null : Blocks(x, at) == null))];
 
     private static string Said(PatchStep s, string why, PatchPlaces at)
     {
-        var kept = s.Kind switch { "itm" => ItmKeptOf(s, at), "link" => LinkOf(at, s.OldId)?.Kept, _ => XfixOf(at, s.OldId)?.Kept };
+        var kept = s.Set != null ? s.OldKept : s.Kind switch { "itm" => ItmKeptOf(s, at), "link" => LinkOf(at, s.OldId)?.Kept, _ => XfixOf(at, s.OldId)?.Kept };
         return $"'{Path.GetFileName(s.ModDir)}': {why}" + (Directory.Exists(kept) ? $". The patch from before is kept in {kept}" : "");
     }
 
@@ -422,6 +441,19 @@ public static partial class PatchRefresh
             var wait = new List<string>();
             foreach (var step in Enumerable.Reverse(s.Steps).Where(x => !x.Undone && x.Left == null))
             {
+                if (TakenOut(step, at))
+                {
+                    var (words, closed) = (TakenOutWords(step, at), ClosedFiles(step, at));
+                    if (ClosedBlock(step, at) is { } hold)
+                    {
+                        if (hold.Moves) { wait.Add(Said(step, hold.Why, at)); continue; }
+                        (words, closed) = (CannotComeBack(hold), []);
+                    }
+                    if (closed.Count > 0) { SetBack(step, at, source, now, [.. step.Set!.Except(closed)]); step.PartBack = true; }
+                    step.Left = Said(step, words, at);
+                    Json.Write(FileOf(at.StateDir, s.Id), s);
+                    continue;
+                }
                 var why = stopped ? Blocks(step, at) : null;
                 if (why == null)
                     try { TakeBack(step, at, running, source, now, () => Json.Write(FileOf(at.StateDir, s.Id), s)); }
@@ -431,10 +463,18 @@ public static partial class PatchRefresh
                     (step.Kind == "link" ? LinkOf(at, begun)?.Kept : XfixOf(at, begun)?.Kept) is { } kept) step.BegunKept = kept;
                 if (!Directory.Exists(step.BegunKept)) step.BegunKept = null;
                 if (why == null) step.Undone = true;
-                else if (why.Moves) wait.Add(Said(step, why.Why, at));
+                else if (why.Moves) wait.Add(Said(step, why.Why + IfDeleted(step, why, stopped), at));
                 else
                 {
-                    step.Left = Said(step, why.Why, at);
+                    var rest = Staying(step, at);
+                    if (rest != null)
+                    {
+                        SetBack(step, at, source, now, rest);
+                        step.Noting = true;
+                        Json.Write(FileOf(at.StateDir, s.Id), s);
+                        NoteStaying(step, at, rest);
+                    }
+                    step.Left = Said(step, why.Why + (rest != null ? RestGoesBack : ""), at);
                     // the new one was never made: its record goes, and the old one's says again that it is in its place
                     if (Untouched(step, at) && NewIdOf(step, at) is { } none) XfixWrite.Undo(at.StateDir, at.XfixKept, at.LedgerFile, none, running, source, now);
                 }
@@ -500,6 +540,8 @@ public static partial class PatchRefresh
     /// <summary>Why a step cannot be taken back. Moves: the player only has to move something out of the way.</summary>
     private sealed record Block(string Why, bool Moves = false)
     {
+        /// <summary>The mod folder itself is not there.</summary>
+        public bool NoFolder { get; init; }
         public static implicit operator Block?(string? why) => why == null ? null : new(why);
     }
 
@@ -529,6 +571,7 @@ public static partial class PatchRefresh
             : MadeAgain(s, at) ? "you made this patch again since then, and that one stays"
             : Again();
         if (Work.Workspace.Elsewhere(at.StateDir, s.ModDir) is { } far) return far;
+        if (s.Set != null) return SetBlocks(s, at);
         if (OldInPlace(s, at)) return null;
         if (Added(s) is { } added) return new(added, true);
         if (s.NewModDir != null) FileIs(Path.Combine(s.NewModDir, s.Plugin), null);   // can it be read at all
@@ -575,6 +618,7 @@ public static partial class PatchRefresh
 
     private static void TakeBack(PatchStep s, PatchPlaces at, ISet<string> running, string source, DateTime now, Action save)
     {
+        if (s.Set != null) { SetBack(s, at, source, now); return; }
         if (OldInPlace(s, at)) { Settle(s, at, running, source, now); return; }
         var id = NewIdOf(s, at);
         // what MO2 noted on the mod since the refresh (its category, the player's notes) stays with it

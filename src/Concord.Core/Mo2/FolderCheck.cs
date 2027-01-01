@@ -15,7 +15,7 @@ public sealed record FolderVerdict(string Path, string Verdict, string? Use, str
 public static class FolderCheck
 {
     /// <summary>MO2's [General] gameName values Concord reads (MO2's own strings).</summary>
-    public static readonly string[] Games = ["Skyrim Special Edition"];
+    public static readonly string[] Games = ["Skyrim Special Edition", "Skyrim VR"];
 
     /// <summary>The marker files of a Vortex staging or deployment folder.</summary>
     public static readonly string[] VortexMarkers = ["__vortex_staging_folder", "vortex.deployment.json"];

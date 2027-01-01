@@ -4,7 +4,17 @@ namespace Concord.Core.Mo2;
 public sealed class Instance
 {
     public string Path { get; }
+    public string? GameName { get; }
     public string GamePath { get; }
+    public bool IsVr =>
+        (!string.IsNullOrEmpty(GamePath) && !File.Exists(System.IO.Path.Combine(GamePath, "SkyrimSE.exe")) && File.Exists(System.IO.Path.Combine(GamePath, "SkyrimVR.exe")))
+        || (string.Equals(GameName?.Trim(), "Skyrim VR", StringComparison.OrdinalIgnoreCase) &&
+            (string.IsNullOrEmpty(GamePath) || !File.Exists(System.IO.Path.Combine(GamePath, "SkyrimSE.exe"))));
+    /// <summary>The name of the main INI the game reads (Mod Organizer keeps it under this name too).</summary>
+    public string MainIni => IsVr ? "SkyrimVR.ini" : "Skyrim.ini";
+    /// <summary>The INI files for everything but SkyrimPrefs.ini's own settings, in the order the game applies them. Mod Organizer names
+    /// SkyrimVR.ini and SkyrimPrefs.ini for Skyrim VR and no SkyrimCustom.ini (GameSkyrimVR::iniFiles).</summary>
+    public string[] MainInis => IsVr ? [MainIni] : [MainIni, "SkyrimCustom.ini"];
     public string DataDir => System.IO.Path.Combine(GamePath, "Data");
     public string SelectedProfile { get; }
     public string ModsDir { get; }
@@ -18,6 +28,7 @@ public sealed class Instance
         var iniPath = System.IO.Path.Combine(Path, "ModOrganizer.ini");
         if (!File.Exists(iniPath)) throw new FileNotFoundException($"not an MO2 instance (no ModOrganizer.ini): {Path}");
         var ini = IniFile.Load(iniPath);
+        GameName = ini.Get("General", "gameName");
         GamePath = ini.Get("General", "gamePath") ?? "";
         SelectedProfile = ini.Get("General", "selected_profile") ?? "Default";
         var baseDir = ini.Get("Settings", "base_directory");

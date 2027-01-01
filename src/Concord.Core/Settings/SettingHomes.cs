@@ -86,7 +86,7 @@ public sealed class SettingHomes(VirtualData v, ScriptStore store, IReadOnlyList
     {
         var from = r.LiveFrom ?? "";
         if (from.Contains("plugin INI", Oic)) return new("file", "none", r.File, r.Key, $"{from} sets this value and wins over your own INI files.");
-        return from is "Skyrim.ini" or "SkyrimCustom.ini" or "SkyrimPrefs.ini" ? new("here", "game-ini", from, r.Key, "The game reads this file when it starts.")
+        return from is "Skyrim.ini" or "SkyrimVR.ini" or "SkyrimCustom.ini" or "SkyrimPrefs.ini" ? new("here", "game-ini", from, r.Key, "The game reads this file when it starts.")
             : new("file", "none", r.File, r.Key, "Concord does not know which file sets this value.");
     }
 
@@ -275,15 +275,19 @@ public sealed class SettingHomes(VirtualData v, ScriptStore store, IReadOnlyList
     }
 
     // ------------------------------------------------------------------ SkyrimNet's own files
-    /// <summary>Only a setting on SnFiles' list, only in the copy that SkyrimNet keeps in MO2's Overwrite.</summary>
+    /// <summary>Only a setting on SnFiles' list, in the copy SkyrimNet reads: the one in MO2's Overwrite, else the one of the mod that wins.</summary>
     private List<SettingPlace> SkyrimNet(string file, List<SettingRow> rows)
     {
         List<SettingPlace> All(string why) => rows.Select(r => new SettingPlace("file", "none", file, r.Key, why)).ToList();
         if (SnFiles.IsClosed(file)) return All(SnFiles.Closed);
         if (!SnFiles.Allowed(file)) return All(SnFiles.NotListed);
         if (Winner(file) is not { } w) return All("SkyrimNet has not written this file yet. " + SnFiles.Dashboard);
-        if (w is not { Loose: true, Layer: VirtualData.OverwriteLayer }) return All($"The file lies in the mod '{w.Layer}', not in MO2's Overwrite folder. {SnFiles.Dashboard}");
+        if (!w.Loose) return All("The file sits inside an archive. " + SnFiles.Dashboard);
+        if (w.Layer == VirtualData.GameLayer) return All("The file lies in the game's own Data folder. " + SnFiles.Dashboard);
         if (SnFiles.FileProblem(file, w) is { } problem) return All(problem);
+        var where = w.Layer == VirtualData.OverwriteLayer
+            ? $"SkyrimNet keeps this setting in MO2's Overwrite folder and reads it when the game starts.{(v.Files[file].Any(p => p.Layer != VirtualData.OverwriteLayer) ? " A mod has this file too, but the copy in the Overwrite folder wins." : "")}"
+            : $"SkyrimNet reads this setting from the mod '{w.Layer}' when the game starts. MO2's Overwrite folder has no copy; one there would win.{(Own.Contains(w.Layer, Ci) ? "" : " Concord writes the change into a mod of its own and leaves that one as it is.")}";
         Dictionary<string, string> values;
         try { values = SettingPatch.Values(file, File.ReadAllBytes(w.FullPath)).GroupBy(x => x.Key, Ci).ToDictionary(g => g.Key, g => g.Last().Value, Ci); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { return All("Concord could not read this file. Read your settings again."); }
@@ -291,7 +295,7 @@ public sealed class SettingHomes(VirtualData v, ScriptStore store, IReadOnlyList
         {
             var there = values.TryGetValue(r.Key ?? "", out var value);
             var why = SnFiles.Problem(r, file, there ? value : null);
-            return why == null ? new SettingPlace("here", SnFiles.Route, file, r.Key, "SkyrimNet keeps this setting in MO2's Overwrite folder and reads it when the game starts.")
+            return why == null ? new SettingPlace("here", SnFiles.Route, file, r.Key, where)
                 : new SettingPlace("file", "none", file, r.Key, !there && why != SnFiles.NotListed ? "SkyrimNet has not written this setting into its file yet. " + SnFiles.Dashboard : why);
         }).ToList();
     }
@@ -352,7 +356,7 @@ public sealed class SettingHomes(VirtualData v, ScriptStore store, IReadOnlyList
 
         static string Leaf(string key) => key[(key.LastIndexOf('.') + 1)..].ToLowerInvariant();
         static string? Bad(SettingRow r) => r.Key is not { Length: > 0 } k ? "Concord cannot read which setting this is."
-            : SettingsPage.IsSecret(r, r.Live) ? "This looks like a password or an API key. Concord neither shows nor changes it."
+            : SettingsPage.IsSecret(r, r.Live) ? "This looks like a password or an API key. Concord neither shows nor changes it. Change it in the mod's own menu, or by hand in its file."
             : k.Contains('[') ? "The setting sits in a list, so Concord cannot name its line safely."
             : Leaf(k).Length < 4 && r.FileRole == null ? "The setting's name is too short to find it in the mod's DLL." : null;
         static string? MenuOf(SettingRow r) => Regex.Match(r.Notes ?? "", @"menu '([^']+)'") is { Success: true } m ? $"the menu '{m.Groups[1].Value}'" : null;

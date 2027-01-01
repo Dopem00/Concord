@@ -54,7 +54,8 @@ internal static class McpAnnotations
         ["concord_nexus"] = R("Nexus facts per mod", openWorld: true),
         // local / pool / fomod read; search, wham, age and tracking (args) write new records of their own, and search and wham
         // may ask Nexus: not read-only, open world (concordquick2_1221). wham = the two Nexus lookups (concord_lookup)
-        ["concord_patches"] = W("Patches on this PC; search, age, tracking", openWorld: true),
+        // refresh / undo with apply=true write the patches Concord made (asked first)
+        ["concord_patches"] = W("Patches on this PC; search, age, tracking", destructive: true, openWorld: true),
         // asks Nexus (keyless) and saves a new answer file of its own (decisions\patch-search\wham); offline it only reads.
         // Read-only like concord_nexus, which also asks Nexus and keeps its answers: it changes nothing of the user's, and as a
         // write it would take concord_scan out of the groups Codex runs without asking (setup020's Codex note; rc020b)

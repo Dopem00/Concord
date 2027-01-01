@@ -326,14 +326,14 @@ public static class CommandPolicy
         [("hotkeys", "")] = new(0, [], []),
         [("hotkeys", "set")] = new(1, ["--json", "--apply"], ["--code"], HotkeySetting),
         [("hotkeys", "changes")] = new(0, ["--json"], []),
-        [("hotkeys", "undo")] = new(1, ["--apply"], [], XfixId),
+        [("hotkeys", "undo")] = new(1, ["--apply"], ["--changed"], XfixId),
         [("hotkeys", "reapply")] = new(0, ["--json", "--apply"], []),
         // All settings (lane w023-settings): page reads the list; change / undo / reapply preview, with --apply they write
         // (a token); export writes state\my-settings.json, compare reads one file the user picked
         [("settings", "page")] = new(0, ["--json"], []),
         [("settings", "change")] = new(1, ["--json", "--apply"], ["--value"], SettingId),
         [("settings", "changes")] = new(0, ["--json"], []),
-        [("settings", "undo")] = new(1, ["--apply"], [], XfixId),
+        [("settings", "undo")] = new(1, ["--apply"], ["--changed"], XfixId),
         // My Concord patches (lane refreshall): status and changes read, refresh and undo are previews without --apply
         [("patches", "status")] = new(0, ["--json"], []),
         [("patches", "refresh")] = new(0, ["--apply", "--run-xedit"], ["--shown"]),
@@ -508,6 +508,8 @@ public static class CommandPolicy
         "--plugin" or "--needs" => PluginName(value),
         // the code of a preview (Mo2Edit.Token, PatchReport.Key)
         "--sha" or "--shown" => value.Length == 16 && value.All(char.IsAsciiHexDigit),
+        // the code of an undo whose file was written since
+        "--changed" => value.Length == 12 && value.All(char.IsAsciiHexDigitLower),
         "--crash-log" => CrashLogName(value),
         // what the user did about a crash, the place a bisect is about: one line
         "--fix" or "--cell" => value.Trim().Length > 0 && value.Length <= 300 && !value.Any(char.IsControl),

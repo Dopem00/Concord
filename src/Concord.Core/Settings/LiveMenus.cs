@@ -28,6 +28,7 @@ public sealed class LiveMenus
             try { root = JsonNode.Parse(File.ReadAllText(f.FullName)); }
             catch (Exception e) when (e is JsonException or IOException) { continue; }
             if (root is not JsonObject o) continue;
+            o = Live.Companion.Hidden(o);
             // some answers sit in an envelope
             if (o["action"] == null && o["result"] is JsonObject inner) o = inner;
             var took = Text(o["action"]) switch { "dump" => live.Dump(o), "apply" => o["dry_run"]?.ToString() != "true" && live.Applied(o), _ => false };

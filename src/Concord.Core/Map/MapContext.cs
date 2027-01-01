@@ -255,6 +255,7 @@ public sealed class MapContext
             throw new InvalidOperationException(MissingMessage(step, needsRecords));
         var hasRecords = HasRecordsIn(st);
         if (hasRecords && RecordsProblem(st, ws.Config.Profile) is { } problem) log.Warn(problem);
+        if (Extractor.ReadByAnother(ws) is > 0 and var another) log.Info($"another version of Concord read {another:N0} of these mods: run 'concord extract' once");
         var inv = Json.Read<InventorySnapshot>(Path.Combine(st, "inventory.json"))!;
         // independent reads, side by side: the virtual Data folder, the catalogs, the big record files
         var vTask = Task.Run(() => VirtualData.Build(profile, new RunLog { Quiet = true }));
@@ -283,7 +284,7 @@ public sealed class MapContext
             // lightCatalogs: a mod with no feature map (current or older) is read without its config files, which only
             // map work reads (FeatureMap.Basis); one mod's configs can be 600 MB
             read[i] = lightCatalogs && Directory.Exists(Path.GetDirectoryName(file)) && !Directory.EnumerateFiles(Path.GetDirectoryName(file)!, "*.features.json").Any()
-                ? Json.ReadOnly<ModCatalog>(file, WithoutConfigs) : Json.Read<ModCatalog>(file);
+                ? ModCatalog.Stored(file, WithoutConfigs) : ModCatalog.Stored(file);
         });
         // added in inventory order (priority), as before: later stages walk the catalogs in this order
         var catalogs = new Dictionary<string, ModCatalog>(StringComparer.OrdinalIgnoreCase);

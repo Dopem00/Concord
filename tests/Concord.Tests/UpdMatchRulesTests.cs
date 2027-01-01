@@ -19,6 +19,35 @@ public static class UpdMatchRulesTests
         return r;
     }
 
+    /// <summary>Page 191274 on 25 December 2026: a patch came back changed (13 people) under its old number, the old file was archived,
+    /// and Concord said "nothing to update".</summary>
+    [Test]
+    public static void A_file_replaced_under_the_same_number_is_not_called_current()
+    {
+        PlanRow Row(string category, string newName, long newDate, params LiveFile[] more)
+        {
+            var page = new LivePage { ModId = "5", Name = "Patches", Version = "1", Status = "published",
+                Files = [new LiveFile(10, "Some USSEP Patch", "1", category, 1_790_000_000, 44), new LiveFile(20, newName, "1", "MAIN", newDate, 44), .. more] };
+            var r = UpdatePlan.Analyze(new InstalledMod("Some USSEP Patch", "5", "1", ["10"], null, 0), page);
+            UpdatePlan.Tier(r, [], false);
+            return r;
+        }
+        foreach (var gone in new[] { "ARCHIVED", "OLD_VERSION" })
+        {
+            var r = Row(gone, "Some USSEP Patch", 1_791_000_000);
+            Assert.Equal("Q", r.Tier, gone + ": by hand, never safe");
+            Assert.Equal("REPLACED", r.Verdict2, gone);
+            Assert.False(r.Verdict == "CURRENT", gone + ": not called current");
+            Assert.Equal(20L, r.Successor?.FileId, "the file to get");
+            Assert.False(r.Why.Any(w => w.Contains("nothing to update")), "the old answer is gone");
+            Assert.True(r.Why.Any(w => w.Contains("replaced your file on 2026-10-03") && w.Contains("get it again")), "what happened, when, what to do: " + string.Join(" | ", r.Why));
+        }
+        // the installed file is still on the page: the other one is a variant or a second copy
+        Assert.Equal("-", Row("MAIN", "Some USSEP Patch", 1_791_000_000).Tier, "still offered: nothing to do");
+        Assert.Equal("-", UpdatePlan.Analyze(new InstalledMod("Some USSEP Patch", "5", "1", ["20"], null, 0), new LivePage { ModId = "5", Name = "Patches", Version = "1", Status = "published",
+            Files = [new LiveFile(10, "Some USSEP Patch", "1", "ARCHIVED", 1_790_000_000), new LiveFile(20, "Some USSEP Patch", "1", "MAIN", 1_791_000_000)] }).Tier, "the new one is installed already");
+    }
+
     [Test]
     public static void A_mod_many_plugins_depend_on_is_not_safe()
     {

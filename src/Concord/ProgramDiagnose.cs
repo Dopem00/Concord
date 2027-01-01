@@ -10,7 +10,14 @@ namespace Concord.Cli;
 /// <summary>The diagnosis commands of the first new-tool batch (18 Dec): ledger, bisect, hooks, session, saves.</summary>
 public static partial class Program
 {
-    private static string MyGames(Dictionary<string, string> o) => o.GetValueOrDefault("my-games") ?? GameLogs.DefaultMyGames();
+    private static string MyGames(Dictionary<string, string> o, Instance? inst = null) => o.GetValueOrDefault("my-games") ?? GameLogs.DefaultMyGames(inst);
+
+    /// <summary>The workspace's MO2 instance, for which edition's logs to read; null when it is gone: the logs are read all the same.</summary>
+    private static Instance? InstanceOrNull(Workspace? ws)
+    {
+        try { return ws == null ? null : new Instance(ws.Config.Instance); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException) { return null; }
+    }
 
     /// <summary>The user's own script prefix and its label (a private rules pack's own_prefix / own_label; none = not grouped).</summary>
     private static string? OwnPrefix => PrivatePack.Setting("own_prefix");
@@ -127,7 +134,7 @@ public static partial class Program
             {
                 var problems = new List<string>();
                 var all = Ledger.Read(file, problems);
-                var sessions = SessionReport.Sessions(MyGames(o));
+                var sessions = SessionReport.Sessions(MyGames(o, InstanceOrNull(ws)));
                 DateTime? from = null, to = null;
                 if (sub == "since")
                 {
@@ -163,7 +170,7 @@ public static partial class Program
                 string? profileDir = null;
                 try { profileDir = ws.OpenProfile(new Instance(ws.Config.Instance)).Path; }
                 catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or ArgumentException) { }
-                var newest = SessionReport.Sessions(MyGames(o)).LastOrDefault();
+                var newest = SessionReport.Sessions(MyGames(o, InstanceOrNull(ws))).LastOrDefault();
                 var m = SinceGood.Mark(ws.Root, o.GetValueOrDefault("note"), DateTime.Now, profileDir, newest?.Id, o.GetValueOrDefault("source") ?? "user");
                 Console.WriteLine($"marked good: {m.Id} at {m.When.Replace('T', ' ')}{(m.Note != null ? $" ({m.Note})" : "")}");
                 Console.WriteLine(m.Snapshot != null ? $"  the profile's lists kept in {m.Snapshot}" : "  no MO2 profile found: no copy of the lists kept (since-good then reads the ledger only)");
@@ -177,7 +184,7 @@ public static partial class Program
                 string? profileDir = null;
                 try { profileDir = ws.OpenProfile(new Instance(ws.Config.Instance)).Path; }
                 catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or ArgumentException) { }
-                var myGames = MyGames(o);
+                var myGames = MyGames(o, InstanceOrNull(ws));
                 var input = new SinceGoodInput
                 {
                     Entries = Ledger.Read(file, problems), Marks = SinceGood.ReadMarks(SinceGood.MarksFile(ws.Root), problems),
@@ -203,7 +210,7 @@ public static partial class Program
     {
         if (!o.TryGetValue("good", out var good) || !o.TryGetValue("bad", out var bad))
             return Fail("usage: concord bisect --good SESSION|TIME --bad SESSION|TIME [--symptom WORDS]  (SESSION: 1 = newest, 2, or an id like 2026-12-18_09-58; 'concord session --list')");
-        var myGames = MyGames(o);
+        var myGames = MyGames(o, InstanceOrNull(ws));
         var sessions = SessionReport.Sessions(myGames);
         var (gt, gs) = TimeOrSession(good, sessions);
         var (bt, bs) = TimeOrSession(bad, sessions);
@@ -261,14 +268,19 @@ public static partial class Program
             lib = AddressLibrary.Read(w.FullPath);
             libName = $"{Path.GetFileName(w.FullPath)} ({w.Layer}, {lib.Count:N0} ids)";
         }
-        var myGames = MyGames(o);
+        var myGames = MyGames(o, inst);
         DateTime? since;
         if (o.TryGetValue("since", out var s))
         {
             since = SessionReport.When(s, DateTime.Now);
             if (since == null) return Fail($"--since '{s}': use HH:mm or yyyy-MM-dd HH:mm");
         }
-        else since = SessionReport.Sessions(myGames).LastOrDefault()?.Start ?? File.GetLastWriteTime(Path.Combine(myGames, "SKSE", "skse64.log")).AddMinutes(-30);
+        else
+        {
+            var skseLog = GameLogs.SkseLog(myGames, inst.IsVr)
+                ?? Path.Combine(myGames, "SKSE", inst.IsVr ? "sksevr.log" : "skse64.log");
+            since = SessionReport.Sessions(myGames).LastOrDefault()?.Start ?? File.GetLastWriteTime(skseLog).AddMinutes(-30);
+        }
         var r = HookMap.Build(dlls, lib, libName, runtime, Path.Combine(myGames, "SKSE"), since, Path.Combine(ws.CacheDir, "hook-scan.json"));
         ulong? onlyId = o.TryGetValue("id", out var idText) && ulong.TryParse(idText, out var id) ? id : null;
         var onlyDll = o.GetValueOrDefault("dll");
@@ -305,7 +317,7 @@ public static partial class Program
     /// -> state\session.md, session.json</summary>
     private static int RunSession(Workspace ws, Dictionary<string, string> o)
     {
-        var myGames = MyGames(o);
+        var myGames = MyGames(o, InstanceOrNull(ws));
         var sessions = SessionReport.Sessions(myGames);
         if (sessions.Count == 0 && !(o.ContainsKey("list") && o.ContainsKey("json"))) return Fail($"no game session in the logs under {myGames} (BlackBox Session_*.log or Logs\\Script\\Papyrus.*.log)");
         if (o.ContainsKey("list") && o.ContainsKey("json"))
@@ -361,7 +373,7 @@ public static partial class Program
         // one row per event; BlackBox's hangs and stalls and Lean Crash Helper NG's pages are listed above, so an event
         // only they saw is left out here
         if (DiagBlock(o, t0 ?? cur.Start, t1 ?? (cur.WindowEnd > cur.End ? cur.WindowEnd : cur.End), Path.Combine(myGames, "SKSE"),
-                ["BlackBox", LeanCrashHelper.Tool]) is { Length: > 0 } diag)
+                ["BlackBox", LeanCrashHelper.Tool], myGames) is { Length: > 0 } diag)
             File.AppendAllText(md, "\n## Hang / crash recorders (SkyrimDiag, The Watcher, BlackBox, Lean Crash Helper NG)\n\n" + diag);
         foreach (var n in r.Notes) Console.WriteLine("  NOTE: " + n);
         foreach (var c in r.Crashes) Console.WriteLine($"  CRASH {c.Time[11..]} [{c.Family}] {c.Signature}{(c.Verdict != null ? $" - verdict {c.Verdict}{(c.Reopened ? " REOPENED" : "")}" : "")}");
@@ -416,6 +428,7 @@ public static partial class Program
         var dir = Path.Combine(ws.StateDir, "saves");
         Directory.CreateDirectory(dir);
         var reports = new List<SaveHealthReport>();
+        var unread = new List<string>();
         // the count by time (RunLog.Meter), the save being read named on its lines; a stop asked for ends between saves (M15)
         var now = "";
         using var meter = RunLog.Counting(null, "checking the saves", files.Count, "saves").With(() => now.Length > 0 ? "now: " + now : "");
@@ -429,6 +442,7 @@ public static partial class Program
             catch (Exception e) when (e is SaveHealth.ParseException or IOException or ArgumentOutOfRangeException or IndexOutOfRangeException)
             {
                 Console.WriteLine($"{Path.GetFileName(f)}: ERROR {e.Message}");
+                unread.Add(f);
                 continue;
             }
             reports.Add(r);
@@ -459,18 +473,40 @@ public static partial class Program
             var listProblems = new List<string>();
             WriteSaveListJson(dir, SaveList.List(folder, 20, listProblems), folder, listProblems);
         }
-        if (o.ContainsKey("compare") && reports.Count >= 2)
+        var notCompared = o.ContainsKey("compare") ? NoCompare(files, unread, folder) : null;
+        if (notCompared != null) Console.WriteLine("compare: not made: " + notCompared);
+        else if (o.ContainsKey("compare"))
         {
             var md = Path.Combine(dir, "compare.md");
             Concord.Core.Util.AtomicFile.WriteAllText(md, SaveHealth.Compare(reports[0], reports[^1]));
-            Console.WriteLine($"compare {reports[0].Save} -> {reports[^1].Save}: co-save {(reports[0].CoSaveBytes ?? 0) / 1048576.0:0.0} -> {(reports[^1].CoSaveBytes ?? 0) / 1048576.0:0.0} MB, " +
-                              $"StorageUtil {(reports[0].Storage?.TotalBytes ?? 0) / 1048576.0:0.0} -> {(reports[^1].Storage?.TotalBytes ?? 0) / 1048576.0:0.0} MB");
+            static string Size(long? bytes) => bytes is { } b ? $"{b / 1048576.0:0.0} MB" : "none";
+            Console.WriteLine($"compare {reports[0].Save} -> {reports[^1].Save}: co-save {Size(reports[0].CoSaveBytes)} -> {Size(reports[^1].CoSaveBytes)}, " +
+                              $"StorageUtil {Size(reports[0].Storage?.TotalBytes)} -> {Size(reports[^1].Storage?.TotalBytes)}");
+            foreach (var r in new[] { reports[0], reports[^1] }.Where(r => r.ParseError != null))
+                Console.WriteLine($"  {r.Save} could not be read to its end, so its numbers can be too small: {r.ParseError}");
             Console.WriteLine($"-> {md}");
         }
         if (resaver == null && !o.ContainsKey("no-resaver"))
             Console.WriteLine($"ReSaver++ not found: its Papyrus report (threads, suspended stacks, unattached / undefined instances, floods) is left out. {ReSaver.Where}");
         else if (resaver != null) Console.WriteLine("Clean a COPY (after the user's yes): concord saves clean SAVE --yes; live stacks while the game runs: SkyLink stack_report / check_save");
-        return reports.Count == 0 ? 1 : 0;
+        return reports.Count == 0 ? 1 : notCompared != null ? ExitCodes.Warnings : 0;
+    }
+
+    /// <summary>Why --compare has nothing to compare, with the command that does it; null when the first and the last save named were read.</summary>
+    private static string? NoCompare(List<string> files, List<string> unread, string folder)
+    {
+        static string Name(string f) => Path.GetFileNameWithoutExtension(f);
+        if (files.Count > 1 && files[0].Equals(files[^1], StringComparison.OrdinalIgnoreCase)) return $"{Path.GetFileName(files[0])} was named twice. Name two saves.";
+        if (files.Count > 1)
+            return new[] { files[0], files[^1] }.Where(unread.Contains).Select(f => Path.GetFileName(f)).ToList() is { Count: > 0 } bad
+                ? $"{string.Join(" and ", bad)} could not be read. Name two saves that can be read ('concord saves list' shows them)." : null;
+        var one = new FileInfo(files[0]);
+        var others = Directory.Exists(folder) ? new DirectoryInfo(folder).GetFiles("*.ess").Where(f => !f.Name.Equals(one.Name, StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f.LastWriteTimeUtc).ToList() : [];
+        if (others.Count == 0) return $"a comparison needs two saves, and there is only one in {folder}.";
+        // the one before it, else the oldest of the ones after it
+        var other = others.FirstOrDefault(f => f.LastWriteTimeUtc <= one.LastWriteTimeUtc) ?? others[^1];
+        var (a, b) = other.LastWriteTimeUtc <= one.LastWriteTimeUtc ? (other.Name, one.Name) : (one.Name, other.Name);
+        return $"a comparison needs two saves, and only {one.Name} was looked at. Name both: concord saves \"{Name(a)}\" \"{Name(b)}\" --compare";
     }
 
     /// <summary>concord saves list [--top N] [--strings N]: the saves as the Load menu shows them, newest first - number,

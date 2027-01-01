@@ -24,7 +24,8 @@ public sealed record SettingRow(
     string? RawMenuName = null, string? RawPage = null, List<string>? RawChoices = null,
     List<string>? Writes = null, bool? ReadOnly = null, string? FileRole = null);
 
-public sealed record SheetFile(string Mod, string Built, int Rows, int Captured, int UserChanged, List<SettingRow> Settings);
+/// <summary>BuiltBy: the version that made it (Extractor.Version); null = a Concord before 0.2.5.</summary>
+public sealed record SheetFile(string Mod, string Built, int Rows, int Captured, int UserChanged, List<SettingRow> Settings, string? BuiltBy = null);
 
 public static class Sheets
 {
@@ -133,6 +134,51 @@ public static class Sheets
         "option" => "toggle", "cycle" => "cycle", "unknown" => "text", _ => control,
     };
 
+    /// <summary>A menu's text field can hold a password or a key as well as a file can: no sheet keeps one.</summary>
+    public static SettingRow Hidden(SettingRow r)
+    {
+        if (r.Kind is "toggle" or "slider" or "keymap" or "color") return r;
+        string? H(string? v) => !string.IsNullOrEmpty(v) && (Secrets.Is(r.Label, v) || r.Key != null && Secrets.Is(r.Key, v)) ? Secrets.Mask : v;
+        return (H(r.Default), H(r.Live), H(r.User), H(r.Shipped)) is var (d, l, u, s) && (d, l, u, s) == (r.Default, r.Live, r.User, r.Shipped) ? r : r with { Default = d, Live = l, User = u, Shipped = s };
+    }
+
+    /// <summary>A stored sheet, or null when there is none: the one way every command reads them.</summary>
+    public static SheetFile? Stored(string file) => Util.Json.Read<SheetFile>(file) is { } s ? Covered(s) : null;
+
+    /// <summary>Every stored sheet of the workspace, by file name.</summary>
+    public static List<SheetFile> AllStored(string stateDir)
+    {
+        var dir = Path.Combine(stateDir, "sheets");
+        if (!Directory.Exists(dir)) return [];
+        try { return Directory.GetFiles(dir, "*.json").AsParallel().AsOrdered().Select(Stored).OfType<SheetFile>().ToList(); }
+        // a damaged or locked sheet: the message names it, as when they were read one by one
+        catch (AggregateException e) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.Flatten().InnerExceptions[0]).Throw(); throw; }
+    }
+
+    /// <summary>A sheet an older Concord wrote holds passwords and keys under names it did not know yet: they are covered here
+    /// the way a new sheet covers them, so the two can be compared. This version's own sheets are not looked at.</summary>
+    public static SheetFile Covered(SheetFile s)
+    {
+        if (s.BuiltBy == Extractor.Version) return s;
+        // the game's own account numbers (GameInis does the same). Its rows keep the section of the file as their page
+        static string? All(string? v) => string.IsNullOrEmpty(v) ? v : Secrets.Mask;
+        var rows = s.Settings.Select(r => r.Source == "gameini" && Map.GameInis.OfAccount(r.Section ?? r.Page, r.Key ?? r.Label, r.Live)
+            ? r with { Default = All(r.Default), Live = All(r.Live), User = All(r.User), Shipped = All(r.Shipped) } : Hidden(r)).ToList();
+        foreach (var file in Enumerable.Range(0, rows.Count).Where(i => rows[i] is { Source: "config", Key: not null }).GroupBy(i => rows[i].File, StringComparer.OrdinalIgnoreCase).Select(g => g.ToList()))
+        {
+            // the names that stand beside a value and the notes of the whole file count too
+            var keys = file.Select(i => new ConfigKey(rows[i].Key!, rows[i].Live ?? rows[i].Shipped ?? rows[i].Default ?? "", rows[i].Help)).ToList();
+            var (named, notes) = (ConfigExtractor.Names(keys.Select(k => (k.Key, k.Value))), ConfigExtractor.Mask(keys));
+            for (var n = 0; n < file.Count; n++)
+            {
+                var r = rows[file[n]];
+                string? N(string? v) => !string.IsNullOrEmpty(v) && named(r.Key!, v) ? Secrets.Mask : v;
+                rows[file[n]] = r with { Default = N(r.Default), Live = N(r.Live), User = N(r.User), Shipped = N(r.Shipped), Help = notes[n].Help };
+            }
+        }
+        return s with { Settings = rows };
+    }
+
     public static string Show(McmMemEntry e, Func<string, string> tr) => e.Control switch
     {
         "option" => TryBool(e.Value, out var b) ? (b ? "on" : "off") : Num(e.Value) is "1" or "1.0" ? "on" : Num(e.Value) is "0" ? "off" : e.Value?.ToJsonString() ?? "",
@@ -176,7 +222,7 @@ public static class Sheets
             if (!w.Loose) continue;
             try
             {
-                if (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(w.FullPath)) is not System.Text.Json.Nodes.JsonObject root) continue;
+                if (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(SkyrimNet.SnFiles.Openable(w.FullPath))) is not System.Text.Json.Nodes.JsonObject root) continue;
                 var keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var section in new[] { "float", "int", "string" })
                     if (root[section] is System.Text.Json.Nodes.JsonObject o)
@@ -279,8 +325,15 @@ public static class Sheets
                                !(ctx.FilesByMod.GetValueOrDefault(lowest) ?? []).Any(f => ModProfiler.Category(f.Rel) is "script" or "dll");
             return readsNothing ? Owner(kv.Key, lowest) : lowest;
         }, StringComparer.OrdinalIgnoreCase);
+        // a file that a DLL names, or that lies beside a DLL of its name, is that DLL's settings, however full the folder is:
+        // SKSE\Plugins holds hundreds of them in a long list, and none of them is a definition of one perk or sound
+        var dlls = ctx.FilesByMod.Values.SelectMany(l => l).Where(f => f.Rel.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            .Select(f => Path.ChangeExtension(f.Rel, null)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var named = ctx.Catalogs.Values.SelectMany(c => c.SksePlugins).SelectMany(d => d.SettingsFiles)
+            .Select(f => Path.GetFileName(f.Replace('\\', '/'))).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var registries = copies.Keys.GroupBy(p => (Path.GetDirectoryName(p) ?? "", Path.GetExtension(p)))
-            .Where(g => g.Count() >= 8).SelectMany(g => g).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .Where(g => g.Count() >= 8).SelectMany(g => g)
+            .Where(p => !named.Contains(Path.GetFileName(p)) && !dlls.Contains(Path.ChangeExtension(p, null))).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var helperIni = ctx.Catalogs.Values.SelectMany(c => c.McmMenus).Where(m => m.Source == "mcmhelper")
             .Select(m => m.HelperSettingsFile()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var rowsByMod = new Dictionary<string, List<SettingRow>>(StringComparer.OrdinalIgnoreCase);
@@ -480,8 +533,9 @@ public static class Sheets
         foreach (var (mod, rows) in rowsByMod.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase))
         {
             if (rows.Count == 0 || only != null && !only.Contains(mod, StringComparer.OrdinalIgnoreCase)) continue;
+            for (var i = 0; i < rows.Count; i++) rows[i] = Hidden(rows[i]);
             files.Add(new SheetFile(mod, DateTime.Now.ToString("s"), rows.Count, rows.Count(r => r.LiveFrom?.StartsWith("MCM Memory") == true),
-                rows.Count(r => r.User != null), rows));
+                rows.Count(r => r.User != null), rows, Extractor.Version));
         }
         return files;
     }

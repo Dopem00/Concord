@@ -50,7 +50,7 @@ window.Concord = window.Concord || {};
         <div class="big">What to install for the problems Concord found.</div><div class="small muted">Reads the SKSE plugin check and the crash check.</div>
         <div class="foot"><span>Fix it</span><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("fixit")}</a>`;
       const items = r.items || [];
-      const stop = items.filter((i) => i.kind === "masters"), rest = items.filter((i) => i.kind !== "masters"), gaps = (r.missing || []).length, old = (r.old || []).length;
+      const stop = items.filter((i) => i.kind === "masters"), rest = items.filter((i) => i.kind !== "masters"), gaps = (r.missing || []).length, none = (r.no_answer || []).length, old = (r.old || []).length;
       // nothing to install, but the fix plan on the page has steps: the card says so instead of a green tick
       const todo = ((plan || {}).actions || []).filter((q) => q.severity !== "Info").length;
       // a missing master stops the game at its start: it comes before a mod to install
@@ -63,8 +63,8 @@ window.Concord = window.Concord || {};
         <div class="big">Your fix plan has ${plural(todo, "thing")} to fix.</div><div class="small muted">Plan made ${esc(day(plan.taken))}.</div>
         <div class="foot"><span>Fix it</span><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("fixit")}</a>`;
       // "nothing to install" only when every check has run on the list as it is
-      if (!items.length && (gaps + old || !r.runtime)) return `<a class="card" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${badge("grey", "Not all checked yet")}</div>
-        <div class="big">Nothing found so far.</div><div class="small muted">${gaps ? `${plural(gaps, "check has", "checks have")} not run yet. ` : ""}${old ? "Your list has changed since the last check. " : ""}Checked ${esc(day(r.taken))}.</div>
+      if (!items.length && (gaps + none + old || !r.runtime)) return `<a class="card" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${badge("grey", "Not all checked yet")}</div>
+        <div class="big">Nothing found so far.</div><div class="small muted">${gaps ? `${plural(gaps, "check has", "checks have")} not run yet. ` : ""}${none ? `${plural(none, "check")} gave no answer. ` : ""}${old ? "Your list has changed since the last check. " : ""}Checked ${esc(day(r.taken))}.</div>
         <div class="foot"><span>Fix it</span><span class="sp"></span><span class="go">Open &#x2192;</span></div>${cmd("fixit")}</a>`;
       return `<a class="card ${items.length ? "warn" : "good"}" href="#full/fixit"><div class="head"><span aria-hidden="true">&#x1F527;</span><h3>Fix it</h3>${items.length ? badge("amber", plural(items.length, "step")) : badge("green", "Nothing to install")}</div>
         <div class="big">${items.length ? esc(items[0].do) : "No SKSE plugin is refused and no known fix is missing."}</div>
@@ -364,7 +364,7 @@ window.Concord = window.Concord || {};
     const items = ((r && r.items) || []).filter((i) => i.kind !== "links" && !(mastersInPlan && i.kind === "masters"));
     const planLinks = hp && (hp.actions || []).some((x) => x.id === "fixit-links");
     const game = String((r && r.runtime) || "").replace(/\.0$/, "");
-    const missing = ((r && r.missing) || []).filter((t) => !/broken-link plan/.test(t)).map(plain).filter(Boolean), old = ((r && r.old) || []).map(plain).filter(Boolean);
+    const missing = ((r && r.missing) || []).concat((r && r.no_answer) || []).filter((t) => !/broken-link plan/.test(t)).map(plain).filter(Boolean), old = ((r && r.old) || []).map(plain).filter(Boolean);
     const inst = `<div class="panel" data-part="install"><h3>What to install</h3>${!r
       ? `<p role="status">${badge("grey", "Not checked yet")} Press Check for problems again. Concord looks at your SKSE mods and your crash logs, then says what to install.</p>`
       : `${can("fixit-files") ? F.fixitFiles.panel(files, items) : ""}${items.length ? `<p class="small">Get each file from its page and install it with MO2 as usual. Concord installs nothing by itself.</p>${items.map((i) => itemHtml(i, files, done)).join("")}`

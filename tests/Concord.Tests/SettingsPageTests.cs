@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json.Nodes;
+using Concord.Core.Decide;
 using Concord.Core.Extract;
 using Concord.Core.Settings;
 using Concord.Core.Util;
@@ -11,7 +12,7 @@ namespace Concord.Tests;
 /// <summary>Lane w023-settings: `concord settings page | change | changes | undo | reapply | export | compare`. The mark of
 /// every kind of setting, a change in "Concord - Settings" with all other bytes as they were, a menu's import file, the
 /// refusals, undo, a mod's update, and settings side by side.</summary>
-public static class SettingsPageTests
+public static partial class SettingsPageTests
 {
     private const string Mod = SettingChanges.ModName;
     private const string Rain = "config:skse/plugins/rainfall.ini#Main.fRainRate";
@@ -283,6 +284,53 @@ public static class SettingsPageTests
         Clean("my-settings.json");
     });
 
+    /// <summary>The setting was empty and its name gives nothing away: the refusal of the new key said the key.</summary>
+    [Test]
+    public static void A_key_typed_for_an_empty_setting_is_refused_without_saying_it() => With(sb =>
+    {
+        const string typed = "0a1b2c3d4e5f6a7b8c9d", id = "config:skse/plugins/change.ini#Main.sUserToken";
+        sb.Write("mods/Rainfall/SKSE/Plugins/change.ini", "[Main]\nsUserToken=\nbOn=1\n");
+        Refresh(sb);
+        Refused(sb, id, typed);
+        foreach (var more in new[] { Array.Empty<string>(), ["--json"], ["--apply"], ["--apply", "--json"] })
+            Assert.False(sb.Run(["settings", "change", id, "--value", typed, .. more]).Text.Contains(typed), "not said: " + string.Join(" ", more));
+    });
+
+    /// <summary>A key pasted in by hand after the page was made, the one of a friend's file, one the author left in the
+    /// shipped file, an old one in a menu dump, and one built into a DLL.</summary>
+    [Test]
+    public static void Keys_of_others_and_keys_that_come_later_are_hidden() => With(sb =>
+    {
+        const string later = "0a1b2c3d4e5f6a7b8c9d0e1f2a", friends = "friend-made-up-9", authors = "sk-" + "madeup0123456789abcdef", old = "old-made-up-1", fresh = "new-made-up-2";
+        void Clean(string file, string s) => Assert.False(File.ReadAllText(sb.State(file)).Contains(s), $"{s} in {file}");
+        const string rel = "mods/Rainfall/SKSE/Plugins/Rainfall.ini";
+        sb.Write(rel, $"[Main]\nfRainRate = 1.1\nsVoiceService={authors}\nelevenLabsKey=\n");
+        Refresh(sb);
+        Clean("settings-page.json", authors);
+        sb.Write(rel, $"[Main]\nfRainRate = 1.1\nsVoiceService={authors}\nelevenLabsKey={later}\n");
+        var said = Change(sb, Rain, "2").ToJsonString();
+        Assert.False(said.Contains(later), said);
+        Clean("settings-page.json", later);
+
+        var theirs = Path.Combine(sb.Root, "friend", "Rainfall.ini");
+        sb.Write("friend/Rainfall.ini", $"[Main]\nfRainRate = 3\nllm.api_key={friends}\nelevenLabsKey={friends}\n");
+        var (_, text) = sb.Run("settings", "compare", "--file", theirs);
+        Assert.False(text.Contains(friends), text);
+        Clean("settings-compare.json", friends);
+
+        string Dump(string v) => $$"""{"action": "dump", "dry_run": false, "complete": true, "mods": [{"name": "Full", "script": "Full_MCM", "mcm_id": "full", "pages": [{"page": "", "name": "", "options": [{"label": "Your password", "type": "input", "value": "{{v}}"}, {"label": "Name", "type": "input", "value": "{{v.Length}}x"}]}]}]}""";
+        sb.Write("old.json", Dump(old));
+        sb.Write("new.json", Dump(fresh + "3"));
+        var diff = sb.Run("live", "diff", Path.Combine(sb.Root, "old.json"), Path.Combine(sb.Root, "new.json"), "--out", Path.Combine(sb.Root, "back.json"));
+        Assert.Contains("13x", diff.Text, "the other field is compared");
+        var back = Path.Combine(sb.Root, "back.json");
+        foreach (var s in new[] { old, fresh }) Assert.False(diff.Text.Contains(s) || File.Exists(back) && File.ReadAllText(back).Contains(s), diff.Text);
+
+        sb.Write("mods/Rainfall/SKSE/Plugins/Rainfall.dll", $"\0plain text\0{authors}\0");
+        var strings = sb.Run("strings", "Rainfall", "--all").Text;
+        Assert.True(strings.Contains("plain text") && !strings.Contains(authors), strings);
+    });
+
     [Test]
     public static void Two_dlls_or_a_script_that_know_a_setting_too_leave_it_unproven() => With(sb =>
     {
@@ -338,6 +386,12 @@ public static class SettingsPageTests
         Assert.Contains("[General]", text, "section");
         Assert.Contains("bBeaconOn", text, "the setting");
         Assert.False(text.Contains("bUnread"), "only this one");
+        // the menu saves its own copy in Overwrite: undoing Concord's change does not bring a value back in the game
+        sb.Write("overwrite/MCM/Settings/Beacon_Id.ini", "[General]\nbBeaconOn=1\n");
+        Assert.Equal(0, sb.Run("extract").Code, "extract");
+        var id = Page(sb)["changes"]!.AsArray()[0]!["id"]!.ToString();
+        var said = sb.Run("settings", "undo", id).Text;
+        Assert.True(said.Contains("That copy counts") && !said.Contains("old value counts"), said);
     });
 
     [Test]
@@ -459,6 +513,58 @@ public static class SettingsPageTests
         Assert.Equal(before, File.ReadAllText(S(a["change"]!["backup"])), "the copy");
         Assert.Equal(0, sb.Run("settings", "undo", S(a["id"]), "--apply").Code, "undo");
         Assert.Equal(before, File.ReadAllText(file), "as it was");
+    });
+
+    /// <summary>The section where the game keeps the account also holds the switch players turn off against the message about Creations.</summary>
+    [Test]
+    public static void The_switch_of_the_Creations_platform_is_a_setting_and_the_account_beside_it_is_not() => With(sb =>
+    {
+        sb.Write("profiles/Test/settings.ini", "[General]\nLocalSettings=true\n");
+        sb.Write("profiles/Test/SkyrimPrefs.ini", "[Bethesda.net]\r\nbEnablePlatform=1\r\nuAccountNumber=4071822936\r\nsPersona=Made Up Name\r\nbOdd=4071822936\r\n");
+        Refresh(sb);
+        var r = Find(sb, "gameini:SkyrimPrefs.ini#Bethesda.net.bEnablePlatform");
+        Assert.Equal("1 here game-ini", $"{r.Value} {r.Mark} {r.Route}", r.Why);
+        var file = Path.Combine(sb.Root, "profiles", "Test", "SkyrimPrefs.ini");
+        var before = File.ReadAllText(file);
+        Change(sb, r.Id, "0");
+        Assert.Equal(before.Replace("bEnablePlatform=1", "bEnablePlatform=0"), File.ReadAllText(file), "turned off, and nothing else");
+        Refresh(sb);
+        Assert.Equal("0", Find(sb, r.Id).Value, "read again");
+        var shown = sb.Run("report", "gameini").Text + sb.Run("settings", "find", "Bethesda").Text + string.Concat(Directory.GetFiles(Path.Combine(sb.Ws, "state"), "*", SearchOption.AllDirectories).Select(File.ReadAllText));
+        Assert.False(shown.Contains("4071822936") || shown.Contains("Made Up Name"), "the account");
+        // a sheet of an older Concord holds them as they are
+        SettingRow Kept(string key, string value) => new($"gameini:SkyrimPrefs.ini#Bethesda.net.{key}", "Skyrim INIs (profile)", "gameini", "SkyrimPrefs.ini", "x", "Bethesda.net", null, key, null, 0, null, "value", null, null, null, null, null, null,
+            "SkyrimPrefs.ini", "Bethesda.net." + key, value, "SkyrimPrefs.ini", value, "SkyrimPrefs.ini", null, null);
+        var old = Sheets.Covered(new SheetFile("Skyrim INIs (profile)", "2026-12-20", 3, 0, 0, [Kept("bEnablePlatform", "0"), Kept("uAccountNumber", "4071822936"), Kept("sPersona", "Made Up Name")], "0.2.4")).Settings;
+        Assert.Equal("0 0, <secret> <secret>, <secret> <secret>", string.Join(", ", old.Select(o => $"{o.Live} {o.User}")), "covered the same way");
+    });
+
+    /// <summary>'settings set' shows two lines on each side of a change, on the screen and in CHANGES.md. In SkyrimPrefs.ini they can be the account.</summary>
+    [Test]
+    public static void A_staged_change_beside_the_account_shows_none_of_its_numbers() => With(sb =>
+    {
+        sb.Write("profiles/Test/settings.ini", "[General]\nLocalSettings=true\n");
+        const string prefs = "[Display]\r\nfGamma=1.0\r\n[Bethesda.net]\r\nuPersistentUuid0=4071822936\r\nuPersistentUuid1=12\r\nbEnablePlatform=1\r\nsPersona=Made Up Name\r\n;uOldNumber=3344556677\r\n[General]\r\nfNext=5.5\r\n";
+        sb.Write("profiles/Test/SkyrimPrefs.ini", prefs);
+        var said = "";
+        foreach (var (key, value) in new[] { ("Bethesda.net.bEnablePlatform", "0"), ("Display.fGamma", "1.2"), ("General.fNext", "6.5"), ("Bethesda.net.uPersistentUuid1", "13") })
+        {
+            var (code, text) = sb.Run("settings", "set", key, value, "--source", "gameini");
+            Assert.Equal(0, code, key + ": " + text);
+            said += text;
+        }
+        var staged = Directory.GetFiles(Path.Combine(sb.Ws, "staging", "settings-set"), "*", SearchOption.AllDirectories);
+        said += File.ReadAllText(staged.Single(f => Path.GetFileName(f) == "CHANGES.md"));
+        foreach (var number in new[] { "4071822936", "uPersistentUuid1=1", "Made Up Name", "3344556677", "12 -> 13" }) Assert.False(said.Contains(number), number + ": " + said);
+        foreach (var part in new[] { "-bEnablePlatform=1", "+bEnablePlatform=0", "uPersistentUuid0=<secret>", "sPersona=<secret>", "-fGamma=1.0", "+fGamma=1.2", "+fNext=6.5" }) Assert.Contains(part, said, "the change, and what stands beside it");
+        Assert.Equal(prefs.Replace("bEnablePlatform=1", "bEnablePlatform=0").Replace("fGamma=1.0", "fGamma=1.2").Replace("fNext=5.5", "fNext=6.5").Replace("Uuid1=12", "Uuid1=13"),
+            File.ReadAllText(staged.Single(f => Path.GetFileName(f) == "SkyrimPrefs.ini")), "the staged file itself is whole");
+        // the game writes a new number into the file, then something else is set: the note about it names no number
+        sb.Write("profiles/Test/SkyrimPrefs.ini", prefs.Replace("Uuid1=12", "Uuid1=4071822937"));
+        var (again, after) = sb.Run("settings", "set", "Display.fGamma", "1.3", "--source", "gameini");
+        Assert.Equal(0, again, after);
+        Assert.Contains("uPersistentUuid1 was changed in the file", after, "it is said that the other value stays");
+        foreach (var number in new[] { "4071822937", "earlier 13" }) Assert.False(after.Contains(number), number + ": " + after);
     });
 
     // ------------------------------------------------------------------ undo, update
@@ -758,6 +864,39 @@ public static class SettingsPageTests
         var left = JsonNode.Parse(File.ReadAllText(sb.State("settings-updates.json")))!["left_over"]!.AsArray();
         Assert.Equal("""["Beacon","mcm/settings/beacon_id.ini","General.bOldOne","1"]""", string.Join(";", left.Select(l => l!.ToJsonString())), "only the one the menu does not have");
     }, m => m["mods/Beacon/MCM/Settings/Beacon_Id.ini"] = "[General]\nbBeaconOn=0\nbOldOne=1\n");
+
+    /// <summary>The id of the menu's text field gives nothing away, its label does.</summary>
+    [Test]
+    public static void A_text_field_that_only_its_label_calls_a_password_is_hidden_also_after_the_option_is_gone() => With(sb =>
+    {
+        const string mine = "hunter-two", shipped = "authors-word", config = "mods/Beacon/MCM/Config/Beacon_Id/config.json";
+        foreach (var ask in new[] { "password", "sCode" })
+        {
+            var (code, text) = sb.Run("settings", "find", ask);
+            Assert.Equal(0, code, text);
+            Assert.True(text.Contains("sCode") && !text.Contains(mine) && !text.Contains(shipped), ask + ": " + text);
+        }
+        Assert.True(sb.Run("settings", "set", "sCode:General", "other-word").Code != 0, "nor set by its name");
+        Clean(shipped);
+        sb.Write(config, Menu("Beacon_Id", Toggle("bBeaconOn:General", "Beacon on", "ModSettingBool")));
+        sb.Write("mods/Beacon/MCM/Config/Beacon_Id/settings.ini", "[General]\nbBeaconOn=1\n");
+        Refresh(sb);
+        Assert.Contains("General.sCode", File.ReadAllText(sb.State("settings-updates.json")), "the value nothing reads any more is named");
+        Clean();
+        Refresh(sb);
+        Clean();
+
+        void Clean(params string[] also)
+        {
+            foreach (var f in Directory.GetFiles(Path.GetDirectoryName(sb.State("x"))!, "*", SearchOption.AllDirectories))
+                foreach (var s in (string[])[mine, .. also]) Assert.False(File.ReadAllText(f).Contains(s), $"{s} in {f}");
+        }
+    }, m =>
+    {
+        m["mods/Beacon/MCM/Settings/Beacon_Id.ini"] = "[General]\nbBeaconOn=0\nsCode=hunter-two\n";
+        m["mods/Beacon/MCM/Config/Beacon_Id/settings.ini"] = "[General]\nbBeaconOn=1\nsCode=authors-word\n";
+        m["mods/Beacon/MCM/Config/Beacon_Id/config.json"] = Menu("Beacon_Id", Toggle("bBeaconOn:General", "Beacon on", "ModSettingBool"), Toggle("sCode:General", "Your password", "ModSettingString").Replace("\"toggle\"", "\"input\""));
+    });
 
     // ------------------------------------------------------------------ the parts
     [Test]

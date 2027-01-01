@@ -68,7 +68,8 @@ public static class LightId
 
     /// <param name="order">Active plugins in load order: file name, full path, the mod it comes from.</param>
     /// <param name="url">The mod's page, when it has one.</param>
-    public static LightIdReport Check(IReadOnlyList<(string Name, string Path, string Mod)> order, Func<string, string?>? url = null)
+    /// <param name="takesLight">false: the game does not take light plugins, so no ID has to fit one (VirtualData.TakesLight)</param>
+    public static LightIdReport Check(IReadOnlyList<(string Name, string Path, string Mod)> order, Func<string, string?>? url = null, bool takesLight = true)
     {
         var clock = Stopwatch.StartNew();
         var plugins = new Plugin[order.Count];
@@ -82,7 +83,7 @@ public static class LightId
             {
                 var h = EspHeader.Read(path);
                 p.Masters = h.Masters;
-                p.Light = h.Light || System.IO.Path.GetExtension(name).Equals(".esl", StringComparison.OrdinalIgnoreCase);
+                p.Light = takesLight && (h.Light || System.IO.Path.GetExtension(name).Equals(".esl", StringComparison.OrdinalIgnoreCase));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { p.Error = e.Message; }
         });

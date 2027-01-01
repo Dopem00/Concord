@@ -108,12 +108,17 @@ public sealed class SaveListFile
     public string Folder { get; set; } = "";
     public List<SaveListEntry> Saves { get; set; } = [];
     public List<string> Problems { get; set; } = [];
+    /// <summary>A save newer than every one in Saves that could not be read (its file name): then Saves[0] is not the newest.</summary>
+    public string? NewestUnread { get; set; }
 
     /// <summary>The list for the rows read; reportDir: state\saves (the per-save reports); earlier: the last list.json,
     /// whose long-string answers are kept for a save not checked this time (same file, same time).</summary>
     public static SaveListFile Build(IReadOnlyList<SaveRow> rows, string folder, string reportDir, List<string> problems, SaveListFile? earlier = null)
     {
         var f = new SaveListFile { Taken = DateTime.Now.ToString("s"), Folder = folder, Problems = problems };
+        // List names a problem "FILE.ess: why", the newest first
+        f.NewestUnread = problems.Select(p => p.IndexOf(".ess: ", StringComparison.OrdinalIgnoreCase) is > 0 and var at ? p[..(at + 4)] : null)
+            .FirstOrDefault(n => n != null && System.IO.File.Exists(System.IO.Path.Combine(folder, n)) && (rows.Count == 0 || System.IO.File.GetLastWriteTime(System.IO.Path.Combine(folder, n)) > rows[0].Written));
         foreach (var r in rows)
         {
             var written = r.Written.ToString("s");

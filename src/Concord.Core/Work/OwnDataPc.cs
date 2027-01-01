@@ -63,7 +63,9 @@ public static partial class OwnData
         plan.Stays.InsertRange(0, plan.Stuck);
         if (at.Env.Set("CONCORD_CATALOG_DIR") is { } own && Directory.Exists(own))
             plan.Stays.Add(new(own, "saved Nexus pages", "you chose this folder yourself (CONCORD_CATALOG_DIR)"));
-        if (Path.Combine(UserFolders.MyGames(), "SKSE", "ConcordCompanion") is var skse && Directory.Exists(skse))
+        // in the folder of every edition: which of them has the newest logs says nothing about this one
+        foreach (var skse in GameFolders.Candidates().Select(c => c.Folder).Append(UserFolders.MyGames()).Distinct(StringComparer.OrdinalIgnoreCase)
+                     .Select(g => Path.Combine(g, "SKSE", "ConcordCompanion")).Where(Directory.Exists))
             plan.Stays.Add(new(skse, "files of the Concord Companion mod", "the mod uses them in the game: delete them after you removed the mod"));
         AtWork(plan, [.. lists.Select(l => l.Root)], at.Home);
         return plan;

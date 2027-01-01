@@ -212,8 +212,9 @@ public static class FindPatches
         private static bool IsPlugin(string file) => Path.GetExtension(file).ToLowerInvariant() is ".esp" or ".esm" or ".esl";
     }
 
-    // MO2 writes SkyrimSE; a mod without a game is taken as this one's
+    // MO2 writes SkyrimSE (or SkyrimVR on VR instances, whose Nexus pages still live under skyrimspecialedition)
     private static bool IsSkyrimSe(string? game) => string.IsNullOrEmpty(game) || game.Equals("SkyrimSE", StringComparison.OrdinalIgnoreCase) ||
+        game.Equals("SkyrimVR", StringComparison.OrdinalIgnoreCase) ||
         game.Equals("skyrimspecialedition", StringComparison.OrdinalIgnoreCase);
 
     internal static string PageOf(long modId, long fileId = 0) =>

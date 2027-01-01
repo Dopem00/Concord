@@ -15,7 +15,7 @@ namespace Concord.Core.Setup;
 /// aside first and sends it to the Recycle Bin only after the new one answered its start, else puts it back. Windows'
 /// downloaded-from-the-internet mark (the archive's Zone.Identifier stream) is copied onto every unpacked file.
 /// Zip through System.IO.Compression, 7z and rar through SharpCompress. A folder that is unpacked already
-/// (`concord tools install FOLDER`, tooldrop_1224) goes the same way: listed, checked, copied, started, put back when it
+/// (`concord tools install FOLDER`) goes the same way: listed, checked, copied, started, put back when it
 /// does not start; the folder it came from is only read.</summary>
 public static class ToolInstall
 {

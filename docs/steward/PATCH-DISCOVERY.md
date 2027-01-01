@@ -28,7 +28,8 @@ Nexus pages (the catalogue), WHAM and author reading come in later Steward lanes
 
 "No patch exists" is only ever a statement about what was searched. Each hit list has `sourcesSearched`,
 `sourcesNotSearched` (each with `why`) and `complete`; `complete` is false when a search root, an instance or the
-download folder could not be read or was not named, and when a hit's bytes could not be read.
+download folder could not be read or was not named, when `patches local` had no other MO2 list to read, and when a hit's
+bytes could not be read.
 
 ## Commands
 

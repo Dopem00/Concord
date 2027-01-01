@@ -3,7 +3,7 @@ using Concord.Desktop.Bridge;
 
 namespace Concord.Desktop.Tests;
 
-/// <summary>Get ready's Skip is kept per list (uismall_1225): the page writes the row ids, the window keeps them for the
+/// <summary>Get ready's Skip is kept per list: the page writes the row ids, the window keeps them for the
 /// list it shows.</summary>
 public static class Small025HostTests
 {

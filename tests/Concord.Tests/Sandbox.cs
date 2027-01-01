@@ -43,7 +43,7 @@ public sealed class Sandbox : IDisposable
 
     public void Write(string rel, string text)
     {
-        var file = Path.Combine(Root, rel);
+        var file = TestSupport.Fence.Own(Root, Path.Combine(Root, rel));
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         File.WriteAllText(file, text);
     }
@@ -85,6 +85,6 @@ public sealed class Sandbox : IDisposable
 
     public void Dispose()
     {
-        try { Directory.Delete(Root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        try { Directory.Delete(TestSupport.Fence.Own(Path.GetTempPath(), Root), true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 }

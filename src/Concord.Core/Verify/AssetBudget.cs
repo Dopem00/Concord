@@ -39,6 +39,8 @@ public sealed class AssetReport
     public Dictionary<string, int> Sizes { get; set; } = [];
     public List<ModAssets> Mods { get; set; } = [];
     public List<TextureRow> Largest { get; set; } = [];
+    /// <summary>The textures counted in Unreadable, each with why.</summary>
+    public List<string> Broken { get; set; } = [];
     /// <summary>Uncompressed colour maps, no mips on a big texture, not a power of two, a format SSE does not support.</summary>
     public List<string> Warnings { get; set; } = [];
     public List<string> Notes { get; set; } = [];
@@ -59,6 +61,8 @@ public static class AssetBudget
         int I(int o) => BitConverter.ToInt32(bytes, o);
         var height = I(12);
         var width = I(16);
+        // no graphics card takes a side longer than 16,384: a number past it is no size but a damaged header
+        if (width is < 1 or > 16384 || height is < 1 or > 16384) return null;
         var mips = Math.Max(1, I(28));
         var pfFlags = I(80);
         var fourCc = Encoding.ASCII.GetString(h.Slice(84, 4));
@@ -70,7 +74,8 @@ public static class AssetBudget
         var unsupported = false;
         if ((pfFlags & 0x4) != 0)
         {
-            if (fourCc == "DX10" && h.Length >= 148)
+            if (fourCc == "DX10" && h.Length < 148) return null;   // the file ends inside its header
+            if (fourCc == "DX10")
             {
                 var dxgi = I(128);
                 (fmt, bpp) = Dxgi(dxgi);
@@ -121,6 +126,15 @@ public static class AssetBudget
         return (long)(all * (d.Cube ? 6 : 1));
     }
 
+    /// <summary>The file ends before its biggest level does: a broken download or a copy that stopped. Only where the format's size is known.</summary>
+    private static bool CutShort(DdsInfo d, long bytes, bool dx10)
+    {
+        if (d.Format.StartsWith("fourcc") || d.Format.StartsWith("DXGI") || d.Format.EndsWith("-bit")) return false;
+        var blocks = d.Format.StartsWith("BC");
+        var pixels = blocks ? (d.Width + 3L) / 4 * 4 * ((d.Height + 3L) / 4 * 4) : (long)d.Width * d.Height;
+        return bytes < (dx10 ? 148 : 128) + (long)(pixels * d.Bpp / 8);
+    }
+
     private static string SizeBucket(int w, int h)
     {
         var m = Math.Max(w, h);
@@ -145,6 +159,7 @@ public static class AssetBudget
         var sizes = new ConcurrentDictionary<string, int>();
         var rows = new ConcurrentBag<TextureRow>();
         var warnings = new ConcurrentBag<string>();
+        var broken = new ConcurrentBag<string>();
         int textures = 0, texLoose = 0, meshes = 0, meshLoose = 0, unreadable = 0;
         long vram = 0, looseBytes = 0, archBytes = 0;
         var winners = v.Files.Where(kv => kv.Value.Count > 0 && (kv.Key.EndsWith(".dds", StringComparison.Ordinal) || kv.Key.EndsWith(".nif", StringComparison.Ordinal)))
@@ -170,7 +185,15 @@ public static class AssetBudget
             else Interlocked.Add(ref archBytes, disk);
             var m = M(w.Layer);
             var d = head == null ? null : ReadDds(head);
-            if (d == null) { Interlocked.Increment(ref unreadable); lock (m) { m.Textures++; if (w.Loose) m.TexturesLoose++; m.DiskBytes += disk; } return; }
+            // an archive tells the packed size, which says nothing about the picture
+            var cut = d != null && w.Loose && CutShort(d, disk, head!.Length >= 148 && head[84] == 'D' && head[85] == 'X' && head[86] == '1' && head[87] == '0');
+            if (d == null || cut)
+            {
+                Interlocked.Increment(ref unreadable);
+                lock (m) { m.Textures++; if (w.Loose) m.TexturesLoose++; m.DiskBytes += disk; }
+                broken.Add($"{path} [{w.Layer}]: {(cut ? "the file ends too early" : head == null ? "could not be opened" : "no texture, or its first bytes are damaged")}");
+                return;
+            }
             var bytes = Vram(d);
             Interlocked.Add(ref vram, bytes);
             formats.AddOrUpdate(d.Format, 1, (_, n) => n + 1);
@@ -242,14 +265,17 @@ public static class AssetBudget
         r.Mods = mods.Values.OrderByDescending(m => m.VramBytes).ThenByDescending(m => m.Meshes).ToList();
         r.Largest = rows.OrderByDescending(x => x.VramBytes).ThenBy(x => x.Path, StringComparer.Ordinal).Take(top).ToList();
         r.Warnings = warnings.OrderBy(x => x, StringComparer.Ordinal).ToList();
-        if (r.Unreadable > 0) r.Notes.Add($"{r.Unreadable} texture(s) had no readable DDS header (counted, no VRAM)");
+        r.Broken = broken.OrderBy(x => x, StringComparer.Ordinal).ToList();
+        if (r.Unreadable > 0) r.Notes.Add($"{Count(r.Unreadable)} could not be read and {(r.Unreadable == 1 ? "has" : "have")} no size here. Reinstall the mod, or put the file there again: the list is below");
         return r;
     }
+
+    private static string Count(int n) => n == 1 ? "1 texture" : $"{n:N0} textures";
 
     private static string Mb(long b) => b >= 1L << 30 ? $"{b / 1073741824.0:F1} GB" : $"{b / 1048576.0:F0} MB";
 
     public static string Summary(AssetReport r) =>
-        $"assets: {r.Warnings.Count} texture(s) worth a look (the per-mod table names the heaviest mods); {r.Textures:N0} winning textures " +
+        $"assets: {(r.Unreadable > 0 ? $"{Count(r.Unreadable)} could not be read, so {(r.Unreadable == 1 ? "its size is" : "their sizes are")} missing here; " : "")}{r.Warnings.Count} texture(s) worth a look (the per-mod table names the heaviest mods); {r.Textures:N0} winning textures " +
         $"({r.TexturesLoose:N0} loose, {r.Textures - r.TexturesLoose:N0} in archives), {Mb(r.LooseBytes)} loose / {Mb(r.ArchivedBytes)} archived on disk; " +
         $"{r.Meshes:N0} meshes ({r.MeshesLoose:N0} loose); sizes {string.Join(" ", r.Sizes.Select(kv => $"{kv.Key}:{kv.Value:N0}"))}; " +
         $"sum of all textures in VRAM ~{Mb(r.VramBytes)} (an upper bound: the game loads only what is near the player)";
@@ -259,6 +285,12 @@ public static class AssetBudget
         var sb = new StringBuilder("# Asset budget\n\n").AppendLine(Summary(r)).AppendLine();
         sb.AppendLine("VRAM = bits per pixel x pixels, +1/3 with mipmaps, x6 for cube maps: the size if every winning texture were loaded at once. The game streams; use it to rank, not to predict.");
         foreach (var n in r.Notes) sb.AppendLine("- NOTE: " + n);
+        if (r.Broken.Count > 0)
+        {
+            sb.AppendLine().AppendLine($"## Could not be read ({r.Broken.Count})").AppendLine();
+            foreach (var b in r.Broken.Take(200)) sb.AppendLine("- " + b);
+            if (r.Broken.Count > 200) sb.AppendLine($"- ... {r.Broken.Count - 200} more in assets-budget.json");
+        }
         sb.AppendLine().AppendLine("## Formats").AppendLine().AppendLine("| format | textures | VRAM |").AppendLine("|---|---|---|");
         foreach (var (f, n) in r.Formats) sb.AppendLine($"| {f} | {n:N0} | {Mb(r.FormatVram.GetValueOrDefault(f))} |");
         sb.AppendLine().AppendLine("## Sizes (largest side)").AppendLine();

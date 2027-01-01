@@ -390,7 +390,7 @@ public static class RecipeTests
         finally { RecipeWriter.FileVersion = keep; }
     }
 
-    private const string ThreeTools = """
+    internal const string ThreeTools = """
         {"mod":"Bath Tubs","recipes":[
           {"id":"spid-1","what":"keyword","form":"HC_Tag","to":{"faction":"BanditFaction","level":">=10"}},
           {"id":"spid-actor","what":"perk","form":"X.esp|0x900","to":{"actor":"X.esp|0xA00"}},
@@ -512,7 +512,7 @@ public static class RecipeTests
 
     // ================================================================ the command
 
-    private static void Tools(Sandbox sb)
+    internal static void Tools(Sandbox sb)
     {
         sb.Write("mods/SPID/SKSE/Plugins/po3_SpellPerkItemDistributor.dll", "dll");
         sb.Write("mods/KID/SKSE/Plugins/po3_KeywordItemDistributor.dll", "dll");

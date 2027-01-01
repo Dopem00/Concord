@@ -25,7 +25,7 @@ public static class LiveFile
     }
 
     /// <summary>The text and the encoding it was read in: UTF-16 with its mark, UTF-8 (with its BOM when the file had one), else Latin-1.</summary>
-    public static string Read(string path, out Encoding encoding) => Decode(ReadAllBytes(path), out encoding);
+    public static string Read(string path, out Encoding encoding) => Decode(ReadAllBytes(SkyrimNet.SnFiles.Openable(path)), out encoding);
 
     /// <summary>Decodes as Read does.</summary>
     public static string Decode(byte[] bytes, out Encoding encoding)

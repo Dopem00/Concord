@@ -38,6 +38,8 @@ public static class CliTests
                     "integer" => 3,
                     // plugin refuses a first word that is no action of its own
                     "array" when t.Name == "concord_plugin" => new JsonArray("changes"),
+                    // fixit refuses a word it does not know, so that nobody is asked about one thing and another is done
+                    "array" when t.Name == "concord_fixit" => new JsonArray("--max", "3"),
                     "array" => new JsonArray("Mod A", "Mod B"),
                     _ when p["enum"] is JsonArray values => values.Any(x => x!.GetValue<string>() == "status") ? "status" : values[0]!.GetValue<string>(),
                     _ => "x",

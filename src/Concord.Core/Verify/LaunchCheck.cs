@@ -7,8 +7,12 @@ using Concord.Core.Vfs;
 
 namespace Concord.Core.Verify;
 
-/// <summary>One line of a launch check: Ok, or what is wrong and what to do.</summary>
-public sealed record LaunchItem(string Name, bool Ok, string What);
+/// <summary>One line of a launch check: Ok, or what is wrong and what to do. Sure is false where Concord could not look, could not
+/// read, or knows only that it may go wrong: that is no "ready" either.</summary>
+public sealed record LaunchItem(string Name, bool Ok, string What, bool Sure = true)
+{
+    public string Mark => !Ok ? "NO" : Sure ? "ok" : "??";
+}
 
 public sealed class LaunchReport
 {
@@ -16,28 +20,44 @@ public sealed class LaunchReport
     /// <summary>Plugins the save lists that this profile does not load (the game's "missing content" box).</summary>
     public List<string> SaveMissing { get; } = [];
     public SaveRow? Save { get; set; }
-    public bool Ready => Items.All(i => i.Ok);
+    public bool Ready => Items.All(i => i.Ok && i.Sure);
+
+    /// <summary>"READY", "NOT READY - masters", or "NOT SURE - ..." when nothing is wrong for certain.</summary>
+    public string Headline => Ready ? "READY" : Items.Any(i => !i.Ok) ? "NOT READY - " + Names(i => !i.Ok) : "NOT SURE - " + Names(i => !i.Sure);
+
+    private string Names(Func<LaunchItem, bool> which) => string.Join("; ", Items.Where(which).Select(i => i.Name).Distinct());
 }
 
 /// <summary>Before a launch (concord launch-check): is the game or MO2 running, how many plugins are ticked against the
 /// floor, is the MO2 write lock free, are there stale SEQ files (a plugin newer than its seq\*.seq: start-enabled quests
 /// read from an old list, AutoSEQ's check), and for a save: the plugins it lists that the profile lacks (they predict the
-/// "missing content" box) and its number / location / game time. Reads only.</summary>
+/// "missing content" box) and its number / location / game time. What 'concord wontstart' knows about the next start counts too:
+/// READY never stands beside "the game will not start". Reads only.</summary>
 public static class LaunchCheck
 {
-    public static LaunchReport Run(Profile profile, VirtualData v, ISet<string> running, string? lockFile, int floor, string? saveFile)
+    /// <param name="catalogDir">The Nexus pages saved on this PC (which mod brings a missing master); null: not looked at</param>
+    public static LaunchReport Run(Profile profile, VirtualData v, ISet<string> running, string? lockFile, int floor, string? saveFile, string? catalogDir = null)
     {
         var r = new LaunchReport();
-        var game = new[] { "SkyrimSE", "SkyrimVR", "skse64_loader", "SkyrimSELauncher" }.Where(running.Contains).ToList();
+        var game = new[] { "SkyrimSE", "SkyrimVR", "skse64_loader", "sksevr_loader", "SkyrimSELauncher" }.Where(running.Contains).ToList();
         r.Items.Add(new LaunchItem("game", game.Count == 0, game.Count == 0 ? "not running" : $"already running ({string.Join(", ", game)}): close it before a new launch"));
         r.Items.Add(new LaunchItem("MO2", true, running.Contains("ModOrganizer") ? "running (launch through it)" : "not running: start the game through MO2, or its mods are not loaded"));
 
         var plugins = profile.Plugins().ToList();
         var ticked = plugins.Count(p => p.Active);
-        r.Items.Add(new LaunchItem("ticked plugins", floor <= 0 || ticked >= floor,
+        if (!File.Exists(Path.Combine(profile.Path, "plugins.txt")))
+            r.Items.Add(new LaunchItem("ticked plugins", floor <= 0, "this profile has no plugins.txt, so nobody knows which plugins load: start MO2 once, it writes the file", Sure: false));
+        else if (plugins.Count == 0 && profile.LoadOrder().Except(VirtualData.ImplicitPlugins(profile.Instance), StringComparer.OrdinalIgnoreCase).Count(p => !p.Equals("SkyrimVR.esm", StringComparison.OrdinalIgnoreCase)) is > 0 and var lost)
+            r.Items.Add(new LaunchItem("ticked plugins", floor <= 0, $"plugins.txt names no plugin, and loadorder.txt names {lost}: plugins.txt may have lost its lines (restore it from MO2's backup before launching)", Sure: false));
+        else if (ticked == 0 && plugins.Count > 0 && floor <= 0)
+            r.Items.Add(new LaunchItem("ticked plugins", true, $"none of {plugins.Count} is ticked: if your mods should be on, plugins.txt lost its ticks (restore it from MO2's backup before launching)", Sure: false));
+        else r.Items.Add(new LaunchItem("ticked plugins", floor <= 0 || ticked >= floor,
             floor <= 0 ? $"{ticked} of {plugins.Count} ticked (no floor set)" :
             ticked >= floor ? $"{ticked} of {plugins.Count} ticked (floor {floor})" :
             $"{ticked} of {plugins.Count} ticked - UNDER the floor {floor}: plugins.txt lost ticks (restore it from MO2's backup before launching)"));
+
+        Mods(r, profile, v, plugins);
+        Start(r, profile, catalogDir);
 
         if (lockFile != null)
         {
@@ -73,7 +93,16 @@ public static class LaunchCheck
                 return r;
             }
             r.Save = s;
+            if ((s.Plugins?.Count ?? 0) == 0)
+            {
+                // every save names at least the game's own
+                r.Items.Add(new LaunchItem("save's plugins", true, $"Concord found no plugin list in save {s.Number}, so it does not know whether they all load in this profile", Sure: false));
+                return r;
+            }
             var have = new HashSet<string>(active, StringComparer.OrdinalIgnoreCase);
+            // a mod on Concord's ignore list loads in the game all the same; SkyrimVR.esm is the game's own
+            have.UnionWith(profile.IgnoredPlugins());
+            if (File.Exists(Path.Combine(profile.Instance.DataDir, "SkyrimVR.esm"))) have.Add("SkyrimVR.esm");
             r.SaveMissing.AddRange((s.Plugins ?? []).Concat(s.LightPlugins ?? []).Where(p => !have.Contains(p)));
             var unticked = r.SaveMissing.Where(m => plugins.Any(p => p.Name.Equals(m, StringComparison.OrdinalIgnoreCase))).ToList();
             r.Items.Add(new LaunchItem("save's plugins", r.SaveMissing.Count == 0, r.SaveMissing.Count == 0
@@ -83,6 +112,38 @@ public static class LaunchCheck
                   (unticked.Count > 0 ? $" ({unticked.Count} of them are in the profile but unticked: {string.Join(", ", unticked.Take(5))})" : "")));
         }
         return r;
+    }
+
+    /// <summary>A tick loads nothing when no mod that is on has the file, and the game says nothing about it. A few such lines stay in every
+    /// list; when most of the ticked plugins have none, the mods are off or modlist.txt is gone.</summary>
+    private static void Mods(LaunchReport r, Profile profile, VirtualData v, List<PluginEntry> plugins)
+    {
+        if (!File.Exists(Path.Combine(profile.Path, "modlist.txt")))
+        {
+            r.Items.Add(new LaunchItem("mods", true, "this profile has no modlist.txt, so nobody knows which mods load: start MO2 once, it writes the file", Sure: false));
+            return;
+        }
+        var ignored = profile.IgnoredPlugins();
+        var ticked = plugins.Where(p => p.Active && !ignored.Contains(p.Name)).Select(p => p.Name).ToList();
+        var empty = ticked.Where(p => v.Winner(p.ToLowerInvariant()) == null).ToList();
+        if (empty.Count == 0) return;
+        var most = empty.Count * 2 > ticked.Count;
+        r.Items.Add(new LaunchItem("mods", true, $"{empty.Count} of {ticked.Count} ticked plugins have no file in a mod that is on, so the game does not load them: {string.Join(", ", empty.Take(5))}{(empty.Count > 5 ? ", ..." : "")}" +
+            (most ? ". Are your mods switched on in this profile?" : ""), Sure: !most));
+    }
+
+    /// <summary>The checks of 'concord wontstart' that go by the files: the game, SKSE, Address Library, masters, slots, plugins for a
+    /// newer game. One line when they found nothing, else one for each find.</summary>
+    private static void Start(LaunchReport r, Profile profile, string? catalogDir)
+    {
+        // the game does not know Concord's ignore list: a plugin may need one of a mod on it
+        var w = WontStart.Run(new Profile(profile.Instance, profile.Name, assumed: profile.Assumed), new WontStartInput { CatalogDir = catalogDir }, logs: false);
+        var found = w.Findings;
+        if (found.Count == 0)
+            r.Items.Add(new LaunchItem("start", true, "nothing found that stops it: " + string.Join(" ", w.Checks.Where(c => c.State == "ok").Select(c => c.What))));
+        foreach (var f in found.Take(5))
+            r.Items.Add(new LaunchItem("start", f.Severity != WontStart.Stops, $"{f.Severity}: {f.Title}. {f.What} {f.Do}", Sure: false));
+        if (found.Count > 5) r.Items.Add(new LaunchItem("start", found.Skip(5).All(f => f.Severity != WontStart.Stops), $"{found.Count - 5} more, all of them: concord wontstart", Sure: false));
     }
 
     /// <summary>A configured launch check (rules\launch.json "checks", private packs append theirs): run the command, a
@@ -152,8 +213,9 @@ public static class LaunchCheck
     public static string Render(LaunchReport r)
     {
         var sb = new StringBuilder("# Launch check\n\n");
-        sb.AppendLine(r.Ready ? "READY to launch." : "NOT READY - fix the lines marked NO first.").AppendLine();
-        foreach (var i in r.Items) sb.AppendLine($"- [{(i.Ok ? "ok" : "NO")}] {i.Name}: {i.What}");
+        sb.AppendLine(r.Ready ? "READY to launch." : r.Items.Any(i => !i.Ok) ? "NOT READY - fix the lines marked NO first."
+            : "NOT SURE - nothing is wrong for certain, but look at the lines marked ?? first.").AppendLine();
+        foreach (var i in r.Items) sb.AppendLine($"- [{i.Mark}] {i.Name}: {i.What}");
         if (r.Save is { } s)
         {
             sb.AppendLine().AppendLine($"## Save {s.Number}: {s.Character}, level {s.Level}, {s.Location}, game time {s.GameTime}, written {s.Written:yyyy-MM-dd HH:mm} ({s.File})").AppendLine();

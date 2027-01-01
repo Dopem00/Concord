@@ -279,6 +279,8 @@ public static class Builders
         foreach (var i in items.Where(i => i.Route == "manual" && i.S.Row.Source == "mcm"))
         {
             var r = i.S.Row;
+            // decided in an older Concord: it stays on the list for the hand, and no file gets the value
+            if (Settings.SettingsPage.WhyNot(r, i.S.Final) != null) { res.Notes.Add($"live: {r.MenuName ?? r.Menu} / {r.Label}: it looks like a password or a key, set it in the menu"); continue; }
             if (LiveValue(r, i.S.Final ?? "") is not { } value) { res.Notes.Add($"live: {r.MenuName ?? r.Menu} / {r.Label}: a {r.Kind} option cannot take '{i.S.Final}' through the companion"); continue; }
             changes.Add(new JsonObject
             {
@@ -302,7 +304,7 @@ public static class Builders
 
     /// <summary>A decided value in the companion's terms: toggle true / false, slider a number, menu an index or the item
     /// text, color 0xRRGGBB, keymap a key code, input text; null when the option cannot take it that way.</summary>
-    public static JsonNode? LiveValue(SettingRow r, string v) => r.Kind switch
+    public static JsonNode? LiveValue(SettingRow r, string v) => Extract.Secrets.IsMask(v) ? null : r.Kind switch
     {
         "toggle" => SettingDecisions.Bool(v) is { } b ? JsonValue.Create(b) : null,
         "slider" => SettingDecisions.Num(v) is { } n ? JsonValue.Create(n) : null,
@@ -410,6 +412,7 @@ public static class Builders
             res.Files.Add(outRel);
             res.Delivered.AddRange(g);
             if (g.Count > 0) res.Notes.Add($"{outRel}: {changes.Count} key(s) from {(basisProv == null ? "a new file" : basisProv.Layer)}");
+            if (ConfigExtractor.SecretsIn(Path.GetExtension(rel), r.Text).Count > 0) res.Notes.Add($"{outRel}: {Secrets.DoNotShare}");
             foreach (var (key, why) in gone) res.Notes.Add($"{outRel}: removed {key} - {why}");
         }
         return res;

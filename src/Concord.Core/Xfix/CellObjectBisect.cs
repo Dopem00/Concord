@@ -87,6 +87,8 @@ public sealed class ObjectBisectState
     public string? WorldPlugin { get; set; }
     /// <summary>The plugins read at --start, in load order: later steps read the same files.</summary>
     public List<ObjectBisectPlugin> Plugins { get; set; } = [];
+    /// <summary>The game does not take light plugins (Skyrim VR without Skyrim VR ESL Support): each one has a full number.</summary>
+    public bool NoLight { get; set; }
     /// <summary>The objects that can be switched off, in FormID order (Duke's order).</summary>
     public List<ObjectBisectRef> Candidates { get; set; } = [];
     public int SkippedDeleted { get; set; }
@@ -327,7 +329,7 @@ public static class CellObjectBisect
             CellPlugin = lo.Plugins[scan.CellPlugin].Name,
             WorldId = scan.World == XfixLoadOrder.None ? null : lo.HouseCarlId(scan.World),
             WorldPlugin = scan.WorldPlugin < 0 ? null : lo.Plugins[scan.WorldPlugin].Name,
-            Plugins = lo.Plugins.Select(p => new ObjectBisectPlugin { Name = p.Name, Path = p.Path }).ToList(),
+            Plugins = lo.Plugins.Select(p => new ObjectBisectPlugin { Name = p.Name, Path = p.Path }).ToList(), NoLight = !lo.TakesLight,
             Candidates = scan.Candidates, SkippedDeleted = scan.Deleted, SkippedDisabled = scan.Disabled, SkippedOtherSigs = scan.OtherSigs,
             Lo = 0, Hi = scan.Candidates.Count, Created = Now(),
         };
@@ -480,7 +482,7 @@ public static class CellObjectBisect
 
     /// <summary>The plugins of the hunt as a load order, the round plugin itself left out.</summary>
     public static XfixLoadOrder Order(ObjectBisectState s) =>
-        XfixLoadOrder.Build(s.Plugins.Where(p => !IsRoundPlugin(p.Name)).Select(p => (p.Name, p.Path)));
+        XfixLoadOrder.Build(s.Plugins.Where(p => !IsRoundPlugin(p.Name)).Select(p => (p.Name, p.Path)), !s.NoLight);
 
     public static bool IsRoundPlugin(string name) => name.Equals(PluginName, StringComparison.OrdinalIgnoreCase);
 

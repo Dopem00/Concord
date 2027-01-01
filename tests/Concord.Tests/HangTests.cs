@@ -7,9 +7,10 @@ namespace Concord.Tests;
 
 /// <summary>A houseCARL stand-in: this test program started with CONCORD_FAKE_HOUSECARL=mode (the tests point
 /// CONCORD_HOUSECARL at it). It answers initialize, then tools/call by mode: ok (writes to_file), hang (never answers,
-/// no CPU), busy (never answers, spins), close (exits), hang-first (hangs while the file CONCORD_FAKE_HOUSECARL_MARK is
-/// missing, which it then writes, so a second process answers), env (writes its HouseCarl__Mo2InstanceDir into that file,
-/// then answers as ok).</summary>
+/// no CPU; its process id goes into the mark file), chatty (as hang, but a line that is no answer 20 times a second, for a minute),
+/// held (refuses: MO2 has its profile file open), busy (never answers, spins), close (exits), hang-first (hangs while the file
+/// CONCORD_FAKE_HOUSECARL_MARK is missing, which it then writes, so a second process answers), env (writes its
+/// HouseCarl__Mo2InstanceDir into that file, then answers as ok).</summary>
 public static class FakeHouseCarl
 {
     public const string ModeVar = "CONCORD_FAKE_HOUSECARL";
@@ -56,8 +57,15 @@ public static class FakeHouseCarl
                 else { File.WriteAllText(mark, "1"); m = "hang"; }
             }
             Console.Error.WriteLine($"fake houseCARL: {method} -> {m}");
+            if (mode is "hang" or "chatty" or "held" && Environment.GetEnvironmentVariable(MarkVar) is { } asked) File.AppendAllText(asked, $"{Environment.ProcessId} ");
             switch (m)
             {
+                case "held":
+                    Answer(id, new JsonObject { ["isError"] = true, ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "error: the MO2 profile file 'plugins.txt' is held open by another process right now. Nothing was changed." }) });
+                    break;
+                case "chatty":
+                    for (var i = 0; i < 1200; i++) { Console.Out.WriteLine("""{"jsonrpc":"2.0","method":"notifications/message"}"""); Console.Out.Flush(); Thread.Sleep(50); }
+                    return 3;
                 case "list":
                     if (!List(id, msg!["params"]!["name"]!.GetValue<string>(), msg["params"]!["arguments"]!.AsObject())) return 3;
                     break;

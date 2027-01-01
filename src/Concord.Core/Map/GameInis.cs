@@ -25,8 +25,8 @@ public sealed record GameIniMention(string Mod, string File, string Key, string 
 
 public sealed class GameIniState
 {
-    /// <summary>Where the game reads Skyrim.ini / SkyrimPrefs.ini / SkyrimCustom.ini: the MO2 profile (local settings)
-    /// or Documents\My Games\Skyrim Special Edition.</summary>
+    /// <summary>Where the game reads Skyrim.ini / SkyrimPrefs.ini / SkyrimCustom.ini (Skyrim VR: SkyrimVR.ini / SkyrimPrefs.ini): the
+    /// MO2 profile (local settings) or Documents\My Games\Skyrim Special Edition (Skyrim VR).</summary>
     public string Folder { get; set; } = "";
     /// <summary>Every file read, in the order the game applies them, with what it is.</summary>
     public List<string> Files { get; set; } = [];
@@ -48,6 +48,11 @@ public static class GameInis
     };
     private static readonly Regex OverrideWords = new(@"overrid|replac|instead of|fall(s)? back|ignored|takes precedence", RegexOptions.IgnoreCase);
 
+    /// <summary>A line of [Bethesda.net], where the game keeps account numbers and names: none of it is shown. Only a switch is a setting
+    /// there: players turn the Creations platform off with "bEnablePlatform=0". key: with or without its section.</summary>
+    public static bool OfAccount(string? section, string? key, string? value) => "Bethesda.net".Equals(section, StringComparison.OrdinalIgnoreCase) &&
+        !(value is "0" or "1" && key?[(key.LastIndexOf('.') + 1)..] is ['b' or 'B', >= 'A' and <= 'Z', ..]);
+
     /// <summary>A Bethesda INI as the game reads it: sections and keys case-insensitive, the first copy of a key wins,
     /// a ';' starts a comment.</summary>
     public static List<(string Section, string Key, string Value, bool Duplicate)> Parse(string path)
@@ -68,7 +73,8 @@ public static class GameInis
             var key = line[..eq].Trim();
             var value = line[(eq + 1)..];
             if (value.IndexOf(';') is var sc and >= 0) value = value[..sc];
-            list.Add((section, key, value.Trim(), !seen.Add(section + "." + key)));
+            value = value.Trim();
+            list.Add((section, key, value.Length > 0 && (Extract.Secrets.Is(section + "." + key, value) || OfAccount(section, key, value)) ? Extract.Secrets.Mask : value, !seen.Add(section + "." + key)));
         }
         return list;
     }
@@ -78,7 +84,7 @@ public static class GameInis
         IniFile.Load(Path.Combine(profile.Path, "settings.ini")).Get("General", "LocalSettings") is "true";
 
     /// <summary>The folder of the INIs the game reads: the profile's, or the one in My Games.</summary>
-    public static string FolderOf(Mo2.Profile profile, string? myGames = null) => Local(profile) ? profile.Path : myGames ?? Util.UserFolders.MyGames();
+    public static string FolderOf(Mo2.Profile profile, string? myGames = null) => Local(profile) ? profile.Path : myGames ?? Util.UserFolders.MyGames(profile.Instance);
 
     /// <param name="myGames">Documents\My Games\Skyrim Special Edition elsewhere (--my-games); a profile with local
     /// settings keeps its own INIs.</param>
@@ -87,6 +93,7 @@ public static class GameInis
         var state = new GameIniState();
         var profile = ctx.Profile;
         var local = Local(profile);
+        var mainIni = profile.Instance.MainIni;
         state.Folder = FolderOf(profile, myGames);
         string? In(string folder, string name) => Directory.Exists(folder)
             ? Directory.EnumerateFiles(folder, "*.ini").FirstOrDefault(f => Path.GetFileName(f).Equals(name, StringComparison.OrdinalIgnoreCase))
@@ -109,8 +116,10 @@ public static class GameInis
 
         // the files in the order the game applies them; a plugin INI loads with its plugin
         var layers = new List<(string Label, string Path, string Kind)>();
-        if (In(state.Folder, "Skyrim.ini") is { } skyrim) layers.Add(("Skyrim.ini", skyrim, "main"));
-        if (In(state.Folder, "SkyrimCustom.ini") is { } custom) layers.Add(("SkyrimCustom.ini", custom, "custom"));
+        if (In(state.Folder, mainIni) is { } skyrim) layers.Add((mainIni, skyrim, "main"));
+        if (In(state.Folder, "SkyrimCustom.ini") is { } custom)
+            if (profile.Instance.MainInis.Contains("SkyrimCustom.ini")) layers.Add(("SkyrimCustom.ini", custom, "custom"));
+            else state.Findings.Add($"SkyrimCustom.ini is there too, but Mod Organizer names only {mainIni} and SkyrimPrefs.ini for this game: Concord leaves it out");
         foreach (var pl in ctx.Plugins.Where(p => p.Active))
         {
             var rel = Path.GetFileNameWithoutExtension(pl.Name) + ".ini";
@@ -121,14 +130,14 @@ public static class GameInis
         var prefsFile = In(state.Folder, "SkyrimPrefs.ini");
         if (prefsFile != null) layers.Add(("SkyrimPrefs.ini", prefsFile, "prefs"));
         // MO2 fills a local-settings profile's INIs from the game on its next start: none yet = a profile never started
-        if (local && In(state.Folder, "Skyrim.ini") == null && prefsFile == null)
+        if (local && In(state.Folder, mainIni) == null && prefsFile == null)
             state.Findings.Add("the profile uses its own INIs (LocalSettings=true) but has none yet - start the game once from MO2 " +
                                "with this profile (MO2 copies them in), or turn LocalSettings off in the profile's settings");
         // MO2 merges the enabled mods' INI Tweaks into the profile's initweaks.ini but never applies that file to the game
         // (MO2 issue #215, a leftover of MO1; Grok p384): not a layer, only said when it sets something
         if (In(profile.Path, "initweaks.ini") is { } tweaks && Parse(tweaks).Count(e => !e.Duplicate) is var tweaked and > 0)
             state.Findings.Add($"initweaks.ini (MO2 INI Tweaks) sets {tweaked} setting(s), but MO2 does not apply INI Tweaks to the game - " +
-                               "they are not in effect; set them in Skyrim.ini / SkyrimPrefs.ini instead");
+                               $"they are not in effect; set them in {mainIni} / SkyrimPrefs.ini instead");
         state.Files = layers.Select(l => $"{l.Label}: {l.Path}").ToList();
         if (prefsFile != null) foreach (var (s, k, _, _) in Parse(prefsFile)) prefsOwned.Add($"{s}.{k}");
 
@@ -178,7 +187,7 @@ public static class GameInis
             foreach (var v in values.Where(v => !v.Applies))
                 notes.Add($"{v.File} sets {v.Value}, but a plugin INI cannot change a SkyrimPrefs.ini setting - ignored");
             // Skyrim.ini / SkyrimCustom.ini hold a setting SkyrimPrefs.ini also sets: the SkyrimPrefs.ini value wins
-            if (owned && values.Any(v => v.File == "SkyrimPrefs.ini") && values.FirstOrDefault(v => v.File is "Skyrim.ini" or "SkyrimCustom.ini") is { } shadow &&
+            if (owned && values.Any(v => v.File == "SkyrimPrefs.ini") && values.FirstOrDefault(v => v.File == mainIni || v.File == "SkyrimCustom.ini") is { } shadow &&
                 !Same(values.First(v => v.File == "SkyrimPrefs.ini").Value, shadow.Value))
                 notes.Add($"{shadow.File} sets {shadow.Value}, but SkyrimPrefs.ini holds this setting ({values.First(v => v.File == "SkyrimPrefs.ini").Value}) - that value wins");
             if (values.Any(v => v.File == "SkyrimCustom.ini") && values.FirstOrDefault(v => v.File.Contains("plugin INI") && v.Applies) is { } pi &&
@@ -187,7 +196,7 @@ public static class GameInis
             var ms = mentions.GetValueOrDefault(id) ?? [];
             foreach (var m in ms.Where(m => m.Overrides))
                 notes.Add($"{m.Mod}: {m.File} [{m.Key}] = {m.Value} says it replaces this at run time");
-            state.Settings.Add(new GameIniSetting(section, key, GameState.Contains(id) || section.Equals("Bethesda.net", StringComparison.OrdinalIgnoreCase) ? null : winner?.Value,
+            state.Settings.Add(new GameIniSetting(section, key, GameState.Contains(id) || OfAccount(section, key, winner?.Value) ? null : winner?.Value,
                 winner?.File, owned, defaults.GetValueOrDefault(id), values, ms, notes));
         }
 
@@ -207,8 +216,8 @@ public static class GameInis
                 state.Findings.Add($"[{s.Section}] {s.Key}: {n}");
         foreach (var s in state.Settings.Where(s => s.Layers.Any(l => l.File.Contains("plugin INI") && l.Applies) && s.From?.Contains("plugin INI") == true &&
                                                     s.Layers.All(l => l.File != "SkyrimCustom.ini") &&   // with SkyrimCustom.ini too, the order is not documented (noted above)
-                                                    s.Layers.FirstOrDefault(l => l.File == "Skyrim.ini") is { } before && !Same(before.Value, s.Value!)))
-            state.Findings.Add($"[{s.Section}] {s.Key}: {s.From} changes the profile's {s.Layers.First(l => l.File == "Skyrim.ini").Value} to {s.Value}");
+                                                    s.Layers.FirstOrDefault(l => l.File == mainIni) is { } before && !Same(before.Value, s.Value!)))
+            state.Findings.Add($"[{s.Section}] {s.Key}: {s.From} changes the profile's {s.Layers.First(l => l.File == mainIni).Value} to {s.Value}");
         foreach (var s in state.Settings)
             foreach (var m in s.Mentions.Where(m => m.Overrides).DistinctBy(m => (m.Mod, m.Key)))
                 state.Findings.Add($"[{s.Section}] {s.Key}: {m.Mod} {m.File} [{m.Key}] = {m.Value} replaces it at run time - \"{m.Said}\"");
@@ -217,17 +226,18 @@ public static class GameInis
     }
 
     /// <summary>The settings sheet rows (stage S6): every game INI setting the profile or a plugin INI sets, filed under
-    /// the file that should hold it (SkyrimPrefs.ini for the settings it owns, else Skyrim.ini). The profile's own values
+    /// the file that should hold it (SkyrimPrefs.ini for the settings it owns, else the game's main INI). The profile's own values
     /// are the user's. Game-written state (account ids, the GPU name, counters) is left out.</summary>
     public static IEnumerable<SettingRow> Rows(MapContext ctx, GameIniState? state = null)
     {
         state ??= Read(ctx);
+        var mainIni = ctx.Profile.Instance.MainIni;
         foreach (var s in state.Settings)
         {
             if (s.Value == null || s.From == null) continue;
-            var file = s.PrefsOwned ? "SkyrimPrefs.ini" : "Skyrim.ini";
+            var file = s.PrefsOwned ? "SkyrimPrefs.ini" : mainIni;
             // the user's own value: the profile's, unless it is just the game's default
-            var user = s.Layers.LastOrDefault(l => l.Applies && l.File is "Skyrim.ini" or "SkyrimCustom.ini" or "SkyrimPrefs.ini");
+            var user = s.Layers.LastOrDefault(l => l.Applies && (l.File == mainIni || l.File is "SkyrimCustom.ini" or "SkyrimPrefs.ini"));
             if (user != null && s.Default != null && Same(user.Value, s.Default)) user = null;
             var notes = new List<string>(s.Notes);
             foreach (var m in s.Mentions.Where(m => !m.Overrides).Take(3)) notes.Add($"{m.Mod} {m.File} [{m.Key}] mentions it");

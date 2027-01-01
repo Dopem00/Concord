@@ -1,4 +1,4 @@
-// The three ways to give Concord a helper program (tooldrop_1224; the owner, 24 Dec: "really clearly tell people to just
+// The three ways to give Concord a helper program (the owner, 24 Dec: "really clearly tell people to just
 // drag and drop its helper programs ... or point concord to their installation folders"). Get ready, Settings and Your
 // tools draw the same box in the same order:
 //   1  Install it for me (only a program on Concord's fixed list, row.get) or, for the others, the program's own page
@@ -31,12 +31,12 @@ window.Concord = window.Concord || {};
   const size = (n) => n >= 1048576 ? `${Math.round(n / 1048576)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
   const host = (u) => { try { return new URL(u).hostname; } catch { return u; } };
 
-  // houseCARL's own setup program is for AI apps. Said in full-size text, before the three ways (LEAD_NOTE_1)
+  // houseCARL's own setup program is for AI apps. Said in full-size text, before the three ways
   const setupNote = (mode) => mode === "ai"
     ? `<div class="b-hcnote" data-part="hc-note"><b>You use an AI app: houseCARL-Setup.exe is your way.</b> It adds houseCARL to your AI app. Then show Concord its folder below. If you want houseCARL for Concord alone, drop the zip here.</div>`
     : `<div class="b-hcnote" data-part="hc-note"><b>Do not run houseCARL-Setup.exe. It is only for AI apps.</b> Drop the zip here, Concord does the rest.<div>No AI needed: Concord starts it itself. You do not need its setup program.</div></div>`;
 
-  // the .NET a program needs (row.runtime, setup --json), a line of its own (LEAD_NOTE_2). own: Concord lends it the .NET
+  // the .NET a program needs (row.runtime, setup --json), a line of its own. own: Concord lends it the .NET
   // it brings; found: Windows has it; missing: where to get it and what to pick there
   function runtimeLine(rt, mode) {
     if (!rt) return "";

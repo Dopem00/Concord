@@ -20,11 +20,15 @@ public sealed class XfixLoadOrder
 
     public const ulong None = ulong.MaxValue;
 
+    /// <summary>The game takes light plugins (Skyrim VR: only with Skyrim VR ESL Support).</summary>
+    public bool TakesLight { get; private init; } = true;
+
     /// <summary>names in load order with the file that wins each; a plugin whose file is missing is left out (its
     /// dependents see it as an unloaded master).</summary>
-    public static XfixLoadOrder Build(IEnumerable<(string Name, string Path)> plugins)
+    /// <param name="takesLight">false: this game does not take light plugins, each one has a full number (VirtualData.TakesLight)</param>
+    public static XfixLoadOrder Build(IEnumerable<(string Name, string Path)> plugins, bool takesLight = true)
     {
-        var lo = new XfixLoadOrder();
+        var lo = new XfixLoadOrder { TakesLight = takesLight };
         var list = plugins.Where(p => File.Exists(p.Path)).ToList();
         var headers = new List<(string Name, string Path, EspHeader H)>();
         foreach (var (name, path) in list)
@@ -39,7 +43,7 @@ public sealed class XfixLoadOrder
         for (var i = 0; i < headers.Count; i++)
         {
             var (name, path, h) = headers[i];
-            var isLight = h.Light || Path.GetExtension(name).Equals(".esl", StringComparison.OrdinalIgnoreCase);
+            var isLight = takesLight && (h.Light || Path.GetExtension(name).Equals(".esl", StringComparison.OrdinalIgnoreCase));
             var prefix = isLight ? 0xFE000000u | (uint)light++ << 12 : (uint)full++ << 24;
             var masters = h.Masters.Select(m => lo._byName.TryGetValue(m, out var mi) && mi < i ? mi : -1).ToArray();
             lo.Plugins.Add(new XPlugin(i, name, path, h.Masters, masters, isLight, prefix));
@@ -164,12 +168,12 @@ public sealed class XfixLoadOrder
         }
     }
 
-    /// <summary>The five base masters and every Creation Club plugin (cc*.esl / cc*.esm) plus _ResourcePack.esl: what
+    /// <summary>The five base masters, Skyrim VR's own one and every Creation Club plugin (cc*.esl / cc*.esm) plus _ResourcePack.esl: what
     /// Duke's Missing Assets calls official.</summary>
     public static bool IsOfficial(string name)
     {
         var nm = name.ToLowerInvariant();
-        return nm is "skyrim.esm" or "update.esm" or "dawnguard.esm" or "hearthfires.esm" or "dragonborn.esm" or "_resourcepack.esl" ||
+        return nm is "skyrim.esm" or "update.esm" or "dawnguard.esm" or "hearthfires.esm" or "dragonborn.esm" or "skyrimvr.esm" or "_resourcepack.esl" ||
                nm.StartsWith("cc", StringComparison.Ordinal) && (nm.Contains(".esl") || nm.Contains(".esm"));
     }
 }

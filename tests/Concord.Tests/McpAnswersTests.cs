@@ -182,8 +182,8 @@ public static class McpAnswersTests
         Assert.True(lost.Contains("concord_scan action=lost") && !lost.Contains("wontstart"), "lost script settings are not a start problem: " + lost);
         var light = McpServer.Shape("Next: Open Plugin check, then IDs in light plugins.\n", "concord_health", null, null);
         Assert.True(light.Contains("concord_scan action=lightid") && !light.Contains("wontstart"), "nor are IDs in light plugins: " + light);
-        foreach (var preview in new[] { "  2 to write again, 0 to take out. Do it: concord patches refresh --apply  (MO2 and the game closed)\n", "  do it: concord patches undo 20261225-1 --apply\n" })
-            Assert.Contains("My Concord patches", McpServer.Shape(preview, "concord_patches", null, null), "the write is the player's");
+        foreach (var (preview, here) in new[] { ("  2 to write again, 0 to take out. Do it: concord patches refresh --apply  (MO2 and the game closed)\n", "concord_steward action=patches args=[refresh] apply=true"), ("  do it: concord patches undo 20261225-1 --apply\n", "concord_steward action=patches args=[undo, ID] apply=true") })
+            foreach (var say in new[] { here, "the player's yes", "My Concord patches" }) Assert.Contains(say, McpServer.Shape(preview, "concord_patches", null, null), "the way for an AI app");
         Assert.Contains("apply=true; it needs the player's yes", McpServer.Shape("  run it: the same command with --apply (MO2 and the game closed).\n", "concord_mo2", null, null), "a preview's next step");
         Assert.Contains("concord_workspace action=init instance=", McpServer.Shape("error: no workspace: run 'concord init --instance DIR' first\n", "concord_status", null, null), "the first step");
         Assert.Contains("concord_release action=\"mo2 set\"", McpServer.Shape("  concord mo2 set --plugin \"A.esp\" --off\n", "concord_fixit", null, null), "Fix it's step");

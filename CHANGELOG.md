@@ -1,5 +1,71 @@
 # Changelog
 
+## 0.2.5 - January 2027
+
+This version brings repairs. The most important one is about passwords that mods keep in their settings. Please read that part if you shared a file that Concord wrote, or if you use Concord with an AI app.
+
+### Passwords and keys
+
+**Is this about you?** Yes, if you shared a file that Concord 0.2.4 or older wrote, or if you used it with an AI app. If not, you only need the update.
+
+- **What was wrong.** Some mods keep a password or a key in their settings. (A key is a long code for an online service, for example for voices.) Concord 0.2.4 and older hid only some of them. The others could be in its reports, its history, the file from "Save my settings as a file" and its answers to an AI app. Concord itself does not send your settings anywhere.
+- **Did you share such a file?** Look through it. Is a password or a key in it? Then change that password, or make a new key. Deleting the file is not enough.
+- **Did you use Concord with an AI app?** The app may have read a password or a key too. If you want to be sure, change it.
+- **What is better now.** Concord hides many more of them: in the window, on the command line, in reports and in answers to your AI app. It also knows words for a password in other languages, and the form of many keys. You see `<secret>` or the word "Hidden" in their place. Most hotkeys stay visible. Sometimes Concord hides a hotkey or another normal setting by mistake. Then change it in the mod's own menu. If you compare your settings with somebody else's file, Concord leaves their passwords out too. It can still miss one: a password in a setting with an ordinary name looks like any other word. So look through a file before you share it.
+- **After the update, run one check.** Concord then reads every mod again, so this check takes longer. Concord tells you why in one line. You can stop it, and Concord goes on later where it stopped. The page All settings stays empty until you press "Read them now" on that page.
+- **Your old files stay as they are.** They are in the folder Concord inside your MO2 instance folder. When Concord shows an old entry from there, for example on the page History, it hides the passwords it knows. The file itself still has them. Your own notes stay as you typed them. "Start fresh" in Settings moves the old reports of the open profile into the Recycle Bin. Concord's copies of your game logs and its list of past checks go with them. You see first what goes and what stays. Do you have more than one profile? Do it for each one. Backups, the history for Undo and your own answers can stay, so look there too.
+- **Concord does not change a hidden setting.** Change it in the mod's own menu or in its file. If an AI app tries it, Concord refuses before it asks you. In rare cases 0.2.4 and older wrote `<secret>` into a mod's settings file in place of the password. Does a mod no longer accept your password? Open its settings file. If you find `<secret>` there, type your password in its place. Did you change a password with Concord 0.2.4? You can still undo that, but not in SkyrimNet's own files: use SkyrimNet's dashboard there.
+- **Full copies hold everything.** Backups, kept game logs and settings files in Concord's own mods are exact copies. Do not share them without a look.
+- **For SkyrimNet users.** Concord does not open SkyrimNet's files with keys any more. In 0.2.4 and older, a report made on the command line or for an AI app could hold such a key. Did you share one of these reports? Then make a new key. If you only use the window, this is not about you.
+
+### What was repaired
+
+- **Concord tells you what it could not check.** Some answers said "ready", "fine", "up to date" or "0" although Concord had not looked or could not read a file. Where we found that, it now says so.
+- **Saves, Updates, Plugin check and the health check** say "fine" only about things Concord has read. Before, a newer save that Concord could not read was passed over.
+- **SKSE plugins.** When Concord cannot find your game version, it no longer says that all SKSE plugins fit.
+- **Crash fixes.** When Concord finds no folder for crash logs, it no longer says that a crash fix has worked.
+- **"Patches you already have", found and repaired by Piranha91.** With only one Mod Organizer list on the PC the answer was "0", as if other lists had been searched. Now Concord says that it searched no other list, and how to name one.
+- **IDs and plugin slots with Creations.** The game loads its own Creations right after its five master files. Concord did not always count them there, so the IDs for the console and the number of used slots could be too low. Now it counts them.
+- **SKSE in a mod's Root folder (Root Builder), by Piranha91.** Concord finds it now. Before, it did not know the SKSE version of such a list.
+- **Skyrim Special Edition and Skyrim VR on one PC, by Piranha91.** Concord reads the logs of the game your list is for, not simply the newest ones.
+- **Settings of SKSE plugins.** On a long list, many of them were missing on the page All settings. Now Concord reads them all.
+- **The switch for the Creations platform (`bEnablePlatform`)** is on the page All settings now, and you can change it there. Before, Concord left it out together with the account numbers beside it.
+- **Updates.** Concord does not call an update safe any more when its author writes that the file is for another version of the game, or that you need a new game. On the page Updates it then no longer says "No risk found", and you see what the author wrote. Concord can miss such a note, so read the page before you install an update. Concord keeps what Nexus said for up to a day, so right after the update an old answer can still be there.
+- **A file the author replaced.** Sometimes an author puts a changed file with the same name and the same number in the place of the old one. Before, Concord said "Nothing to do". Now the page Updates lists this mod under "Check by hand", with the date and the reason. It can still miss one. Concord can't see what changed in the file, so look at the mod page.
+- **Stop.** It now also works while houseCARL keeps answering, and while Concord waits for Mod Organizer. Before, you had to wait until that was over.
+- **Closing the window** the moment a check starts no longer makes the next start run the same step twice.
+- **Undo.** When you undo a setting or a hotkey, Concord checks its saved copy first. It does not put a damaged copy back. It sets only the old value again, if it knows it.
+- **Textures.** The report now names damaged texture files. Before, Concord counted them with a wrong size.
+- **No Mod Organizer found?** The setup now says in its first sentence that Concord works with Mod Organizer 2 only.
+
+### For the command line and AI apps
+
+- **`launch-check`** said READY while a master (a plugin that another plugin needs) was missing or SKSE did not fit. Now it says so, and it says NOT SURE when it could not look.
+- **`which`, `assets`, `papyrus lint` and `updates plan`** say when a mod name does not exist or a mod is switched off. Before, the answer was "0".
+- **`saves --compare`** says which save is missing or cannot be read.
+- **`init`** works again on the list you used last. Before, Concord refused it.
+- **An AI app** can no longer choose any folder on your PC for the saved Nexus pages and the crash history. They stay in Concord's own folders.
+- **A setting changed through an AI app.** Concord's question now shows the old value, the new value and the file, and it warns you when a hotkey is in use already.
+- **A repair through an AI app** is refused before Concord asks you when the app uses a word Concord does not know. Before, some repairs left that word out, so after your yes Concord could write something else than the AI app had asked for.
+- **`logs keep`** names the logs it copies in which it sees a password or a key. It does not name logs that another check has kept already.
+- **Concord's own error report** leaves out the value you typed for a setting.
+- **Concord Capture (only in the source on GitHub), repaired by Piranha91.** When Mod Organizer closed, it could leave an error in Mod Organizer's log.
+
+### What is new
+
+- **My Concord patches checks three more kinds.** This page shows which patches Concord made for you no longer fit. It now also checks dark face files Concord copied, recipe lines for SPID, KID and SkyPatcher, and patches for a plugin update. When a mod update makes one of them out of date, Refresh writes it again. When it is not needed any more, Refresh takes it out. It does all of them or none, and one Undo brings everything back. A file you edited stays as it is. Where Concord cannot know, it says "not checked" and changes nothing. That can be so for patches made before 0.2.5.
+- **An AI app can refresh and undo these patches too.** Concord asks you first, each time. Before a refresh it names the patches.
+- **Skyrim VR lists, made by Piranha91. Thank you!** Concord knows a Skyrim VR list when it sees one. It finds SKSEVR and reads the VR Address Library, SkyrimVR.ini and the logs in the folder "Skyrim VR" in My Games. "Skyrim won't start" runs its eight checks on a VR list too. Concord knows the VR versions of some common mods, such as SkyUI VR, and counts them as there when another mod asks for the normal one. It warns you before an SKSE plugin update that does not mention VR. Light plugins need the mod Skyrim VR ESL Support there. Without it, Concord counts each of them as a full plugin and says so. Concord does not read SkyrimCustom.ini on VR, and says so when you have one. Concord Companion, which changes mod settings in the running game, is not made for VR.
+- **For SkyrimNet users:** you can now change SkyrimNet's hotkeys on the page All settings too. Before, that page sent you to the page Hotkeys. If something else changed the file after you did, Undo tells you and asks once more.
+
+### Not tried yet
+
+- Skyrim VR: Piranha91 tried their version on a real VR list, reading only. We changed a few things since then and have no VR list, so nobody has tried the final version on one yet. A VR game that really does not start was not tried.
+- The new kinds in My Concord patches: tried on made-up lists only. Nobody has looked at a refreshed face in the game yet.
+- Passwords: tried with made-up settings files only. We opened no real key files for it.
+- Concord Capture: tried with a small test program, not with a real Mod Organizer.
+- Still open from 0.2.4 and older: the points under "Not tried yet" of 0.2.4 in the changelog.
+
 ## 0.2.4 - December 2026
 
 ### What is new
@@ -426,7 +492,8 @@ What was fixed:
   where it is known, where it is kept, and how it can be changed: **Change here** (Concord writes the file), **Import in
   the game** (Concord writes the file the mod's own menu imports, and names the button to press), **Requires Concord
   Companion** (the value is in the save), or **In a file, not proven** (nothing shows that the game reads a change there).
-  "Why?" gives the reason. Passwords and keys are neither shown nor changed.
+  "Why?" gives the reason. Concord hides the passwords and keys it knows by their name or shape, and does not change them.
+  It can miss one.
 - **Change a setting** (`concord settings change ID --value V [--apply]`, `changes`, `undo`, `reapply`): a preview
   first, then a copy in the mod Concord - Settings, or the game INI itself with a backup. MO2 and the game must be
   closed. Every change has a History line and an undo. When a mod's update brings a new file, Concord says so and makes
@@ -2564,7 +2631,7 @@ MCP smoke were skipped (they read the MO2 profile live).
 - New job `alternate_start`; proposed jobs (`new:<id>`) in maps become the job once it exists.
 - Archived voice files are checked too; Settings Loader files give MCM options their live values; renames are also
   found by Nexus page; hotkey contexts; deferred answers listed where they are needed; status per stage.
-- Secrets are also masked by the shape of their value (provider key formats).
+- Secrets are also masked by the shape of their value (provider key formats), when the whole value is the key.
 - Faster: all commands 238 s -> 185 s on the test list (facts, the DLL native scan, map status, extract).
 - `live` stops at once when the game runs but the companion did not start in that session.
 - Release: README, LICENSE, THIRD-PARTY-NOTICES, `publish.ps1 -Package` (a zip without the .NET runtime).

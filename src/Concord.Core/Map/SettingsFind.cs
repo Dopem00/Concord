@@ -23,7 +23,11 @@ public sealed record SettingCopy(string File, string? Value, bool Wins, string? 
 /// the game gets, From = where it comes from. Target = what 'settings set' patches: a Data path (config, mcmhelper,
 /// storageutil, a plugin INI), the full path of a profile INI (gameini), or the EditorID (gmst / glob).</summary>
 public sealed record SettingMatch(string Source, string Id, string Owner, string? Effective, string? From, string? Default,
-    List<SettingCopy> Copies, string? Help, string Target, string Format, string Key, int Score);
+    List<SettingCopy> Copies, string? Help, string Target, string Format, string Key, int Score)
+{
+    /// <summary>What a menu calls it: "Your password" can stand over a plain name.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public string? Label { get; init; }
+}
 
 public sealed class SettingsFindResult
 {
@@ -84,7 +88,7 @@ public static class SettingsFind
         {
             try
             {
-                if (!p.Loose) return null;
+                if (!p.Loose || SnFiles.ClosedFile(p.FullPath)) return null;
                 var fi = new FileInfo(p.FullPath);
                 if (!fi.Exists || fi.Length > MaxJson) return null;
                 // a file of SkyrimNet that holds a password or a key: no value of it is shown
@@ -124,7 +128,7 @@ public static class SettingsFind
             var noCatalog = 0;
             Parallel.ForEach(mods, rec =>
             {
-                var cat = Json.ReadOnly<ModCatalog>(Path.Combine(ws.CatalogDir, rec.Name, rec.EffectiveFingerprint + ".json"),
+                var cat = ModCatalog.Stored(Path.Combine(ws.CatalogDir, rec.Name, rec.EffectiveFingerprint + ".json"),
                     nameof(ModCatalog.Configs), nameof(ModCatalog.McmMenus));
                 if (cat == null) { Interlocked.Increment(ref noCatalog); return; }
                 if (Want("config"))
@@ -134,7 +138,7 @@ public static class SettingsFind
                         {
                             var sc = Score(k.Key, query, exact);
                             if (sc < 0 || !c.Wins) continue; // the losing copies come in under the winner below
-                            all.Add(ConfigMatch("config", rec.Name, c.Path, c.Format, k, sc, v, KeysOf));
+                            all.Add(ConfigMatch("config", rec.Name, c.Path, c.Format, k, sc, v, KeysOf, profile.Instance.MainIni));
                         }
                 foreach (var m in cat.McmMenus)
                     foreach (var o in m.Options.Where(o => o.Kind is not ("header" or "text" or "empty")))
@@ -223,7 +227,7 @@ public static class SettingsFind
     private static string Short(string s) => (s.Length > 160 ? s[..160] + "…" : s).Replace("\r", " ").Replace("\n", " ");
 
     private static SettingMatch ConfigMatch(string source, string mod, string rel, string format, ConfigKey k, int score, VirtualData v,
-        Func<Provider, string, List<ConfigKey>?> keysOf)
+        Func<Provider, string, List<ConfigKey>?> keysOf, string mainIni)
     {
         var provs = v.Files.TryGetValue(Paths.Norm(rel), out var l) ? l : [];
         var win = provs.Count > 0 ? provs[^1] : null;
@@ -234,7 +238,7 @@ public static class SettingsFind
         var eff = win != null ? copies[^1].Value : k.Value;
         var help = k.Help != null ? Short(k.Help) : null;
         if (!rel.Contains('/') && format == "ini")
-            help = "a plugin INI (Data root): the game reads it with its plugin, after Skyrim.ini, and it cannot change a SkyrimPrefs.ini " +
+            help = "a plugin INI (Data root): the game reads it with its plugin, after " + mainIni + ", and it cannot change a SkyrimPrefs.ini " +
                    "setting - the gameini row shows what the engine uses" + (help != null ? ". " + help : "");
         return new SettingMatch(source, k.Key, mod, eff, win != null ? Label(win, rel) : mod, copies.FirstOrDefault()?.Value, copies,
             help, rel, format, k.Key, score);
@@ -251,6 +255,7 @@ public static class SettingsFind
             foreach (var p in provs)
             {
                 var val = keysOf(p, "ini")?.FirstOrDefault(x => x.Key.Equals(key, StringComparison.OrdinalIgnoreCase))?.Value;
+                if (val is { Length: > 0 } && o.Text != null && Secrets.Is(o.Text, val)) val = Secrets.Mask;
                 copies.Add(new SettingCopy(Label(p, user), val, false));
                 if (val != null && ReferenceEquals(p, provs[^1])) { eff = val; from = Label(p, user); }
             }
@@ -258,7 +263,7 @@ public static class SettingsFind
         var help = $"menu '{m.Name}'{(o.Page != null ? $", page '{o.Page}'" : "")}: \"{o.Text}\"" +
                    (o.Min != null || o.Max != null ? $", range {o.Min}-{o.Max}" : "") + (o.Choices is { Count: > 0 } ch ? $", choices {string.Join(" / ", ch.Take(8))}" : "") +
                    (o.Help != null ? $". Help: {Short(o.Help)}" : "");
-        return new SettingMatch("mcmhelper", o.Id ?? key, mod, eff, from, o.Default, copies, help, user, "ini", key, score);
+        return new SettingMatch("mcmhelper", o.Id ?? key, mod, eff, from, o.Default, copies, help, user, "ini", key, score) { Label = o.Text };
     }
 
     /// <summary>The game INI layers (GameInis.Read, the same resolution as 'report gameini'), with each label's full path.</summary>

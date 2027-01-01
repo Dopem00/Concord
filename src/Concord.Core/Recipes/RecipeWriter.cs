@@ -55,9 +55,10 @@ public sealed class RecipePlan
 /// was new), what it did.</summary>
 public sealed record RecipeWritten(string Rel, string Action, string? Hash, string? Backup, string? OldHash);
 
-/// <summary>One apply, kept for undo.</summary>
+/// <summary>One apply, kept for undo. SpecText: the recipe file as it was, so "My Concord patches" can plan it again later (null
+/// before 0.2.5).</summary>
 public sealed record RecipeJournal(string Id, string When, string Mod, string ModDir, bool CreatedDir, bool CreatedMeta, List<RecipeWritten> Files,
-    string? LedgerId = null, string? Outcome = null);
+    string? LedgerId = null, string? Outcome = null, string? SpecText = null, bool AllowOverwrite = false);
 
 /// <summary>The recipe writer (DESIGN §51 writing half, item 2): a spec file of recipes -> SPID / KID / SkyPatcher lines in
 /// one Concord-owned file per mod and tool, inside Concord's own MO2 mod folder (default "Concord - Recipes"). Plan is the
@@ -138,7 +139,7 @@ public static class RecipeWriter
         if (v.Winner(SkyPatcherIni) is { Loose: true } w && File.Exists(w.FullPath))
         {
             ini = new(StringComparer.OrdinalIgnoreCase);
-            foreach (var raw in File.ReadAllLines(w.FullPath))
+            foreach (var raw in File.ReadAllLines(SkyrimNet.SnFiles.Openable(w.FullPath)))
             {
                 var line = raw.Trim();
                 if (line.Length == 0 || line[0] is ';' or '#' or '[') continue;
@@ -269,6 +270,7 @@ public static class RecipeWriter
 
     private static RecipeFile Target(string rel, string tool, string? text, List<string> ids, VirtualData v, string modDir, ISet<string> ours, bool allowOverwrite)
     {
+        if (Extract.Secrets.IsMask(text)) throw new InvalidDataException(Extract.Secrets.MaskWish);
         var f = new RecipeFile { Rel = rel, Tool = tool, New = text, NewHash = text == null ? null : HashOf(Encoding.UTF8.GetBytes(text)), Ids = ids };
         var target = Paths.Under(modDir, rel) ?? throw new InvalidDataException($"a recipe file leaves the mod folder: {rel}");
         if (File.Exists(target))
@@ -276,7 +278,7 @@ public static class RecipeWriter
             f.Old = File.ReadAllText(target);
             f.OldHash = HashOf(File.ReadAllBytes(target));
         }
-        f.Diff = Diff(f.Old, f.New);
+        f.Diff = Diff(f.Old, f.New).Select(l => Extract.Secrets.Hide(l)).ToList();
         // who wins this path in the game: another mod, the game's Data or MO2's overwrite folder over Concord's folder
         var others = v.Files.TryGetValue(Paths.Norm(rel), out var provs)
             ? provs.Where(p => !p.Layer.Equals(Path.GetFileName(modDir), StringComparison.OrdinalIgnoreCase)).ToList() : [];
@@ -338,11 +340,12 @@ public static class RecipeWriter
         RefuseWhileRunning(running, "written");
         if (plan.ToWrite == 0) throw new InvalidOperationException("nothing to write: every file is as the plan wants it already, or blocked");
         var id = Path.GetFileNameWithoutExtension(journalFile);
+        var spec = SpecOf(plan);
         var createdDir = !Directory.Exists(plan.ModDir);
         Directory.CreateDirectory(plan.ModDir);
         var meta = Path.Combine(plan.ModDir, "meta.ini");
         var createdMeta = !File.Exists(meta);
-        var j = new RecipeJournal(id, now.ToString("s"), plan.Mod, plan.ModDir, createdDir, createdMeta, []);
+        var j = new RecipeJournal(id, now.ToString("s"), plan.Mod, plan.ModDir, createdDir, createdMeta, [], SpecText: spec, AllowOverwrite: plan.AllowOverwrite);
         Json.Write(journalFile, j);
         if (createdMeta)
             AtomicFile.WriteAllText(meta, "[General]\nmodid=0\nversion=" + now.ToString("yyyy.MM.dd", CultureInfo.InvariantCulture) + "\ninstalled=true\n" +
@@ -385,6 +388,10 @@ public static class RecipeWriter
         Json.Write(journalFile, j);
         return j;
     }
+
+    /// <summary>The recipe file the plan was made from; null when it is not that file any more.</summary>
+    private static string? SpecOf(RecipePlan plan) =>
+        File.Exists(plan.Spec) && HashOf(File.ReadAllBytes(plan.Spec)) == plan.SpecHash ? File.ReadAllText(plan.Spec) : null;
 
     /// <summary>The file as written: its hash, and its recipe lines equal to the plan's and each of the grammar's shape.</summary>
     private static string? ReadBack(RecipePlan plan, RecipeFile f, string target)

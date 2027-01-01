@@ -95,7 +95,8 @@ public static class McmDumps
 
     private static JsonObject? ReadAny(string file)
     {
-        try { return JsonNode.Parse(File.ReadAllText(file)) as JsonObject; }
+        // Concord 0.2.4 and older kept the answers with the passwords in them
+        try { return JsonNode.Parse(File.ReadAllText(file)) is JsonObject o ? Companion.Hidden(o) : null; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 

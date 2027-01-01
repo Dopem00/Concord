@@ -56,7 +56,7 @@ public static class ToolDropTests
         One(ToolDrop.Resolve(parent, "resaver"), "resaver", cli, "one folder up (the program one level down)");
         var deep = Temp.Dir("deep");
         var two = Touch(Path.Combine(deep, "a", "b", "resaverpp-cli.exe"));
-        One(ToolDrop.Resolve(deep, "resaver"), "resaver", two, "two folders down (tooldrop_1224)");
+        One(ToolDrop.Resolve(deep, "resaver"), "resaver", two, "two folders down");
         var far = Temp.Dir("far");
         Touch(Path.Combine(far, "1", "2", "3", "4", "5", "6", "7", "resaverpp-cli.exe"));
         Assert.Contains("found no resaverpp-cli.exe", Refused(ToolDrop.Resolve(far, "resaver"), "seven folders down"), "a bounded search");
@@ -178,7 +178,7 @@ public static class ToolDropTests
         One(ToolDrop.Resolve(root, null), "housecarl", hc, "the nearest one");
     }
 
-    /// <summary>houseCARL-Setup.exe is for AI apps and is never run (LEAD_NOTE_1): the program in its folder counts, else
+    /// <summary>houseCARL-Setup.exe is for AI apps and is never run: the program in its folder counts, else
     /// the words say what to do.</summary>
     [Test]
     public static void TheSetupProgramIsNeverRun()
@@ -347,13 +347,12 @@ public static class ToolDropTests
 
     /// <summary>End to end with the real concord.exe and a throwaway LOCALAPPDATA: the drop goes through the host to
     /// `concord tools set`, and `concord tools --json` (what the command line and the AI apps read) then names the
-    /// program. The owner's real ReSaverPP folder (read only) when this PC has it, else a made-up one.</summary>
+    /// program. The folder is made up: a test never reaches a real program.</summary>
     [Test]
     public static async Task ADropReachesTheCliSetting()
     {
         if (BuiltConcord() is not { } concord) return;
-        const string real = @"C:\Modding\Tools\ReSaverPP";
-        var folder = File.Exists(Path.Combine(real, "resaverpp-cli.exe")) ? real : ReSaverFolder();
+        var folder = ReSaverFolder();
         var before = Environment.GetEnvironmentVariable("LOCALAPPDATA");
         var scratch = Temp.Dir("localappdata");
         Environment.SetEnvironmentVariable("LOCALAPPDATA", scratch);
@@ -378,14 +377,13 @@ public static class ToolDropTests
         finally { Environment.SetEnvironmentVariable("LOCALAPPDATA", before); }
     }
 
-    /// <summary>The owner's real folder (read only, when this PC has it): the drop's own code picks resaverpp-cli.exe.</summary>
+    /// <summary>A whole ReSaverPP folder: the drop's own code picks resaverpp-cli.exe.</summary>
     [Test]
-    public static void TheOwnersReSaverPPFolder()
+    public static void AReSaverPPFolderGivesItsCommandLineProgram()
     {
-        const string real = @"C:\Modding\Tools\ReSaverPP";
-        if (!File.Exists(Path.Combine(real, "resaverpp-cli.exe"))) return;
-        One(ToolDrop.Resolve(real, "resaver"), "resaver", Path.Combine(real, "resaverpp-cli.exe"), "the ReSaverPP folder on the ReSaver++ row");
-        One(ToolDrop.Resolve(real, null), "resaver", Path.Combine(real, "resaverpp-cli.exe"), "the ReSaverPP folder on the panel");
-        One(ToolDrop.Resolve(Path.Combine(real, "ReSaverPP.exe"), null), "resaver", Path.Combine(real, "resaverpp-cli.exe"), "ReSaverPP.exe on the panel");
+        var folder = ReSaverFolder();
+        One(ToolDrop.Resolve(folder, "resaver"), "resaver", Path.Combine(folder, "resaverpp-cli.exe"), "the ReSaverPP folder on the ReSaver++ row");
+        One(ToolDrop.Resolve(folder, null), "resaver", Path.Combine(folder, "resaverpp-cli.exe"), "the ReSaverPP folder on the panel");
+        One(ToolDrop.Resolve(Path.Combine(folder, "ReSaverPP.exe"), null), "resaver", Path.Combine(folder, "resaverpp-cli.exe"), "ReSaverPP.exe on the panel");
     }
 }

@@ -99,7 +99,7 @@ public sealed partial class HotkeyHomes
     {
         if (_userCopy.TryGetValue(rel, out var known)) return known;
         string? copy = null;
-        if (rel.EndsWith(".ini", StringComparison.Ordinal) && Default.IsMatch(rel) && Under(rel) is { Loose: true } p && File.Exists(p.FullPath))
+        if (rel.EndsWith(".ini", StringComparison.Ordinal) && Default.IsMatch(rel) && Under(rel) is { Loose: true } p && File.Exists(p.FullPath) && !SkyrimNet.SnFiles.ClosedFile(p.FullPath))
             copy = ExtractContext.ReadText(p).Split('\n').Take(60).Select(l => l.Trim()).Where(l => l.Length > 0 && l[0] is '#' or ';' && CopyNote.IsMatch(l))
                 .SelectMany(l => IniName.Matches(l).Select(m => m.Value.ToLowerInvariant())).Where(n => n != Path.GetFileName(rel)).Distinct().ToList() is [var one] ? rel[..(rel.LastIndexOf('/') + 1)] + one : null;
         return _userCopy[rel] = copy;
@@ -117,7 +117,7 @@ public sealed partial class HotkeyHomes
     /// <summary>What a file nobody has made yet starts from: the defaults it is a copy of; for keybinds.json an empty list,
     /// the way MCM Helper writes one.</summary>
     public byte[]? Seed(string rel) => rel == Keybinds ? Encoding.ASCII.GetBytes("{\n  \"version\": 1,\n  \"keybinds\": []\n}")
-        : DefaultsOf(rel) is { } d && Under(d) is { Loose: true } p ? File.ReadAllBytes(p.FullPath) : null;
+        : DefaultsOf(rel) is { } d && Under(d) is { Loose: true } p ? SkyrimNet.SnFiles.Bytes(p.FullPath) : null;
 
     /// <summary>One key can sit in a user file and in the defaults under it: the user file's row counts.</summary>
     private static List<HotkeyRow> OnePerKey(List<HotkeyRow> rows) =>

@@ -59,10 +59,14 @@ public sealed class HashCache
             return e.Hash;
         }
         Interlocked.Increment(ref Misses);
-        var h = Hashing.File(fullPath, size);
+        // a file for passwords or keys is not opened, not even for its hash: its size and time tell a change
+        var h = SkyrimNet.SnFiles.ClosedToHash(fullPath) ? Unseen + Hashing.Lines([$"{size} {mtime}"])[Unseen.Length..] : Hashing.File(fullPath, size);
         _map[fullPath] = new Entry(size, mtime, h) { Used = true };
         return h;
     }
+
+    /// <summary>In front of the mark of a file nobody opened: two such marks say nothing about being the same.</summary>
+    public const string Unseen = "closed:";
 
     /// <summary>Save only when this run hashed a file. For commands that look hashes up (plugins for a load-order key):
     /// on a 4,000-mod list the file has ~400k entries, and rewriting it unchanged cost ~2 s per command. Pruning waits

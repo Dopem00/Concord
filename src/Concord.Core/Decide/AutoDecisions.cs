@@ -246,6 +246,7 @@ public static class AutoDecisions
         {
             var file = SettingDecisions.FileFor(ws, sheet.Mod);
             var existing = Json.Read<SettingDecisionFile>(file);
+            var before = SettingDecisions.Stored(existing);
             var f = existing ?? new SettingDecisionFile { Mod = sheet.Mod, DecidedBy = "code (concord decide auto)" };
             int user = 0, logging = 0, defaults = 0, jobsOff = 0, chatter = 0, kept = 0, inert = 0;
             var switches = proven.GetValueOrDefault(sheet.Mod);
@@ -279,7 +280,7 @@ public static class AutoDecisions
                     f.Settings.Add(new SettingDecision
                     {
                         Id = r.Id, Value = "keep", Source = "user", Strength = "suggested",
-                        Reason = $"code: your own value ({r.User}{(r.UserFrom != null ? ", from " + r.UserFrom : "")}) stays (rule A3)",
+                        Reason = $"code: your own value ({Settings.SettingsPage.Shown(r, r.User)}{(r.UserFrom != null ? ", from " + r.UserFrom : "")}) stays (rule A3)",
                     });
                     user++;
                 }
@@ -322,7 +323,7 @@ public static class AutoDecisions
                 defaults = undecided;
             }
             if (user + logging + defaults + jobsOff + chatter + kept + inert == 0) continue;
-            var (errors, _, left) = SettingDecisions.Check(sheet, f, answers, jobIds);
+            var (errors, _, left) = SettingDecisions.Check(sheet, f, answers, jobIds, before);
             string? written = null;
             if (write && errors.Count == 0)
             {

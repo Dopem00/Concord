@@ -330,7 +330,8 @@ public static class UpdateDiff
         {
             if (!ra.TryGetValue(id, out var na)) continue;
             var what = new List<string>();
-            if (na.Default != nb.Default) what.Add($"default {na.Default ?? "-"} -> {nb.Default ?? "-"}");
+            // the rule for passwords is another one than in an older Concord: hidden then and shown now is no change of the mod
+            if (na.Default != nb.Default && !Secrets.IsMask(na.Default) && !Secrets.IsMask(nb.Default)) what.Add($"default {na.Default ?? "-"} -> {nb.Default ?? "-"}");
             if (na.Min != nb.Min || na.Max != nb.Max) what.Add($"range {na.Min}-{na.Max} -> {nb.Min}-{nb.Max}");
             if (!(na.Choices ?? []).SequenceEqual(nb.Choices ?? [])) what.Add("choices changed");
             if (na.Kind != nb.Kind) what.Add($"kind {na.Kind} -> {nb.Kind}");
@@ -341,10 +342,7 @@ public static class UpdateDiff
     private static Dictionary<string, SheetFile> ReadSheets(Workspace ws)
     {
         var d = new Dictionary<string, SheetFile>(StringComparer.OrdinalIgnoreCase);
-        var dir = Path.Combine(ws.StateDir, "sheets");
-        if (Directory.Exists(dir))
-            foreach (var f in Directory.GetFiles(dir, "*.json"))
-                if (Json.Read<SheetFile>(f) is { } s) d[s.Mod] = s;
+        foreach (var s in Sheets.AllStored(ws.StateDir)) d[s.Mod] = s;
         return d;
     }
 

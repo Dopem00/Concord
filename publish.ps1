@@ -24,14 +24,16 @@
 # The button for Mod Organizer is (mo2-plugin\concord, from companion-mo2\concord): `concord connect mo2` copies it.
 # -Desktop is kept for old command lines: the window is in the one download now, so it only says so.
 # -SelfContained is kept for old command lines: -Package has .NET inside now.
+# A package for the public is looked through for private names first (tools\check-names.ps1: CONCORD_PRIVATE_NAMES names a file
+# with the words). Without that file it is refused. -Private makes a package of your own without the look; its zip says so.
 # -DryRun prints the dotnet publish command lines and the zip path and stops: nothing is built, copied or removed.
 param([string]$Configuration = "Release", [switch]$Package, [switch]$Desktop, [switch]$RequireCompanion, [string]$BuildRoot = $env:CONCORD_BUILD_ROOT,
-    [switch]$SelfContained, [switch]$NoRuntime, [ValidateSet("win-x64", "win-x86", "win-arm64")][string]$Runtime = "win-x64", [switch]$DryRun)
+    [switch]$SelfContained, [switch]$NoRuntime, [switch]$Private, [ValidateSet("win-x64", "win-x86", "win-arm64")][string]$Runtime = "win-x64", [switch]$DryRun)
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 $dist = Join-Path $root "dist"
 $stage = Join-Path $root "obj\publish-stage"
-if (($SelfContained -or $NoRuntime) -and -not $Package) { throw "-SelfContained and -NoRuntime are about the package: pass them with -Package" }
+if (($SelfContained -or $NoRuntime -or $Private) -and -not $Package) { throw "-SelfContained, -NoRuntime and -Private are about the package: pass them with -Package" }
 if ($SelfContained -and $NoRuntime) { throw "-SelfContained (.NET inside) and -NoRuntime (without it) are opposites" }
 $mainArgs = @("publish", (Join-Path $root "src\Concord\Concord.csproj"), "-c", $Configuration, "-o", $stage, "-v", "q", "-nologo")
 # the package's two publishes: .NET inside, loose files (no single file) and English only, so one copy of .NET serves both
@@ -43,9 +45,10 @@ $desktopArgs = @("publish", (Join-Path $root "src\Concord.Desktop\Concord.Deskto
 if (-not $NoRuntime) { $desktopArgs += @("-p:PublishSingleFile=false") + $scArgs }
 $version = ([xml](Get-Content (Join-Path $root "src\Concord\Concord.csproj"))).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 $release = Join-Path $root "release"
-$zip = if ($NoRuntime) { Join-Path $release "small\Concord-$version.zip" }
-    elseif ($Runtime -eq "win-x64") { Join-Path $release "Concord-$version.zip" }
-    else { Join-Path $release "Concord-$version-$Runtime.zip" }
+$own = if ($Private) { "-private" } else { "" }
+$zip = if ($NoRuntime) { Join-Path $release "small\Concord-$version$own.zip" }
+    elseif ($Runtime -eq "win-x64") { Join-Path $release "Concord-$version$own.zip" }
+    else { Join-Path $release "Concord-$version-$Runtime$own.zip" }
 if ($DryRun) {
     Write-Output "dry run: nothing is built, copied or removed"
     Write-Output ("publish: dotnet " + ($mainArgs -join " "))
@@ -54,8 +57,12 @@ if ($DryRun) {
         if (-not $NoRuntime) { Write-Output ("publish: dotnet " + ($packArgs -join " ")) }
         Write-Output ("publish: dotnet " + ($desktopArgs -join " "))
         Write-Output "zip: $zip"
+        if (-not $Private) { Write-Output "names: tools\check-names.ps1 looks for the words of CONCORD_PRIVATE_NAMES, and without them there is no package" }
     }
     return
+}
+if ($Package -and -not $Private -and -not $env:CONCORD_PRIVACY_TERMS -and -not ($env:CONCORD_PRIVATE_NAMES -and (Test-Path -LiteralPath $env:CONCORD_PRIVATE_NAMES -PathType Leaf))) {
+    throw "a package for the public needs the list of private names: let CONCORD_PRIVATE_NAMES name a text file outside this repository, one word in each line. For a package of your own pass -Private"
 }
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 dotnet @mainArgs
@@ -100,6 +107,9 @@ if ($Package) {
     Get-ChildItem $pack -Recurse -File -Filter "*.pdb" | Remove-Item -Force
     Copy-Item (Join-Path $root "plugin") (Join-Path $pack "plugin") -Recurse
     foreach ($f in "README.md", "LICENSE", "NOTICE", "CHANGELOG.md", "THIRD-PARTY-NOTICES.md") { Copy-Item (Join-Path $root $f) $pack }
+    # docs\ is not in the zip: its README shows the pictures from GitHub
+    $readme = Join-Path $pack "README.md"
+    [IO.File]::WriteAllText($readme, [IO.File]::ReadAllText($readme).Replace("](docs/", "](https://raw.githubusercontent.com/Dopem00/Concord/main/docs/"))
     # the window: ConcordDesktop.exe beside concord.exe, and its readme (it needs the WebView2 Runtime, checked on start).
     # Its licence is the same GPL-3.0-or-later and its other parts are in THIRD-PARTY-NOTICES.md at the top.
     if (Test-Path $dstage) { Remove-Item -Recurse -Force $dstage }
@@ -175,6 +185,10 @@ if ($Package) {
     $check = Join-Path $root "tools\check-package.ps1"
     & $check $pack
     if ($LASTEXITCODE -ne 0) { throw "the package holds an archive (named above): nothing was zipped" }
+    if (-not $Private) {
+        & (Join-Path $root "tools\check-names.ps1") $pack -Configuration $Configuration
+        if ($LASTEXITCODE -ne 0) { throw "the look for private names did not pass (see above): nothing was zipped" }
+    }
     if (Test-Path $zip) { Remove-Item -Force $zip }
     # entry by entry with "/" separators: Windows PowerShell 5 (Compress-Archive, ZipFile) writes "\" into entry names,
     # which the zip format does not allow

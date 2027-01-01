@@ -21,7 +21,7 @@ public sealed class LoggingReport
     /// <summary>Papyrus logging as the game will run it: the INI files the game really loads (GameInis), nothing MO2 only
     /// lists (its INI Tweaks are never applied).</summary>
     public bool PapyrusLogging { get; set; }
-    /// <summary>The Skyrim.ini the game reads (the MO2 profile's with local settings, else My Games'): where the Papyrus
+    /// <summary>The Skyrim.ini (Skyrim VR: SkyrimVR.ini) the game reads (the MO2 profile's with local settings, else My Games'): where the Papyrus
     /// lines go.</summary>
     public string? IniFile { get; set; }
     /// <summary>A Papyrus setting set in a file that wins over Skyrim.ini (SkyrimCustom.ini, a plugin INI): key -> file.</summary>
@@ -76,8 +76,9 @@ public static class LoggingCheck
                 $"Both {string.Join(" and ", loggers.Select(l => $"{l.Item1} (mod {l.W!.Layer})"))} are ticked. Only one of them gets to write a crash log.",
                 Do: "Keep one: untick the other mod in Mod Organizer."));
         else r.Findings.Add(new("crash-logger", "ok", $"{loggers[0].Item1} is installed", $"From the mod {loggers[0].W!.Layer}."));
-        var skse = GameLogs.ReadSkse(place.MyGames);
-        var skseLog = new[] { "skse64.log", "sksevr.log" }.Select(f => Path.Combine(skseDir, f)).FirstOrDefault(File.Exists);
+        bool? vr = iniFile == null ? null : Path.GetFileName(iniFile).Equals("SkyrimVR.ini", StringComparison.OrdinalIgnoreCase);
+        var skse = GameLogs.ReadSkse(place.MyGames, vr);
+        var skseLog = GameLogs.SkseLog(place.MyGames, vr);
         // a file put in after that start is not the one SKSE's log speaks of
         var started = skseLog != null ? Deps.SkseDlls.Started(skseLog) : default;
         bool Newer(Provider w) => skseLog != null && w.Loose && File.Exists(w.FullPath) && (Stale(w.FullPath) ||
@@ -137,7 +138,7 @@ public static class LoggingCheck
 
         // 3. Papyrus logging: on only while hunting a script problem, read from the files the game really loads
         foreach (var (k, (_, from)) in papyrus)
-            if (!from.Equals("Skyrim.ini", StringComparison.OrdinalIgnoreCase)) r.PapyrusFrom[k] = from;
+            if (!from.Equals(Path.GetFileName(IniName(r)), StringComparison.OrdinalIgnoreCase)) r.PapyrusFrom[k] = from;
         r.PapyrusLogging = On(papyrus.GetValueOrDefault("bEnableLogging").Value);
         var heavy = PapyrusKeys.Skip(1).Where(k => On(papyrus.GetValueOrDefault(k).Value)).ToList();
         if (r.PapyrusLogging)
@@ -177,8 +178,11 @@ public static class LoggingCheck
             $"with the game closed, open {IniName(r)} and set these lines (add the ones that are not there):",
         };
         l.AddRange(Lines(on).Select(x => "    " + x));
+        // no launcher of the game makes it, so it may not be there
+        if (Path.GetFileName(IniName(r)).Equals("SkyrimVR.ini", StringComparison.OrdinalIgnoreCase) && !File.Exists(IniName(r)))
+            l.Add("that file is not there yet: make an empty text file with that name first");
         foreach (var (k, from) in r.PapyrusFrom.Where(x => PapyrusKeys.Contains(x.Key, StringComparer.OrdinalIgnoreCase)))
-            l.Add($"{k} is also set in {from}, which wins over Skyrim.ini: change it there too");
+            l.Add($"{k} is also set in {from}, which wins over {Path.GetFileName(IniName(r))}: change it there too");
         l.Add("Mod Organizer's INI Editor (Tools menu) opens the same file for this profile");
         l.Add("Concord does not change your INI files itself; Check again reads them again");
         return (l, null);

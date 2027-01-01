@@ -1,3 +1,4 @@
+using Concord.Core.Steward.Catalog;
 using Concord.Core.Util;
 using Concord.Core.Work;
 
@@ -7,13 +8,28 @@ namespace Concord.Cli;
 /// themselves; through this server the AI does, so a path that could land on any file is kept to where it belongs:
 /// release check out= inside the workspace or a folder it checks, as a new .md / .txt file or over an earlier report, mo2 lock= a *.lock file, library export to= inside the
 /// workspace or the MO2 instance folder, --out of catalog, author, patches, installs and plugin a new file or folder inside
-/// the workspace (review M1: patches --out wrote over an MO2 plugins.txt).</summary>
+/// the workspace (review M1: patches --out wrote over an MO2 plugins.txt). The folder of saved Nexus pages and the fix history of
+/// the crashes (--store, --catalog) are written too: only Concord's own or one inside the workspace.</summary>
 public static partial class McpServer
 {
+    private static readonly string[] PathOptions = ["--store", "--catalog", "--out", "--lock", "--to"];
+
     /// <summary>The refusal for a call whose report / lock / export path lies outside where it belongs; null when it is fine
     /// (or names no such path).</summary>
     internal static string? PathRefusal(string[] cmd, string? workspace)
     {
+        if (!cmd.Any(x => x.StartsWith("--", StringComparison.Ordinal) && PathOptions.Any(o => x.StartsWith(o, StringComparison.OrdinalIgnoreCase)))) return null;
+        // a folder is a workspace only when 'concord init' made it one: the AI names it, and any mod folder could stand there
+        WorkspaceConfig? config = null;
+        try { if (workspace is { Length: > 0 }) config = Json.Read<WorkspaceConfig>(Path.Combine(workspace, "workspace.json")); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or ArgumentException) { }
+        if (config?.Instance is not { Length: > 0 } instance) { workspace = null; instance = null; }
+        string? mods = null;
+        try { if (instance != null) mods = new Concord.Core.Mo2.Instance(instance).ModsDir; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException) { mods = Path.Combine(instance!, "mods"); }
+        bool InWorkspace(string p) => workspace != null && Inside(p, workspace) && !InMods(p);
+        bool InMods(string p) => mods != null && Inside(p, mods);
+
         string? Opt(string name)
         {
             // the last one, as the program reads it (review S2: mods=["--to", WORKSPACE] hid the real to=); --out=F counts too,
@@ -25,6 +41,17 @@ public static partial class McpServer
             }
             return null;
         }
+        // once only: a second one can be another option's value (--snapshot --store=inside), and then the program takes the first
+        if (cmd is ["catalog" or "author" or "patches" or "installs" or "plugin" or "library", ..] or ["crash", "loop", ..] or ["release", "check", ..] or ["mo2", ..])
+            foreach (var name in PathOptions)
+                if (cmd.Count(x => x.Equals(name, StringComparison.OrdinalIgnoreCase) || x.StartsWith(name + "=", StringComparison.OrdinalIgnoreCase)) > 1 &&
+                    !(name == "--to" && cmd[0] != "library"))
+                    return $"{name} is there twice, and only one of them can be looked at: one outside the workspace could hide behind the other, so nothing was done. Name it once.";
+        if (cmd is ["catalog" or "author" or "patches", ..] or ["crash", "loop", ..])
+            foreach (var name in new[] { "--store", "--catalog" })
+                if (Opt(name) is { Length: > 0 } store && !Inside(store, NexusCatalogLocation.Resolve()) && !InWorkspace(store))
+                    return $"{name} '{store}' is outside the workspace and Concord's own folder, so nothing was done. Leave {name} away. " +
+                           "The user can name any folder from the command line.";
         switch (cmd)
         {
             case ["release", "check", ..] when Opt("--out") is { Length: > 0 } outFile:
@@ -39,7 +66,7 @@ public static partial class McpServer
                        "written. Leave out= away (the report goes into the workspace's state folder) or name a file inside one of them.";
             }
             case ["catalog" or "author" or "patches" or "installs" or "plugin", ..] when Opt("--out") is { Length: > 0 } made:
-                return workspace is { Length: > 0 } && Inside(made, workspace)
+                return InWorkspace(made)
                     ? File.Exists(made) ? $"--out '{made}' exists already, so nothing was written. Name a new file." : null
                     : $"--out '{made}' is outside the workspace, so nothing was written. Name a new file or folder inside it" +
                       (workspace is { Length: > 0 } ? $" ({workspace})." : "; no workspace was found (concord init makes one).") +
@@ -52,17 +79,9 @@ public static partial class McpServer
             case ["library", "export", ..] or ["library", "decisions", "export", ..] when Opt("--to") is { Length: > 0 } to:
             {
                 var allowed = new List<string>();
-                if (workspace is { Length: > 0 })
-                {
-                    allowed.Add(workspace);
-                    try
-                    {
-                        if (Json.Read<WorkspaceConfig>(Path.Combine(workspace, "workspace.json"))?.Instance is { Length: > 0 } inst) allowed.Add(inst);
-                    }
-                    catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { }
-                }
-                if (allowed.Any(a => Inside(to, a))) return null;
-                return $"to= '{to}' is outside the workspace and the MO2 instance folder, so nothing was written. Leave to= away " +
+                if (workspace != null) allowed.AddRange([workspace, instance!]);
+                if (allowed.Any(a => Inside(to, a)) && !InMods(to)) return null;
+                return $"to= '{to}' is outside the workspace and the MO2 instance folder, or in its mods folder, so nothing was written. Leave to= away " +
                        "(the instance's own library) or name a folder inside one of them; the user can export anywhere from the command line.";
             }
             default:

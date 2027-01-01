@@ -92,6 +92,7 @@ public static partial class Program
             File.Delete(planFile);
             return 0;
         }
+        if (HalfRefreshed(ws) is { } half) return Fail(half);
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
         try
         {
@@ -156,6 +157,7 @@ public static partial class Program
             Console.WriteLine($"  run it: concord recipe undo {j.Id} --apply  (MO2 and the game closed)");
             return 0;
         }
+        if (HalfRefreshed(ws) is { } half) return Fail(half);
         try
         {
             var (undone, lines) = RecipeWriter.Undo(j, RunningNow());

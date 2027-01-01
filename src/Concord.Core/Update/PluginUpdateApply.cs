@@ -37,8 +37,22 @@ public sealed class PuSession
     public string? UndoLedgerId { get; set; }
     public string? Outcome { get; set; }
     public string? Kept { get; set; }
+    /// <summary>What the patch was made from besides our copy, for "My Concord patches" (null before 0.2.5, and for an update in
+    /// place): the new plugin's sha256, the old one and the FormID map with theirs, and whether the light flag was asked for.</summary>
+    public PuSource? From { get; set; }
     /// <summary>The Concord process at work on it, on record before anything is written and gone when it was done.</summary>
     public int? Writing { get; set; }
+}
+
+/// <summary>The files a patch was made from, as they were.</summary>
+public sealed class PuSource
+{
+    public string UpdateSha { get; set; } = "";
+    public string? Old { get; set; }
+    public string? OldSha { get; set; }
+    public string? Map { get; set; }
+    public string? MapSha { get; set; }
+    public bool Esl { get; set; }
 }
 
 /// <summary>The write half of the plugin update on the user's files: refused while MO2 or the game runs; our copy's file
@@ -70,7 +84,7 @@ public static class PluginUpdateApply
 
     private static void RefuseWhileRunning(ISet<string> running, string what)
     {
-        var busy = new[] { "SkyrimSE", "SkyrimVR", "SkyrimSELauncher", "skse64_loader", "ModOrganizer" }.Where(running.Contains).ToList();
+        var busy = new[] { "SkyrimSE", "SkyrimVR", "SkyrimSELauncher", "skse64_loader", "sksevr_loader", "ModOrganizer" }.Where(running.Contains).ToList();
         if (busy.Count > 0)
             throw new InvalidOperationException($"nothing {what}: {string.Join(", ", busy)} is running. Close MO2 and the game first: " +
                                                 "MO2 does not see a mod folder made while it runs, and the game holds the plugins.");
@@ -100,6 +114,11 @@ public static class PluginUpdateApply
         if (plan.Mode == "patch")
         {
             s.ModDir = Path.Combine(modsDir, PatchFolderFor(plan.Output, x.Ours.Name));
+            s.From = new PuSource
+            {
+                UpdateSha = Sha(x.New.Bytes), Old = x.Old?.Path, OldSha = x.Old == null ? null : Sha(x.Old.Bytes), Map = x.MapPath,
+                MapSha = x.MapPath == null ? null : Sha(File.ReadAllBytes(x.MapPath)), Esl = plan.Esl,
+            };
             if (Directory.Exists(s.ModDir)) throw new InvalidOperationException($"{s.ModDir} is there already: run the dry run again (it picks a new name)");
             s.Written = Path.Combine(s.ModDir, plan.Output);
         }

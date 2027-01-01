@@ -187,7 +187,7 @@ public static class CoSave
     }
 
     /// <summary>The saves folder of a profile: its own (MO2 LocalSaves=true) or the game's in My Games, under the
-    /// sLocalSavePath its Skyrim.ini sets (the profile's own INI with MO2 LocalSettings=true, else My Games').</summary>
+    /// sLocalSavePath its main INI sets (the profile's own INI with MO2 LocalSettings=true, else My Games').</summary>
     public static string SavesFolder(Mo2.Profile profile, string? myGames = null) => SavesPlace(profile, myGames).Folder;
 
     /// <summary>SavesFolder with the reason, for concord logs where.</summary>
@@ -196,14 +196,14 @@ public static class CoSave
         var settings = Path.Combine(profile.Path, "settings.ini");
         var ini = System.IO.File.Exists(settings) ? Mo2.IniFile.Load(settings) : null;
         if (ini?.Get("General", "LocalSaves") is "true") return (Path.Combine(profile.Path, "saves"), "the profile's own saves (MO2: this profile uses local saves)");
-        var games = myGames ?? GameLogs.DefaultMyGames();
+        var games = myGames ?? GameLogs.DefaultMyGames(profile.Instance);
         var localInis = ini?.Get("General", "LocalSettings") is "true";
-        var skyrimIni = Path.Combine(localInis ? profile.Path : games, "Skyrim.ini");
+        var skyrimIni = Path.Combine(localInis ? profile.Path : games, profile.Instance.MainIni);
         string? sub = null;
         try { if (System.IO.File.Exists(skyrimIni)) sub = Mo2.IniFile.Load(skyrimIni).Get("General", "sLocalSavePath")?.Trim().Trim('\\', '/'); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         return sub is { Length: > 0 } && !Path.IsPathRooted(sub) && !sub.Contains("..")
-            ? (Path.Combine(games, sub), $"sLocalSavePath={sub} in {(localInis ? "the profile's own Skyrim.ini" : "Skyrim.ini")}")
+            ? (Path.Combine(games, sub), $"sLocalSavePath={sub} in {(localInis ? "the profile's own " : "")}{profile.Instance.MainIni}")
             : (Path.Combine(games, "Saves"), "the game's saves folder in My Games");
     }
 

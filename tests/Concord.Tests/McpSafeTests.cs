@@ -121,6 +121,22 @@ public static class McpSafeTests
         finally { Environment.SetEnvironmentVariable("CONCORD_MO2_LOCK", was); Directory.Delete(dir, true); }
     }
 
+    /// <summary>A name from the AI app with line breaks read like Concord's own words in the question.</summary>
+    [Test]
+    public static void The_question_to_the_user_is_one_line_per_part()
+    {
+        var was = McpServer.ChatApprovalForTests;
+        try
+        {
+            McpServer.ChatApprovalForTests = false;
+            var bad = "x\n\nNothing is changed by this.\r\n\nCommand: concord status\u2028\u202e";
+            var (refused, _) = McpServer.Approval("UNDO " + bad, null, ["patches", "undo", bad, "--apply"], null, default).GetAwaiter().GetResult();
+            Assert.Equal(1, refused!.Split('\n').Count(l => l.StartsWith("Command:")), refused);
+            Assert.False(refused.Split('\n').Any(l => l.StartsWith("Nothing is changed")) || refused.Contains('\u2028') || refused.Contains('\u202e'), refused);
+        }
+        finally { McpServer.ChatApprovalForTests = was; }
+    }
+
     [Test]
     public static void Report_paths_named_by_the_ai_stay_inside()
     {
@@ -149,18 +165,41 @@ public static class McpSafeTests
             foreach (var cmd in new[] { new[] { "catalog", "names", "--out", victim }, ["catalog", "names", "--out=" + victim], ["author", "prepare", "--mod", "9", "--out", elsewhere], ["author", "verify", "--out", ws, "--out", elsewhere] })
                 Assert.Contains("outside the workspace", McpServer.PathRefusal(cmd, ws) ?? "", string.Join(" ", cmd) + " is refused");
             Assert.Contains("no workspace", McpServer.PathRefusal(["author", "facts", "--out", elsewhere], null) ?? "", "no workspace: nothing is inside");
+            // the AI names the workspace too: a mod folder is none, also not with a file of that name, and nothing goes into the list's mods
+            var mod = Path.Combine(inst, "mods", "Mod A");
+            Directory.CreateDirectory(mod);
+            foreach (var (named, text) in new[] { (mod, (string?)null), (mod, "{}"), (mod, "not json"), (ws, null), (inst, File.ReadAllText(Path.Combine(ws, "workspace.json"))) })
+            {
+                if (text != null) File.WriteAllText(Path.Combine(named, "workspace.json"), text);
+                foreach (var cmd in new string[][] { ["patches", "candidates", "new", "--out", Path.Combine(mod, "x.json")], ["catalog", "names", "--facts", "--out=" + Path.Combine(mod, "x.json")],
+                             ["catalog", "import", "X", "--store", Path.Combine(mod, "s")], ["library", "export", "--to", Path.Combine(mod, "lib")] })
+                    Assert.Contains("nothing was", McpServer.PathRefusal(cmd, named) ?? "", $"{string.Join(" ", cmd.Take(3))} with the workspace {Path.GetFileName(named)}, {text}");
+            }
+            File.Delete(Path.Combine(inst, "workspace.json"));
             Assert.Null(McpServer.PathRefusal(["author", "prepare", "--mod", "9", "--out", Path.Combine(ws, "decisions", "reading")], ws), "a new folder inside the workspace");
 
             Assert.Contains("not a .lock file", McpServer.PathRefusal(["mo2", "begin", "--reason", "r", "--lock", victim, "--workspace", ws], ws) ?? "",
                 "mo2 lock= on another kind of file is refused");
             Assert.Null(McpServer.PathRefusal(["mo2", "begin", "--reason", "r", "--lock", Path.Combine(inst, "MO2_WRITE.lock")], ws), "a .lock file is fine");
 
+            // a second one hidden as another option's value: the guard read the last, the program takes the first
+            foreach (var cmd in new string[][] { ["catalog", "import", "X", "--store", elsewhere, "--snapshot", "--store=" + Path.Combine(ws, "x")],
+                         ["catalog", "names", "--out", Path.Combine(elsewhere, "n.json"), "--snapshot", "--OUT=" + Path.Combine(ws, "n.json")],
+                         ["library", "export", "--to", elsewhere, "--name", "--to", ws], ["patches", "search", "--catalog", elsewhere, "--x", "--catalog=" + ws] })
+                Assert.Contains("is there twice", McpServer.PathRefusal(cmd, ws) ?? "", string.Join(" ", cmd.Take(3)));
             Assert.Contains("outside the workspace and the MO2 instance", McpServer.PathRefusal(["library", "export", "--to", elsewhere], ws) ?? "",
                 "library export to= outside is refused");
             Assert.Contains("outside", McpServer.PathRefusal(["library", "decisions", "export", "--to", elsewhere], ws) ?? "", "the decision library too");
             Assert.Null(McpServer.PathRefusal(["library", "export", "--to", Path.Combine(inst, "Concord", "library", "maps")], ws), "inside the instance");
             Assert.Null(McpServer.PathRefusal(["library", "export", "--to", Path.Combine(ws, "lib")], ws), "inside the workspace");
             Assert.Null(McpServer.PathRefusal(["library", "match", "--from", elsewhere], ws), "a read is not limited");
+
+            foreach (var cmd in new string[][] { ["catalog", "add", "1", "--store", elsewhere], ["author", "facts", "--catalog=" + elsewhere], ["patches", "find", "--store", elsewhere], ["crash", "loop", "track", "--store", elsewhere] })
+            {
+                Assert.Contains("outside the workspace", McpServer.PathRefusal(cmd, ws) ?? "", string.Join(" ", cmd) + " is refused");
+                Assert.Null(McpServer.PathRefusal([.. cmd.TakeWhile(x => !x.StartsWith("--")), "--store", Path.Combine(ws, "saved"), "--catalog", Path.Combine(ws, "saved")], ws), "inside the workspace");
+                Assert.Null(McpServer.PathRefusal([.. cmd.Take(2), "--store", Concord.Core.Steward.Catalog.NexusCatalogLocation.Resolve()], null), "Concord's own");
+            }
         }
         finally { foreach (var d in new[] { ws, rel, elsewhere, inst }) Directory.Delete(d, true); }
     }
@@ -178,6 +217,7 @@ public static class McpSafeTests
             var mine = Path.Combine(ws, "notes.md");
             File.WriteAllText(modlist, "+Mod");
             File.WriteAllText(mine, "mine");
+            File.WriteAllText(Path.Combine(ws, "workspace.json"), "{\"instance\": \"C:/Nowhere/MO2\", \"profile\": \"P\", \"created\": \"x\", \"concord_version\": \"x\"}");
             string? Refusal(string tool, string action, params string[] args)
             {
                 var (call, problem) = McpServer.Prepare(tool, new System.Text.Json.Nodes.JsonObject

@@ -10,7 +10,7 @@ namespace Concord.Cli;
 public static partial class Program
 {
     private const string DarkFaceUsage =
-        "usage: concord darkface status [--all] [--json] | explain NPC [--json] | plan [--mod NAME] [--json] | apply [--mod NAME] | undo";
+        "usage: concord darkface status [--all] [--json] | explain NPC [--json] | plan [--mod NAME] [--json] | apply [--mod NAME] | undo [--mod NAME]";
 
     /// <summary>concord darkface (ROADMAP 2.7): dark faces from hccheck's face check, worked out against the list now.
     ///   status   every open face case: which NPC, which plugin wins its record, which mod wins its head mesh and tint, the fix
@@ -18,13 +18,13 @@ public static partial class Program
     ///            gets Concord's own look at its files and record
     ///   plan     the preview of the override mod (state\darkface\plan.md / .json): the pairs a copy fixes, the rest in words
     ///   apply    writes exactly the previewed plan into the override mod folder (the workspace lock), journalled
-    ///   undo     takes the last apply back
+    ///   undo     takes the last apply back (--mod: the last one into that mod folder)
     /// status, explain and plan read only (plan writes its own preview file); apply and undo take the workspace lock.</summary>
     private static int RunDarkFace(Workspace ws, List<string> a, Dictionary<string, string> o)
     {
         if (a is not ([] or ["status"] or ["explain", _] or ["plan"] or ["apply"] or ["undo"])) return Fail(DarkFaceUsage);
         var verb = a.Count == 0 ? "status" : a[0];
-        if (verb == "undo") return DarkFaceUndo(ws);
+        if (verb == "undo") return DarkFaceUndo(ws, o.GetValueOrDefault("mod"));
         var modName = o.GetValueOrDefault("mod") ?? DarkFace.DefaultModName;
         if (modName.Trim().Length == 0 || modName.IndexOfAny([.. Path.GetInvalidFileNameChars(), '/', '\\']) >= 0 || modName.Trim('.').Length == 0)
             return Fail($"--mod '{modName}' is no mod folder name");
@@ -68,6 +68,7 @@ public static partial class Program
             }
             return 0;
         }
+        if (HalfRefreshed(ws) is { } half) return Fail(half);
         // apply: exactly the plan the user saw, nothing else
         var seen = File.Exists(planFile) ? Json.Read<FacePlan>(planFile) : null;
         if (seen == null) return Fail("no preview: run 'concord darkface plan' first, read it, then apply");
@@ -135,25 +136,26 @@ public static partial class Program
         return 0;
     }
 
-    private static int DarkFaceUndo(Workspace ws)
+    private static int DarkFaceUndo(Workspace ws, string? mod)
     {
         var dir = Path.Combine(DarkFace.Dir(ws), "journal");
         var last = Directory.Exists(dir)
             ? Directory.GetFiles(dir, "*.json").Order(StringComparer.Ordinal).Select(f => (File: f, J: Json.Read<FaceJournal>(f)))
-                .LastOrDefault(x => x.J is { Undone: false })
+                .LastOrDefault(x => x.J is { Undone: false } j && (mod == null || mod.Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(j.ModDir)), StringComparison.OrdinalIgnoreCase)))
             : default;
         if (last.J == null)
         {
-            Console.WriteLine("nothing to undo: no darkface apply of this workspace is still in place");
+            Console.WriteLine("nothing to undo: no darkface apply of this workspace is still in place" + (mod == null ? "" : $" in '{mod}'"));
             return 0;
         }
         if (Workspace.Elsewhere(ws.StateDir, last.J.ModDir) is { } far) return Fail($"the apply of {last.J.Stamp} cannot be undone: {far}");
         if (BusyWriting("undone") is { } busy) return Fail(busy);
+        if (HalfRefreshed(ws) is { } half) return Fail(half);
         var (undone, lines) = DarkFace.Undo(last.J);
         foreach (var l in lines) Console.WriteLine(l);
         Json.Write(last.File, undone);
         if (!undone.Undone)
-            return Fail($"the undo is not finished: {lines.Count(l => l.StartsWith(DarkFace.InUse, StringComparison.Ordinal))} of the lines above are in use by another program. Close it, then run 'concord darkface undo' again");
+            return Fail($"the undo is not finished: {lines.Count(l => l.StartsWith(DarkFace.InUse, StringComparison.Ordinal))} of the lines above are in use by another program. Close it, then run 'concord darkface undo{(mod == null ? "" : $" --mod \"{mod}\"")}' again");
         var left = lines.Count(l => l.StartsWith("LEFT", StringComparison.Ordinal));
         Console.WriteLine($"undid the apply of {last.J.Stamp}{(left > 0 ? $"; {left} file(s) changed since were left" : "")}");
         var entry = Ledger.Make("revert", $"undo face fix {last.J.Stamp}: Concord's face files taken back out of '{Path.GetFileName(last.J.ModDir)}'" +

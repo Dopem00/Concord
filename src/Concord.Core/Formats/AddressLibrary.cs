@@ -9,6 +9,7 @@ namespace Concord.Core.Formats;
 ///          stored, high nibble: how the offset is stored; bit 3 = delta in pointer-size units)
 ///   5      versionlib-*.bin (AE 1.7.99+): a 96-byte header (i32 format, u32 version[4], char name[64], i32 pointerSize,
 ///          i32 dataFormat, i32 count), then u32 offset[count] indexed by id (0 = no such id)
+///   0      version-1-4-15-0.csv (VR Address Library for SKSEVR): text CSV ("id,offset", then "<count>,<version>", then "<decimal_id>,<hex_rva>")
 /// Ported from SKSE Address Tools (addrlib.py, GPL-3.0, same author line as Concord).</summary>
 public sealed class AddressLibrary
 {
@@ -55,13 +56,49 @@ public sealed class AddressLibrary
     public static AddressLibrary Parse(byte[] b, string name = "")
     {
         if (b.Length < 8) throw new InvalidDataException($"{name}: too short for an Address Library database");
+        // by its name only: text inside a .bin is a damaged file for the game, so it is one here
+        if (name.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)) return ParseCsv(b, name);
         var format = BinaryPrimitives.ReadInt32LittleEndian(b);
         return format switch
         {
             5 => ParseV5(b, name),
             1 or 2 => ParsePacked(b, name, format),
-            _ => throw new InvalidDataException($"{name}: Address Library format {format} is not one Concord reads (1, 2, 5)"),
+            _ => throw new InvalidDataException($"{name}: Address Library format {format} is not one Concord reads (1, 2, 5, csv)"),
         };
+    }
+
+    /// <summary>VR Address Library for SKSEVR CSV (CommonLibVR REL::IDDatabase::load_csv): header "id,offset", metadata row
+    /// "&lt;count&gt;,&lt;version&gt;", then count rows of "&lt;decimal_id&gt;,&lt;hex_rva&gt;".</summary>
+    private static AddressLibrary ParseCsv(byte[] b, string name)
+    {
+        using var sr = new StreamReader(new MemoryStream(b, writable: false), System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        var header = sr.ReadLine()?.Trim();
+        if (!string.Equals(header, "id,offset", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"{name}: expected VR Address Library header 'id,offset'");
+        var meta = sr.ReadLine()?.Trim();
+        var metaParts = meta?.Split(',', 2);
+        if (metaParts is not { Length: 2 } || !int.TryParse(metaParts[0].Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var expected) || expected < 0)
+            throw new InvalidDataException($"{name}: bad VR Address Library metadata row '{meta}'");
+        var version = metaParts[1].Trim();
+        // the shortest row ("1,0" and a line end) is 4 bytes: a damaged count must not ask for gigabytes
+        var map = new Dictionary<ulong, uint>(Math.Min(expected, b.Length / 4));
+        var count = 0;
+        while (sr.ReadLine() is { } raw)
+        {
+            var line = raw.Trim();
+            if (line.Length == 0) continue;
+            var p = line.Split(',', 2);
+            if (p.Length != 2 ||
+                !ulong.TryParse(p[0].Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) ||
+                !uint.TryParse(p[1].Trim(), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var rva))
+                throw new InvalidDataException($"{name}: bad VR Address Library row '{line}'");
+            if (++count > expected)
+                throw new InvalidDataException($"{name}: VR Address Library {version} exceeds declared {expected} entries");
+            map[id] = rva;
+        }
+        if (count != expected)
+            throw new InvalidDataException($"{name}: VR Address Library {version} has {count} entries, expected {expected}");
+        return new AddressLibrary(0, version, map);
     }
 
     private static AddressLibrary ParseV5(byte[] b, string name)
@@ -135,10 +172,11 @@ public sealed class AddressLibrary
         return new AddressLibrary(format, version, map);
     }
 
-    /// <summary>The database file name a runtime reads ("1.7.104.0" -> versionlib-1-7-104-0.bin; 1.5.x -> version-*.bin).</summary>
+    /// <summary>The database file name a runtime reads ("1.7.104.0" -> versionlib-1-7-104-0.bin; 1.5.x -> version-*.bin; 1.4.x VR -> version-*.csv).</summary>
     public static string FileName(string runtime)
     {
         var v = string.Join("-", runtime.Split('.').Concat(["0", "0", "0", "0"]).Take(4));
+        if (runtime.StartsWith("1.4.", StringComparison.Ordinal)) return $"version-{v}.csv";
         return runtime.StartsWith("1.5.", StringComparison.Ordinal) ? $"version-{v}.bin" : $"versionlib-{v}.bin";
     }
 }

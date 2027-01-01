@@ -39,17 +39,19 @@
   // what the last start proves about the plugins that fit
   const proof = (m) => m.loaded ? `SKSE's log of your last start says ${m.loaded >= m.fine ? (m.fine === 1 ? "it was loaded" : "all of them were loaded") : `${n(m.loaded)} of them ${m.loaded === 1 ? "was" : "were"} loaded`}.` : "";
 
-  // no SkyrimSE.exe where Mod Organizer says the game is, and no log of SKSE that names it: nothing can be judged
+  // no SkyrimSE.exe or SkyrimVR.exe where Mod Organizer says the game is, and no log of SKSE that names it: nothing can be judged
   const NO_GAME = "Concord did not find your game version, so it cannot say which SKSE plugins fit.";
-  const GAME_FOLDER = "There is no SkyrimSE.exe in the game folder Concord looked in. Check in Mod Organizer's settings that the game folder is the right one, then press Check again.";
+  const GAME_FOLDER = "There is no SkyrimSE.exe (Skyrim VR: SkyrimVR.exe) in the game folder Concord looked in. Check in Mod Organizer's settings that the game folder is the right one, then press Check again.";
   const versions = (d) => `${d.runtime ? ` (${esc(d.runtime)})` : ""}`;
+  // the setup check's own name for it: SKSE64, or SKSEVR on a Skyrim VR list
+  const skseName = (m) => esc((m.skse && m.skse.name) || "SKSE64");
   const skseFoot = (d) => d.skse ? `SKSE ${esc(d.skse)}` : "";
 
   function tile(m) {
     const base = { id: "dlls", icon: "&#x2699;", title: "SKSE plugins", href: "#card/dlls", level: m.level, cmd: "dlls" };
     if (m.state === "error") return Object.assign(base, { big: "Concord's SKSE plugin notes could not be read.", small: "Open the card for what happened and Try again." });
     if (m.state === "empty") return Object.assign(base, { big: "Not checked yet.", small: "Check now judges every SKSE plugin against your game version." });
-    if (m.state === "gone") return Object.assign(base, { badgeText: "Needs SKSE", big: "SKSE is not installed for this game, so no SKSE plugin loads.", small: "Install SKSE64 for your game version first. Then Check again says which plugins will work.", foot: "SKSE: skse.silverlock.org", go: "Open" });
+    if (m.state === "gone") return Object.assign(base, { badgeText: "Needs SKSE", big: "SKSE is not installed for this game, so no SKSE plugin loads.", small: `Install ${skseName(m)} for your game version first. Then Check again says which plugins will work.`, foot: "SKSE: skse.silverlock.org", go: "Open" });
     const first = m.bad.find((x) => fixOf(x)), lib = (m.d.known_fixes || [])[0];
     if (!m.bad.length && !m.fine) return Object.assign(base, { badgeText: "None here", big: `No SKSE plugins in this list${m.d.runtime ? ` (game ${esc(m.d.runtime)})` : ""}.`, foot: skseFoot(m.d) });
     if (!m.d.runtime) return Object.assign(base, { big: NO_GAME, small: m.bad.some((x) => x.why === OLD_BLIND) ? "Press Check again. An older Concord made this check." : GAME_FOLDER, foot: skseFoot(m.d) });
@@ -93,7 +95,7 @@
     const frame = (body, wwd) => ui.detailFrame(Object.assign({ title: "SKSE plugins", plan: "dlls", report: "state\\skse-dlls.md", cmd: "dlls", body }, wwd || {}));
     if (m.state === "error") return frame(ui.errorPanel(C.errors.explain(m.error), { card: "dlls" }));
     if (m.state === "empty") return frame(ui.emptyState({ title: "Not checked yet", body: "Concord has not judged this list's SKSE plugins yet. Check now reads each plugin's version data and SKSE's log of your last start.", action: { label: "Check now", action: "check", card: "dlls" }, cmd: "dlls" }));
-    if (m.state === "gone") return frame(ui.emptyState({ title: "SKSE is not installed", body: `Concord did not find SKSE (the Skyrim Script Extender) for your game. Without it no SKSE plugin loads, so there is nothing to judge yet. Install SKSE64 for your game version, then press Check again.${m.skse.detail ? `<br><span class="small muted">What Concord looked for: ${esc(m.skse.detail)}</span>` : ""}` }));
+    if (m.state === "gone") return frame(ui.emptyState({ title: "SKSE is not installed", body: `Concord did not find SKSE (the Skyrim Script Extender) for your game. Without it no SKSE plugin loads, so there is nothing to judge yet. Install ${skseName(m)} for your game version, then press Check again.${m.skse.detail ? `<br><span class="small muted">What Concord looked for: ${esc(m.skse.detail)}</span>` : ""}` }));
     const d = m.d;
     const WWD = {
       what: `<p>Every SKSE plugin (.dll) in your list, judged by SKSE's own rules against your game${versions(d)} and SKSE${d.skse ? ` (${esc(d.skse)})` : ""}.</p>`,

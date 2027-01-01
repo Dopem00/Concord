@@ -134,13 +134,13 @@ public static partial class McpServer
     private static readonly (string, string, string, bool)[] GroupProps =
     [
         ("detail", "summary|full", "summary (default) ~1,500; full 20,000", false),
-        ("background", "boolean", "Run as a job (see jobs)", false),
+        ("background", "boolean", "Run as a job", false),
         ("confirm", "string", "The token a refusal printed, after the user's yes", false),
         ("topic", "string", "help: an action", false),
     ];
 
     /// <summary>The groups with a write outside the workspace (OutsideWrite): only they list confirm.</summary>
-    private static readonly string[] Confirming = ["concord_decisions", "concord_ship", "concord_update", "concord_release", "concord_logs"];
+    private static readonly string[] Confirming = ["concord_decisions", "concord_ship", "concord_update", "concord_release", "concord_logs", "concord_steward"];
 
     /// <summary>Short descriptions for arguments several commands of a group share; each command's own text: action=help.</summary>
     private static readonly Dictionary<string, string> Shared = new()
@@ -156,7 +156,7 @@ public static partial class McpServer
         ["all"] = "Every mod or item instead of named ones.",
         ["full"] = "No size cap.",
         ["force"] = "Read everything again.",
-        ["apply"] = "Write the result (default: preview).",
+        ["apply"] = "Write it (default: preview).",
         ["dry_run"] = "Check or count only, write nothing.",
         ["note"] = "A note to store with it.",
         ["skse_logs"] = "SKSE log folder, when not the default.",

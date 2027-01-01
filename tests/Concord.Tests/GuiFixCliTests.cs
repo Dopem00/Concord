@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Concord.Core.HouseCarl;
 using Concord.Core.Mo2;
 using Concord.Core.Verify;
 using Concord.Core.Vfs;
@@ -194,35 +195,86 @@ public static class GuiFixCliTests
         Assert.Equal("Num8", Concord.Core.Decide.Hotkeys.Name(72), "a DirectX key keeps its name");
     }
 
-    /// <summary>no-AI S2 13: Stop took 11 s during the plugin check (a houseCARL wait looked at the cancel file every 2 s,
-    /// then each houseCARL process got 3 s to close). Now a stop ends a waiting call and its process within about a second.</summary>
-    [Test]
-    public static void A_stop_ends_a_houseCARL_wait_at_once()
+    /// <summary>A stop while houseCARL (the stand-in in mode) works on a question. Waited: how long Concord meant to wait from the
+    /// stop on, in milliseconds; Asked: the process of each question; Again: what Concord said about asking once more.</summary>
+    private static (Exception? Caught, int Waited, List<int> Asked, List<string> Again) StopDuring(string mode)
     {
-        double seconds = 0;
         Exception? caught = null;
-        FakeHouseCarl.With("hang", 300, dir =>
+        var waited = 0;
+        List<int> asked = [];
+        List<string> again = [];
+        FakeHouseCarl.With(mode, 300, dir =>
         {
-            var cancel = Path.Combine(dir, "cancel");
-            var was = Concord.Core.Util.Cancel.File;
-            Concord.Core.Util.Cancel.File = cancel;
-            Concord.Core.Util.Cancel.Reset();
-            Concord.Core.HouseCarl.HouseCarlClient? hc = null;
-            var writer = Task.Run(async () => { await Task.Delay(1500); File.WriteAllText(cancel, ""); });
-            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var (cancel, mark) = (Path.Combine(dir, "cancel"), Path.Combine(dir, "mark"));
+            var (file, waits, retried) = (Cancel.File, HouseCarlClient.Waits, HouseCarlClient.Retried);
+            HouseCarlClient? hc = null;
             try
             {
-                try { Concord.Core.HouseCarl.HouseCarlClient.CallFresh(ref hc, "housecarl_check", new JsonObject(), TimeSpan.FromMinutes(5), "part 1 of 1"); }
+                Cancel.File = cancel;
+                Cancel.Reset();
+                HouseCarlClient.Retried = again.Add;
+                // the stop comes while Concord waits for the answer: houseCARL has the question, and a wait begins
+                HouseCarlClient.Waits = ms =>
+                {
+                    if (new FileInfo(mark) is not { Exists: true, Length: > 0 }) return;
+                    if (!File.Exists(cancel)) File.WriteAllText(cancel, "");
+                    waited += ms;
+                };
+                try { HouseCarlClient.CallFresh(ref hc, "housecarl_check", new JsonObject(), TimeSpan.FromMinutes(1), "part 1 of 1"); }
                 finally { hc?.Dispose(); }
             }
             catch (Exception e) { caught = e; }
-            seconds = sw.Elapsed.TotalSeconds - 1.5;
-            writer.Wait();
-            Concord.Core.Util.Cancel.File = was;
-            Concord.Core.Util.Cancel.Reset();
+            finally
+            {
+                (Cancel.File, HouseCarlClient.Waits, HouseCarlClient.Retried) = (file, waits, retried);
+                Cancel.Reset();
+            }
+            asked = [.. (File.Exists(mark) ? File.ReadAllText(mark) : "").Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse)];
         });
-        Assert.True(Concord.Core.Util.Cancel.Find(caught) != null, "stopped: " + caught);
-        Assert.True(seconds < 2.0, $"within 2 s of the stop (took {seconds:0.0} s)");
+        return (caught, waited, asked, again);
+    }
+
+    /// <summary>The process has ended. A full PC may take its time to end it, a houseCARL left behind never does.</summary>
+    private static bool Ended(int pid)
+    {
+        try { using var p = System.Diagnostics.Process.GetProcessById(pid); return p.WaitForExit(60_000); }
+        catch (ArgumentException) { return true; }
+    }
+
+    /// <summary>no-AI S2 13: Stop took 11 s during the plugin check (a houseCARL wait looked at the cancel file every 2 s,
+    /// then each houseCARL process got 3 s to close). Now a stop ends a waiting call and its process within about a second.
+    /// Counted is how long Concord waits by its own choice, not the clock: a full PC made the same stop take 2.4 to 14.2 s.</summary>
+    [Test]
+    public static void A_stop_ends_a_houseCARL_wait_at_once()
+    {
+        var (caught, waited, asked, again) = StopDuring("hang");
+        Assert.True(Cancel.Find(caught) != null, "stopped: " + caught);
+        Assert.True(waited is > 0 and <= 1500, $"about a second of waiting after the stop, not the whole wait for the answer ({waited} ms)");
+        Assert.Equal(1, asked.Count, "houseCARL is not asked a second time");
+        Assert.Equal(0, again.Count, "and nothing is said of a second try: " + string.Join(" | ", again));
+        Assert.True(Ended(asked[0]), "no houseCARL is left behind");
+    }
+
+    /// <summary>The stop was looked at only when houseCARL was silent for half a second: one that keeps talking could not be
+    /// stopped.</summary>
+    [Test]
+    public static void A_stop_ends_a_houseCARL_that_keeps_talking()
+    {
+        var (caught, _, asked, _) = StopDuring("chatty");
+        Assert.True(Cancel.Find(caught) != null, "stopped: " + caught);
+        Assert.Equal(1, asked.Count, "houseCARL is not asked a second time");
+        Assert.True(Ended(asked[0]), "no houseCARL is left behind");
+    }
+
+    /// <summary>While MO2 holds its files open Concord waits 5 and then 15 s before it asks again: a stop was not looked for meanwhile.</summary>
+    [Test]
+    public static void A_stop_ends_the_wait_for_MO2s_files()
+    {
+        var (caught, waited, asked, _) = StopDuring("held");
+        Assert.True(Cancel.Find(caught) != null, "stopped: " + caught);
+        Assert.True(waited is > 0 and <= 2000, $"not after the whole wait ({waited} ms)");
+        Assert.Equal(1, asked.Count, "houseCARL is not asked a second time");
+        Assert.True(Ended(asked[0]), "no houseCARL is left behind");
     }
 
     /// <summary>no-AI S2 11: the first-check step had no "Your list: N mods" line and fell back to "several minutes the

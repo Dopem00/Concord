@@ -23,8 +23,8 @@ public sealed class DeadKeysResult
     public List<string> Notes { get; set; } = [];
 }
 
-/// <summary>'concord deadkeys [MOD...]': settings keys nothing reads - the method of the hand sweeps (acct2
-/// two of the author's dead-code sweeps) as code. Keys: StorageUtil JSON settings (SKSE\Plugins\StorageUtilData\**
+/// <summary>'concord deadkeys [MOD...]': settings keys nothing reads - the method of two hand sweeps
+/// as code. Keys: StorageUtil JSON settings (SKSE\Plugins\StorageUtilData\**
 /// settings / config JSON; a JsonUtil type group "int" / "float" / "string" ... is not part of the key) and, with
 /// configs, the mods' INI / TOML settings. Readers, list-wide: every winning script's string table; the owning mod's SKSE
 /// DLLs (ASCII and UTF-16 strings); the owning mod's other text (JSON, YAML, prompts, INI) and every SkyrimNet prompt /
@@ -71,7 +71,7 @@ public static class DeadKeys
         if (configs)
             foreach (var rec in inv.ModsByName.Values.Where(m => InScope(m.Name)))
             {
-                var cat = Json.Read<ModCatalog>(Path.Combine(ws.CatalogDir, rec.Name, rec.EffectiveFingerprint + ".json"));
+                var cat = ModCatalog.Stored(Path.Combine(ws.CatalogDir, rec.Name, rec.EffectiveFingerprint + ".json"));
                 foreach (var c in cat?.Configs.Where(c => c.Wins && c.Keys != null && c.Format is "ini" or "toml" && !c.Path.StartsWith("mcm/settings/") &&
                                                           (c.Role == null || c.Role == "settings")) ?? [])
                     foreach (var k in c.Keys!)
@@ -112,7 +112,7 @@ public static class DeadKeys
                 else if (ext is ".json" or ".yaml" or ".yml" or ".prompt" or ".ini" or ".toml" or ".txt" && len < 4 * 1024 * 1024 &&
                          !keys.Any(k => k.File.Equals(rel, StringComparison.OrdinalIgnoreCase)))
                 {
-                    try { foreach (Match m in Token.Matches(File.ReadAllText(full))) d.TryAdd(m.Value.Trim('.', ':'), rel); }
+                    try { foreach (Match m in Token.Matches(File.ReadAllText(SkyrimNet.SnFiles.Openable(full)))) d.TryAdd(m.Value.Trim('.', ':'), rel); }
                     catch (IOException) { }
                 }
             }
@@ -121,7 +121,7 @@ public static class DeadKeys
         var snTokens = new Dictionary<string, string>(Cmp);
         foreach (var (rel, provs) in v.Files.Where(kv => kv.Key.StartsWith("skse/plugins/skyrimnet/") && (kv.Key.EndsWith(".prompt") || kv.Key.EndsWith(".yaml") || kv.Key.EndsWith(".yml"))))
             if (provs[^1].Loose)
-                try { foreach (Match m in Token.Matches(File.ReadAllText(provs[^1].FullPath))) snTokens.TryAdd(m.Value.Trim('.', ':'), $"{provs[^1].Layer}: {rel}"); }
+                try { foreach (Match m in Token.Matches(File.ReadAllText(SkyrimNet.SnFiles.Openable(provs[^1].FullPath)))) snTokens.TryAdd(m.Value.Trim('.', ':'), $"{provs[^1].Layer}: {rel}"); }
                 catch (IOException) { }
         r.Searched.Add($"{dllCount} SKSE DLL(s) and the other text files of the {owners.Count} owning mod(s); {snTokens.Count:N0} SkyrimNet prompt / YAML tokens");
 
@@ -130,7 +130,7 @@ public static class DeadKeys
         var menuNames = new ConcurrentDictionary<string, string>(Cmp);
         Parallel.ForEach(inv.ModsByName.Values, rec =>
         {
-            foreach (var m in Json.ReadOnly<ModCatalog>(Path.Combine(ws.CatalogDir, rec.Name, rec.EffectiveFingerprint + ".json"), nameof(ModCatalog.McmMenus))?.McmMenus ?? [])
+            foreach (var m in ModCatalog.Stored(Path.Combine(ws.CatalogDir, rec.Name, rec.EffectiveFingerprint + ".json"), nameof(ModCatalog.McmMenus))?.McmMenus ?? [])
                 foreach (var o in m.Options)
                     foreach (var n in (o.Writes ?? []).Append(o.Shows).Append(o.Id).OfType<string>())
                         foreach (Match t in Token.Matches(n))

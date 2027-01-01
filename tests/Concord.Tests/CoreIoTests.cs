@@ -328,7 +328,7 @@ public static class CoreIoTests
     // ---------------------------------------------------------------- C45: init on another edition
 
     [Test]
-    public static void Init_refuses_skyrim_le_and_warns_on_skyrim_vr()
+    public static void Init_refuses_skyrim_le_and_takes_skyrim_vr()
     {
         using var s = new Sandbox();
         var ini = Path.Combine(s.Root, "ModOrganizer.ini");

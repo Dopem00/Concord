@@ -113,7 +113,7 @@ window.Concord = window.Concord || {};
   // ---------- 3. Find MO2 (M1 + M20 instances --json, M21 the folder check, drop + Pick, Vortex only) ----------
   const FOUND_BY = { global: "MO2's own list of instances", nxmhandler: "MO2's Nexus link setting", wabbajack: "Wabbajack's list of installs", picked: "you picked it before", dropped: "you dropped it just now", around: "Concord's own folder, which lies in it" };
   const PROBLEM = { "no-profiles": "No profiles yet: start this MO2 once, then it can be picked.",
-    "other-game": (x) => `Set up for ${x.game || "another game"}. Concord reads Skyrim Special Edition lists.`,
+    "other-game": (x) => `Set up for ${x.game || "another game"}. Concord reads Skyrim Special Edition and Skyrim VR lists.`,
     "not-found": "Its folder is not there any more." };
   const norm = (p) => String(p || "").replace(/[\\/]+$/, "").toLowerCase();
   async function mo2Step(ctx) {
@@ -180,7 +180,7 @@ window.Concord = window.Concord || {};
     return `<h1>Where is your Mod Organizer?</h1>
       <div class="split"><div>
         <div class="panel"><h2>${vortex ? "Concord found Vortex, not Mod Organizer 2" : "Concord found no Mod Organizer 2"}</h2>
-          <p>${vortex ? "Concord reads Mod Organizer 2 lists. It needs MO2's profiles to know which mods and plugins you have turned on, and it does not read Vortex setups." : "Concord reads Mod Organizer 2 lists. It needs MO2's profiles to know which mods and plugins you have turned on."}</p>
+          <p>${vortex ? "Concord works with Mod Organizer 2 only. It needs MO2's profiles to know which mods and plugins you have turned on, and it does not read Vortex setups." : "Concord works with Mod Organizer 2 only. It needs MO2's profiles to know which mods and plugins you have turned on."}</p>
           <p class="small">What works without MO2: nothing in this window. On the command line, two checks need no mod manager: <b>release check</b> (a mod's zip before you upload it) and <b>plugin diff</b> (two versions of one plugin).</p>
           <p class="small muted">Concord looked in MO2's own folder and its Nexus link setting, and in Wabbajack's list of installs.${vortex ? " Only Vortex was there." : " Nothing was there."}</p>
           <div class="row">${ext("https://www.nexusmods.com/skyrimspecialedition/mods/6194", "What is Mod Organizer 2?")}</div></div>

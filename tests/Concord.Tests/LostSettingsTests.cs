@@ -527,9 +527,10 @@ public static class LostSettingsTests
     public static void Emptied_a_normal_plugin_that_a_master_file_needs_loads_before_it()
     {
         var master = Versioned(1.71f, 1, ["Wedding.esp"], Quest(0x800, Obj("Marker", 0x802)));
-        var r = Check([new("Wedding.esp", Base()), new("Patch.esp", master)], [("Wedding mod", Wedding())]);
+        // with a log: a check without one says that it could not look for the settings the game refused
+        var r = Check([new("Wedding.esp", Base()), new("Patch.esp", master)], [("Wedding mod", Wedding())], log: "[12/24/2026 - 04:53:06PM] Papyrus log opened (PC-64)\n");
         Assert.Equal(1, r.Of(LostSettings.Emptied).Count, "the game takes Wedding.esp forward with it");
-        Assert.Equal(0, r.NotChecked.Count, "nothing is missing");
+        Assert.Equal(0, r.NotChecked.Count, "nothing is missing: " + string.Join(" | ", r.NotChecked));
     }
 
     [Test]

@@ -376,6 +376,7 @@ public static class Concord021Tests
         Assert.Contains("1 different crash in 2 crash logs", crash.Say, "the crash line: " + crash.Say);
         Assert.Equal("needs", h.Level, "the worst line decides");
         Assert.Contains("need you now", h.Headline, "headline: " + h.Headline);
+        Assert.Equal("needs", h.Lines.Single(l => l.Area == "Plugins").Level, "this made-up game has none of its own files: " + h.Lines.Single(l => l.Area == "Plugins").Say);
         Assert.Contains("the last 1 game session", h.Lines.Single(l => l.Area == "Log copies").Say, "health kept the session's logs");
         Assert.Equal(File.GetLastWriteTime(sb.State("crashes.json")).ToString("yyyy-MM-dd HH:mm"), crash.Checked, "the crash line says when it was checked");
         Assert.Contains($"(checked {crash.Checked})", text, "printed too");

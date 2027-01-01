@@ -31,10 +31,13 @@ public static partial class LostSettings
     public static LostReport? Load(string stateDir) =>
         Json.Read<LostReport>(FileFor(stateDir)) is { Format: FormatName, Look: not null, Quiet: not null, Rows: not null } r ? r : null;
 
+    private const string NoLog = "Settings the game refused: there is no Papyrus log of the last session (turn Papyrus logging on: concord logs fix papyrus-on).";
+
     public static int ToLook(LostReport r) => r.Look.Values.Sum();
 
     public static string Headline(LostReport r) => ToLook(r) == 0
-        ? "No script setting emptied by a later plugin, and none of the four related faults."
+        ? "No script setting emptied by a later plugin, and none of the four related faults" + (r.NotChecked.Count == 0 ? "."
+            : $" in what Concord could check. {(r.NotChecked.Count == 1 ? "1 thing was" : $"{r.NotChecked.Count:N0} things were")} not checked{(r.NotChecked.Contains(NoLog) ? ", one of them the settings the game refused: there is no Papyrus log" : "")}.")
         : string.Join(", ", Kinds.Where(k => r.Look.GetValueOrDefault(k) > 0).Select(k => Counted(k, r.Look[k]))) + ".";
 
     /// <summary>For the short answer: the emptied settings by name, the four smaller faults as one number.</summary>

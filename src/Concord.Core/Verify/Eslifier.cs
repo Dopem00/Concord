@@ -98,13 +98,14 @@ public static class EslSlots
     /// <summary>The full plugins of the profile once this one is ticked too; 0 when it is light (or its file cannot be read).</summary>
     public static int FullWith(Profile profile, string plugin)
     {
-        var plugins = Winners(profile).Plugins;
+        var (plugins, dlls) = Winners(profile);
+        var takesLight = TakesLight(profile.Instance, dlls);
         bool Full(string p)
         {
-            try { return plugins.TryGetValue(p, out var w) && !p.EndsWith(".esl", StringComparison.OrdinalIgnoreCase) && !EspHeader.Read(w.Path).Light; }
+            try { return plugins.TryGetValue(p, out var w) && !(takesLight && p.EndsWith(".esl", StringComparison.OrdinalIgnoreCase)) && !(EspHeader.Read(w.Path).Light && takesLight); }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { return false; }
         }
-        return Full(plugin) ? VirtualData.ActivePluginsInOrder(profile).Append(plugin).Distinct(StringComparer.OrdinalIgnoreCase).Count(Full) : 0;
+        return Full(plugin) ? VirtualData.ActivePluginsInOrder(profile, plugins.ContainsKey).Append(plugin).Distinct(StringComparer.OrdinalIgnoreCase).Count(Full) : 0;
     }
 
     /// <summary>What to know before a full plugin is ticked that takes the last slot or one too many; null while there is room.</summary>
@@ -174,10 +175,16 @@ public static class EslSlots
         var r = new EslSlotsReport { Taken = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), Profile = profile.Name,
             Save = saves is { Count: > 0 } ? saves[0].Save : null, Saves = saves?.Select(x => x.Save).ToList() ?? [] };
         var (winners, dlls) = Winners(profile);
-        var active = VirtualData.ActivePluginsInOrder(profile).Where(p => winners.ContainsKey(p) || !BaseMasters.Contains(p, StringComparer.OrdinalIgnoreCase)).ToList();
+        var active = VirtualData.ActivePluginsInOrder(profile, winners.ContainsKey).Where(p => winners.ContainsKey(p) || !VirtualData.GameMasters(profile.Instance).Contains(p, StringComparer.OrdinalIgnoreCase)).ToList();
+        // the game's own: they take slots, but nobody makes them light
+        var own = VirtualData.ImplicitPlugins(profile.Instance);
         r.SkyrimNet = dlls.ContainsKey("SkyrimNet.dll");
         r.Game = game ?? Deps.SkseDlls.Versions(profile.Instance).Runtime;
-        r.WideLight = TakesWide(r.Game, dlls.Keys);
+        var takesLight = TakesLight(profile.Instance, dlls);
+        // with Skyrim VR ESL Support VR takes the 4,096 too (its author's FAQ: extended ESLs)
+        r.WideLight = profile.Instance.IsVr ? takesLight : TakesWide(r.Game, dlls.Keys);
+        if (!takesLight) r.LightLimit = 0;
+        var flagged = 0;
         var headers = new Dictionary<string, EspHeader>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in active)
         {
@@ -198,9 +205,10 @@ public static class EslSlots
         {
             if (!headers.TryGetValue(p, out var h)) continue;
             var light = h.Light || p.EndsWith(".esl", StringComparison.OrdinalIgnoreCase);
-            if (light) { r.Light++; continue; }
+            if (light && takesLight) { r.Light++; continue; }
             r.Full++;
-            if (BaseMasters.Contains(p, StringComparer.OrdinalIgnoreCase)) continue;
+            if (light) flagged++;
+            if (light || own.Contains(p)) continue;
             var row = Judge(p, winners[p].Layer, winners[p].Path, h, firstMasterOfNoGame.Contains(p), r.WideLight);
             row.Dependents = dependents.GetValueOrDefault(p) ?? [];
             if (saveSets != null)
@@ -229,17 +237,25 @@ public static class EslSlots
         r.NotEligible = r.Plugins.Count(x => x.Pick == "not-eligible");
         r.Generators = r.Plugins.Count(x => x.Pick == "generator");
         r.Pressure = r.Full > FullLimit || r.Light > LightLimit ? "over"
-            : r.FreeFull <= TightFull || r.FreeLight <= TightLight ? "tight" : "no-need";
+            : r.FreeFull <= TightFull || takesLight && r.FreeLight <= TightLight ? "tight" : "no-need";
         // flag-only first, then by how little can go wrong
         r.Plugins = r.Plugins.OrderBy(x => x.Pick switch { "flag-only" => 0, "needs-compacting" => 1, "not-eligible" => 2, _ => 3 })
             .ThenBy(x => x.Warnings.Count).ThenBy(x => x.NewRecords).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
-        if (r.Game == null)
+        if (!takesLight)
+            r.Notes.Add("Skyrim VR takes light plugins only with the mod Skyrim VR ESL Support (Nexus mod 106712), and this list does not have it. " +
+                (flagged > 0 ? $"{(flagged == 1 ? "The plugin" : $"The {flagged:N0} plugins")} with the light flag {(flagged == 1 ? "takes" : "take")} a full slot{(flagged == 1 ? "" : " each")}, and making" : "Making") +
+                " more of them light frees none. Its author says that it needs a new game");
+        else if (profile.Instance.IsVr) { }
+        else if (r.Game == null)
             r.Notes.Add("the game's version could not be read, so the picks go by the stricter rule of the games before 1.6.1130: at most 2,048 new records, numbered from 800 on (hexadecimal)");
         else if (!r.WideLight)
             r.Notes.Add($"your game is {r.Game}: a light plugin holds at most 2,048 new records there, numbered from 800 on (hexadecimal). Game 1.6.1130 and newer take 4,096, and so does an older one with the mod Backported Extended ESL Support (Nexus mod 106441)");
         if (saves == null) r.Notes.Add("no save was read: whether the current playthrough uses a plugin is not known");
         return r;
     }
+
+    /// <summary>Skyrim VR takes light plugins only with Skyrim VR ESL Support (as VirtualData.TakesLight, from the DLLs already found).</summary>
+    private static bool TakesLight(Instance inst, Dictionary<string, (string Layer, string Path)> dlls) => !inst.IsVr || dlls.ContainsKey(VirtualData.VrLightDll);
 
     /// <summary>Whether the game takes 4,096 new records in a light plugin: 1.6.1130 and newer, or with BEES (its DLL).</summary>
     private static bool TakesWide(string? game, IEnumerable<string> dlls) =>
@@ -374,10 +390,13 @@ public static class EslSlots
     }
 
     public static string Summary(EslSlotsReport r) =>
-        $"{r.Full} of {r.FullLimit} full plugin slots used ({r.FreeFull} free), {r.Light:N0} of {r.LightLimit:N0} light ({r.FreeLight:N0} free): " +
+        $"{r.Full} of {r.FullLimit} full plugin slots used ({r.FreeFull} free), " +
+        (r.LightLimit > 0 ? $"{r.Light:N0} of {r.LightLimit:N0} light ({r.FreeLight:N0} free): " : "and a light plugin takes a full one (Skyrim VR without Skyrim VR ESL Support): ") +
         (r.Pressure switch { "over" => "OVER THE LIMIT - the game will not load all plugins", "tight" => "slots are getting tight", _ => "no need to free slots" }) +
-        $". Picks: {r.FlagOnly} can be made light as they are, {r.NeedsCompacting} only by renumbering, {r.NotEligible} cannot" +
-        (r.Generators > 0 ? $", {r.Generators} generator output left out" : "") + ".";
+        $". {(r.LightLimit > 0 ? "Picks" : "Picks, of use only with that mod")}: {r.FlagOnly} can be made light as they are, {r.NeedsCompacting} only by renumbering, {r.NotEligible} cannot" +
+        (r.Generators > 0 ? $", {r.Generators} generator output left out" : "") + "." +
+        // a line without a reason is a ticked plugin with no file: the game does not load it either
+        (r.Missing.Count(m => m.EndsWith(')')) is > 0 and var unread ? $" {unread} plugin{(unread == 1 ? "" : "s")} could not be read and {(unread == 1 ? "is" : "are")} not counted here." : "");
 
     public static string Render(EslSlotsReport r)
     {
@@ -682,13 +701,14 @@ public static class EslifierCheck
         }
 
         // the counts as the game sees them now
-        foreach (var p in VirtualData.ActivePluginsInOrder(profile))
+        var takesLight = VirtualData.TakesLight(profile);
+        foreach (var p in VirtualData.ActivePluginsInOrder(profile, winners.ContainsKey))
         {
             if (!winners.TryGetValue(p, out var w)) continue;
             try
             {
                 var light = EspHeader.Read(w.Path).Light || p.EndsWith(".esl", StringComparison.OrdinalIgnoreCase);
-                if (light) r.LightNow++; else r.FullNow++;
+                if (light && takesLight) r.LightNow++; else r.FullNow++;
             }
             catch (Exception e) when (e is IOException or InvalidDataException) { }
         }
@@ -742,7 +762,7 @@ public static class EslifierCheck
     {
         var inst = profile.Instance;
         var list = new List<string>();
-        foreach (var p in VirtualData.ActivePluginsInOrder(profile))
+        foreach (var p in VirtualData.ActivePluginsInOrder(profile, winners.ContainsKey))
         {
             if (!winners.TryGetValue(p, out var w)) continue;
             var path = w.Path;

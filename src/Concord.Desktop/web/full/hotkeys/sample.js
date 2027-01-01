@@ -115,12 +115,15 @@ window.Concord = window.Concord || {};
   } });
   S.calls.push({ match: (a) => a[0] === "hotkeys" && a[1] === "changes", answer: (a, ad) => J({ mod: ad.files[SUM].mod.name, mod_on: ad.files[SUM].mod.on, stale: ad.files[SUM].stale,
     changes: sessions(ad).map((c) => Object.assign({}, c, { can_undo: !c.outcome, why: c.outcome ? `it was ${c.outcome} already` : "the old key comes back" })) }) });
+  // "since": SkyrimNet wrote the file after the change, so the undo asks once more and gives a code
+  const since = (ad) => ad.scenario === "since";
   S.calls.push({ match: (a) => a[0] === "hotkeys" && a[1] === "undo" && !a.includes("--apply"), answer: (a, ad) => {
     const c = ad.files[HK + a[2] + ".json"];
     if (!c) return { exit_code: 1, stdout: "", stderr: `error: no hotkey change ${a[2]} in this workspace ('concord hotkeys changes' lists them)` };
-    return { exit_code: 0, stderr: "", stdout: `Preview: nothing has changed yet. Undo ${c.id}: ${c.mod}: ${c.label} goes back from ${c.to_name} to ${c.from_name}.\n  run it: concord hotkeys undo ${c.id} --apply  (MO2 and the game closed)\n` };
+    return { exit_code: 0, stderr: "", stdout: `Preview: nothing has changed yet. Undo ${c.id}: ${c.mod}: ${c.label} goes back from ${c.to_name} to ${c.from_name}.\n  afterwards: ${ad.scenario === "lost" ? "the mod is off in MO2" : "the old key works from the next game start"}${since(ad) ? "\n  LOOK FIRST: settings.yaml has changed since: SkyrimNet, another program or another page of Concord wrote it. Only this one key goes back. Everything else in the file stays as it is now." : ""}\n  run it: concord hotkeys undo ${c.id} --apply${since(ad) ? " --changed 0a1b2c3d4e5f" : ""}  (MO2 and the game closed)\n` };
   } });
   S.writes.push({ write: true, match: (a) => a[0] === "hotkeys" && a[1] === "undo" && a.includes("--apply"), apply: (a, ad) => {
+    if (since(ad) && opt(a, "--changed") !== "0a1b2c3d4e5f") return { exit_code: 1, stdout: ["error: nothing undone yet: settings.yaml has changed since"] };
     const c = ad.files[HK + a[2] + ".json"], s = ad.files[SUM], b = c && rows(s).find((x) => x.setting === c.setting);
     if (!c) return { exit_code: 1, stdout: [`error: no hotkey change ${a[2]} in this workspace`] };
     c.outcome = "undone 2026-12-22T12:20:00";

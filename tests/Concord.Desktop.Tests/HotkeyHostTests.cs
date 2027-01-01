@@ -30,7 +30,7 @@ public static class HotkeyHostTests
         }
         string[][] writes =
         [
-            ["hotkeys", "set", Ini, "--code", "65", "--apply", "--json"], ["hotkeys", "undo", "20261222-121001-cd01", "--apply"], ["hotkeys", "reapply", "--apply", "--json"],
+            ["hotkeys", "set", Ini, "--code", "65", "--apply", "--json"], ["hotkeys", "undo", "20261222-121001-cd01", "--apply"], ["hotkeys", "undo", "20261222-121001-cd01", "--apply", "--changed", "0a1b2c3d4e5f"], ["hotkeys", "reapply", "--apply", "--json"],
         ];
         foreach (var w in writes)
         {
@@ -58,7 +58,7 @@ public static class HotkeyHostTests
             ["hotkeys", "set", "config:", "--code", "65"],
             // options the window has no use for
             ["hotkeys", "set", Ini, "--code", "65", "--workspace", @"C:\other"], ["hotkeys", "set", Ini, "--code", "65", "--force"], ["hotkeys", "set", Ini, "--code", "65", "--apply=1"],
-            ["hotkeys", "changes", "x"], ["hotkeys", "changes", "--apply"], ["hotkeys", "undo"], ["hotkeys", "undo", @"..\x"], ["hotkeys", "undo", "20261222-121001-CD01"],
+            ["hotkeys", "changes", "x"], ["hotkeys", "changes", "--apply"], ["hotkeys", "undo"], ["hotkeys", "undo", "20261222-121001-cd01", "--apply", "--changed", "x"], ["hotkeys", "undo", @"..\x"], ["hotkeys", "undo", "20261222-121001-CD01"],
             ["hotkeys", "reapply", "x"],
         ];
         foreach (var r in refused)

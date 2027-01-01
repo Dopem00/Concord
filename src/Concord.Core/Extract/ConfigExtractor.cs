@@ -33,6 +33,7 @@ public static class ConfigExtractor
             var ext = Path.GetExtension(f.Rel);
             if (!Exts.Contains(ext)) continue;
             if (SkipPrefixes.Any(p => f.Rel.StartsWith(p))) continue;
+            if (SkyrimNet.SnFiles.IsClosed(f.Rel) || SkyrimNet.SnFiles.ClosedFile(f.Full)) continue; // there for passwords and keys: never opened
             if (f.Rel.EndsWith("_distr.ini") || f.Rel.EndsWith("_kid.ini") || f.Rel.StartsWith("skse/plugins/skypatcher/")) continue;
             if (f.Rel.Contains("/storageutildata/") && f.Size > MaxParseBytes) continue; // save-like data, not settings
             var wins = ctx.Wins(mod, f.Rel);
@@ -42,9 +43,9 @@ public static class ConfigExtractor
             {
                 try
                 {
-                    keys = Keys(ext, ExtractContext.ReadText(f.Full));
+                    keys = Keys(ext, ExtractContext.Decode(File.ReadAllBytes(f.Full)));   // asked above whether it may be opened
                 }
-                catch (Exception e) { error = e.GetType().Name + ": " + e.Message; }
+                catch (Exception e) { error = e.GetType().Name + ": " + Secrets.Hide(e.Message); }
             }
             else error = $"not parsed: {f.Size:N0} bytes";
             yield return new ConfigFileInfo(f.Rel, ext.TrimStart('.').ToLowerInvariant(), f.Size, wins,
@@ -53,50 +54,88 @@ public static class ConfigExtractor
     }
 
     /// <summary>Every key of a config text, flattened exactly as extraction does (".ini" / ".toml" / ".json" / ".yaml").
-    /// Delivery uses it to prove a patched file changed only the decided keys. Secrets (API keys, tokens, passwords) are
-    /// replaced by <see cref="SecretValue"/>: Concord never stores, shows or decides them.</summary>
+    /// Delivery uses it to prove a patched file changed only the decided keys. What <see cref="Secrets"/> takes for a
+    /// password or a key is replaced by <see cref="SecretValue"/>.</summary>
     /// <param name="lists">false: an INI key on several lines stays one key per line (the patcher counts them).</param>
-    public static List<ConfigKey> Keys(string extension, string text, bool lists = true) => Mask(extension.ToLowerInvariant().TrimStart('.') switch
+    public static List<ConfigKey> Keys(string extension, string text, bool lists = true) => Mask(Raw(extension, text, lists));
+
+    /// <summary>The same with nothing hidden: only to compare two texts, never to show or keep.</summary>
+    internal static List<ConfigKey> Raw(string extension, string text, bool lists = true) => extension.ToLowerInvariant().TrimStart('.') switch
     {
         "ini" => Ini(text, lists),
         "toml" => Toml(text),
         "json" => JsonKeys(text),
         _ => Yaml(text),
-    });
+    };
 
-    public const string SecretValue = "<secret>";
+    public const string SecretValue = Secrets.Mask;
 
-    private static readonly System.Text.RegularExpressions.Regex SecretKey = new(
-        @"(^|[._\[])(api[_-]?key|apikey|access[_-]?key|secret|token|password|passwd|bearer|auth[_-]?key|credentials?)($|[._\]])",
-        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    /// <summary>A secret by its name alone. Where the value is known, ask with it: hotkeys and small numbers are none.</summary>
+    public static bool IsSecret(string key) => Secrets.Is(key, null);
 
-    public static bool IsSecret(string key) => SecretKey.IsMatch(key);
+    /// <summary>A secret by its name or by the shape of its value: see <see cref="Secrets"/>.</summary>
+    public static bool IsSecret(string key, string value) => Secrets.Is(key, value);
 
-    // values shaped like a provider's key, whatever the setting is called: OpenAI / Anthropic / OpenRouter (sk-),
-    // ElevenLabs (sk_), Google (AIza), GitHub, Slack, AWS, Hugging Face, JWT bearer tokens
-    private static readonly System.Text.RegularExpressions.Regex KeyShaped = new(
-        @"^(sk-[A-Za-z0-9_\-]{20,}|sk_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_\-]{30,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|" +
-        @"xox[abprs]-[A-Za-z0-9\-]{10,}|AKIA[0-9A-Z]{16}|hf_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,})$",
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-    private static readonly System.Text.RegularExpressions.Regex Tokenish = new(@"^[A-Za-z0-9_\-+/=]{24,}$",
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-    // a name that ends like a credential ("elevenLabsKey", "deepgram_token") - "hotkey" values are short numbers
-    private static readonly System.Text.RegularExpressions.Regex KeyName = new(@"(key|token)$",
-        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-
-    /// <summary>A secret by its name, by a value shaped like a provider's key, or by a long token-like value under a name
-    /// that ends in "key" / "token".</summary>
-    public static bool IsSecret(string key, string value)
+    /// <summary>The values of a config text that are passwords or keys, line by line, for <see cref="Secrets.Hide"/>. A text that
+    /// cannot be read as its kind has none: the lines are then judged by themselves.</summary>
+    public static List<string> SecretsIn(string extension, string text)
     {
-        if (IsSecret(key)) return true;
-        var v = value.Trim().Trim('"', '\'');
-        if (KeyShaped.IsMatch(v)) return true;
-        var leaf = key[(key.LastIndexOfAny(['.', '/', ':', ']']) + 1)..];
-        return KeyName.IsMatch(leaf) && Tokenish.IsMatch(v) && v.Any(char.IsDigit) && v.Any(char.IsLetter);
+        try
+        {
+            // with the notes beside them: people keep an old password in the comment
+            var raw = Raw(extension, text, lists: false);
+            var named = Names(raw.Select(k => (k.Key, k.Value)));
+            return raw.Where(k => Secrets.Is(k.Key, k.Value.Length > 0 ? k.Value : null) || k.Value.Length > 0 && named(k.Key, k.Value))
+                .SelectMany(k => (k.Help?.Split('\n') ?? []).Where(h => h.Trim().Length >= 4).Concat(k.Value is ['[', .., ']'] ? k.Value[1..^1].Split(", ").Append(k.Value).ToArray() : k.Value.Split('\n'))).Select(v => v.Trim().Trim('"', '\'')).Where(v => v.Length > 0)
+                .Distinct(StringComparer.Ordinal).OrderByDescending(v => v.Length).ToList();
+        }
+        catch (Exception) { return []; }
     }
 
-    private static List<ConfigKey> Mask(List<ConfigKey> keys) =>
-        keys.Select(k => k.Value.Length > 0 && IsSecret(k.Key, k.Value) ? k with { Value = SecretValue } : k).ToList();
+    /// <summary>Is this value a password by the name that stands beside it: {"id": "sPassword", "value": "x"}?</summary>
+    internal static Func<string, string, bool> Names(IEnumerable<(string Key, string Value)> keys)
+    {
+        static (string Above, string Name) Cut(string key) => key.LastIndexOf('.') is >= 0 and var dot ? (key[..dot], key[(dot + 1)..]) : ("", key);
+        // the last letter tells for nearly every setting that its name is none of these
+        static bool Ends(string key, string letters) => key.Length > 0 && letters.Contains(char.ToLowerInvariant(key[^1]));
+        var names = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var (key, value) in keys)
+            if (value.Length is > 0 and <= 200 && Ends(key, "deylgn") && Cut(key) is var (above, name) && name.ToLowerInvariant() is "id" or "name" or "key" or "label" or "setting" or "option" or "optionlabel")
+                (names.TryGetValue(above, out var l) ? l : names[above] = []).Add(value);
+        return (key, value) => names.Count > 0 && Ends(key, "eta") && Cut(key) is var (above, name) && name.ToLowerInvariant() is "value" or "default" or "text" or "data" or "current" or "valuetext" &&
+                               names.TryGetValue(above, out var mine) && mine.Any(n => Secrets.Is(n, value));
+    }
+
+    /// <summary>The keys of a file as an older Concord stored them, with what counts as a password or a key now covered.</summary>
+    internal static ConfigKeys? Covered(ConfigKeys? keys)
+    {
+        if (keys == null) return null;
+        var was = keys.ToList();
+        var now = Mask(was);
+        return now.SequenceEqual(was) ? keys : now;
+    }
+
+    internal static List<ConfigKey> Mask(List<ConfigKey> keys)
+    {
+        var named = Names(keys.Select(k => (k.Key, k.Value)));
+        // the rule is asked once for each setting and each comment: a long list has millions of them
+        var secret = keys.ConvertAll(k => Secrets.Is(k.Key, k.Value.Length > 0 ? k.Value : null));
+        // a comment above a password is the note of the settings below it too
+        static string Own(string help) => help.StartsWith(GroupNote, StringComparison.Ordinal) ? help[GroupNote.Length..] : help;
+        var old = keys.Where((k, i) => k.Help != null && secret[i]).Select(k => Own(k.Help!)).ToHashSet(StringComparer.Ordinal);
+        var notes = new Dictionary<string, string?>(StringComparer.Ordinal);
+        string? Note(string help)
+        {
+            if (notes.TryGetValue(help, out var note)) return note;
+            note = old.Contains(Own(help)) ? null : Secrets.Hide(help);
+            return notes[help] = note != null && SkyrimNet.SnFiles.LooksSecret(note) ? SecretValue : note;
+        }
+        return keys.Select((k, i) =>
+        {
+            if (k.Help != null) k = k with { Help = Note(k.Help) };
+            return k.Value.Length > 0 && (secret[i] || named(k.Key, k.Value)) ? k with { Value = SecretValue } : k;
+        }).ToList();
+    }
 
     private static List<ConfigKey> Ini(string text, bool lists = true)
     {

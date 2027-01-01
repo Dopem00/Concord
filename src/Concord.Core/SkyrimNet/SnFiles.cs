@@ -162,12 +162,61 @@ public static class SnFiles
         new[] { (Keys: onOff, Kind: 'b'), (Keys: whole, Kind: 'i'), (Keys: number, Kind: 'f') }.SelectMany(x => x.Keys.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(k => (k, x.Kind)))
             .ToDictionary(x => x.k, x => x.Kind, StringComparer.OrdinalIgnoreCase);
 
-    private static string Norm(string rel) => rel.Replace('\\', '/').ToLowerInvariant();
+    private static readonly Regex Crooked = new(@"//|(^|/)\.{1,2}(/|$)|[. ](/|$)|/[^/]*:", RegexOptions.CultureInvariant);
+
+    /// <summary>The path as Windows takes it: "a/../b", "a//b", "b." and "b::$DATA" are all b.</summary>
+    private static string Norm(string rel)
+    {
+        rel = rel.Replace('\\', '/').ToLowerInvariant();
+        if (!Crooked.IsMatch(rel)) return rel;
+        var parts = new List<string>();
+        foreach (var raw in rel.Split('/'))
+        {
+            if (raw == "..") { if (parts.Count > 0) parts.RemoveAt(parts.Count - 1); continue; }
+            var p = (parts.Count > 0 && raw.IndexOf(':') is >= 0 and var at ? raw[..at] : raw).TrimEnd('.', ' ');
+            if (p.Length > 0) parts.Add(p);
+        }
+        return string.Join('/', parts);
+    }
 
     /// <summary>A file of SkyrimNet's folder: only this class says whether Concord may change it.</summary>
     public static bool Under(string? rel) => rel != null && Norm(rel).StartsWith(Root, StringComparison.Ordinal);
 
-    public static bool IsClosed(string rel) => Under(rel) && Never.Contains(Path.GetFileName(Norm(rel)));
+    // a copy, a backup or another kind of the same files ("Providers - Copy.yaml", "auth.json", "openrouter.yaml.bak")
+    private static readonly Regex NeverLike = new(@"^(providers?|openrouter|bardsinging)|credential|(^|[^a-z])(o?auth|authentication|(auth|access)?[_-]?tokens|(auth|access)[_-]?token|providers?|openrouter|bardsinging|secrets?|api[_-]?keys?)([^a-z]|$)", Ci);
+
+    private static bool ClosedName(string name) => Never.Contains(name) || NeverLike.IsMatch(name) && !name.EndsWith(".prompt", StringComparison.OrdinalIgnoreCase);
+
+    // the four files themselves, copied or renamed a little, wherever they lie; and SkyrimNet's folder, renamed or copied as a whole.
+    // (?>...) = no second try at the front part: a name of 60 digits would take for ever
+    private static readonly Regex NeverCopy = new(@"^(?>(copy|of|old|backup|my|[0-9 ._()[\]-])*)(auth|providers|(?<json>openrouter|bardsinging))(copy|old|backup|bak)?([^a-z/][^/]*)?\.(ya?ml|(?(json)json|ya?ml))([^a-z][^/]*)?$", Ci);
+    private static readonly Regex Theirs = new(@"(^|/)skse/plugins/[^/]*skyrimnet[^/]*/|(^|/)[^/]*skyrimnet[^/]*/config/", Ci | RegexOptions.RightToLeft);   // the last such folder of the path
+    // what these hold is told by their folder, and a trigger may be called "secret_meeting"
+    private static readonly Regex Content = new("(^|/)(actions|triggers|prompts)/", Ci);
+
+    /// <summary>By name alone, for a path in Data and for a full one.</summary>
+    public static bool IsClosed(string rel) =>
+        Norm(rel) is var r && r[(r.LastIndexOf('/') + 1)..] is var name && (Never.Contains(name) || NeverCopy.IsMatch(name) || ClosedName(name) && Theirs.Match(r) is { Success: true } m && !Content.IsMatch(r[(m.Index + m.Length)..]));
+
+    /// <summary>The file on the disk is closed under this name or under any other one it has (a link, a second name).</summary>
+    public static bool ClosedFile(string? path) => path != null && (IsClosed(path) || FileNames.Of(path).Any(IsClosed));
+
+    /// <summary>The same for a file that is only hashed, and there are hundreds of thousands of them: the disk is asked for other names
+    /// only where such a file can be, in the two kinds SkyrimNet keeps passwords and keys in. No value is read there.</summary>
+    public static bool ClosedToHash(string path) => IsClosed(path) || Path.GetExtension(path).ToLowerInvariant() is ".yaml" or ".yml" or ".json" && FileNames.Of(path).Any(IsClosed);
+
+    /// <summary>For everything that opens files without looking at the name: a closed one is an IOException, unopened.</summary>
+    public static string Openable(string path) => ClosedFile(path) ? throw new IOException(Closed) : path;
+
+    /// <summary>The file's bytes; none for a closed one, which stays unopened.</summary>
+    public static byte[] Bytes(string path) => ClosedFile(path) ? [] : File.ReadAllBytes(path);
+
+    /// <summary>Why a file named by its full path is not opened, or null: by name first, a file of SkyrimNet's by what is in it too.</summary>
+    public static string? PathProblem(string path)
+    {
+        if (ClosedFile(path = Path.GetFullPath(path))) return Closed;
+        return FileNames.Of(path).Append(path).Any(p => Theirs.IsMatch(Norm(p))) && HasSecret(path) ? HoldsSecret : null;
+    }
 
     private static bool IsPlugin(string rel) =>
         Norm(rel) is var r && r.StartsWith(Plugins, StringComparison.Ordinal) && r[Plugins.Length..].Split('/') is [{ Length: > 0 }, "settings.yaml"];
@@ -197,7 +246,7 @@ public static class SnFiles
 
     /// <summary>Why Concord does not write into this file, or null. A closed file is not opened to find out.</summary>
     public static string? FileProblem(string rel, Provider? winner) =>
-        !Under(rel) ? null : IsClosed(rel) ? Closed : winner is { Loose: true } && HasSecret(winner.FullPath) ? HoldsSecret : null;
+        IsClosed(rel) || winner is { Loose: true } && ClosedFile(winner.FullPath) ? Closed : Under(rel) && winner is { Loose: true } && HasSecret(winner.FullPath) ? HoldsSecret : null;
 
     /// <summary>Why this setting stays closed, or null.</summary>
     public static string? Problem(SettingRow r, string rel, string? value) =>
@@ -249,8 +298,8 @@ public static class SnFiles
     private static readonly Regex Pair = new(
         @"(?<![\w.\-])[""']?(?<name>[A-Za-z_][\w.\-]*)[""']?[ \t]*[:=](?=[\s""'\[{|>]|$)[ \t]*(?<value>""[^""\n]*""|'[^'\n]*'|[^\s,}\]#][^,}\]\n]*|)", Ci | RegexOptions.Multiline);
     private static readonly Regex Name = new(
-        @"(api_?key|access_?key|auth_?key|private_?key|client_?key|secret(_?key)?|token|password|passwd|passphrase|credentials?|bearer)(_?base64)?$", Ci);
-    private static readonly Regex Pass = new("(password|passwd|passphrase)$", Ci);
+        @"(api_?key|access_?key|auth_?key|private_?key|client_?key|secret(_?key)?|token|password|passwd|passphrase|credentials?|bearer|pwd|(api|access|auth|private|client)_?keys|secrets|passwords)(_?base64)?(_?\d+)?$", Ci);
+    private static readonly Regex Pass = new("(passwords?|passwd|passphrase|pwd)$", Ci);
     private static readonly Regex KeyEnd = new("key(_?base64)?$", Ci);
     private static readonly HashSet<string> BlockStart = ["", "|", ">", "|-", ">-", "|+", ">+"];
 
@@ -269,7 +318,7 @@ public static class SnFiles
             var v = m.Groups["value"].Value;
             if (v.IndexOf(" #", StringComparison.Ordinal) is >= 0 and var at) v = v[..at];
             v = v.Trim().Trim('"', '\'').Trim();
-            var named = Name.IsMatch(name);
+            var named = Name.IsMatch(name) || Secrets.Is(name, v);
             if (v.Length > 0 && v.All(char.IsDigit) && Pass.IsMatch(name)) return true; // a password of digits
             if (named && BlockStart.Contains(v) ? BlockHolds(text, m.Index) : !Empty(v) && (named || v.Length >= 8 && KeyEnd.IsMatch(name))) return true;
         }
@@ -295,12 +344,13 @@ public static class SnFiles
         return false;
     }
 
-    public static bool SecretIn(byte[]? bytes) => bytes != null && SecretIn(ExtractContext.Decode(bytes));
+    /// <summary>Two bytes a letter without the mark in front: no text Concord can look through, so it counts as one with a key.</summary>
+    public static bool SecretIn(byte[]? bytes) => bytes != null && (!(bytes is [0xFF, 0xFE, ..]) && bytes.Contains((byte)0) || SecretIn(ExtractContext.Decode(bytes)));
 
-    /// <summary>A file Concord cannot read counts as one that holds a key.</summary>
+    /// <summary>A file Concord cannot read or may not open counts as one that holds a key.</summary>
     public static bool HasSecret(string path)
     {
-        try { return File.Exists(path) && (new FileInfo(path).Length > 1 << 20 || SecretIn(File.ReadAllBytes(path))); }
+        try { return ClosedFile(path) || File.Exists(path) && (new FileInfo(path).Length > 1 << 20 || SecretIn(File.ReadAllBytes(path))); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
     }
 }

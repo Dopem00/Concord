@@ -55,8 +55,9 @@ public sealed class ScriptStrings
         ByScript.Where(kv => kv.Value.Strings.Any(x => x.Equals(text, StringComparison.OrdinalIgnoreCase))).Select(kv => (kv.Key, kv.Value.Layer));
 }
 
-/// <summary>One reference to the target: Kind (extends, uses-type, attached, listens, sends, names, master, distributor,
-/// config, menu, skyrimnet, registers), Who (script, plugin, file, record), Layer (the mod), How (the detail).</summary>
+/// <summary>One reference to the target: Kind (extends, uses-type, attached, listens, sends, names, master, master-off (a
+/// plugin that does not load now), distributor, config, menu, skyrimnet, registers), Who (script, plugin, file, record),
+/// Layer (the mod), How (the detail).</summary>
 public sealed record RefHit(string Kind, string Who, string Layer, string How);
 
 public sealed class RefsResult
@@ -68,6 +69,8 @@ public sealed class RefsResult
     public List<RefHit> Hits { get; set; } = [];
     public List<string> Searched { get; set; } = [];
     public List<string> Notes { get; set; } = [];
+    /// <summary>With no hit: what that 0 means, and what it does not.</summary>
+    public string? None { get; set; }
 }
 
 /// <summary>'concord refs NAME': the reverse of the dependency graph - who references a script (extends it, uses its type,
@@ -80,12 +83,15 @@ public static class Refs
     private static readonly StringComparer Cmp = StringComparer.OrdinalIgnoreCase;
     private static readonly Regex PluginName = new(@"\.(esp|esm|esl)$", RegexOptions.IgnoreCase);
     private static readonly Regex FormId = new(@"^(0x)?[0-9a-f]{3,8}$|\|", RegexOptions.IgnoreCase);
+    // "012EB7:Skyrim.esm": a form as houseCARL, 'concord clashes' and 'concord place' write it
+    private static readonly Regex ColonId = new(@"^(?<id>[0-9a-f]{6}|[0-9a-f]{8}):(?<p>[^|]+\.es[pml])$", RegexOptions.IgnoreCase);
 
     public static RefsResult Find(Workspace ws, Instance inst, string target, string? kind = null, int textLimitMb = 64)
     {
         var st = ws.StateDir;
         if (MapContext.MissingStep(st) is { } step && step != "records") throw new InvalidOperationException(MapContext.MissingMessage(step, false));
         var r = new RefsResult { Target = target, Taken = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") };
+        if (kind is null or "form" && ColonId.Match(target.Trim()) is { Success: true } colon) target = $"{colon.Groups["p"].Value}|0x{colon.Groups["id"].Value}";
         var scripts = Json.ReadLines<ScriptSummary>(Path.Combine(st, "scripts.jsonl"));
         var plugins = Json.Read<List<PluginSummary>>(Path.Combine(st, "plugins.json")) ?? [];
         var isScript = scripts.Any(s => s.Name.Equals(target, StringComparison.OrdinalIgnoreCase));
@@ -128,6 +134,7 @@ public static class Refs
             foreach (var p in plugins.Where(p => p.Masters.Contains(target, Cmp)))
                 r.Hits.Add(new RefHit("master", p.Name, p.Layer, $"{p.Name} has {target} as a master"));
             r.Searched.Add($"{plugins.Count:N0} active plugins' masters");
+            NotLoaded(r, ws.OpenProfile(inst), target, plugins);
         }
 
         // the winning copies of distributor, config and SkyrimNet files, and the menus, from the catalogs
@@ -138,7 +145,7 @@ public static class Refs
         var textFiles = new ConcurrentBag<(string Rel, string Layer, string Kind)>();
         Parallel.ForEach(inv.ModsByName.Values, rec =>
         {
-            var cat = Json.ReadOnly<ModCatalog>(Path.Combine(ws.CatalogDir, rec.Name, rec.EffectiveFingerprint + ".json"),
+            var cat = ModCatalog.Stored(Path.Combine(ws.CatalogDir, rec.Name, rec.EffectiveFingerprint + ".json"),
                 nameof(ModCatalog.Distributors), nameof(ModCatalog.Configs), nameof(ModCatalog.SkyrimNet), nameof(ModCatalog.McmMenus));
             if (cat == null) return;
             foreach (var d in cat.Distributors.Where(d => d.Wins)) textFiles.Add((d.Path, rec.Name, "distributor"));
@@ -178,10 +185,12 @@ public static class Refs
         var budget = (long)textLimitMb * 1024 * 1024;
         var read = 0L;
         var skipped = 0;
+        var closed = 0;
         var textHits = new ConcurrentBag<RefHit>();
         Parallel.ForEach(textFiles.Concat(sn).DistinctBy(t => t.Item1), t =>
         {
             if (v.Winner(t.Item1) is not { Loose: true } w) return;
+            if (SkyrimNet.SnFiles.FileProblem(t.Item1, w) != null) { Interlocked.Increment(ref closed); return; }
             var len = new FileInfo(w.FullPath).Length;
             if (Interlocked.Add(ref read, len) > budget) { Interlocked.Increment(ref skipped); return; }
             string text;
@@ -190,10 +199,11 @@ public static class Refs
             var lines = text.Split('\n');
             for (var i = 0; i < lines.Length; i++)
                 if (needle.IsMatch(lines[i]))
-                    textHits.Add(new RefHit(t.Item3, $"{t.Item1}:{i + 1}", t.Item2, lines[i].Trim().Length > 160 ? lines[i].Trim()[..160] + "…" : lines[i].Trim()));
+                    textHits.Add(new RefHit(t.Item3, $"{t.Item1}:{i + 1}", t.Item2, Secrets.Hide(lines[i].Trim()) is { Length: > 160 } l ? l[..160] + "…" : Secrets.Hide(lines[i].Trim())));
         });
         r.Hits.AddRange(textHits.OrderBy(h => h.Kind).ThenBy(h => h.Who, Cmp));
         r.Searched.Add($"{textFiles.Count:N0} distributor file(s) and the SkyrimNet prompts / YAML (winning copies); every mod's config keys and values (catalogs)");
+        if (closed > 0) r.Notes.Add($"{closed} file(s) of SkyrimNet's not searched: they hold a password or a key, or are made for one");
         if (skipped > 0) r.Notes.Add($"{skipped} distributor / prompt file(s) not read: more than {textLimitMb} MB in all (--limit MB to raise it)");
 
         // every winning script's string table: who names it (a call by name, a StorageUtil key, an event, an EditorID)
@@ -211,7 +221,51 @@ public static class Refs
             r.Searched.Add($"{strings.ByScript.Count:N0} winning scripts' string tables{(strings.Unreadable > 0 ? $" ({strings.Unreadable} unreadable)" : "")}");
         }
         r.Hits = r.Hits.DistinctBy(h => (h.Kind, h.Who, h.How)).ToList();
+        if (r.Hits.Count == 0 && r.None == null)
+            r.None = As("key") && !As("form") && !isScript && !isEvent
+                ? $"\"{target}\" is no script, event or plugin Concord knows here, so it looked for it as a setting's key or an editor ID. Names of items, people and places are not searched: give their ID, for example Skyrim.esm|0x12EB7."
+                : "Nothing Concord searched names it. Records inside the plugins are not searched.";
         return r;
+    }
+
+    /// <summary>The plugins that need the target and do not load now: of mods that are off, and without a tick. Turned on again, they
+    /// need it. One that cannot be read may need it too: then a 0 is no answer.</summary>
+    private static void NotLoaded(RefsResult r, Profile profile, string target, List<PluginSummary> active)
+    {
+        var loads = active.Select(p => p.Name).ToHashSet(Cmp);
+        var inst = profile.Instance;
+        var on = profile.EnabledModsLowToHigh().ToHashSet(Cmp);
+        // Off: why nothing of the mod loads here, null when it does
+        var places = profile.ModList().Where(m => m is { Separator: false, Unmanaged: false }).Select(m => (Mod: m.Name, Dir: Path.Combine(inst.ModsDir, m.Name),
+                Off: on.Contains(m.Name) ? null : m.Enabled ? "Concord leaves the mod out (its ignore list)" : "the mod is switched off"))
+            .Append((VirtualData.OverwriteLayer, inst.OverwriteDir, null)).Append((VirtualData.GameLayer, inst.DataDir, null));
+        var ticked = profile.Plugins().Where(p => p.Active).Select(p => p.Name).ToHashSet(Cmp);
+        var unread = new List<string>();
+        var (there, looked) = (false, 0);
+        foreach (var (mod, dir, off) in places)
+        {
+            string[] files;
+            try { files = Directory.Exists(dir) ? Directory.GetFiles(dir) : []; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { unread.Add(mod); continue; }
+            foreach (var f in files.Where(EspHeader.IsPlugin))
+            {
+                var name = Path.GetFileName(f);
+                if (name.Equals(target, StringComparison.OrdinalIgnoreCase)) { there = true; continue; }
+                // a copy that loads was looked at above; a second copy of it says nothing more
+                if (off == null && loads.Contains(name)) continue;
+                looked++;
+                EspHeader h;
+                try { h = EspHeader.Read(f); }
+                catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException) { unread.Add(name); continue; }
+                if (h.Masters.Contains(target, Cmp))
+                    r.Hits.Add(new RefHit("master-off", name, mod, $"{name} has {target} as a master, but {off ?? (ticked.Contains(name) ? "it was turned on after Concord's last check ('concord deps' reads the list again)" : "it is not ticked")}"));
+            }
+        }
+        r.Searched.Add($"{looked:N0} plugins that do not load now (mods that are switched off, plugins without a tick)");
+        if (unread.Count > 0)
+            r.Notes.Add($"{unread.Count} plugin{(unread.Count == 1 ? "" : "s")} could not be read, so nobody knows whether {(unread.Count == 1 ? "it needs" : "they need")} {target}: {string.Join(", ", unread.Take(5))}{(unread.Count > 5 ? ", ..." : "")}");
+        r.None = !there && !loads.Contains(target) ? $"There is no plugin \"{target}\" in your list, also not in a mod that is switched off. Look at how the name is written."
+            : unread.Count > 0 ? "" : "No plugin in your list needs it, also none that is switched off.";
     }
 
     /// <summary>The target as a whole word (a key "foo.bar" does not match "foo.barx"; "Skyrim.esm|0x123" matches its
@@ -240,7 +294,7 @@ public static class Refs
             sb.AppendLine().AppendLine($"## {g.Key} ({g.Count()})");
             foreach (var h in g.OrderBy(h => h.Layer, Cmp).ThenBy(h => h.Who, Cmp)) sb.AppendLine($"- {h.Layer}: {h.Who} - {h.How}");
         }
-        if (r.Hits.Count == 0) sb.AppendLine().AppendLine("Nothing in this list references it.");
+        if (r.Hits.Count == 0 && r.None is { Length: > 0 } none) sb.AppendLine().AppendLine(none);
         return sb.ToString();
     }
 }

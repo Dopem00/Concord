@@ -173,12 +173,17 @@ public sealed class VirtualData
         return order;
     }
 
-    /// <summary>Plugins the game loads without plugins.txt: the five base masters plus every plugin listed in the game's
-    /// Skyrim.ccc (Creation Club content and AE's _ResourcePack.esl) - those load only if their file exists.</summary>
+    /// <summary>Skyrim VR loads this sixth master by itself, and Mod Organizer keeps it out of plugins.txt like the other five.</summary>
+    public const string VrMaster = "SkyrimVR.esm";
+
+    /// <summary>Plugins the game loads without plugins.txt: the five base masters (Skyrim VR: and its own) plus every plugin listed
+    /// in the game's Skyrim.ccc (Creation Club content and AE's _ResourcePack.esl) - those load only if their file exists. Nothing is
+    /// ever taken out of the set, so it gives them in that file's order, which is the order the game loads them in.</summary>
     public static HashSet<string> ImplicitPlugins(Instance inst)
     {
         var set = new HashSet<string>(["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"],
             StringComparer.OrdinalIgnoreCase);
+        if (inst.IsVr) set.Add(VrMaster);
         var ccc = Path.Combine(inst.GamePath, "Skyrim.ccc");
         if (File.Exists(ccc))
             foreach (var l in File.ReadLines(ccc))
@@ -186,8 +191,10 @@ public sealed class VirtualData
         return set;
     }
 
-    /// <summary>Active plugins in load order: implicit masters first, then loadorder.txt order filtered to active ones
-    /// (checked in plugins.txt, or implicit with a file present).</summary>
+    /// <summary>Active plugins in load order: the game's own masters, then what Skyrim.ccc names and has a file, in that file's
+    /// order, then loadorder.txt order filtered to the ones checked in plugins.txt. The game goes by Skyrim.ccc whether
+    /// loadorder.txt names them yet or not (a new profile, a Creation MO2 has not seen). Without an answer to "is there a file"
+    /// the ones of Skyrim.ccc are left out: a caller that counts or numbers plugins must give one.</summary>
     public static List<string> ActivePluginsInOrder(Profile profile, VirtualData? v = null) =>
         ActivePluginsInOrder(profile, v == null ? null : p => v.Winner(p) != null);
 
@@ -197,28 +204,42 @@ public sealed class VirtualData
         var ignored = profile.IgnoredPlugins();
         var active = new HashSet<string>(profile.Plugins().Where(p => p.Active && !ignored.Contains(p.Name)).Select(p => p.Name),
             StringComparer.OrdinalIgnoreCase);
-        var implicitSet = ImplicitPlugins(profile.Instance);
-        string[] baseMasters = ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"];
-        var result = new List<string>();
-        foreach (var m in baseMasters) result.Add(m);
-        foreach (var p in profile.LoadOrder())
-        {
-            if (result.Contains(p, StringComparer.OrdinalIgnoreCase)) continue;
-            if (active.Contains(p) || (implicitSet.Contains(p) && present != null && present(p))) result.Add(p);
-        }
-        foreach (var p in active)
-            if (!result.Contains(p, StringComparer.OrdinalIgnoreCase)) result.Add(p);
+        var result = new List<string>(["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"]);
+        if (profile.Instance.IsVr) result.Add(VrMaster);
+        var have = new HashSet<string>(result, StringComparer.OrdinalIgnoreCase);
+        var order = profile.LoadOrder();
+        if (present != null)
+            // spelled as loadorder.txt spells it, where it does
+            foreach (var p in ImplicitPlugins(profile.Instance).Where(p => !have.Contains(p) && present(p)).ToList())
+                if (have.Add(p)) result.Add(order.FirstOrDefault(x => x.Equals(p, StringComparison.OrdinalIgnoreCase)) ?? p);
+        foreach (var p in order.Concat(active))
+            if (active.Contains(p) && have.Add(p)) result.Add(p);
         return result;
     }
 
-    /// <summary>sResourceArchiveList / sResourceArchiveList2 from the profile's (or the game's) Skyrim.ini; a SkyrimCustom.ini
-    /// beside it wins. What the loose INI of an active plugin names comes on top: whether it replaces the list is not proven.</summary>
+    /// <summary>The masters the game loads first and by itself: the five, and on Skyrim VR its own behind them.</summary>
+    public static string[] GameMasters(Instance inst) => inst.IsVr ? [.. Verify.HcCheck.BaseMasters, VrMaster] : Verify.HcCheck.BaseMasters;
+
+    /// <summary>The SKSE plugin of the mod Skyrim VR ESL Support.</summary>
+    public const string VrLightDll = "SkyrimVRESL.dll";
+
+    /// <summary>Whether the game takes light plugins. Skyrim VR does so only with the mod Skyrim VR ESL Support: without it a plugin with
+    /// the light flag takes a full slot and a full number, and Mod Organizer counts it that way too.</summary>
+    public static bool TakesLight(Profile profile)
+    {
+        var inst = profile.Instance;
+        return !inst.IsVr || profile.EnabledModsLowToHigh().Select(m => Path.Combine(inst.ModsDir, m)).Append(inst.OverwriteDir).Append(inst.DataDir)
+            .Any(d => File.Exists(Path.Combine(d, "SKSE", "Plugins", VrLightDll)));
+    }
+
+    /// <summary>sResourceArchiveList / sResourceArchiveList2 from the profile's (or the game's) main INI; a SkyrimCustom.ini
+    /// beside it wins (not on Skyrim VR). What the loose INI of an active plugin names comes on top: whether it replaces the list is not proven.</summary>
     private static List<string> IniArchives(Profile profile, List<string> active, VirtualData v)
     {
         var candidates = new[]
         {
-            Path.Combine(profile.Path, "skyrim.ini"),
-            Path.Combine(Util.UserFolders.MyGames(), "Skyrim.ini"),
+            Path.Combine(profile.Path, profile.Instance.MainIni),
+            Path.Combine(Util.UserFolders.MyGames(profile.Instance), profile.Instance.MainIni),
         };
         // a profile without INI files of its own can still have old ones lying about
         var settings = Path.Combine(profile.Path, "settings.ini");
@@ -236,15 +257,16 @@ public sealed class VirtualData
         if (ini != null)
         {
             var f = IniFile.Load(ini);
-            var own = Read(Path.Combine(Path.GetDirectoryName(ini)!, "SkyrimCustom.ini"));
+            var own = profile.Instance.IsVr ? null : Read(Path.Combine(Path.GetDirectoryName(ini)!, "SkyrimCustom.ini"));
             foreach (var key in keys) list.AddRange(Names(own?.Get("Archive", key) ?? f.Get("Archive", key)));
         }
+        // the list of Mod Organizer for a game without one of its own; VR has one archive more
         if (list.Count == 0)
             list.AddRange(["Skyrim - Misc.bsa", "Skyrim - Shaders.bsa", "Skyrim - Interface.bsa", "Skyrim - Animations.bsa",
                 "Skyrim - Meshes0.bsa", "Skyrim - Meshes1.bsa", "Skyrim - Sounds.bsa", "Skyrim - Voices_en0.bsa",
                 "Skyrim - Textures0.bsa", "Skyrim - Textures1.bsa", "Skyrim - Textures2.bsa", "Skyrim - Textures3.bsa",
                 "Skyrim - Textures4.bsa", "Skyrim - Textures5.bsa", "Skyrim - Textures6.bsa", "Skyrim - Textures7.bsa",
-                "Skyrim - Textures8.bsa", "Skyrim - Patch.bsa"]);
+                "Skyrim - Textures8.bsa", "Skyrim - Patch.bsa", .. profile.Instance.IsVr ? new[] { "Skyrim_VR - Main.bsa" } : []]);
         foreach (var plugin in active)
             if (v.Winner(Path.ChangeExtension(plugin, ".ini")) is { Loose: true } w && Read(w.FullPath) is { } more)
                 foreach (var key in keys) list.AddRange(Names(more.Get("Archive", key)));

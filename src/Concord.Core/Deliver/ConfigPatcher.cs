@@ -20,12 +20,15 @@ public sealed record PatchResult(string Text, List<string> Changed, List<string>
 /// SnSettings.Removed); a removed key must be gone afterwards, a removal the file does not hold is no problem.</summary>
 public static class ConfigPatcher
 {
-    public static PatchResult Patch(string ext, string text, IReadOnlyDictionary<string, string> changes, IReadOnlyCollection<string>? removals = null)
+    /// <param name="known">true: the values stood in this file before (an undo, or a copy made again), so a password goes back
+    /// too. Everything else asks with false.</param>
+    public static PatchResult Patch(string ext, string text, IReadOnlyDictionary<string, string> changes, IReadOnlyCollection<string>? removals = null, bool known = false)
     {
         ext = ext.ToLowerInvariant().TrimStart('.');
         var changesCi = new Dictionary<string, string>(changes, StringComparer.OrdinalIgnoreCase);
         var removeCi = new HashSet<string>(removals ?? [], StringComparer.OrdinalIgnoreCase);
         removeCi.ExceptWith(changesCi.Keys);   // a decided value wins over a removal
+        if (Refused(ext, text, changesCi, known) is { Count: > 0 } refused) return new PatchResult(text, [], refused);
         if (removeCi.Count > 0 && ext is not ("yaml" or "yml")) return new PatchResult(text, [], [$"removing keys is supported in YAML files only, not .{ext}"]);
         var r = ext switch
         {
@@ -38,13 +41,24 @@ public static class ConfigPatcher
         return Verify(ext, text, r, changesCi, removeCi);
     }
 
+    /// <summary>The mask is never written, and no password or key is changed.</summary>
+    private static List<string> Refused(string ext, string text, Dictionary<string, string> changes, bool known)
+    {
+        if (changes.Count == 0) return [];
+        if (known) return changes.Where(c => Secrets.IsMask(c.Value)).Select(c => $"'{c.Key}': {Secrets.MaskWish}").ToList();
+        Dictionary<string, string> now = new(StringComparer.OrdinalIgnoreCase);
+        try { foreach (var k in ConfigExtractor.Raw(ext, text, lists: false)) now[k.Key] = k.Value; }
+        catch (Exception) { }   // the patch itself says that the file cannot be read
+        return changes.Select(c => Secrets.WhyNot(c.Key, c.Value, now.GetValueOrDefault(c.Key)) is { } why ? why == Secrets.MaskWish ? $"'{c.Key}': {why}" : why : null).OfType<string>().ToList();
+    }
+
     /// <summary>Re-reads original and result with the extraction parser: decided keys changed as asked, removed keys gone,
     /// nothing else moved.</summary>
     private static PatchResult Verify(string ext, string before, PatchResult r, Dictionary<string, string> changes, HashSet<string>? removed = null)
     {
         removed ??= [];
         var problems = new List<string>(r.Problems);
-        Dictionary<string, string> Read(string t) => ConfigExtractor.Keys(ext, t, lists: false).GroupBy(k => k.Key, StringComparer.OrdinalIgnoreCase)
+        Dictionary<string, string> Read(string t) => ConfigExtractor.Raw(ext, t, lists: false).GroupBy(k => k.Key, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Last().Value, StringComparer.OrdinalIgnoreCase);
         Dictionary<string, string> a, b;
         try { a = Read(before); b = Read(r.Text); }
@@ -57,7 +71,7 @@ public static class ConfigPatcher
         foreach (var (k, v) in changes)
         {
             if (!b.TryGetValue(k, out var got)) { if (!problems.Any(p => p.Contains(k))) problems.Add($"'{k}' is missing after the patch"); }
-            else if (!Equivalent(got, v)) problems.Add($"'{k}' reads '{got}' after the patch, expected '{v}'");
+            else if (!Equivalent(got, v)) problems.Add(Secrets.Is(k, got) || Secrets.Is(k, v) || ConfigExtractor.Names(b.Select(x => (x.Key, x.Value))) is var named && (named(k, got) || named(k, v)) ? $"'{k}' does not read back after the patch" : $"'{k}' reads '{got}' after the patch, expected '{v}'");
         }
         foreach (var k in removed)
             if (b.ContainsKey(k)) problems.Add($"'{k}' is still there after its removal");

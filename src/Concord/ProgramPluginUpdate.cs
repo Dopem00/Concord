@@ -46,6 +46,7 @@ public static partial class Program
                     foreach (var l in PluginUpdateApply.PreviewUndo(ws.StateDir, a[1])) Console.WriteLine(l);
                     return 0;
                 }
+                if (HalfRefreshed(ws) is { } wait) return Fail(wait);
                 var s = PluginUpdateApply.Undo(ws.StateDir, ws.BackupsDir, Ledger.FileFor(ws.Root), a[1], PluginUpdateRunning(), "user", DateTime.Now);
                 Console.WriteLine($"undone {s.Id}: " + (s.Mode == "patch" ? $"the mod folder is kept in {s.Kept}" : $"{s.Plugin} is back as it was (from {s.Backup})"));
                 if (s.Mode == "patch") Console.WriteLine("  MO2 drops the folder's line when it starts (or press F5, if it is open)");
@@ -127,6 +128,7 @@ public static partial class Program
             Console.WriteLine($"-> {md}");
             return 0;
         }
+        if (HalfRefreshed(ws2) is { } half) return Fail(half);
         try
         {
             var s = PluginUpdateApply.Apply(x, plan, mod, inst.ModsDir, ws2.StateDir, ws2.BackupsDir, Ledger.FileFor(ws2.Root), PluginUpdateRunning(), "user", DateTime.Now);

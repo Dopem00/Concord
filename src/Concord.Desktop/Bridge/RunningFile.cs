@@ -37,7 +37,21 @@ public static class RunningFile
     private static string PathFor(string workspaceRoot, RunningInfo info) => PathFor(workspaceRoot, CommandPolicy.IsPluginCheck(info.Argv));
     public static string FinishedDir(string workspaceRoot) => Path.Combine(workspaceRoot, "gui", "finished");
 
-    public static void Write(string workspaceRoot, RunningInfo info) => FileUtil.WriteAtomic(PathFor(workspaceRoot, info), JsonSerializer.Serialize(info, Options));
+    public static void Write(string workspaceRoot, RunningInfo info) => FileUtil.WriteAtomic(PathFor(workspaceRoot, info), JsonSerializer.Serialize(info with { Argv = Kept(info.Argv) }, Options));
+
+    /// <summary>A command line as the window's own files keep it. What the user typed as a setting's value is left out: Concord refuses
+    /// a password only after this is written. The process gets the real one. The word in its place is the one Concord never
+    /// writes into a file.</summary>
+    internal static List<string> Kept(IReadOnlyList<string> argv) => [.. argv.Select((a, i) => Typed(argv, i) is { } value ? a[..^value.Length] + "<secret>" : a)];
+
+    /// <summary>The value typed at this place of a command line: all of what follows --value ("settings change"), and what stands behind
+    /// the name in --set KEY=VALUE ("redo add"). Null: none is there.</summary>
+    internal static string? Typed(IReadOnlyList<string> argv, int i) => i == 0 ? null : argv[i - 1] switch
+    {
+        "--value" => argv[i],
+        "--set" => argv[i][(argv[i].IndexOf('=') + 1)..],
+        _ => null,
+    };
 
     public static RunningInfo? Read(string workspaceRoot, bool plugins = false)
     {
@@ -53,7 +67,7 @@ public static class RunningFile
     /// it ended while no window watched; the run folder's log tells).</summary>
     public static void Finish(string workspaceRoot, RunningInfo info, string? outcome, int? code)
     {
-        var done = info with { Outcome = outcome ?? "ended-unwatched", Code = code, Ended = DateTime.Now.ToString("s") };
+        var done = info with { Argv = Kept(info.Argv), Outcome = outcome ?? "ended-unwatched", Code = code, Ended = DateTime.Now.ToString("s") };
         var dir = FinishedDir(workspaceRoot);
         var target = Path.Combine(dir, $"{DateTime.Now:yyyyMMdd-HHmmss}-{info.Pid}.json");
         FileUtil.WriteAtomic(target, JsonSerializer.Serialize(done, Options));

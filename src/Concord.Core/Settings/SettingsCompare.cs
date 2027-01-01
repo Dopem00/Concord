@@ -72,6 +72,8 @@ public static partial class SettingsCompare
 
     public sealed class Result
     {
+        /// <summary>As SettingsPage.Schema: the window leaves out a comparison an older Concord made.</summary>
+        public int Schema { get; set; } = SettingsPage.Schema;
         public string Name { get; set; } = "";
         public string Taken { get; set; } = "";
         /// <summary>export, file or folder</summary>
@@ -99,6 +101,7 @@ public static partial class SettingsCompare
         var r = new Result { Name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path)), Taken = now.ToString("s") };
         if (Directory.Exists(path)) { r.What = "folder"; Folder(r, path, mine); }
         else if (!File.Exists(path)) throw new InvalidOperationException($"There is no file {path}.");
+        else if (SkyrimNet.SnFiles.ClosedFile(path)) throw new InvalidOperationException(SkyrimNet.SnFiles.Closed);
         else if (new FileInfo(path).Length > 64 << 20) throw new InvalidOperationException("The file is larger than 64 MB. That is not a settings file.");
         else if (Exported(path) is { } root) { r.What = "export"; FromExport(r, root, mine); }
         else { r.What = "file"; One(r, path, mine); }
@@ -110,7 +113,7 @@ public static partial class SettingsCompare
 
     private static JsonObject? Exported(string path)
     {
-        if (!path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || SkyrimNet.SnFiles.ClosedFile(path)) return null;
         try { return JsonNode.Parse(File.ReadAllBytes(path), null, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip }) is JsonObject o && o["kind"] is JsonValue k && k.TryGetValue<string>(out var s) && s == Kind ? o : null; }
         catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException) { return null; }
     }
@@ -124,12 +127,12 @@ public static partial class SettingsCompare
         var theirs = new Dictionary<string, SettingOption>(Ci);
         foreach (var m in (root["mods"] as JsonArray ?? []).OfType<JsonObject>())
             foreach (var s in (m["settings"] as JsonArray ?? []).OfType<JsonArray>().Where(s => s.Count >= 3 && Str(s[0]) != null))
-                theirs.TryAdd(Str(s[0])!, new(Str(s[0])!, Str(m["mod"]) ?? "", Str(s[1]) ?? "", null, null, Str(s[2]), false, false));
+                theirs.TryAdd(Str(s[0])!, new(Str(s[0])!, Str(m["mod"]) ?? "", Str(s[1]) ?? "", null, null, Str(s[2]), Hidden(Str(s[2]), Str(s[0]), Str(s[1])), false));
         if (theirs.Count == 0) throw new InvalidOperationException("The file holds no settings.");
         var ids = mine.Select(o => o.Id).ToHashSet(Ci);
         var yours = new List<SettingOption>();
         foreach (var o in mine)
-            if (theirs.TryGetValue(o.Id, out var t)) Put(r, o, t.Value);
+            if (theirs.TryGetValue(o.Id, out var t)) Put(r, o, t.Value, t.Secret);
             else if (o is { Value: not null, Secret: false, Cut: false } && !Private().IsMatch(o.Value)) yours.Add(o);
         var gone = theirs.Values.Where(t => !ids.Contains(t.Id)).ToList();
         // a mod folder can have another name in the other list: what counts is whether the two share settings
@@ -144,9 +147,14 @@ public static partial class SettingsCompare
         foreach (var g in gone.GroupBy(t => modOf[t.Mod], Ci)) Theirs(r, g.Key, g.ToList(), yours.Where(o => o.Mod.Equals(g.Key, StringComparison.OrdinalIgnoreCase)).ToList());
     }
 
-    private static void Put(Result r, SettingOption mine, string? theirs)
+    /// <summary>A password or a key in somebody else's settings, by any of its names: a file made with Concord 0.2.4 or older can hold some.</summary>
+    private static bool Hidden(string? value, params string?[] names) => value is { Length: > 0 } && names.Any(n => n != null && SettingsPage.IsSecret(n, value));
+
+    private static void Put(Result r, SettingOption mine, string? theirs, bool hidden = false)
     {
         if (mine.Secret || mine.Cut || theirs == null) return;
+        if (Extract.Secrets.IsMask(theirs)) { r.Skipped.Add($"{mine.Id}: the other file hides its value"); return; }
+        if (hidden || Hidden(theirs, mine.Key, mine.Label)) { r.Skipped.Add($"{mine.Id}: what the other file holds here looks like a password or a key"); return; }
         if (mine.Value != null && SettingPatch.Same(mine.Value, theirs)) r.Same++;
         else r.Different.Add([mine.Id, theirs.Length > 300 ? theirs[..300] + "…" : theirs]);
     }
@@ -186,7 +194,7 @@ public static partial class SettingsCompare
         foreach (var f in Directory.EnumerateFiles(dir, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint }))
         {
             if (++n > 500_000) throw new InvalidOperationException("The folder holds more than 500,000 files. Pick the folder with the settings files.");
-            if (!SettingPatch.Formats.Contains(Path.GetExtension(f))) continue;
+            if (!SettingPatch.Formats.Contains(Path.GetExtension(f)) || SkyrimNet.SnFiles.ClosedFile(f)) continue;
             if (Place(f.Replace('\\', '/').ToLowerInvariant(), known) is { } rel) (found.TryGetValue(rel, out var l) ? l : found[rel] = []).Add(f);
         }
         foreach (var (rel, at) in found.OrderBy(x => x.Key, StringComparer.Ordinal))
@@ -275,7 +283,9 @@ public static partial class SettingsCompare
     {
         var (knownFile, updatesFile) = (Path.Combine(stateDir, KnownFile), Path.Combine(stateDir, UpdatesFile));
         var before = File.Exists(knownFile) ? Try(() => JsonSerializer.Deserialize<Dictionary<string, Known>>(File.ReadAllBytes(knownFile), Flat)) : null;
-        var list = File.Exists(updatesFile) ? Try(() => JsonSerializer.Deserialize<UpdateFile>(File.ReadAllBytes(updatesFile), Flat))?.Updates ?? [] : [];
+        var last = File.Exists(updatesFile) ? Try(() => JsonSerializer.Deserialize<UpdateFile>(File.ReadAllBytes(updatesFile), Flat)) : null;
+        // an older Concord kept the last value of a password that is gone
+        var list = (last?.Updates ?? []).Select(u => u with { Gone = (u.Gone ?? []).Select(g => g.Value != null && (SettingsPage.IsSecret(g.Label, g.Value) || g.Key != null && SettingsPage.IsSecret(g.Key, g.Value)) ? g with { Value = null } : g).ToList() }).ToList();
         var menus = File.Exists(Path.Combine(stateDir, "menus.json"));
         var ids = now.Select(o => o.Id).ToHashSet(Ci);
         var mods = now.GroupBy(o => o.Mod, Ci).ToDictionary(g => g.Key, g => (Version: version(g.Key), Options: g.ToList()), Ci);
@@ -296,7 +306,7 @@ public static partial class SettingsCompare
             var added = options.Where(o => !old.Settings.ContainsKey(o.Id) && Counts(o.Id)).ToList();
             if (gone.Count == 0 && (added.Count == 0 || !updated)) continue;
             var like = Renamed(gone, added);
-            fresh.Add(new(name, old.Version, to, when.ToString("s"), gone.Take(500).Select(g => new SettingGone(g.Label, g.Key, g.Value, like.GetValueOrDefault(g.Id)?.Id, like.GetValueOrDefault(g.Id)?.Label)).ToList(),
+            fresh.Add(new(name, old.Version, to, when.ToString("s"), gone.Take(500).Select(g => new SettingGone(g.Label, g.Key, SettingsPage.IsSecret(g.Label, g.Value) || g.Key != null && SettingsPage.IsSecret(g.Key, g.Value) ? null : g.Value, like.GetValueOrDefault(g.Id)?.Id, like.GetValueOrDefault(g.Id)?.Label)).ToList(),
                 added.Where(a => !like.Values.Contains(a)).Take(200).Select(a => a.Id).ToList(), added.Count - like.Count));
         }
         list = [.. fresh, .. list.Where(u => DateTime.TryParse(u.When, System.Globalization.CultureInfo.InvariantCulture, out var t) && when - t < TimeSpan.FromDays(60)).Take(200)];
@@ -305,7 +315,16 @@ public static partial class SettingsCompare
         foreach (var (mod, m) in mods)
             if (covered?.Contains(mod) != true) keep[mod] = new(m.Version, m.Options.GroupBy(o => o.Id, Ci).ToDictionary(g => g.Key, g => new[] { g.First().Label, g.First().Secret ? null : g.First().Value, g.First().Key }, Ci), files?.Invoke(mod), menus);
             else if (before?.GetValueOrDefault(mod) is { } old) keep[mod] = old;
+        // what stays from an older Concord's file: the value of a password is not written again
+        foreach (var s in keep.Where(k => !mods.ContainsKey(k.Key) || covered?.Contains(k.Key) == true).SelectMany(k => k.Value.Settings.Values))
+            if (s.ElementAtOrDefault(1) is { } v && (SettingsPage.IsSecret(s[0] ?? "", v) || s.ElementAtOrDefault(2) is { } key && SettingsPage.IsSecret(key, v))) s[1] = null;
         AtomicFile.WriteAllBytes(knownFile, JsonSerializer.SerializeToUtf8Bytes(keep, Flat));
+        // the option is gone, and with it the label that said "password": the last page knew it, and the last list has it hidden already
+        var secret = (before ?? []).SelectMany(b => b.Value.Settings.Values.Where(s => s.ElementAtOrDefault(2) != null).Select(s => (Mod: b.Key, Key: s[2]!, Label: s[0] ?? "")))
+            .Concat(list.SelectMany(u => u.Gone.Where(g => g.Key != null).Select(g => (u.Mod, Key: g.Key!, g.Label)))).ToLookup(s => s.Mod + "|" + s.Key, s => s.Label, Ci);
+        var hidden = (last?.LeftOver ?? []).Where(l => l is { Length: 4 } && Extract.Secrets.IsMask(l[3])).Select(l => l[1] + "|" + l[2]).ToHashSet(Ci);
+        foreach (var l in leftOver)
+            if (l[3] is { Length: > 0 } value && (hidden.Contains(l[1] + "|" + l[2]) || secret[l[0] + "|" + l[2]].Any(label => SettingsPage.IsSecret(label, value)))) l[3] = Extract.Secrets.Mask;
         AtomicFile.WriteAllBytes(updatesFile, JsonSerializer.SerializeToUtf8Bytes(new UpdateFile(list, leftOver), Flat));
         return list;
 
@@ -327,7 +346,7 @@ public static partial class SettingsCompare
 
         byte[]? Bytes(string rel)
         {
-            try { return v.Winner(rel) is { Loose: true } p ? File.ReadAllBytes(p.FullPath) : null; }
+            try { return v.Winner(rel) is { Loose: true } p && !SkyrimNet.SnFiles.ClosedFile(p.FullPath) ? File.ReadAllBytes(p.FullPath) : null; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
         }
     }

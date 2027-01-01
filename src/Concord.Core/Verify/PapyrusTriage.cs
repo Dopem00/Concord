@@ -117,8 +117,8 @@ public static partial class PapyrusTriage
             var template = Fold(o.Message);
             var key = $"{kind}|{o.Severity}|{script.ToLowerInvariant()}|{template}";
             if (!groups.TryGetValue(key, out var a))
-                groups[key] = a = new Acc { Kind = kind, Severity = o.Severity, Script = script, Template = template,
-                                            Mod = script == "?" ? null : modOfScript(script), First = o.Time, Stack = stack.Take(4).ToList() };
+                groups[key] = a = new Acc { Kind = kind, Severity = o.Severity, Script = script, Template = Extract.Secrets.Hide(template),
+                                            Mod = script == "?" ? null : modOfScript(script), First = o.Time, Stack = stack.Take(4).Select(l => Extract.Secrets.Hide(l)).ToList() };
             a.Count++;
             a.Last = o.Time;
             if (o.Severity == "error") errors++; else warnings++;

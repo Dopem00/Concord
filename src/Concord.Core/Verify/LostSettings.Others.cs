@@ -104,7 +104,7 @@ public static partial class LostSettings
         private HashSet<Refused> ReadLog()
         {
             var found = new HashSet<Refused>();
-            if (_in.Log == null) return found;
+            if (_in.Log == null) { _notChecked.Add(NoLog); return found; }
             try
             {
                 using var reader = new StreamReader(new FileStream(_in.Log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), System.Text.Encoding.Latin1);

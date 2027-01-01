@@ -188,8 +188,8 @@ public static class OpsToolsTests
             return r;
         }
         var same = Row("1.0.0", "1.0.0.0");
-        Assert.Equal("SAME-VERSION", same.Verdict2, "a re-upload of the installed version");
-        Assert.Equal("-", same.Tier, "nothing to do");
+        Assert.Equal("REPLACED", same.Verdict2, "the installed file was retired for one with the same name and number");
+        Assert.Equal("Q", same.Tier, "it can hold something else: by hand");
         var older = Row("4.7", "4.6");
         Assert.Equal("OLDER-VERSION", older.Verdict2, "an older same-name file");
         Assert.Equal("Q", older.Tier, "by hand");
@@ -210,7 +210,7 @@ public static class OpsToolsTests
         Assert.Equal("2", config.Tier, "a config redo");
 
         var rebuild = Candidate();
-        rebuild.Redo.Add(new RedoHit("registry", "HCS Patch - Main", "houseCARL forward patch", UpdatePlan.KindOf("houseCARL forward + recompile")));
+        rebuild.Redo.Add(new RedoHit("registry", "Own Patch - Main", "houseCARL forward patch", UpdatePlan.KindOf("houseCARL forward + recompile")));
         UpdatePlan.Tier(rebuild, [], true);
         Assert.Equal("3", rebuild.Tier, "a patch to rebuild");
         Assert.True(rebuild.Why.Any(w => w.Contains("DLL")), "a DLL in the folder is named");
@@ -651,7 +651,7 @@ public static class OpsToolsTests
 
     // ---- assets ----
 
-    private static byte[] Dds(int w, int h, int mips, string fourCc = "DXT1", int rgbBits = 0, int dxgi = -1, int r = 0, int g = 0, int b = 0)
+    internal static byte[] Dds(int w, int h, int mips, string fourCc = "DXT1", int rgbBits = 0, int dxgi = -1, int r = 0, int g = 0, int b = 0)
     {
         var d = new byte[dxgi >= 0 ? 148 : 128];
         Encoding.ASCII.GetBytes("DDS ").CopyTo(d, 0);
@@ -693,19 +693,27 @@ public static class OpsToolsTests
     [Test]
     public static void Assets_cli_counts_winners()
     {
+        // as long as its header says: Concord counts a file that ends earlier as damaged
+        static void Whole(string file, byte[] head, long picture)
+        {
+            using var f = File.Create(file);
+            f.Write(head);
+            f.SetLength(head.Length + picture);
+        }
         using var sb = new Sandbox(new Dictionary<string, string>
         {
             ["mods/Tex Mod/meshes/rock.nif"] = "nif",
             ["mods/Tex Mod/textures/rock.dds"] = "placeholder",
             ["mods/Tex Over/textures/rock.dds"] = "placeholder",
         });
-        File.WriteAllBytes(Path.Combine(sb.Root, "mods", "Tex Mod", "textures", "rock.dds"), Dds(4096, 4096, 1, rgbBits: 32));
-        File.WriteAllBytes(Path.Combine(sb.Root, "mods", "Tex Over", "textures", "rock.dds"), Dds(512, 512, 10));
-        File.WriteAllBytes(Path.Combine(sb.Root, "mods", "Tex Mod", "textures", "odd.dds"), Dds(1000, 1000, 1));
+        Whole(Path.Combine(sb.Root, "mods", "Tex Mod", "textures", "rock.dds"), Dds(4096, 4096, 1, rgbBits: 32), 4096L * 4096 * 4);
+        Whole(Path.Combine(sb.Root, "mods", "Tex Over", "textures", "rock.dds"), Dds(512, 512, 10), 512L * 512 / 2 * 4 / 3);
+        Whole(Path.Combine(sb.Root, "mods", "Tex Mod", "textures", "odd.dds"), Dds(1000, 1000, 1), 1000L * 1000 / 2);
         var (code, text) = sb.Run("assets");
         Assert.Equal(0, code, "assets: " + text);
         var r = Concord.Core.Util.Json.Read<AssetReport>(sb.State("assets-budget.json"))!;
         Assert.Equal(2, r.Textures, "two winning textures (the overridden one is not counted)");
+        Assert.Equal(0, r.Unreadable, "both are whole: " + string.Join(", ", r.Broken));
         Assert.Equal(1, r.Meshes, "one mesh");
         var winner = r.Largest.First(t => t.Path == "textures/rock.dds");
         Assert.True(winner.Width == 4096, "the higher-priority copy wins: " + string.Join(", ", r.Mods.Select(m => m.Mod)));
@@ -782,7 +790,7 @@ public static class OpsToolsTests
     [Test]
     public static void Rebuild_words_in_every_form_and_config_notes_stay_config()
     {
-        foreach (var t in new[] { "rebuilt the patch", "recompiled HCS_Foo", "regenerated the LOD", "regenerate FaceGen", "re-running Synthesis", "merged into the merge patch" })
+        foreach (var t in new[] { "rebuilt the patch", "recompiled ABC_Foo", "regenerated the LOD", "regenerate FaceGen", "re-running Synthesis", "merged into the merge patch" })
             Assert.Equal("rebuild", UpdatePlan.KindOf(t), $"'{t}' is a rebuild");
         foreach (var t in new[] { "merge the new .ini settings", "port your MCM preset", "forward the config values" })
             Assert.Equal("config", UpdatePlan.KindOf(t), $"'{t}' is a config step (port / merge next to config words)");

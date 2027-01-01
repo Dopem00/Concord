@@ -14,13 +14,14 @@ namespace Concord.Cli;
 /// state\lost.json / .md; changes nothing else. 'records' runs it too.</summary>
 public static partial class Program
 {
-    private static string PapyrusLog => Path.Combine(GameLogs.DefaultMyGames(), "Logs", "Script", "Papyrus.0.log");
+    private static string PapyrusLogFor(Instance? inst) => Path.Combine(GameLogs.DefaultMyGames(inst), "Logs", "Script", "Papyrus.0.log");
 
     private static LostReport RunLostCheck(Workspace ws, Instance inst, Profile profile, VirtualData vdata, ScriptStore scripts, DependencyGraph g, RunLog log)
     {
         var users = g.Scripts.SelectMany(s => s.Needs.Select(n => (Need: n, s.Name))).ToLookup(x => x.Need, x => x.Name, StringComparer.OrdinalIgnoreCase);
+        var papyrus = PapyrusLogFor(inst);
         var r = LostSettings.Check(LightId.Active(profile), new LostInputs(vdata, scripts, s => users[s], m => NexusPage(inst, m),
-            File.Exists(PapyrusLog) ? PapyrusLog : null, GameLanguage(profile.Path)));
+            File.Exists(papyrus) ? papyrus : null, GameLanguage(profile.Path, inst), VirtualData.TakesLight(profile)));
         Json.Write(LostSettings.FileFor(ws.StateDir), r);
         AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "lost.md"), LostSettings.Render(r));
         log.Info("lost settings: " + LostSettings.Headline(r));

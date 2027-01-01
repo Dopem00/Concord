@@ -234,16 +234,17 @@ public static class RedoApply
     private static void PlanConfig(RedoItem it, string path, string ext, Dictionary<string, byte[]> planned)
     {
         if (it.Sets.FirstOrDefault(x => x.Kind != "key") is { } bad) { it.Why = $"{bad.Kind.ToUpperInvariant()} {bad.Key} names a plugin record, but the file is a .{ext}"; return; }
-        var bytes = planned.TryGetValue(path, out var earlier) ? earlier : File.ReadAllBytes(path);
+        var bytes = planned.TryGetValue(path, out var earlier) ? earlier : File.ReadAllBytes(SkyrimNet.SnFiles.Openable(path));
         it.Before = Sha(bytes);
         var text = Util.LiveFile.Decode(bytes, out var encoding);
         if (!bytes.AsSpan().SequenceEqual(Util.LiveFile.Encode(text, encoding, [])))
         { it.Why = "the file's text is damaged: writing it would change other letters in it; do it by hand"; return; }
         var changes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string? Now(string? key) => ConfigExtractor.Keys(ext, text, lists: false).LastOrDefault(k => k.Key.Equals(key, StringComparison.OrdinalIgnoreCase))?.Value;
         foreach (var set in it.Sets)
         {
-            if (ConfigExtractor.IsSecret(set.Key)) { it.Why = $"'{set.Key}' is a secret: Concord does not write it; do it by hand"; return; }
             var key = ResolveKey(ext, text, set.Key, out var why);
+            if (Secrets.WhyNot(key ?? set.Key, set.Value, Now(key)) is { } not) { it.Why = not; HideSets(it); return; }
             if (key == null) { it.Why = why + ": do it by hand"; return; }
             set.Key = key;
             changes[key] = set.Value;
@@ -256,8 +257,15 @@ public static class RedoApply
         it.Bytes = encoded;
         it.After = Sha(it.Bytes);
         planned[path] = it.Bytes;
-        it.Diff = Diff(text, r.Text);
+        string[] secrets = [.. ConfigExtractor.SecretsIn(ext, text), .. ConfigExtractor.SecretsIn(ext, r.Text)];
+        it.Diff = Diff(text, r.Text).Select(l => Secrets.Hide(l, secrets)).ToList();
         it.Action = "write";
+    }
+
+    /// <summary>A refused item is still listed, with no password in it.</summary>
+    private static void HideSets(RedoItem it)
+    {
+        foreach (var s in it.Sets.Where(s => Secrets.WhyNot(s.Key, s.Value) != null)) s.Value = Secrets.Mask;
     }
 
     private static void PlanPlugin(RedoItem it, string path)
@@ -266,6 +274,7 @@ public static class RedoApply
         var ops = new JsonArray();
         foreach (var set in it.Sets)
         {
+            if (Secrets.WhyNot(set.Key, set.Value) is { } not) { it.Why = not; HideSets(it); return; }
             if (!forms.TryGetValue(set.Key, out var f)) { it.Why = $"{System.IO.Path.GetFileName(path)} has no game setting or global '{set.Key}': do it by hand"; return; }
             if (set.Kind != "key" && set.Kind != f.Form.Kind) { it.Why = $"'{set.Key}' is a {f.Form.Kind.ToUpperInvariant()}, not a {set.Kind.ToUpperInvariant()}: check the record"; return; }
             if (f.Form.Kind == "gmst" && f.Form.Type == "s") { it.Why = $"'{set.Key}' is a text game setting: do it by hand"; return; }

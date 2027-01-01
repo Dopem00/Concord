@@ -148,10 +148,10 @@ public static class BuildSixTests
         {
             PrivatePack.Override = [];
             Assert.Equal(0, LaunchCheck.Commands().Count, "public Concord ships no configured command");
-            var hcs = Path.Combine(AppContext.BaseDirectory, "rules", "private", "hcs");
-            if (Directory.Exists(hcs))
+            var packs = Path.Combine(AppContext.BaseDirectory, "rules", "private");
+            if (Directory.Exists(packs) && Directory.GetDirectories(packs).FirstOrDefault() is { } own)
             {
-                PrivatePack.Override = [hcs];
+                PrivatePack.Override = [own];
                 var c = LaunchCheck.Commands().Single();
                 Assert.True(c.Command.Contains("check") && c.SkipCodes.SequenceEqual([2]) && c.TimeoutS == 120, "the private pack's pmv check (exit 2 = no folder, skipped)");
             }

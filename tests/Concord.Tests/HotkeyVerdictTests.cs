@@ -221,16 +221,19 @@ public static class HotkeyVerdictTests
     }
 
     // ------------------------------------------------------------------ the settings page
+    // the settings page has SkyrimNet's Hotkey.yaml under its file name
+    private static string OnThePage(JsonNode k) => S(k["setting"]) is var id && id.StartsWith("skyrimnet:", StringComparison.OrdinalIgnoreCase) ? "config:" + id["skyrimnet:".Length..] : id;
+
     /// <summary>The keys of the settings page that the Hotkeys page has too: each with the same verdict and the same words.</summary>
     private static List<string> SameOnTheSettingsPage(Sandbox sb)
     {
         Ran(sb, "settings", "page");
         var page = JsonNode.Parse(File.ReadAllText(sb.State("settings-page.json")))!;
         var places = page["rows"]!.AsArray().ToDictionary(r => S(r![0]), r => page["places"]![(int)r![5]!]!, StringComparer.OrdinalIgnoreCase);
-        var both = HotkeyFind.Rows(Summary(sb), null, null).Where(k => places.ContainsKey(S(k["setting"]))).DistinctBy(k => S(k["setting"]).ToLowerInvariant()).ToList();
+        var both = HotkeyFind.Rows(Summary(sb), null, null).Where(k => places.ContainsKey(OnThePage(k))).DistinctBy(k => S(k["setting"]).ToLowerInvariant()).ToList();
         foreach (var k in both)
         {
-            var at = places[S(k["setting"])];
+            var at = places[OnThePage(k)];
             Assert.Equal($"hotkey {k["verdict"]}: {k["verdict_why"]} {k["verdict_do"]}", $"{at["route"]} {at["mark"]}: {at["why"]}", S(k["setting"]));
         }
         Assert.Equal(both.Count, places.Values.Count(p => S(p["route"]) == "hotkey"), "no key on the settings page only");

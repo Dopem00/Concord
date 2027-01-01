@@ -413,6 +413,8 @@ public static class PluginUpdate
             }
             if (o == null)
             {
+                // our copy took it from the update already
+                if (Changes(mine, n, f => f.Data, f => toOursNew.Loose(n.Sig, f)).Count == 0) { r.Current++; continue; }
                 row.Status = "conflict"; row.Why = "new in the update, but our copy already has a record at that id";
                 r.Rows.Add(row);
                 continue;

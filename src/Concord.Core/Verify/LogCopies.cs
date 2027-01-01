@@ -68,7 +68,7 @@ public static class LogCopies
         var dir = Dir(workspaceRoot);
         var kept = Sessions(workspaceRoot);
         var skse = Path.Combine(myGames, "SKSE");
-        var skseLog = new[] { "skse64.log", "sksevr.log" }.Select(f => Path.Combine(skse, f)).FirstOrDefault(File.Exists);
+        var skseLog = GameLogs.SkseLog(myGames);
         if (gameRunning) return new(null, "the game is running: its logs are copied after it ends", [], kept);
         if (skseLog == null) return new(null, $"no SKSE log in {skse}: no game session to copy", [], kept);
         var started = File.GetLastWriteTime(skseLog);
@@ -112,6 +112,14 @@ public static class LogCopies
         var removed = Cap(dir, [.. kept, s], maxSessions, maxBytes);
         return new(s, $"kept the game session of {started:yyyy-MM-dd HH:mm}: {s.Files.Count} logs ({Mb(s.Bytes)}), {s.Crashes.Count} crash log(s)", removed, Sessions(workspaceRoot));
     }
+
+    /// <summary>The copied logs of a session that hold something like a password or a key: the copy stays as the game wrote it, and
+    /// the player is told.</summary>
+    public static List<string> HoldSecrets(string workspaceRoot, KeptSession s) => s.Files.Where(f =>
+    {
+        try { return File.ReadLines(Path.Combine(Dir(workspaceRoot), s.Id, f)).Any(l => Extract.Secrets.Hide(l) != l); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }).ToList();
 
     /// <summary>Removes the oldest sessions past the caps (the newest always stays); returns their ids.</summary>
     private static List<string> Cap(string dir, List<KeptSession> sessions, int maxSessions, long maxBytes)

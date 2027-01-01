@@ -303,7 +303,8 @@ public static class SnContent
 
     public static byte[] ReadBytes(Provider p)
     {
-        if (p.Loose) return File.ReadAllBytes(p.FullPath);
+        if (p.Loose) return File.ReadAllBytes(SnFiles.Openable(p.FullPath));
+        if (SnFiles.IsClosed(p.Archive!)) throw new IOException(SnFiles.Closed);
         var bsa = Formats.Bsa.Open(p.FullPath);
         return bsa.Read(bsa.Find(p.Archive!) ?? throw new FileNotFoundException(p.Archive));
     }

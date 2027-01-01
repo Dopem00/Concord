@@ -253,7 +253,7 @@ public static partial class HealthFixes
         }
         var fromLinks = masterSteps.Count > 0;
         if (health?["missing_masters"] is System.Text.Json.Nodes.JsonArray mm)
-            foreach (var line in mm.Select(x => x?.ToString()).OfType<string>())
+            foreach (var line in mm.Select(x => x?.ToString()).OfType<string>().Where(x => !HealthCheck.OnlyATick(x)))
             {
                 var hit = MissingMaster.Read(line);
                 var p = hit?.Plugin ?? line.Split(':')[0];
@@ -261,6 +261,13 @@ public static partial class HealthFixes
                 if (hit != null || !masterSteps.Any(x => x.Plugin.Equals(p, StringComparison.OrdinalIgnoreCase)))
                     masterSteps.Add((p, $"{line}: {get}, or turn {p} off (concord mo2 set --plugin \"{p}\" --off --apply)"));
             }
+        if (HealthCheck.OwnMissing(health) is { Count: > 0 } own)
+            actions.Add(new HealthAction
+            {
+                Id = "game-files", Severity = HealthSeverity.Critical, Source = "masters", Tier = HealthTier.ExternalTool,
+                Title = Count(own.Count, "of the game's own files is missing", "of the game's own files are missing"), Why = HealthCheck.OwnWords(own), Steps = [HealthCheck.OwnStep],
+                Undo = "Nothing to undo in Concord.", Stale = StaleOf(healthSrc), Checked = healthSrc.Checked,
+            });
         var masterPlugins = masterSteps.Select(x => x.Plugin).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (masterSteps.Count > 0)
             actions.Add(new HealthAction
@@ -290,7 +297,7 @@ public static partial class HealthFixes
                     {
                         Id = id, Severity = sev, Source = "logging", Tier = HealthTier.ReadOnly, Title = f.Title, Why = f.Say,
                         Command = $"concord logs fix {f.Fix}", Runs = [["logs", "fix", f.Fix]],
-                        Steps = [$"concord logs fix {f.Fix}: the Skyrim.ini the game reads and the exact lines to set", "Set them yourself (Concord does not edit your INI files)."],
+                        Steps = [$"concord logs fix {f.Fix}: the {Path.GetFileName(logging.IniFile ?? "Skyrim.ini")} the game reads and the exact lines to set", "Set them yourself (Concord does not edit your INI files)."],
                         Undo = "Concord changes nothing; set the lines back to undo your edit.", Url = f.Link,
                     }
                     : f.Do != null && (f.Link != null || f.Do.StartsWith("Install", StringComparison.OrdinalIgnoreCase) || f.Do.StartsWith("Get", StringComparison.OrdinalIgnoreCase))
@@ -312,7 +319,7 @@ public static partial class HealthFixes
         var myGames = opt.MyGames ?? (logging?.MyGames is { Length: > 0 } mg ? mg : null);
         if (myGames != null)
         {
-            var skseLog = new[] { "skse64.log", "sksevr.log" }.Select(f => Path.Combine(myGames, "SKSE", f)).FirstOrDefault(File.Exists);
+            var skseLog = GameLogs.SkseLog(myGames);
             if (skseLog != null)
             {
                 var id = File.GetLastWriteTime(skseLog).ToString("yyyy-MM-dd_HH-mm-ss");
@@ -375,7 +382,8 @@ public static partial class HealthFixes
                 Id = "eslifier-slots", Severity = slots.Pressure == "over" ? HealthSeverity.Critical : HealthSeverity.Advisory, Source = "eslifier-slots",
                 Tier = HealthTier.ExternalTool,
                 Title = slots.Pressure == "over" ? "Too many plugins: free slots with ESLifier" : "Plugin slots are getting tight",
-                Why = EslSlots.Summary(slots).TrimEnd('.') + ". ESLifier makes plugins light (flag only, or renumbered) so they stop taking a full slot.",
+                Why = EslSlots.Summary(slots).TrimEnd('.') + ". ESLifier makes plugins light (flag only, or renumbered) so they stop taking a full slot." +
+                      (slots.LightLimit == 0 ? " On Skyrim VR that works only with the mod Skyrim VR ESL Support, so install that first." : ""),
                 Url = EslifierFinder.Page,
                 Steps = ["concord eslifier slots: the picks (state\\eslifier-slots.md)",
                          "concord eslifier open --launch: starts ESLifier (by MaskPlague) with Concord's checklist",
@@ -565,7 +573,7 @@ public static partial class HealthFixes
         {
             Taken = now.ToString("s"), Rules = 1,
             // nothing else matters while the game does not start
-            Actions = actions.OrderBy(a => a.Severity).ThenBy(a => a.Id == "fixit-masters" ? 0 : 1).ThenBy(a => a.Tier == HealthTier.ExternalTool ? 1 : 0).ThenBy(a => a.Id, StringComparer.Ordinal).ToList(),
+            Actions = actions.OrderBy(a => a.Severity).ThenBy(a => a.Id is "fixit-masters" or "game-files" ? 0 : 1).ThenBy(a => a.Tier == HealthTier.ExternalTool ? 1 : 0).ThenBy(a => a.Id, StringComparer.Ordinal).ToList(),
             Sources = sources,
         };
         plan.Critical = plan.Actions.Count(a => a.Severity == HealthSeverity.Critical);
@@ -583,7 +591,7 @@ public static partial class HealthFixes
         var notRun = p.Sources.Count(s => s.State is "never" or "damaged");
         var stale = p.Sources.Count(s => s.State == "stale");
         var tail = (notRun > 0 ? $" {Count(notRun, "check has", "checks have")} not run yet." : "") + (stale > 0 ? $" {Count(stale, "check is", "checks are")} old: run again for today's answer." : "");
-        if (p.Actions.Count == 0) return "Health fix plan: Everything looks clean." + tail;
+        if (p.Actions.Count == 0) return (notRun > 0 ? "Health fix plan: Nothing found in what was checked." : "Health fix plan: Everything looks clean.") + tail;
         return $"Health fix plan: {Count(p.Actions.Count, "issue")} ({p.Critical} critical, {Count(p.Warnings, "warning")}) — " +
                $"{p.CanPreview} can preview right now, {p.External} need an external download." + tail;
     }

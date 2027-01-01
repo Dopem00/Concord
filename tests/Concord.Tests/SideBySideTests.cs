@@ -80,7 +80,7 @@ public static class SideBySideTests
         Assert.Equal("write|OURS.esp|NEW.esp", string.Join("|", Concord.Cli.Program.Positional(["write", "--in-place", "OURS.esp", "--allow-overwrite", "NEW.esp"])), "nor here");
     }
 
-    /// <summary>concord_patches has no apply: an AI app sees the preview of a refresh or an undo, and its text says who does the rest.</summary>
+    /// <summary>Without apply=true an AI app sees the preview of a refresh or an undo, and its text says who does the rest.</summary>
     [Test]
     public static void An_AI_app_only_looks_at_a_refresh_of_the_patches()
     {

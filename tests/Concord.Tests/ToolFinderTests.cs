@@ -256,7 +256,7 @@ public static class ToolFinderTests
             ToolInstall.ProbeOverride = (_, _) => (starts, starts ? "it answered" : "it ended at once");
             var exe = Touch(Path.Combine(ToolFinder.ToolsDir, "houseCARL", "housecarl", "server", "housecarl-mcp.exe"));
             var r = Row();
-            Assert.Equal("info", r.Status, "there, but it does not start: not found (tooldrop_1224)");
+            Assert.Equal("info", r.Status, "there, but it does not start: not found");
             Assert.Contains("it does not start: it ended at once", r.Detail, "said why");
             starts = true;
             r = Row();
@@ -322,7 +322,7 @@ public static class ToolFinderTests
     public static void Version_comes_from_one_place()
     {
         var program = typeof(Concord.Cli.Program).Assembly.GetName().Version?.ToString(3);
-        Assert.Equal("0.2.4", program, "Concord.csproj <Version>");
+        Assert.Equal("0.2.5", program, "Concord.csproj <Version>");
         var repo = Concord.Core.Live.CompanionPackage.Repo();
         if (repo == null) return;
         var plugin = JsonNode.Parse(File.ReadAllText(Path.Combine(repo, "plugin", ".claude-plugin", "plugin.json")))?["version"]?.GetValue<string>();

@@ -464,7 +464,7 @@ public static class SkseVerdictTests
     }
 
     /// <summary>The note a Concord before 0.2.4 left on 1.5.97: a list or plan made from it says that the check is due, is never
-    /// an all-clear, and its own old steps are not read back (joinrev024_1225).</summary>
+    /// an all-clear, and its own old steps are not read back.</summary>
     [Test]
     public static void Steps_made_from_an_old_note_give_no_all_clear()
     {

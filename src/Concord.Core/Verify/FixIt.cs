@@ -41,6 +41,8 @@ public sealed class FixItReport : System.Text.Json.Serialization.IJsonOnDeserial
     public List<FixItem> Items { get; set; } = [];
     /// <summary>What was not read (a check that has not run yet), in plain words.</summary>
     public List<string> Missing { get; set; } = [];
+    /// <summary>A check that did run but has no answer: running it again does not help, so it is no "not run yet".</summary>
+    public List<string> NoAnswer { get; set; } = [];
     /// <summary>What was read, but is from before the list changed, in plain words.</summary>
     public List<string> Old { get; set; } = [];
 }
@@ -72,7 +74,9 @@ public static partial class FixIt
         if (masters == null) r.Missing.Add("The check for missing masters has not run yet (concord deps): a plugin that stops the game at its start is not named here.");
         else if (masters.Old) r.Old.Add($"Your list has changed since the check for missing masters ({masters.When:yyyy-MM-dd HH:mm}). Run it again: concord deps");
         if (dlls == null) r.Missing.Add("The SKSE plugin check has not run yet (concord dlls): no DLL advice.");
-        else if (dlls.OldJudged > 0) r.Missing.Add("An older Concord checked your SKSE plugins by the wrong rules for your game. Check them again (concord dlls).");
+        // an older Concord's note first: this one may find the game version that one did not
+        else if (dlls.OldJudged > 0) r.Missing.Add($"An older Concord checked your SKSE plugins {(dlls.Runtime == null ? "without your game version" : "by the wrong rules for your game")}. Check them again (concord dlls).");
+        else if (dlls.Runtime == null && dlls.Dlls.Any(d => d.Wins && d.Verdict == "unknown")) r.NoAnswer.Add("Concord did not find your game version, so it could not check your SKSE plugins. Is the game folder in Mod Organizer's settings the right one?");
         if (crashes == null) r.Missing.Add("The crash check has not run yet (concord crashes): no crash fixes.");
         if (dlls != null)
         {
@@ -223,6 +227,7 @@ public static partial class FixIt
         var gaps = string.Join(", ", new[]
         {
             r.Missing.Count > 0 ? $"{Count(r.Missing.Count, "check")} {(r.Missing.Count == 1 ? "has" : "have")} not run yet" : "",
+            r.NoAnswer.Count > 0 ? $"{Count(r.NoAnswer.Count, "check")} gave no answer" : "",
             r.Old.Count > 0 ? $"{Count(r.Old.Count, "check")} {(r.Old.Count == 1 ? "is" : "are")} older than your list" : "",
         }.Where(x => x.Length > 0));
         if (r.Items.Count == 0) return "Fix it: nothing " + (gaps.Length > 0 ? "found, but " + gaps : "to do - no missing master, no refused SKSE plugin, no missing known fix");
@@ -254,7 +259,7 @@ public static partial class FixIt
             if (i.Command != null) sb.AppendLine($"   - Concord does it (after a preview and your yes): {i.Command}");
             sb.AppendLine($"   - Why: {i.Why}");
         }
-        if (r.Missing.Count > 0) sb.AppendLine().AppendLine("## Not checked").AppendLine().AppendLine(string.Join("\n", r.Missing.Select(m => "- " + m)));
+        if (r.Missing.Count + r.NoAnswer.Count > 0) sb.AppendLine().AppendLine("## Not checked").AppendLine().AppendLine(string.Join("\n", r.Missing.Concat(r.NoAnswer).Select(m => "- " + m)));
         return sb.ToString();
     }
 }

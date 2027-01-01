@@ -65,8 +65,8 @@ window.Concord = window.Concord || {};
       <p>${badge(tone, word)} <span class="small muted">Profile ${esc(s.profile)}, counted ${esc(day(s.taken))}${s.save ? `; save read: ${esc(s.save)}` : ""}.</span></p>
       <div class="small"><b>Full plugins: ${n(s.full)} / ${n(s.full_limit)}</b> <span class="muted">(${n(s.full_limit - s.full)} free)</span></div>
       <div class="bar" data-fs="m-8px-0" role="progressbar" aria-valuenow="${pct(s.full, s.full_limit)}" aria-valuemin="0" aria-valuemax="100" aria-label="Full plugin slots"><i data-pct="${pct(s.full, s.full_limit)}"></i></div>
-      <div class="small"><b>Light plugins: ${n(s.light)} / ${n(s.light_limit)}</b> <span class="muted">(${n(s.light_limit - s.light)} free)</span></div>
-      <div class="bar" data-fs="m-8px-0" role="progressbar" aria-valuenow="${pct(s.light, s.light_limit)}" aria-valuemin="0" aria-valuemax="100" aria-label="Light plugin slots"><i data-pct="${pct(s.light, s.light_limit)}"></i></div>
+      ${s.light_limit === 0 ? "" : `<div class="small"><b>Light plugins: ${n(s.light)} / ${n(s.light_limit)}</b> <span class="muted">(${n(s.light_limit - s.light)} free)</span></div>
+      <div class="bar" data-fs="m-8px-0" role="progressbar" aria-valuenow="${pct(s.light, s.light_limit)}" aria-valuemin="0" aria-valuemax="100" aria-label="Light plugin slots"><i data-pct="${pct(s.light, s.light_limit)}"></i></div>`}
       <p>${badge("green", `${n(s.flag_only)} can be flagged as they are`)} ${badge("amber", `${n(s.needs_compacting)} only by renumbering`)} ${s.not_eligible ? badge("grey", `${n(s.not_eligible)} cannot be made light`) : ""} ${s.generators ? badge("grey", `${n(s.generators)} made by a tool`) : ""}</p>
       ${rows ? `<table><thead><tr><th>Plugin</th><th>How</th><th>Worth knowing</th></tr></thead><tbody>${rows}</tbody></table>${picks.length > 8 ? `<p class="small muted">${plural(picks.length - 8, "more plugin")}: the full report has all of them.</p>` : ""}` : ""}
       <p class="small muted">Renumbering changes record numbers: a save that already uses the plugin breaks, so do that before a new playthrough. Flag-only picks keep their numbers.</p>

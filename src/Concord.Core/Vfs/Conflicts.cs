@@ -104,8 +104,10 @@ public static class Conflicts
                     if (c.P.Loose)
                     {
                         var fi = new FileInfo(c.P.FullPath);
-                        return copies[i].Hash = cache.Get(c.P.FullPath, fi.Length, fi.LastWriteTimeUtc.Ticks);
+                        var seen = cache.Get(c.P.FullPath, fi.Length, fi.LastWriteTimeUtc.Ticks);
+                        return seen.StartsWith(HashCache.Unseen, StringComparison.Ordinal) ? null : copies[i].Hash = seen;
                     }
+                    if (SkyrimNet.SnFiles.IsClosed(c.P.Archive!)) return null;
                     var bsa = archives.GetOrAdd(c.P.FullPath, Open);
                     var entry = bsa.Find(c.P.Archive!);
                     if (entry == null) return null;

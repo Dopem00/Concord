@@ -14,7 +14,7 @@ public sealed record ChecklistRow(string Id, string Need, string Section, List<s
     string? App = null, string? Fix = null, string? Link = null, string? Without = null, string? Action = null, string? FoundIn = null, string? Part = null,
     bool Recommended = false)
 {
-    /// <summary>The .NET the program needs, and whose it runs on (null: none); tooldrop_1224.</summary>
+    /// <summary>The .NET the program needs, and whose it runs on (null: none).</summary>
     public DotNet.Runtime? Runtime { get; init; }
     /// <summary>The tool's archive lying in Concord's tools folder, not unpacked, while its program is not found.</summary>
     public string? ZipHere { get; init; }
@@ -115,11 +115,12 @@ public sealed class Checklist
             mo2?.Detail + (sel != null ? $"; MO2 has the profile '{inst.SelectedProfile}' selected right now" : ""), "everything: Concord reads the list from MO2's profile",
             Fix: sel == null ? null : $"you can go on: Concord reads '{pre.Profile}' either way. Only the full check needs '{pre.Profile}' selected in Mod Organizer 2",
             Link: "https://www.nexusmods.com/skyrimspecialedition/mods/6194"));
+        var vr = inst.IsVr;
         var game = Pre("game");
-        Row(new("game", "required", "required", both, "Skyrim Special Edition / Anniversary Edition", St(game), game?.Detail ?? "",
+        Row(new("game", "required", "required", both, vr ? "Skyrim VR" : "Skyrim Special Edition / Anniversary Edition", St(game), game?.Detail ?? "",
             "every check of the game version (SKSE, Address Library, SKSE plugins)", Fix: game?.Status == "ok" ? null : "fix the game folder in MO2 (Settings)"));
         var skse = Pre("skse");
-        Row(new("skse", "required", "required", both, "SKSE64", St(skse), skse?.Detail ?? "", "every SKSE plugin; the SKSE plugins card",
+        Row(new("skse", "required", "required", both, vr ? "SKSEVR" : "SKSE64", St(skse), skse?.Detail ?? "", "every SKSE plugin; the SKSE plugins card",
             Fix: skse?.Status == "ok" ? null : skse?.Fix, Link: "https://skse.silverlock.org"));
 
         // ---------- the AI apps (AI mode) ----------
@@ -196,9 +197,9 @@ public sealed class Checklist
               Get = ToolGet.OfferFor("housecarl", !hcOff && hc.Path == null ? "missing" : "ok"),
               Update = hcOff ? null : ToolNewer.RowFor(ToolFinder.Get("housecarl"), hc.Path) });
         var al = Pre("address_library");
-        Row(new("address_library", "suggested", "concord", both, "Address Library for SKSE Plugins", St(al), al?.Detail ?? "the game version is unknown",
+        Row(new("address_library", "suggested", "concord", both, vr ? "VR Address Library for SKSEVR" : "Address Library for SKSE Plugins", St(al), al?.Detail ?? "the game version is unknown",
             "most SKSE plugins need it; the SKSE plugins card names it first when one does", Fix: al?.Status == "ok" ? null : "a mod: install it through Mod Organizer (the file for your game version)",
-            Link: "https://www.nexusmods.com/skyrimspecialedition/mods/32444"));
+            Link: vr ? "https://www.nexusmods.com/skyrimspecialedition/mods/58101" : "https://www.nexusmods.com/skyrimspecialedition/mods/32444"));
         var rs = Pre("resaver");
         Row(new("resaver", "suggested", "concord", both, "ReSaver++", St(rs), rs?.Detail ?? "", "the Saves card's Papyrus report and \"Make a cleaned copy\"",
             Fix: rs?.Status == "ok" ? null : "Download ReSaver++ and drop the zip on Concord's window. You have it already: Set file... and pick resaverpp-cli.exe",

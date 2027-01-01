@@ -171,10 +171,14 @@ public sealed class FakeUi : IHostUi
     public string? FolderAnswer;
     public string? FileAnswer;
     public readonly List<string> Opened = [];
+    /// <summary>Called for each event in the moment the window sends it.</summary>
+    public Action<JsonObject>? Sent;
 
     public void Post(string json)
     {
-        lock (Posted) Posted.Add((JsonObject)JsonNode.Parse(json)!);
+        var e = (JsonObject)JsonNode.Parse(json)!;
+        Sent?.Invoke(e);
+        lock (Posted) Posted.Add(e);
     }
 
     public List<JsonObject> Events(string name)
@@ -182,8 +186,9 @@ public sealed class FakeUi : IHostUi
         lock (Posted) return Posted.Where(p => p["event"]?.GetValue<string>() == name).ToList();
     }
 
-    /// <summary>Waits until an event matching the test arrives.</summary>
-    public async Task<JsonObject> WaitFor(string name, Func<JsonObject, bool>? match = null, int seconds = 60)
+    /// <summary>Waits until an event matching the test arrives. The limit is for an event that never comes, not for speed: on a
+    /// full PC a program of 3 seconds once needed more than 60.</summary>
+    public async Task<JsonObject> WaitFor(string name, Func<JsonObject, bool>? match = null, int seconds = 240)
     {
         var until = DateTime.UtcNow.AddSeconds(seconds);
         while (DateTime.UtcNow < until)
@@ -191,7 +196,7 @@ public sealed class FakeUi : IHostUi
             if (Events(name).FirstOrDefault(e => match == null || match(e)) is { } hit) return hit;
             await Task.Delay(50);
         }
-        throw new AssertException($"no '{name}' event within {seconds} s");
+        lock (Posted) throw new AssertException($"no '{name}' event within {seconds} s. What came: {string.Join(" | ", Posted.TakeLast(12).Select(e => e.ToJsonString() is var t && t.Length > 200 ? t[..200] : e.ToJsonString()))}");
     }
 
     public Task<string?> PickFolderAsync(string title) => Task.FromResult(FolderAnswer);

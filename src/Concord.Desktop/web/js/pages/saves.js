@@ -11,10 +11,13 @@
   async function saveList(ctx) {
     const l = await ctx.a.read(DIR + "\\list.json");
     // Concord's rows name the save file (file: "Save 212 - ....ess") and its report (the .md beside the .json the card reads)
-    if (l) return (l.saves || []).map((x) => {
+    // unread: a newer save that Concord could not read, so the first of the list is not the newest
+    if (l) return Object.assign((l.saves || []).map((x) => {
+      // the game wrote this save again after its report (an autosave keeps its name): the old verdict is not about this file
+      if (x.report_current === false && x.verdict) x = Object.assign({}, x, { verdict: null, verdict_line: "", report: null, stale: true });
       const save = x.save || String(x.file || "").replace(/\.ess$/i, "");
       return Object.assign({}, x, { save, report: x.report || x.verdict ? `${DIR}\\${save}.json` : x.report });
-    });
+    }), { unread: l.newest_unread || "" });
     const files = (await ctx.a.list(DIR)).filter((f) => /\.json$/i.test(f.name) && !/\.resaver\.json$/i.test(f.name) && f.name !== "list.json");
     const out = [];
     for (const f of files) {
@@ -37,15 +40,18 @@
     }
     saves.sort((p, q) => String(q.written).localeCompare(String(p.written)));
     const newest = saves[0];
-    const r = await K.readOr(ctx, newest.report || `${DIR}\\${newest.save}.json`);
+    const r = newest.stale ? { data: null } : await K.readOr(ctx, newest.report || `${DIR}\\${newest.save}.json`);
     if (r.error) return K.errorModel(r.error, newest.report);
     const s = r.data || { save: newest.save, written: newest.written, verdict: newest.verdict, verdict_line: "", fixes: [] };
     // Concord's report names the save with its .ess (the cleaned copy, the report file and the command take it without)
     s.save = String(s.save || newest.save).replace(/\.ess$/i, "");
     const co = await K.readOr(ctx, "state\\cosave.json");
-    const v = VERDICT[s.verdict] || ["grey", s.verdict || "?", "ref"];
-    return { state: "ok", level: v[2], s, saves, others: saves.slice(1), cosave: co.data || null, resaver };
+    const v = verdictOf(s);
+    return { state: "ok", level: saves.unread ? "look" : v[2], unread: saves.unread || "", s, saves, others: saves.slice(1), cosave: co.data || null, resaver };
   }
+
+  const UNREAD = "Try it in the game. If it does not load, load the one before it.";
+  const verdictOf = (s) => VERDICT[s.verdict] || ["grey", s.verdict || "Not checked yet", "ref"];
 
   // Concord's fix lines read "what - Fix name (url)"
   const parseFix = (line) => { const m = String(line).match(/^(.*?) - (.+?) \((https?:[^)]+)\)\s*$/); return m ? { why: m[1], name: m[2], url: m[3] } : { why: line, name: "", url: "" }; };
@@ -69,13 +75,14 @@
     if (m.state === "error") return Object.assign(base, { big: "Concord's save notes could not be read.", small: "Open the card for what happened and Try again." });
     if (m.none) return Object.assign(base, { badgeText: "No save yet", big: "No save found yet.", small: "Play and save once, then check again. Are your saves somewhere else? Open this card." });
     if (m.state === "empty") return Object.assign(base, { big: "No save read yet.", small: "Check now reads this profile's newest save, on a copy. A profile without a save has nothing to read: play, save once, then check again." });
-    const s = m.s, v = VERDICT[s.verdict] || ["grey", s.verdict];
+    const s = m.s, v = verdictOf(s);
     const l = longest(s);
     const fix = (s.fixes || []).map(parseFix).find((f) => f.name);
+    if (m.unread) return Object.assign(base, { badgeText: "Could not read", big: "Your newest save could not be read.", small: esc(UNREAD), foot: esc(clip(shortName(m.unread.replace(/\.ess$/i, "")), 40)) });
     return Object.assign(base, {
       badgeText: v[1],
-      big: s.verdict === "OK" ? "Your newest save looks fine." : s.verdict === "RISKY" ? "Your newest save is close to a limit." : "Your newest save will not load as it is.",
-      small: l && s.verdict !== "OK" ? `One script string is ${n(l.bytes)} of 4,096 bytes.${l.bytes < 4096 ? " One more step and that save will not load." : ""}` : esc(plainLine(s.verdict_line)),
+      big: s.verdict === "OK" ? "Your newest save looks fine." : s.verdict === "RISKY" ? "Your newest save is close to a limit." : s.verdict === "WILL CRASH" ? "Your newest save will not load as it is." : "Your newest save is not checked yet.",
+      small: !s.verdict ? "Press Check again: Concord reads it, on a copy." : l && s.verdict !== "OK" ? `One script string is ${n(l.bytes)} of 4,096 bytes.${l.bytes < 4096 ? " One more step and that save will not load." : ""}` : esc(plainLine(s.verdict_line)),
       fix: fix ? `<b>${esc(fix.name)}</b> is made for this.` : "", fixLabel: "Known fix",
       // a save name without " - " (Save81_0A1B...) can be very long: the tile shows its start, the card the whole name
       foot: `${esc(clip(shortName(s.save), 40))}, ${when(s.written, C.app.now())}`
@@ -87,7 +94,7 @@
     if (m.state === "error") return frame(ui.errorPanel(C.errors.explain(m.error), { card: "saves" }));
     if (m.none) return frame(ui.emptyState({ title: "No save found yet", body: `Concord looked and found no save in ${m.none.where ? `<span class="mono">${esc(m.none.where)}</span>` : "this profile's saves folder"}. Play and save once, then check again. Are your saves somewhere else? <a href="#settings" data-part="logs-setting">Set the game logs folder in Settings</a> (Concord looks for the saves in the same My Games folder).`, action: { label: "Check again", action: "check", card: "saves" }, cmd: "saves" }));
     if (m.state === "empty") return frame(ui.emptyState({ title: "Not checked yet", body: "Concord has not read a save of this profile yet. Check now reads the newest one, on a copy, and looks for what stops a save from loading: script text that is too long, stuck scripts, mod data that keeps growing. Your saves are never changed. If this profile has no save, there is nothing to read: play, save once, then check again.", action: { label: "Check now", action: "check", card: "saves" }, cmd: "saves" }));
-    const s = m.s, v = VERDICT[s.verdict] || ["grey", s.verdict];
+    const s = m.s, v = verdictOf(s);
     const l = longest(s), susp = top(s.suspended_by_script), act = top(s.active_by_script);
     const fixes = (s.fixes || []).map(parseFix);
     const storageMb = s.storage && s.storage.total_bytes != null ? Math.round(s.storage.total_bytes / 1048576) : null;
@@ -101,7 +108,7 @@
       ? `<button class="btn" data-action="clean" data-save="${esc(s.save)}">Make a cleaned copy&hellip;</button>`
       : `<button class="btn" disabled aria-disabled="true" aria-describedby="rsnote">Make a cleaned copy&hellip;</button>`;
     const tech = techLine(s.verdict_line);
-    const body = `<div class="grid2"><div class="panel"><h2>${esc(s.save)}</h2><p>${badge(v[0], v[1])} ${esc(plainLine(s.verdict_line))}</p>
+    const body = `${m.unread ? `<div class="panel" data-part="unread-save"><p>${badge("amber", "Could not read")} Your newest save, <b>${esc(m.unread)}</b>, could not be read. ${esc(UNREAD)} Below is the save before it.</p></div>` : ""}<div class="grid2"><div class="panel"><h2>${esc(s.save)}</h2><p>${badge(v[0], v[1])} ${esc(plainLine(s.verdict_line))}</p>
         ${tech ? `<details class="small" data-part="save-tech"><summary class="muted pointer">Technical detail</summary><div class="logtail mt6 b-wrap">${esc(tech)}</div></details>` : ""}
         <dl class="kv"><dt>Written</dt><dd>${day(s.written)}</dd>${s.file_bytes ? `<dt>Size</dt><dd>${(s.file_bytes / 1048576).toFixed(1)} MB</dd>` : ""}
         ${l ? `<dt>Longest string</dt><dd>${n(l.bytes)} of 4,096 bytes${(l.held_by || []).length ? ` (${l.held_by.map(esc).join(", ")})` : ""}</dd>` : ""}
@@ -110,7 +117,7 @@
         ${storageMb != null ? `<dt>StorageUtil data</dt><dd>${storageMb} MB</dd>` : ""}
         ${co && co.not_active_now && co.not_active_now.length ? `<dt>Not in your profile now</dt><dd>${co.not_active_now.map(esc).join(", ")}</dd>` : ""}
         ${co && co.new_since_save && co.new_since_save.length ? `<dt>New since this save</dt><dd>${co.new_since_save.map(esc).join(", ")}</dd>` : ""}</dl></div>
-        <div class="panel${fixes.some((f) => f.name) ? " fixfirst" : ""}">${fixes.length ? `<h2>&#x2605; Known fix</h2>${fixes.map((f) => `<p>${f.name ? `<b>${esc(f.name)}</b>: ` : ""}${esc(f.why)}.</p>${f.url ? `<p>${ext(f.url, "Nexus page")}</p>` : ""}`).join("")}` : `<h2>No known fix needed</h2><p class="muted small">Nothing in this save is near a limit Concord knows a fix for.</p>`}
+        <div class="panel${fixes.some((f) => f.name) ? " fixfirst" : ""}">${fixes.length ? `<h2>&#x2605; Known fix</h2>${fixes.map((f) => `<p>${f.name ? `<b>${esc(f.name)}</b>: ` : ""}${esc(f.why)}.</p>${f.url ? `<p>${ext(f.url, "Nexus page")}</p>` : ""}`).join("")}` : !s.verdict ? `<h2>Not checked yet</h2><p class="muted small">Concord has not read this save since the game wrote it. Press Check again.</p>` : `<h2>No known fix needed</h2><p class="muted small">Nothing in this save is near a limit Concord knows a fix for.</p>`}
         <h3 class="mt16">A cleaned copy</h3><p class="small muted">ReSaver++ removes stuck script data from a <b>copy</b> of this save. Load the copy and check it. Your original stays as it is.</p>
         ${cleanBtn}${cmd(`saves clean "${shortName(s.save)}"  (asks first)`)}
         ${m.resaver ? `<p class="small mt8">${badge("green", "ReSaver++ found")} The copy goes into Concord's notes folder, never into your saves folder.</p>`
@@ -122,7 +129,7 @@
   function text(m) {
     if (m.state !== "ok") return "Saves: not checked yet.";
     const s = m.s;
-    return [`Newest save: ${publicName(s.save)} (${day(s.written)}): ${s.verdict} - ${plainLine(s.verdict_line)}`, ...(s.fixes || []).map((f) => `Known fix: ${f}`)].join("\n");
+    return [`Newest save: ${publicName(s.save)} (${day(s.written)}): ${s.verdict ? `${s.verdict} - ${plainLine(s.verdict_line)}` : "not checked yet"}`, ...(s.fixes || []).map((f) => `Known fix: ${f}`)].join("\n");
   }
 
   const plan = () => ({ title: "Saves", steps: [

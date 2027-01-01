@@ -55,8 +55,8 @@ public static partial class Program
         var profile = ws.OpenProfile(inst);
         var v = VirtualData.Build(profile, new RunLog { Quiet = true });
         var names = VirtualData.ActivePluginsInOrder(profile, v);
-        var lo = XfixLoadOrder.Build(names.Select(n => (n, v.Winner(n) is { Loose: true } w ? w.FullPath : "")));
-        (lo.Data, lo.Language) = (v, GameLanguage(profile.Path));
+        var lo = XfixLoadOrder.Build(names.Select(n => (n, v.Winner(n) is { Loose: true } w ? w.FullPath : "")), VirtualData.TakesLight(profile));
+        (lo.Data, lo.Language) = (v, GameLanguage(profile.Path, inst));
         Say($"{lo.Plugins.Count:N0} active plugins");
 
         var made = BuildPort(lo, port, Say);
@@ -157,14 +157,14 @@ public static partial class Program
         return new(bytes, records, edits, planned, skipped, prot, masters, items, notes, verify);
     }
 
-    /// <summary>The game's language: sLanguage in the profile's own Skyrim.ini (LocalSettings) or My Games', else english.</summary>
-    private static string GameLanguage(string profileDir)
+    /// <summary>The game's language: sLanguage in the profile's own main INI (LocalSettings) or My Games', else english.</summary>
+    internal static string GameLanguage(string profileDir, Instance inst)
     {
         var lang = "english";
         var settings = Path.Combine(profileDir, "settings.ini");
         var local = File.Exists(settings) && Concord.Core.Mo2.IniFile.Load(settings).Get("General", "LocalSettings") is "true";
-        foreach (var name in new[] { "Skyrim.ini", "SkyrimCustom.ini" })
-            if (Path.Combine(local ? profileDir : GameLogs.DefaultMyGames(), name) is var f && File.Exists(f))
+        foreach (var name in inst.MainInis)
+            if (Path.Combine(local ? profileDir : GameLogs.DefaultMyGames(inst), name) is var f && File.Exists(f))
                 foreach (var (sec, key, value, dup) in Concord.Core.Map.GameInis.Parse(f))
                     if (!dup && value.Trim().Length > 0 && sec.Equals("General", StringComparison.OrdinalIgnoreCase) && key.Equals("sLanguage", StringComparison.OrdinalIgnoreCase)) lang = value.Trim();
         return lang;

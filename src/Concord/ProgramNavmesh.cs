@@ -49,9 +49,9 @@ public static partial class Program
         return (NavIndex.Build(order, keepRefs: IsBaseGame, wantRefs: NavChecker.GoalRefs(goals)), order);
     }
 
-    private static readonly string[] BaseMasters = ["skyrim.esm", "update.esm", "dawnguard.esm", "hearthfires.esm", "dragonborn.esm"];
+    private static readonly string[] BaseMasters = ["skyrim.esm", "update.esm", "dawnguard.esm", "hearthfires.esm", "dragonborn.esm", "skyrimvr.esm"];
 
-    /// <summary>The base game: the five masters and the Creation Club files (they ship with the game).</summary>
+    /// <summary>The base game: the five masters, the sixth of Skyrim VR and the Creation Club files (they ship with the game).</summary>
     private static bool IsBaseGame(string name) => BaseMasters.Contains(name.ToLowerInvariant()) || name.StartsWith("cc", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>One full check. The base-game pass only nets out what vanilla already has: when it cannot run (no base-game
@@ -128,6 +128,7 @@ public static partial class Program
             var by = string.Join(", ", fs.GroupBy(f => f.Sev).OrderBy(g => NavChecker.SevRank[g.Key]).Select(g => $"{g.Count()} {g.Key}"));
             lines.Add($"  {ch} {CheckName(ch)}: {by}");
         }
+        if (c.I.Errors.Count > 0) lines.Add($"not read in full: {c.I.Errors.Count} place(s) in the plugins, so something there may be missing above; first: {Short(c.I.Errors[0], 150)}");
         if (c.Stats.TryGetValue("nvpp_broken", out var nb)) lines.Add($"preferred paths (NVPP): {nb} of {c.Stats["nvpp_total"]} broken");
         if (c.Families.Count > 0) lines.Add($"repair families: {c.Families.Count} (meshes a plugin retired and a later plugin brought back), " +
                                             $"largest: {c.Families.MaxBy(f => f.Findings.Count)!.Name}");

@@ -94,6 +94,7 @@ public static class SafeAnswersTests
         using var sb = new Sandbox();
         var (_, text) = sb.Run("fixit");
         Assert.Contains("Fix it: nothing found, but 2 checks have not run yet", First(text), "crashes and links");
+        Assert.Contains("2 checks have not run yet, 1 check gave no answer", First(text), "the SKSE plugin check ran, and this list has no game version");
         AllElseRan(sb);
         File.Delete(sb.State("health.json"));
         Assert.Contains("nothing found, but 1 check has not run yet", First(sb.Run("fixit").Text), "nobody looked for missing masters");

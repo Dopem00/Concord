@@ -98,7 +98,7 @@ public static class HealthFixesTests
         using var m = new Mini();
         var p = HealthFixes.Build(m.Ws, Now);
         Assert.Equal(0, p.Actions.Count, "no note, no fix");
-        Assert.Contains("Everything looks clean", p.Summary, "the summary");
+        Assert.Contains("Nothing found in what was checked", p.Summary, "nothing was checked, so nothing is called clean");
         Assert.True(p.Sources.Count > 5 && p.Sources.All(s => s.State == "never"), "every check named as not run: " + string.Join(", ", p.Sources.Select(s => $"{s.Name}={s.State}")));
         Assert.Contains("concord crashes", p.Sources.Single(s => s.Name == "crashes").Say, "the never-run note names its command");
         Assert.Contains("not run yet", p.Summary, "the summary says checks have not run");

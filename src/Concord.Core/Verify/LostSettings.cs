@@ -24,9 +24,9 @@ public sealed record LostReport(string Format, string Taken, int Plugins, int Re
     Dictionary<string, int> Look, Dictionary<string, int> Quiet, List<LostRow> Rows, List<string> NotChecked);
 
 /// <summary>What the check reads besides the plugins. Without scripts, "emptied" and "samename" cannot be judged. UsersOf: the
-/// scripts that name a script. Page: a mod's web page. Log: the last session's Papyrus log.</summary>
+/// scripts that name a script. Page: a mod's web page. Log: the last session's Papyrus log. TakesLight: VirtualData.TakesLight.</summary>
 public sealed record LostInputs(VirtualData? Data = null, ScriptStore? Scripts = null, Func<string, IEnumerable<string>>? UsersOf = null,
-    Func<string, string?>? Page = null, string? Log = null, string? Language = null);
+    Func<string, string?>? Page = null, string? Log = null, string? Language = null, bool TakesLight = true);
 
 /// <summary>Script settings a later plugin has emptied, and four smaller faults of the same family. Read from the plugin files
 /// by Concord itself. Only the version of a record that wins is judged.</summary>
@@ -95,7 +95,7 @@ public static partial class LostSettings
         {
             _in = inputs;
             order = MastersFirst(order, out var masters);
-            _lo = XfixLoadOrder.Build(order.Select(o => (o.Name, o.Path)));
+            _lo = XfixLoadOrder.Build(order.Select(o => (o.Name, o.Path)), inputs.TakesLight);
             _lo.Data = inputs.Data;
             if (inputs.Language is { } lang) _lo.Language = lang;
             var mods = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

@@ -447,7 +447,16 @@ public static class ClashCommandTests
         string[] one = ["--mod", "Sharp Swords", "--record", "000801:Base.esm"];
         Assert.Contains("clashes|fix", Argv(false, one), "the command");
         Assert.Contains("--mod|Sharp Swords|--record|000801:Base.esm", Argv(false, one), "its words");
-        foreach (var w in new string[][] { one, [], [.. one, "--yes"], ["--mod", "--yes"], ["--card", "--yes", .. one], [.. one, "--drop", "--yes"] })
+        // a word that is wrong or has no value is refused: left out, the patch was written anew from the old choices after a yes to the new one
+        foreach (var w in new string[][] { ["--mod", "--yes"], ["--card", "--yes", .. one], ["--mod", "Sharp Swords", "--card"], ["--mod", "Sharp Swords", "--recrod", "000801:Base.esm"] })
+            foreach (var apply in new[] { false, true })
+            {
+                var refused = false;
+                try { Argv(apply, w); }
+                catch (ArgumentException e) { refused = e.Message.Contains("clashes fix"); }
+                Assert.True(refused, "refused, not left out: " + string.Join(" ", w));
+            }
+        foreach (var w in new string[][] { one, [], [.. one, "--yes"], [.. one, "--drop", "--yes"] })
         {
             Assert.False(Argv(false, w).Contains("--yes"), "no yes of its own: " + string.Join(" ", w));
             Assert.Null(Asks(false, w), "a preview asks nothing: " + string.Join(" ", w));
@@ -484,5 +493,22 @@ public static class ClashCommandTests
             try { Argv(false, w); throw new AssertException("land, a word that is not known: " + string.Join(" ", w)); }
             catch (ArgumentException e) { Assert.Contains("is not known", e.Message, string.Join(" ", w)); }
         Assert.True((bool)Concord.Cli.McpAnnotations.For("concord_clashes_fix")["destructiveHint"]!, "marked as a write");
+    }
+
+    /// <summary>A word that is left out changes what is written: --plugin with a typing mistake made "fixit links" take every plugin.</summary>
+    [Test]
+    public static void Mcp_a_word_a_write_does_not_know_is_refused_before_the_question()
+    {
+        static string? Problem(string tool, string action, params string[] w) => Concord.Cli.McpServer.Prepare(tool, new JsonObject
+            { ["action"] = action, ["args"] = new JsonArray([.. w.Select(x => (JsonNode)x)]), ["apply"] = true }).Problem;
+        var (links, plugin) = (Concord.Cli.McpServer.Grouped.First(g => g.Value.Actions.Any(a => a.Name == "fixit links")).Key,
+            Concord.Cli.McpServer.Grouped.First(g => g.Value.Actions.Any(a => a.Name == "plugin")).Key);
+        Assert.Contains("'--plugins' is not known", Problem(links, "fixit links", "--plugins", "A.esp") ?? "", "a typing mistake");
+        Assert.Contains("--plugin needs its value", Problem(links, "fixit links", "--plugin") ?? "", "no value");
+        Assert.Contains("'A.esp' is not known", Problem(links, "fixit links", "A.esp") ?? "", "a name without its option");
+        Assert.Null(Problem(links, "fixit links", "--plugin", "A.esp", "--max", "5"), "what it knows");
+        Assert.Contains("'--inplace' is not known", Problem(plugin, "plugin", "write", "A.esp", "New.esp", "--old", "Old.esp", "--inplace") ?? "", "a typing mistake");
+        Assert.Contains("--map needs its value", Problem(plugin, "plugin", "write", "A.esp", "New.esp", "--old", "Old.esp", "--map") ?? "", "no value");
+        Assert.Null(Problem(plugin, "plugin", "write", "A.esp", "New.esp", "--old", "Old.esp", "--in-place"), "what it knows");
     }
 }

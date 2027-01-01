@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Concord.Core.Extract;
 using Concord.Core.Util;
 
 namespace Concord.Core.Update;
@@ -67,7 +68,7 @@ public static class RedoRecords
 
     public static string? Sha256(string path)
     {
-        if (!System.IO.File.Exists(path)) return null;
+        if (!System.IO.File.Exists(path) || SkyrimNet.SnFiles.ClosedFile(path)) return null;
         using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         return Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
     }
@@ -120,19 +121,19 @@ public static class RedoRecords
         states.Count == 0 ? "redo: no hand edits recorded ('concord redo add' records one, 'redo import FILE' reads REDO_AFTER_UPDATE.md)"
             : $"redo: {states.Count} hand edit(s) - " + string.Join(", ", States.Select(s => (s, n: states.Count(x => x.State == s))).Where(x => x.n > 0).Select(x => $"{x.n} {x.s}"));
 
-    public static string Line(RedoState s) => $"{s.Edit.Id} [{s.State}] {s.Edit.Mod}: {(s.Edit.File.Length > 0 ? s.Edit.File : "(no file)")} - {Cut(s.Edit.Change, 90)}";
+    public static string Line(RedoState s) => $"{s.Edit.Id} [{s.State}] {s.Edit.Mod}: {(s.Edit.File.Length > 0 ? s.Edit.File : "(no file)")} - {Cut(Secrets.Hide(s.Edit.Change), 90)}";
 
     public static string Show(RedoState s)
     {
         var e = s.Edit;
         var sb = new StringBuilder($"{e.Id}  {e.Mod}\n");
         sb.AppendLine($"  file:    {(e.File.Length > 0 ? e.File : "(none recorded)")}");
-        sb.AppendLine($"  change:  {e.Change}");
-        if (e.Why != null) sb.AppendLine($"  why:     {e.Why}");
-        if (e.Sets is { Count: > 0 }) sb.AppendLine($"  sets:    {string.Join("; ", e.Sets.Select(x => (x.Kind == "key" ? "" : x.Kind.ToUpperInvariant() + " ") + x.Key + " = " + x.Value))}");
+        sb.AppendLine($"  change:  {Secrets.Hide(e.Change)}");
+        if (e.Why != null) sb.AppendLine($"  why:     {Secrets.Hide(e.Why)}");
+        if (e.Sets is { Count: > 0 }) sb.AppendLine($"  sets:    {string.Join("; ", e.Sets.Select(x => (x.Kind == "key" ? "" : x.Kind.ToUpperInvariant() + " ") + x.Key + " = " + (Secrets.Is(x.Key, x.Value) ? Secrets.Mask : x.Value)))}");
         if (e.Patch != null) sb.AppendLine($"  patch:   {e.Patch} (redone {e.Redone})");
         else if (e.Redone != null) sb.AppendLine($"  redone:  {e.Redone} (concord redo apply)");
-        if (e.How != null) sb.AppendLine($"  redo:    {e.How}");
+        if (e.How != null) sb.AppendLine($"  redo:    {Secrets.Hide(e.How)}");
         sb.AppendLine($"  sha256:  edited {e.Sha256 ?? "-"}, stock {e.StockSha256 ?? "-"}, now {s.Now ?? "-"}");
         sb.AppendLine($"  state:   {What(s)}");
         sb.AppendLine($"  added:   {e.Added} ({e.Source})");
@@ -184,9 +185,9 @@ public static class RedoRecords
             if (folder == null) { skipped.Add(key); continue; }
             foreach (var (title, text) in list)
             {
-                var change = Cut(Regex.Replace(text, @"\s+", " ").Trim(), 300);
+                var change = Cut(Regex.Replace(Secrets.Hide(text), @"\s+", " ").Trim(), 300);
                 if (change.Length == 0) change = title;
-                if (data.Edits.Any(e => e.Mod.Equals(folder, StringComparison.OrdinalIgnoreCase) && e.Change == change)) continue;
+                if (data.Edits.Any(e => e.Mod.Equals(folder, StringComparison.OrdinalIgnoreCase) && (e.Change == change || Secrets.Hide(e.Change) == change))) continue;
                 var files = PathLike.Matches(text).Select(m => (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).Trim())
                     .Select(p => p.Replace('\\', '/').TrimStart('/'))
                     .Select(p => p.StartsWith("Data/", StringComparison.OrdinalIgnoreCase) ? p[5..] : p)

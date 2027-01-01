@@ -8,11 +8,11 @@ namespace Concord.Tests;
 /// (Update.esm dropped, ids from 0x800) and the FormID map between them.</summary>
 public static class PluginUpdateTests
 {
-    private static byte[] Sub(string sig, byte[] data) => [.. Encoding.ASCII.GetBytes(sig), .. BitConverter.GetBytes((ushort)data.Length), .. data];
-    private static byte[] Z(string s) => [.. Encoding.ASCII.GetBytes(s), 0];
-    private static byte[] U(uint v) => BitConverter.GetBytes(v);
+    internal static byte[] Sub(string sig, byte[] data) => [.. Encoding.ASCII.GetBytes(sig), .. BitConverter.GetBytes((ushort)data.Length), .. data];
+    internal static byte[] Z(string s) => [.. Encoding.ASCII.GetBytes(s), 0];
+    internal static byte[] U(uint v) => BitConverter.GetBytes(v);
 
-    private sealed record R(string Sig, uint FormId, byte[][] Subs);
+    internal sealed record R(string Sig, uint FormId, byte[][] Subs);
 
     private static byte[] Rec(R r)
     {
@@ -21,7 +21,7 @@ public static class PluginUpdateTests
     }
 
     /// <summary>A plugin: TES4 (HEDR count + next id, masters, the ESL flag) and one top group per record type, in order.</summary>
-    private static byte[] Plugin(string[] masters, uint nextId, bool esl, params R[] records)
+    internal static byte[] Plugin(string[] masters, uint nextId, bool esl, params R[] records)
     {
         var groups = records.GroupBy(r => r.Sig).Select(g =>
         {
@@ -38,7 +38,7 @@ public static class PluginUpdateTests
     private static readonly string[] Up = ["Skyrim.esm", "Update.esm"];
     private static readonly string[] Mine = ["Skyrim.esm"];
 
-    private static R Misc(uint id, string edid, string full, params byte[][] more) => new("MISC", id, [Sub("EDID", Z(edid)), Sub("FULL", Z(full)), .. more]);
+    internal static R Misc(uint id, string edid, string full, params byte[][] more) => new("MISC", id, [Sub("EDID", Z(edid)), Sub("FULL", Z(full)), .. more]);
 
     private static byte[] V1() => Plugin(Up, 0x9E00, false,
         Misc(0x02009DF1, "Towel", "Towel", Sub("DATA", [5, 0, 0, 0, 0, 0, 0x80, 0x3F])),

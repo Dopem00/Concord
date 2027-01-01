@@ -60,7 +60,11 @@ public sealed class SettingChange
     public string? Press { get; set; }
     /// <summary>A file changed where it lies: its copy from before, and the file as this change left it.</summary>
     public string? Backup { get; set; }
+    public string? ShaBefore { get; set; }
     public string? ShaAfter { get; set; }
+    /// <summary>The file an undo found, and as the undo left it.</summary>
+    public string? UndoneFrom { get; set; }
+    public string? UndoneTo { get; set; }
     public string? Outcome { get; set; }
     public string? Kept { get; set; }
     public string? LedgerId { get; set; }
@@ -73,7 +77,7 @@ public sealed class SettingChange
 /// mod holds already (it wins over the settings mod, and both keep each other's changes).
 /// SkyrimNet's files in the Overwrite have rules of their own (SnFiles): only settings on its list, never a file that holds
 /// a password or a key, and only the game has to be closed, because MO2 has no part in a file of its Overwrite.</summary>
-public sealed class SettingChanges(VirtualData v, string modsDir, IReadOnlyList<string> modsLowToHigh, string stateDir, string backupsDir, string ledgerFile, string iniFolder)
+public sealed partial class SettingChanges(VirtualData v, string modsDir, IReadOnlyList<string> modsLowToHigh, string stateDir, string backupsDir, string ledgerFile, string iniFolder)
 {
     public const string ModName = "Concord - Settings";
     private const StringComparison Oic = StringComparison.OrdinalIgnoreCase;
@@ -137,12 +141,12 @@ public sealed class SettingChanges(VirtualData v, string modsDir, IReadOnlyList<
             else where = "own";
         }
         var target = at ?? InMod(ModDir, Spelled(rel));
-        var ours = File.Exists(target) ? File.ReadAllBytes(target) : null;
+        var ours = File.Exists(target) ? SnFiles.Bytes(target) : null;
         // the file taken out by hand = its changes are gone with it
         var active = ours == null ? [] : All().Where(c => c.Outcome == null && c.Target.Equals(target, Oic)).OrderBy(c => c.Id, StringComparer.Ordinal).ToList();
         if (where != "own") return new(rel, where, target, ours, null, null, null, active);
         var under = Under(rel);
-        return new(rel, where, target, ours, Files().FirstOrDefault(f => f.File.Equals(rel, Oic)), under, under is { Loose: true } ? File.ReadAllBytes(under.FullPath) : null, active);
+        return new(rel, where, target, ours, Files().FirstOrDefault(f => f.File.Equals(rel, Oic)), under, under is { Loose: true } ? SnFiles.Bytes(under.FullPath) : null, active);
     }
 
     private Now Look(SettingPlace place) => place.Route == "game-ini" ? Look(place.File!, "game-ini", Path.Combine(iniFolder, place.File!)) : Look(place.File!);
@@ -150,12 +154,27 @@ public sealed class SettingChanges(VirtualData v, string modsDir, IReadOnlyList<
 
     private static IEnumerable<(string Key, string Value)> Values(IEnumerable<SettingChange> changes) => changes.Select(c => (c.Key, c.NewValue));
 
-    /// <summary>The file under ours with the changes put in; the last one of a key counts.</summary>
-    private static byte[] Build(Now n, IEnumerable<(string Key, string Value, bool Add)> changes)
+    /// <summary>The file under ours with the changes put in; the last one of a key counts. They are on record already, all but
+    /// the one of the key fresh.</summary>
+    private static byte[] Build(Now n, IEnumerable<(string Key, string Value, bool Add)> changes, string? fresh = null)
     {
         var bytes = n.UnderBytes;
-        foreach (var g in changes.GroupBy(c => c.Key, Ci)) bytes = SettingPatch.Set(n.Rel, bytes, g.Key, g.Last().Value, g.Any(x => x.Add));
+        foreach (var g in changes.GroupBy(c => c.Key, Ci)) bytes = SettingPatch.Set(n.Rel, bytes, g.Key, g.Last().Value, g.Any(x => x.Add), known: !g.Key.Equals(fresh, Oic));
         return bytes ?? [];
+    }
+
+    /// <summary>A value of a change for a text or a list. An older Concord changed settings that count as a password or a key
+    /// now: its record keeps the value for the undo, and nobody is shown it.</summary>
+    public string? Shown(SettingChange c, string? value)
+    {
+        return value != null && (Secrets.Is(c.Key, value) || Secrets.Is(c.Label, value) || ByTheFile()) ? Secrets.Mask : value;
+
+        // the name beside the value. Asked while an undo is written down too, so a file that is in use or damaged must not stop it
+        bool ByTheFile()
+        {
+            try { return Secrets.IsMask(SettingPatch.Read(c.File, Look(c).Start, c.Key)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        }
     }
 
     private static List<(string Key, string Value, bool Add)> Keys(IEnumerable<SettingChange> l) => l.Select(c => (c.Key, c.NewValue, c.Added)).ToList();
@@ -185,8 +204,9 @@ public sealed class SettingChanges(VirtualData v, string modsDir, IReadOnlyList<
         };
         (SettingPreview, byte[]) No(string why) { p.Refusal = why; return (p, []); }
         // first of all, for every setting: the wish goes into the preview, the ledger and the command line's answer
+        if (Secrets.IsMask(wish)) { p.NewValue = null; return No(Secrets.MaskWish); }
         if (SnFiles.LooksSecret(wish)) { p.NewValue = null; return No(SnFiles.SecretWish); }
-        if (place.File is { } sn && SnFiles.Under(sn) && SnFiles.FileProblem(sn, v.Winner(sn)) is { } closed)
+        if (place.File is { } sn && SnFiles.FileProblem(sn, v.Winner(sn)) is { } closed)
         {
             p.From = p.OldValue = null;
             return No(closed);
@@ -194,9 +214,10 @@ public sealed class SettingChanges(VirtualData v, string modsDir, IReadOnlyList<
         (SettingPreview, byte[]) Hidden()
         {
             p.From = p.OldValue = p.NewValue = null;
-            return No("This looks like a password or an API key. Concord neither shows nor changes it.");
+            return No("This looks like a password or an API key. Concord neither shows nor changes it. Change it in the mod's own menu, or by hand in its file.");
         }
         if (SettingsPage.IsSecret(r, r.Live)) return Hidden();
+        if (SettingsPage.WhyNot(r, wish) is { } not) { p.NewValue = null; return No(not); }
         if (place.Route == "hotkey") return No(place.Mark == "here" ? "This is a key. Change it on the Hotkeys page." : "This is a key. " + place.Why);
         if (place.Mark == "helper") return No(place.Why + " Change it in the mod's menu, or with Concord Companion.");
         if (place.Mark is not ("here" or "import") || place.File == null || place.Key == null) return No(place.Why);
@@ -207,10 +228,9 @@ public sealed class SettingChanges(VirtualData v, string modsDir, IReadOnlyList<
         if (n.Where == "own" && Loses(n.Rel) is { } loses) return No(loses);
         if (n.Under is { Loose: false }) return No($"{place.File} sits inside an archive. Concord does not change it.");
         if (n.InPlace && n.Ours == null) return No($"{n.Target} is not there.");
-        if (SnFiles.Under(n.Rel) && n.Where != "overwrite") return No("The file does not lie in MO2's Overwrite folder any more. " + SnFiles.Dashboard);
         if (n.Start == null && !place.Add) return No("The settings file is not there yet." + (place.Press != null ? " Press the menu's export button in the game once, then change the setting here." : ""));
         if (n.ByHand && n.BaseNew) return No($"Both the mod's own {Path.GetFileName(n.Rel)} and Concord's copy have changed since. {HandAdvice(n)}");
-        if (SnFiles.Under(n.Rel) && SnFiles.SecretIn(n.Ours)) { p.From = null; return No(SnFiles.HoldsSecret); }
+        if (Secret(n)) { p.From = null; return No(SnFiles.HoldsSecret); }
         p.Start = n.Start == null ? null : Sha(n.Start);
         p.OldValue = SettingPatch.Read(n.Rel, n.Start, place.Key);
         if (SettingsPage.IsSecret(r, p.OldValue)) return Hidden();
@@ -222,17 +242,20 @@ public sealed class SettingChanges(VirtualData v, string modsDir, IReadOnlyList<
         byte[] bytes;
         try
         {
-            bytes = n.InPlace || n.ByHand ? SettingPatch.Set(n.Rel, n.Ours, place.Key, value, place.Add) : Build(n, [.. Keys(n.Active), (place.Key, value, place.Add)]);
+            bytes = n.InPlace || n.ByHand ? SettingPatch.Set(n.Rel, n.Ours, place.Key, value, place.Add) : Build(n, [.. Keys(n.Active), (place.Key, value, place.Add)], place.Key);
         }
+        catch (SettingPatch.SecretSetting) { return Hidden(); }
         catch (InvalidOperationException e) { return No(e.Message + "."); }
         p.Base = n.ByHand ? ModName : n.Under?.Layer;
         p.NewValue = SettingPatch.Read(n.Rel, bytes, place.Key);
         if (note != null) p.Notes.Add(note);
+        if (SnFiles.Under(n.Rel) && n.Where == "own") p.Notes.Add(InAMod(n));
         if (n.ByHand) p.Notes.Add("This file was changed in the game or by hand since. Those changes stay.");
         if (n.BaseNew && !n.ByHand) p.Notes.Add($"{n.Under?.Layer ?? "The mod"} has a new version of this file. Concord starts from the new one and puts your changes back in.");
         if (place.Mark == "import" && n.Start != null) p.Notes.Add("The import takes over every value in the file, not only this one. If you changed this mod's settings in the game since the file was made, export them again before you change it here.");
         if (place.Mark == "import" && n.Start == null) p.Notes.Add("The file will hold only this setting. The mod keeps its other settings when it reads it.");
         if (place.Route == "mcm-helper-ini") p.Notes.Add("If you use a mod that saves and restores MCM settings, it can put the old value back.");
+        if (n.Where == "own" && ConfigExtractor.SecretsIn(Path.GetExtension(n.Rel), Util.LiveFile.Decode(bytes, out _)).Count > 0) p.Notes.Add(Secrets.DoNotShare);
         p.Sha = Sha(Encoding.UTF8.GetBytes($"{r.Id.ToLowerInvariant()}\n{p.From}>{value}\n{n.Target.ToLowerInvariant()}\n{(n.Start == null ? "" : Sha(n.Start))}\n{Sha(bytes)}"));
         return (p, bytes);
     }
@@ -306,7 +329,7 @@ public sealed class SettingChanges(VirtualData v, string modsDir, IReadOnlyList<
         if (!p.Sha.Equals(previewedSha, Oic)) throw new InvalidOperationException("nothing written: something changed since the preview; look at the new preview and apply again");
         var n = Look(place);
         if ((n.Start == null ? null : Sha(n.Start)) != p.Start) throw new InvalidOperationException("nothing written: the file changed since the preview; look at the new preview and apply again");
-        if (SnFiles.Under(n.Rel) && (SnFiles.IsClosed(n.Rel) || SnFiles.SecretIn(n.Ours) || SnFiles.SecretIn(bytes))) throw new InvalidOperationException("nothing written: " + SnFiles.HoldsSecret);
+        if (Secret(n) || SnFiles.Under(n.Rel) && SnFiles.SecretIn(bytes)) throw new InvalidOperationException("nothing written: " + SnFiles.HoldsSecret);
         var c = new SettingChange
         {
             Id = NewId(now), When = now.ToString("s"), Setting = p.Setting, Mod = p.Mod, Label = p.Label, Mark = p.Mark, File = n.Rel, Key = p.Key!, From = p.From, OldValue = p.OldValue, NewValue = p.NewValue!,
@@ -317,14 +340,14 @@ public sealed class SettingChanges(VirtualData v, string modsDir, IReadOnlyList<
             c.Backup = Path.Combine(backupsDir, c.Id, Path.GetFileName(n.Target));
             Directory.CreateDirectory(Path.GetDirectoryName(c.Backup)!);
             AtomicFile.WriteAllBytes(c.Backup, n.Ours!);
-            c.ShaAfter = Sha(bytes);
+            (c.ShaBefore, c.ShaAfter) = (Sha(n.Ours!), Sha(bytes));
         }
         // on record before the file is written, so a stop in between leaves nothing without an undo
         Save(c);
         try { Place(n, bytes, [(c.Key, c.NewValue)]); }
-        catch
+        catch (Exception x)
         {
-            if (HotkeyChanges.AsBefore(n.Target, n.Ours)) File.Delete(Path.Combine(SessionsDir, c.Id + ".json"));
+            if (x is WrittenMeanwhile || HotkeyChanges.AsBefore(n.Target, n.Ours)) File.Delete(Path.Combine(SessionsDir, c.Id + ".json"));
             _all = null;
             throw;
         }
@@ -342,10 +365,11 @@ public sealed class SettingChanges(VirtualData v, string modsDir, IReadOnlyList<
     /// <summary>Writes the file and reads it back from disk; a file that does not read back goes straight back to what it was.</summary>
     private static void Place(Now n, byte[] bytes, IEnumerable<(string Key, string Value)> keys)
     {
+        if (!HotkeyChanges.AsBefore(n.Target, n.Ours)) throw new WrittenMeanwhile(n.Target);
         Directory.CreateDirectory(Path.GetDirectoryName(n.Target)!);
         Write(n.Target, bytes);
         var (back, why) = HotkeyChanges.ReadBack(n.Target);
-        if (back != null && back.AsSpan().SequenceEqual(bytes) && keys.All(k => SettingPatch.Same(SettingPatch.Read(n.Rel, back, k.Key), k.Value))) return;
+        if (back != null && back.AsSpan().SequenceEqual(bytes) && keys.All(k => SettingPatch.Same(SettingPatch.Held(n.Rel, back, k.Key), k.Value))) return;
         if (n.Ours != null) Write(n.Target, n.Ours); else File.Delete(n.Target);
         throw new InvalidOperationException($"nothing changed: {n.Target} {why}, so Concord put the old file back");
     }
@@ -359,13 +383,13 @@ public sealed class SettingChanges(VirtualData v, string modsDir, IReadOnlyList<
         finally { if (locked) File.SetAttributes(target, File.GetAttributes(target) | FileAttributes.ReadOnly); }
     }
 
-    private void Remember(Now n, byte[]? ours, IEnumerable<SettingChange>? holds = null)
+    private void Remember(Now n, byte[]? ours, IEnumerable<SettingChange>? holds = null, bool oldBase = false)
     {
         var files = Files();
         var had = files.FirstOrDefault(f => f.File.Equals(n.Rel, Oic));
         files.RemoveAll(f => f.File.Equals(n.Rel, Oic));
         // a file changed in the game keeps the base it was made from
-        if (ours != null) files.Add(new HotkeyFile { File = n.Rel, Base = n.Under?.Layer, BaseSha = n.ByHand && had != null ? had.BaseSha : n.UnderBytes == null ? null : Sha(n.UnderBytes), Sha = Sha(ours), Mixed = n.ByHand, Holds = HotkeyFile.Held(Values(holds ?? [])) });
+        if (ours != null) files.Add(new HotkeyFile { File = n.Rel, Base = n.Under?.Layer, BaseSha = (n.ByHand || oldBase) && had != null ? had.BaseSha : n.UnderBytes == null ? null : Sha(n.UnderBytes), Sha = Sha(ours), Mixed = n.ByHand, Holds = HotkeyFile.Held(Values(holds ?? [])) });
         Json.Write(FilesFile, files);
     }
 
@@ -408,15 +432,23 @@ public sealed class SettingChanges(VirtualData v, string modsDir, IReadOnlyList<
         if (c.Outcome != null) return (false, $"it was {c.Outcome} already", false);
         var n = Look(c);
         if (n.Ours == null) return (false, $"{n.Target} is gone (moved or removed by hand)", false);
-        if (SnFiles.Under(n.Rel) && SnFiles.SecretIn(n.Ours)) return (false, "the file holds a password or a key by now, and Concord does not copy it. Change the setting back in SkyrimNet's dashboard", false);
+        if (Secret(n)) return (false, "the file holds a password or a key by now, and Concord does not copy it. Change the setting back in SkyrimNet's dashboard", false);
         if (n.Active.LastOrDefault(x => x.Key.Equals(c.Key, Oic)) is { } later && later.Id != c.Id) return (false, $"the same setting was changed again later: undo {later.Id} first", false);
-        if (n.InPlace && c.Backup != null && File.Exists(c.Backup) && Sha(n.Ours) == c.ShaAfter) return (true, "the file from before comes back", false);
-        var value = SettingPatch.Read(n.Rel, n.Ours, c.Key);
-        if (!SettingPatch.Same(value, c.NewValue)) return (false, $"the setting was changed again since, in the game or by hand (now {value ?? "gone"})", false);
-        if ((n.InPlace || n.ByHand) && (c.OldValue ?? c.From) == null) return (false, "the file was changed since, and Concord does not know the old value", false);
+        if (Exact(n, c)) return (true, "the file from before comes back", false);
+        if (!SettingPatch.Same(SettingPatch.Held(n.Rel, n.Ours, c.Key), c.NewValue))
+            return (false, $"the setting was changed again since, in the game or by hand (now {Shown(c, SettingPatch.Read(n.Rel, n.Ours, c.Key)) ?? "gone"})", false);
+        if ((n.InPlace || n.ByHand) && ((c.OldValue ?? c.From) is not { } had || Secrets.IsMask(had))) return (false, "the file was changed since, and Concord does not know the old value", false);
         var last = !n.InPlace && !n.ByHand && n.Active.Count == 1 && Directory.EnumerateFiles(ModDir, "*", SearchOption.AllDirectories)
             .All(f => f.Equals(n.Target, Oic) || Path.GetFileName(f).Equals("meta.ini", Oic));
         return (true, last ? $"the last change: the mod '{ModName}' goes too" : "the old value comes back", last);
+    }
+
+    /// <summary>A file changed where it lies, still as Concord left it: its copy from before is put back byte for byte, when the copy is still whole.</summary>
+    private static bool Exact(Now n, SettingChange c)
+    {
+        if (!n.InPlace || c.Backup == null || !File.Exists(c.Backup) || Sha(n.Ours!) != c.ShaAfter) return false;
+        try { return Sha(File.ReadAllBytes(c.Backup)) is var there && (c.ShaBefore == null || there == c.ShaBefore); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
     /// <summary>What still has to be done after an undo, or null: the hotkey mod's copy, or the import in the game.</summary>
@@ -424,16 +456,20 @@ public sealed class SettingChanges(VirtualData v, string modsDir, IReadOnlyList<
         c.Where == "own" && File.Exists(InMod(HotkeyDir, Spelled(c.File))) ? $"'{HotkeyChanges.ModName}' has its own copy of this file with the changed value in it. Open the Hotkeys page and bring that copy up to date."
         : c.Press != null ? $"If you imported the settings in the game already, press {c.Press} once more." : null;
 
-    public SettingChange Undo(string id, ISet<string> running, string source, DateTime now)
+    /// <summary>changed = the player's yes to a file that something else wrote since (ChangedSince).</summary>
+    public SettingChange Undo(string id, ISet<string> running, string source, DateTime now, string? changed = null)
     {
         var c = All().FirstOrDefault(x => x.Id.Equals(id, Oic)) ?? throw new InvalidOperationException($"no setting change {id} in this workspace ('concord settings changes' lists them)");
         RefuseToStart(running, source, "undone", OnlyGame(c.Where, c.File));
         var (ok, why, last) = Undoable(c);
         if (!ok) throw new InvalidOperationException($"setting change {c.Id} cannot be undone: {why}");
         var n = Look(c);
+        SnSince.Ask(ChangedSince(n, c), changed, n.Rel, "setting", $"concord settings undo {c.Id} --apply");
         var kept = Path.Combine(backupsDir, c.Id, "undone");
         Directory.CreateDirectory(kept);
         var rest = Keys(n.Active.Where(x => x.Id != c.Id));
+        // the mod under Concord's copy of a SkyrimNet file has a new version: only this one value goes back, the rest waits for the reapply
+        var alone = n.BaseNew && SnFiles.Under(n.Rel) && (c.OldValue ?? c.From) != null;
         string file;
         if (last)
         {
@@ -454,20 +490,21 @@ public sealed class SettingChanges(VirtualData v, string modsDir, IReadOnlyList<
             byte[] bytes;
             List<(string Key, string Value)> check;
             var old = c.OldValue ?? c.From;
-            if (n.InPlace && c.Backup != null && File.Exists(c.Backup) && Sha(n.Ours!) == c.ShaAfter) (bytes, check) = (File.ReadAllBytes(c.Backup), []);
-            else if (n.InPlace || n.ByHand)
-                try { (bytes, check) = (SettingPatch.Set(n.Rel, n.Ours, c.Key, old!), [(c.Key, old!)]); }
+            if (Exact(n, c)) (bytes, check) = (File.ReadAllBytes(c.Backup!), []);
+            else if (n.InPlace || n.ByHand || alone)
+                try { (bytes, check) = (SettingPatch.Set(n.Rel, n.Ours, c.Key, old!, known: true), [(c.Key, old!)]); }
                 catch (InvalidOperationException e) { throw new InvalidOperationException($"nothing undone: {e.Message}"); }
             else
                 try { (bytes, check) = (Build(n, rest), rest.GroupBy(x => x.Key, Ci).Select(g => (g.Key, g.Last().Value)).ToList()); }
-                catch (InvalidOperationException e) { throw new InvalidOperationException($"nothing undone: another change in the same file no longer fits the mod's new version ({e.Message}); undo that one first"); }
+                catch (InvalidOperationException e) { throw new InvalidOperationException($"nothing undone: another change in the same file {(n.BaseNew ? "no longer fits the mod's new version" : "cannot be put back in")} ({e.Message}); undo that one first"); }
             c.Kept = Path.Combine(kept, Path.GetFileName(n.Target));
             AtomicFile.WriteAllBytes(c.Kept, n.Ours!);
             Place(n, bytes, check);
-            if (!n.InPlace) Remember(n, bytes, n.Active.Where(x => x.Id != c.Id));
+            (c.UndoneFrom, c.UndoneTo) = (Sha(n.Ours!), Sha(bytes));
+            if (!n.InPlace) Remember(n, bytes, n.Active.Where(x => x.Id != c.Id), alone);
             file = n.Target;
         }
-        var e2 = Ledger.Make("revert", $"undo setting change {c.Id}: {c.Mod}: {Ledger.Clean(c.Label, 120)} back from {c.NewValue} to {c.From ?? "not set"}{(last ? $"; the mod '{ModName}' moved out of MO2's mods" : "")}",
+        var e2 = Ledger.Make("revert", $"undo setting change {c.Id}: {c.Mod}: {Ledger.Clean(c.Label, 120)} back from {Shown(c, c.NewValue)} to {Shown(c, c.From) ?? "not set"}{(last ? $"; the mod '{ModName}' moved out of MO2's mods" : "")}",
             now, [file], [Sha(n.Ours!)], "undo of a Concord setting change", source, c.Kept);
         Ledger.Append(ledgerFile, [e2]);
         c.Outcome = $"undone {now:s}";
@@ -484,8 +521,10 @@ public sealed class SettingChanges(VirtualData v, string modsDir, IReadOnlyList<
         {
             var n = Look(f.File, "own");
             if (!n.BaseNew || n.Active.Count == 0) continue;
-            var keys = n.Active.GroupBy(c => c.Key, Ci).Select(g => $"{g.Last().Label} ({g.Last().NewValue})").ToList();
+            var keys = n.Active.GroupBy(c => c.Key, Ci).Select(g => $"{g.Last().Label} ({Shown(g.Last(), g.Last().NewValue)})").ToList();
             var mod = n.Under?.Layer ?? f.Base ?? "?";
+            if (n.Active.Select(Overridden).FirstOrDefault(o => o != null) is { } wins) { list.Add(new(f.File, mod, keys, false, wins)); continue; }
+            if (Secret(n)) { list.Add(new(f.File, mod, keys, false, SnFiles.HoldsSecret)); continue; }
             if (n.ByHand) { list.Add(new(f.File, mod, keys, false, $"The mod's file and Concord's copy have both changed. {HandAdvice(n)}")); continue; }
             if (n.UnderBytes == null && f.BaseSha != null) { list.Add(new(f.File, mod, keys, false, "The mod no longer has this file, or it is off. Undo the changes in it if you removed the mod.")); continue; }
             try { Build(n, Keys(n.Active)); list.Add(new(f.File, mod, keys, true, "The mod has a new version of this file. Concord's copy hides it until it is brought up to date.")); }

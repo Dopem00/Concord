@@ -130,9 +130,10 @@ public static partial class Mo2Edit
     /// kind: mod | plugin. on: true / false to turn on / off; else a move: after = it loads after (wins over) the anchor,
     /// before = it loads before (loses to) it. mastersOf: a plugin's masters (null = not known), for the warnings;
     /// pluginsOfMod: the plugin files a mod folder holds; elsewhere: where the game still finds one with the mod off
-    /// (PlanWithPlugins), null = nowhere.</summary>
+    /// (PlanWithPlugins), null = nowhere; gameMasters: what the game loads by itself (VirtualData.GameMasters), null = the five.</summary>
     public static Mo2EditPlan Plan(string profileDir, string kind, string name, bool? on, string? before, string? after,
-        Func<string, IReadOnlyList<string>?>? mastersOf = null, Func<string, IReadOnlyList<string>>? pluginsOfMod = null, Func<string, string?>? elsewhere = null)
+        Func<string, IReadOnlyList<string>?>? mastersOf = null, Func<string, IReadOnlyList<string>>? pluginsOfMod = null, Func<string, string?>? elsewhere = null,
+        IReadOnlyCollection<string>? gameMasters = null)
     {
         if (kind is not ("mod" or "plugin")) throw new InvalidOperationException($"'{kind}': say mod or plugin");
         if (string.IsNullOrWhiteSpace(name)) throw new InvalidOperationException($"name the {kind}");
@@ -142,7 +143,7 @@ public static partial class Mo2Edit
         var anchor = before ?? after;
         var p = new Mo2EditPlan { Kind = kind, Name = name.Trim(), Action = on == true ? "on" : on == false ? "off" : after != null ? "after" : "before", Anchor = anchor?.Trim() };
         if (anchor != null && Same(anchor, name)) throw new InvalidOperationException($"\"{name}\" cannot move next to itself");
-        return kind == "mod" ? PlanMod(profileDir, p, on, after != null, mastersOf, pluginsOfMod, elsewhere) : PlanPlugin(profileDir, p, on, after != null, mastersOf);
+        return kind == "mod" ? PlanMod(profileDir, p, on, after != null, mastersOf, pluginsOfMod, elsewhere) : PlanPlugin(profileDir, p, on, after != null, mastersOf, gameMasters ?? HcCheck.BaseMasters);
     }
 
     private static InvalidOperationException Already(string mod, bool on) => new($"the mod \"{mod}\" is already {(on ? "on" : "off")}: nothing to change");
@@ -210,14 +211,14 @@ public static partial class Mo2Edit
         return p;
     }
 
-    private static Mo2EditPlan PlanPlugin(string profileDir, Mo2EditPlan p, bool? on, bool after, Func<string, IReadOnlyList<string>?>? mastersOf)
+    private static Mo2EditPlan PlanPlugin(string profileDir, Mo2EditPlan p, bool? on, bool after, Func<string, IReadOnlyList<string>?>? mastersOf, IReadOnlyCollection<string> gameMasters)
     {
         var file = Path.Combine(profileDir, "plugins.txt");
         if (!File.Exists(file)) throw new InvalidOperationException($"no plugins.txt in {profileDir}: not an MO2 profile folder, or MO2 has not written it yet");
         var list = RawList.Read(file);
         var i = list.Find(t => PluginName(t) is { } n && Same(n, p.Name));
         if (i < 0)
-            throw new InvalidOperationException(HcCheck.BaseMasters.Any(m => Same(m, p.Name))
+            throw new InvalidOperationException(gameMasters.Any(m => Same(m, p.Name))
                 ? $"\"{p.Name}\" is a game master: the game always loads it first, so it cannot be turned off or moved"
                 : $"no plugin \"{p.Name}\" in this profile's plugins.txt (the file name as MO2's right pane shows it)");
         var text = RawList.Text(list.Lines[i]).TrimStart('﻿').Trim();
@@ -238,8 +239,8 @@ public static partial class Mo2Edit
             if (on.Value && mastersOf?.Invoke(p.Name) is { } masters)
             {
                 var all = Plugins(profileDir).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var missing = masters.Where(m => !tickedNow.Contains(m) && !HcCheck.BaseMasters.Contains(m, StringComparer.OrdinalIgnoreCase)
-                                                 && !IsImplicit(m, all)).ToList();
+                var missing = masters.Where(m => !tickedNow.Contains(m) && !gameMasters.Contains(m, StringComparer.OrdinalIgnoreCase)
+                                                 && !IsImplicit(m, all, mastersOf)).ToList();
                 if (missing.Count > 0) p.WontStart = $"The game will not start then: \"{p.Name}\" needs {Names(missing)}, and your list does not load {(missing.Count > 1 ? "them" : "it")}.";
                 if (missing.Count > 0) p.Warnings.Add($"It needs {Names(missing)} as {(missing.Count > 1 ? "masters" : "a master")}, and {(missing.Count > 1 ? "they are" : "it is")} not ticked: the game will not start until {(missing.Count > 1 ? "they are" : "it is")}.");
             }
@@ -292,8 +293,10 @@ public static partial class Mo2Edit
         return p;
     }
 
-    /// <summary>A plugin MO2 loads without a plugins.txt line (the game's masters, Creation Club content in the game folder).</summary>
-    private static bool IsImplicit(string plugin, ISet<string> listed) => !listed.Contains(plugin) && plugin.StartsWith("cc", StringComparison.OrdinalIgnoreCase);
+    /// <summary>A plugin MO2 loads without a plugins.txt line (the game's masters, Creation Club content in the game folder). One without
+    /// a file here (mastersOf has no answer) is a Creation the user does not have.</summary>
+    private static bool IsImplicit(string plugin, ISet<string> listed, Func<string, IReadOnlyList<string>?> mastersOf) =>
+        !listed.Contains(plugin) && (plugin.StartsWith("cc", StringComparison.OrdinalIgnoreCase) || plugin.Equals("_ResourcePack.esl", StringComparison.OrdinalIgnoreCase)) && mastersOf(plugin) != null;
 
     private static List<string> Plugins(string profileDir) => Mo2Change.ReadPlugins(Path.Combine(profileDir, "plugins.txt")).Select(x => x.Name).ToList();
 

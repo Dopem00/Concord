@@ -77,6 +77,8 @@ public static class DeliveryPlan
         foreach (var f in finals.Where(f => f.Outcome is "set" or "override"))
         {
             var r = f.Row;
+            // decided in an older Concord, or with the mask copied from a page: a hand has to set it
+            if (Settings.SettingsPage.WhyNot(r, f.Final) != null) { items.Add(new DeliveryItem(f, "manual", "a password or a key. Set it in the mod's own menu")); continue; }
             switch (r.Source)
             {
                 case "mcmhelper":

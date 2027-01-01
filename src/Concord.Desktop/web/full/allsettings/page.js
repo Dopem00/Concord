@@ -38,6 +38,7 @@ window.Concord = window.Concord || {};
 
   // ---------- the data ----------
   let cache = null, age = 0;   // age: up by one at each forget; what was read before it is not kept
+  let older = false;           // the page's file is there, but an older Concord made it
   let marks = 0;               // up by one when something in the state folder changed: the files' stamps are looked at before the next use
   const forget = () => { cache = null; age++; };
   F.forgets.push(() => { forget(); Object.assign(UI, { mod: -1, modName: null }); });
@@ -50,7 +51,10 @@ window.Concord = window.Concord || {};
     const there = a.list ? await a.list("state").catch(() => []) : [], stamp = stampOf(there);
     if (cache && cache.a === a && was === age && stamp && stamp === cache.stamp) { cache.marks = seen; return cache.d; }
     const [page, updates, compare] = await Promise.all([a.read(PAGE), a.read(UPDATES).catch(() => null), a.read(COMPARE).catch(() => null)]);
-    const d = page && Array.isArray(page.rows) ? prepare(page, updates, compare) : null;
+    // made by an older Concord: it can show passwords this one covers, so the page asks to read the settings again
+    const old = (x) => !!x && !(x.schema >= 2);
+    const d = page && Array.isArray(page.rows) && !old(page) ? prepare(page, updates, old(compare) ? null : compare) : null;
+    older = old(page);
     // `concord menus` writes this file; without it the page finds no menu that loads its settings from a file
     if (d) d.noMenus = there.length > 0 && !there.some((f) => low(f.name) === "menus.json");
     if (was !== age) return d;
@@ -104,6 +108,17 @@ window.Concord = window.Concord || {};
   const markBadge = (m) => badge((MARKS[m] || MARKS.file)[0], (MARKS[m] || MARKS.file)[1]);
   const changeable = (d, r) => canSet() && !(r[STATE] & SECRET) && ["here", "import"].includes(d.place(r).mark) && d.place(r).route !== "hotkey" && d.text(r[KIND]) !== "keymap" && r[KEY] != null;
 
+  // a key: the Hotkeys page's own dialogs change it
+  const keyable = (d, r) => canSet() && (!F.shell || !F.shell.allowed || F.shell.allowed(["hotkeys-set"])) && !!(F.hotkeys && F.hotkeys.changeKey) && !(r[STATE] & SECRET) && d.place(r).mark === "here" && d.place(r).route === "hotkey";
+  const SNKEYS = /^config:(skse\/plugins\/skyrimnet\/config\/hotkey\.yaml#)/;   // the Hotkeys page has its own name for these
+  async function askKey(ctx, id) {
+    const s = await F.hotkeys.load(ctx.adapter), b = s && F.hotkeys.rowsOf(s).find((x) => [low(id), low(id).replace(SNKEYS, "skyrimnet:$1")].includes(low(x.setting)));
+    if (!b || !b.can_change) { F.toast("The Hotkeys page does not know this key yet. Open the Hotkeys page and press Check again there."); return null; }
+    const j = await F.hotkeys.changeKey(ctx, b.setting);
+    if (j) again();
+    return j;
+  }
+
   function valueCell(d, i) {
     const r = d.rows[i], v = r[VALUE];
     if (r[STATE] & SECRET) return `<span class="muted">Hidden: it looks like a password or a key</span>`;
@@ -117,7 +132,7 @@ window.Concord = window.Concord || {};
   function howCell(d, i) {
     const r = d.rows[i], p = d.place(r), key = p.route === "hotkey" || d.text(r[KIND]) === "keymap" && p.mark !== "helper";
     return `${markBadge(p.mark)}
-      ${changeable(d, r) ? `<div class="mt8"><button class="btn" data-as-change="${esc(r[ID])}">Change&hellip;</button></div>` : key ? `<div class="small mt8"><a href="#card/hotkeys">${p.mark === "here" ? "Change it on" : "See this key on"} the Hotkeys page</a></div>` : ""}
+      ${changeable(d, r) ? `<div class="mt8"><button class="btn" data-as-change="${esc(r[ID])}">Change&hellip;</button></div>` : keyable(d, r) ? `<div class="mt8"><button class="btn" data-as-key="${esc(r[ID])}">Change key&hellip;</button></div>` : key ? `<div class="small mt8"><a href="#card/hotkeys">${p.mark === "here" ? "Change it on" : "See this key on"} the Hotkeys page</a></div>` : ""}
       ${p.press ? `<div class="small mt8">In the game: ${esc(p.press)}</div>` : ""}
       <details class="small muted"><summary>Why?</summary>${esc(p.why)}</details>`;
   }
@@ -235,17 +250,18 @@ window.Concord = window.Concord || {};
 
   async function undo(ctx, id, label) {
     const r = await ctx.adapter.call(["settings", "undo", id]).catch((e) => ({ exit_code: 1, stderr: (e && e.message) || "" }));
-    const said = String(r.stdout || "").split(/\r?\n/).filter((l) => l.trim() && !/^\s+run it:/.test(l)), can = r.exit_code === 0;
+    const { said, code, after } = F.hotkeys.undoSaid(r.stdout), can = r.exit_code === 0;
     const c = (((await load(ctx.adapter)) || { page: {} }).page.changes || []).find((x) => x.id === id);
     const ok = await ctx.openModal(`<h2 id="modal-title">Undo the change of ${esc(label)}?</h2>
+      ${can && code ? F.hotkeys.SINCE : ""}
       ${can ? `<ul class="small">${said.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : `<div class="err" role="alert"><p class="small">${F.lineHtml(F.firstLine(r) || "Concord cannot undo this change.")}</p></div>`}
       <p class="small muted">Nothing is deleted. ${closed(c)}</p>
-      <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn ghost" id="no" data-close>${can ? "Cancel" : "Close"}</button>${can ? `<button class="btn primary" data-close="ok">Undo it</button>` : ""}</div>
-      ${cmd(`settings undo ${id}` + (can ? " · then --apply" : ""))}`);
+      <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn ghost" id="no" data-close>${can ? "Cancel" : "Close"}</button>${can ? `<button class="btn primary" data-close="ok">${code ? "Undo only this one" : "Undo it"}</button>` : ""}</div>
+      ${cmd(`settings undo ${id}` + (can ? " · then --apply" + (code ? " --changed " + code : "") : ""))}`);
     if (ok !== "ok" || !can) return null;
-    const j = await F.write(ctx, `Undo: ${label}`, ["settings", "undo", id, "--apply"], { id: "settings-page" });
+    const j = await F.write(ctx, `Undo: ${label}`, ["settings", "undo", id, "--apply"].concat(code ? ["--changed", code] : []), { id: "settings-page" });
     again();
-    await F.result(ctx, `Undo: ${label}`, j, { next: `${c && c.press ? `Press <b>${esc(c.press)}</b> in the game, so the mod takes the old value back.` : "The old value counts from the next game start."}`, undo: "Change the setting again on this page." });
+    await F.result(ctx, `Undo: ${label}`, j, { next: `${c && c.press ? `Press <b>${esc(c.press)}</b> in the game, so the mod takes the old value back.` : after ? esc(after) : "The old value counts from the next game start."}`, undo: "Change the setting again on this page." });
     return j;
   }
 
@@ -274,7 +290,7 @@ window.Concord = window.Concord || {};
     const r = await ctx.adapter.call(["settings", "export", "--json"]).catch((e) => ({ exit_code: 1, stderr: (e && e.message) || "" })), w = r.exit_code === 0 && F.lastJson(r.stdout);
     await ctx.openModal(`<h2 id="modal-title">${w ? "&#x2714; Your settings are in one file" : "&#x2716; Not saved"}</h2>
       ${w ? `<p class="mono">${esc(w.file)}</p><p>${plural(w.settings, "setting", "settings")}. Someone else with Concord can compare their list with it. The file stays on this PC until you send it to someone.</p>
-        <p class="small muted">${w.left_out ? `${plural(w.left_out, "setting was", "settings were")} left out: passwords and keys, very long texts, and values that name a folder on this PC or an e-mail address.` : "Nothing had to be left out."}</p>`
+        <p class="small muted">${w.left_out ? `${plural(w.left_out, "setting was", "settings were")} left out: what Concord took for a password or a key, very long texts, and values that name a folder on this PC or an e-mail address.` : "Concord found nothing to leave out."} It can miss a password: look through the file before you share it.</p>`
         : `<div class="err" role="alert"><p class="small">${F.lineHtml(F.firstLine(r) || "Concord could not write the file.")}</p></div>`}
       <div class="row" data-fs="jc-flex-end-mt-12px">${w ? `<button class="btn" data-act="copy" data-text="${esc(w.file)}">&#x2398; Copy the path</button>` : ""}<button class="btn primary" data-close>Close</button></div>${cmd("settings export")}`);
   }
@@ -318,13 +334,13 @@ window.Concord = window.Concord || {};
   // ---------- the changes made here, the updates, the menus that import ----------
   function changesPanel(d) {
     const p = d.page, on = (p.changes || []).filter((x) => !x.outcome), stale = p.stale || [], can = stale.some((x) => x.can_reapply);
-    const waits = on.some((x) => x.where === "own") && !p.mod_on;
+    const waits = on.some((x) => x.where === "own" && !x.is_key) && !p.mod_on;
     return `${stale.length && canSet() ? `<div class="panel" role="alert" data-part="as-stale"><h3>${plural(stale.length, "mod", "mods")} changed since you set a value</h3>
         <ul class="small">${stale.map((x) => `<li><b>${esc(x.mod)}</b> (<span class="mono">${esc(x.file)}</span>, ${(x.keys || []).map(esc).join(", ")}): ${esc(x.why)}</li>`).join("")}</ul>
         ${can ? `<button class="btn primary" data-as-reapply>Bring up to date&hellip;</button>` : ""}</div>` : ""}
       ${on.length ? `<div class="panel" data-part="as-changes"><h3>Settings you changed</h3>
         ${waits ? `<p class="small">${badge("amber", "Not on yet")} Turn on <b>${esc(p.mod_name)}</b> in MO2. Until then the old values count.</p>` : ""}
-        <table class="as-list"><tbody>${on.map((x) => { const i = d.at.get(low(x.setting)), v = (t) => t == null ? "not set" : (i === undefined ? String(t) : shown(d, i, t)) || "empty"; return `<tr><td>${esc(x.mod)}: ${esc(x.label)}<div class="small muted mono as-file">${esc(x.file)}</div></td><td>${esc(v(x.from))} &#x2192; <b>${esc(v(x.new_value))}</b>${x.press ? `<div class="small">In the game: ${esc(x.press)}</div>` : ""}</td>
+        <table class="as-list"><tbody>${on.map((x) => { const i = d.at.get(low(x.setting)), v = (t) => x.is_key ? String(t) : t == null ? "not set" : (i === undefined ? String(t) : shown(d, i, t)) || "empty"; return `<tr><td>${esc(x.mod)}: ${esc(x.label)}<div class="small muted mono as-file">${esc(x.file)}</div></td><td>${esc(v(x.from))} &#x2192; <b>${esc(v(x.new_value))}</b>${x.press ? `<div class="small">In the game: ${esc(x.press)}</div>` : ""}${x.mod_off && !x.overridden ? `<div class="small">${badge("amber", "Not on yet")} Turn on <b>Concord - Hotkeys</b> in MO2. Until then the old key counts.</div>` : ""}${x.overridden ? `<div class="small">${badge("amber", "Does not count")} ${esc(x.overridden)}</div>` : ""}</td>
           <td>${x.ledger_id ? `<a class="small" href="#history/entry/${encodeURIComponent(x.ledger_id)}" data-ledger-link="${esc(x.ledger_id)}">In History</a>` : ""}</td>
           <td>${x.can_undo ? `<button class="btn ghost" data-as-undo="${esc(x.id)}" data-label="${esc(x.label)}">Undo&hellip;</button>` : `<span class="small muted">No undo: ${esc(x.why)}</span>`}</td></tr>`; }).join("")}</tbody></table>${cmd("settings changes · settings undo ID")}</div>` : ""}`;
   }
@@ -354,7 +370,7 @@ window.Concord = window.Concord || {};
     const notDone = F.steward ? F.steward.refusedNote(TITLE) : "";
     const steps = stepsFor(ctx);
     if (!d) return F.detail({ title: TITLE, steps, what, why, todo: "<p>Press Check again. Concord reads every mod's settings, which takes a few minutes on a big list.</p>",
-      body: `<div class="panel" data-part="as-empty"><h3>Not read yet</h3>${notDone}<p class="muted">Concord has not read your mods' settings for this page yet.${hcReady(ctx) ? ` ${SLOW}` : ""}</p>${F.steward ? F.steward.runButton(TITLE, steps, "Read them now", { primary: true }) : ""}</div>` });
+      body: `<div class="panel" data-part="as-empty"><h3>${older ? "Read them once more" : "Not read yet"}</h3>${notDone}<p class="muted">${older ? "An older Concord read these settings. This version reads them in a better way: it also hides more passwords and keys. Your changes are kept." : "Concord has not read your mods' settings for this page yet."}${hcReady(ctx) ? ` ${SLOW}` : ""}</p>${F.steward ? F.steward.runButton(TITLE, steps, "Read them now", { primary: true }) : ""}</div>` });
     const count = (m) => ((d.page.counts || {})[m] || {}).settings || 0;
     const chip = (m, name) => `<button class="chip as-chip" data-as-mark="${m}" aria-pressed="${UI.mark === m}">${name} <span class="muted">${n(m ? count(m) : d.rows.length)}</span></button>`;
     if (UI.mod >= d.page.mods.length) UI.mod = -1;
@@ -407,7 +423,7 @@ window.Concord = window.Concord || {};
         $("#as-lines").addEventListener("change", (e) => set({ lines: e.target.checked }));
       }
       const acts = { asMark: (b) => set({ mark: b.dataset.asMark }), asMod: async (b) => { const d = await load(ctx.adapter), k = Number(b.dataset.asMod); return set({ mod: k, modName: d ? d.page.mods[k] : null }); }, asAllMods: () => set({ mod: -1, modName: null }), asMore: () => set({ show: UI.show + MORE }),
-        asMoreDiff: () => { UI.diff += MORE_DIFF; ctx.rerender(); }, asChange: (b) => ask(ctx, b.dataset.asChange, b.dataset.wish), asUndo: (b) => undo(ctx, b.dataset.asUndo, b.dataset.label),
+        asMoreDiff: () => { UI.diff += MORE_DIFF; ctx.rerender(); }, asChange: (b) => ask(ctx, b.dataset.asChange, b.dataset.wish), asKey: (b) => askKey(ctx, b.dataset.asKey), asUndo: (b) => undo(ctx, b.dataset.asUndo, b.dataset.label),
         asReapply: () => bringUp(ctx), asExport: () => save(ctx), asCompare: () => compare(ctx) };
       const click = (e) => {
         const b = e.target.closest("button"), k = b && Object.keys(acts).find((x) => x in b.dataset);
@@ -417,5 +433,5 @@ window.Concord = window.Concord || {};
       return () => root.removeEventListener("click", click);
     }
   });
-  F.allsettings = { UI, load, forget, prepare, find, shown, differs, ask, change, undo, bringUp, save, compare };
+  F.allsettings = { UI, load, forget, prepare, find, shown, differs, ask, askKey, change, undo, bringUp, save, compare };
 })(window.Concord);

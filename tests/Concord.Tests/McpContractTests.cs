@@ -159,6 +159,7 @@ public static class McpContractTests
     {
         var ws = Path.Combine(Path.GetTempPath(), "concord-c2-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(ws);
+        File.WriteAllText(Path.Combine(ws, "workspace.json"), "{\"instance\": \"C:/Nowhere/MO2\", \"profile\": \"P\", \"created\": \"x\", \"concord_version\": \"x\"}");
         try
         {
             var outside = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "concord-victim.txt");

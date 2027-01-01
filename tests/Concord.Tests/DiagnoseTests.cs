@@ -304,7 +304,7 @@ public static class DiagnoseTests
 
     /// <summary>A save with one script (ScriptA, member MyText), one instance whose member holds a 5000-byte string, a
     /// 3900-byte string nobody holds, no stacks; LZ4 (ct 2) or none (ct 0).</summary>
-    private static byte[] Save(ushort ct)
+    internal static byte[] Save(ushort ct)
     {
         var pap = new MemoryStream();
         var p = new BinaryWriter(pap);

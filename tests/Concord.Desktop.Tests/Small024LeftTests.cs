@@ -84,6 +84,20 @@ public static class Small024LeftTests
         await Finish(two, key);
     }
 
+    /// <summary>The page hears of a run only once its note is on the disk: a window closed in that moment left a program the next
+    /// one did not know, and the same step was started a second time beside it.</summary>
+    [Test]
+    public static async Task ARunIsWrittenDownBeforeThePageHearsOfIt()
+    {
+        var (w, _) = await Start(Steps);
+        var noted = new List<bool>();
+        w.Ui.Sent = e => { if (e["event"]?.GetValue<string>() == "run.started") lock (noted) noted.Add(RunningFile.Of(w.Root, e["data"]!["runId"]!.GetValue<string>()) != null); };
+        Program("progress");
+        await Exit(w.Ui, await Run(w.Host, Key, 0));
+        lock (noted) Assert.Equal("True", string.Join(",", noted), "running.json names it when the page is told");
+        await Finish(w, Key);
+    }
+
     [Test]
     public static async Task ClosedInEveryStepWhileItGoesOn()
     {

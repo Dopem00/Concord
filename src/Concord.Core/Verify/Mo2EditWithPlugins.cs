@@ -11,9 +11,9 @@ public static partial class Mo2Edit
     /// place, in words, where the game would still find that plugin file with the mod off (the mod "X", the game's Data
     /// folder), null = nowhere. A plugin that is still found stays ticked. Turning on ticks the plugins the profile lists;
     /// one it does not list yet goes to the end (a master after the last master), but never behind a plugin that needs it: the game loads
-    /// a plugin only after its masters.</summary>
+    /// a plugin only after its masters. gameMasters: as in Plan.</summary>
     public static Mo2EditPlan PlanWithPlugins(string profileDir, string name, bool on, Func<string, IReadOnlyList<string>> pluginsOfMod,
-        Func<string, string?> elsewhere, Func<string, IReadOnlyList<string>?>? mastersOf = null)
+        Func<string, string?> elsewhere, Func<string, IReadOnlyList<string>?>? mastersOf = null, IReadOnlyCollection<string>? gameMasters = null)
     {
         if (string.IsNullOrWhiteSpace(name)) throw new InvalidOperationException("name the mod");
         // the mod's own line, with the checks 'mo2 set --mod' makes (its lines about the plugins do not fit here)
@@ -30,7 +30,7 @@ public static partial class Mo2Edit
         if (!File.Exists(file))
             throw new InvalidOperationException($"no plugins.txt in {profileDir}: MO2 has not written it yet. Start MO2 once with this profile, close it, and try again");
         var list = RawList.Read(file);
-        if (on) TickAll(profileDir, p, list, plugins, mastersOf);
+        if (on) TickAll(profileDir, p, list, plugins, mastersOf, gameMasters ?? HcCheck.BaseMasters);
         else UntickAll(profileDir, p, list, plugins, elsewhere, mastersOf);
         if (p.Changes.Count == 0) throw Already(p.Name, on);
         return p;
@@ -56,7 +56,8 @@ public static partial class Mo2Edit
         p.Warnings.Add("A save made with this mod on may not work well without it. Keep that save, so you can go back.");
     }
 
-    private static void TickAll(string profileDir, Mo2EditPlan p, RawList list, IReadOnlyList<string> plugins, Func<string, IReadOnlyList<string>?>? mastersOf)
+    private static void TickAll(string profileDir, Mo2EditPlan p, RawList list, IReadOnlyList<string> plugins, Func<string, IReadOnlyList<string>?>? mastersOf,
+        IReadOnlyCollection<string> gameMasters)
     {
         var before = TickedPlugins(profileDir);
         var listed = Plugins(profileDir).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -95,7 +96,7 @@ public static partial class Mo2Edit
                 p.Warnings.Add($"\"{x}\" stands behind \"{user}\", which needs it: a plugin must load after its masters. Move \"{x}\" up in MO2's right pane.");
         var now = before.Concat(plugins).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var need = plugins.SelectMany(x => mastersOf(x) ?? []).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(m => !now.Contains(m) && !HcCheck.BaseMasters.Contains(m, StringComparer.OrdinalIgnoreCase) && !IsImplicit(m, listed)).ToList();
+            .Where(m => !now.Contains(m) && !gameMasters.Contains(m, StringComparer.OrdinalIgnoreCase) && !IsImplicit(m, listed, mastersOf)).ToList();
         if (need.Count > 0) p.WontStart = $"The game will not start then: this mod's plugins need {Names(need)}, and your list does not load {(need.Count > 1 ? "them" : "it")}.";
         var off = need.Where(listed.Contains).ToList();
         var missing = need.Where(m => !listed.Contains(m)).ToList();

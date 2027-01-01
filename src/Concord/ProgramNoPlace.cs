@@ -65,7 +65,8 @@ public static partial class Program
 
     private static string Quoted(string a) => a.Length == 0 || a.Any(c => c is ' ' or ';' or '&' or '|') ? $"\"{a}\"" : a;
 
-    /// <summary>The net under NoPlace: while a command runs on the remembered default, no file under it can be replaced.</summary>
+    /// <summary>The net under NoPlace: while a command runs on the remembered default, no file under it can be replaced. init names
+    /// its list itself (--instance), and refuses a folder that belongs to another one.</summary>
     private static void GuardDefault(Dictionary<string, string> o) =>
-        AtomicFile.ReadOnlyRoot = o.GetValueOrDefault("workspace") is { Length: > 0 } || EnvWorkspace() != null ? null : UsableDefault();
+        AtomicFile.ReadOnlyRoot = _command == "init" || o.GetValueOrDefault("workspace") is { Length: > 0 } || EnvWorkspace() != null ? null : UsableDefault();
 }

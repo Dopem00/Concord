@@ -191,7 +191,7 @@ public static class DecisionLibrary
         _ when source.StartsWith("answer:") => h.Answers.GetValueOrDefault(source[7..])?.Value.Trim() ?? "?",
         _ when source.StartsWith("job:") => RoleOf(h, source[4..], mod),
         _ when source.StartsWith("rule:") => h.Rules.TryGetValue(source[5..], out var t) ? Hashing.Lines([t]) : "?",
-        "user" => r.User,
+        "user" => Extract.Secrets.IsMask(r.User) ? null : r.User,
         "taste" => TasteBasis(h, featureJobs),
         _ => null,
     };
@@ -205,7 +205,7 @@ public static class DecisionLibrary
     {
         var ws = ctx.Ws;
         var notes = new List<string>();
-        var sheet = Json.Read<SheetFile>(SheetFile(ws, mod));
+        var sheet = Sheets.Stored(SheetFile(ws, mod));
         var file = Json.Read<SettingDecisionFile>(SettingDecisions.FileFor(ws, mod));
         // code writes mod / file / button: only an adapter Claude judged (completeness, a note) is worth storing
         var adapters = (shared?.Adapters ?? DeliveryPlan.Adapters(ws)).Where(a => a.Mod.Equals(mod, StringComparison.OrdinalIgnoreCase) && (a.Completeness != null || a.Note != null)).ToList();
@@ -328,7 +328,7 @@ public static class DecisionLibrary
         if (pick.Entry == null) return none;
         var e = pick.Entry;
         var h = shared ?? Load(ws);
-        var sheet = Json.Read<SheetFile>(SheetFile(ws, mod));
+        var sheet = Sheets.Stored(SheetFile(ws, mod));
         var here = Json.Read<SettingDecisionFile>(SettingDecisions.FileFor(ws, mod));
         var rows = (sheet?.Settings ?? []).GroupBy(r => r.Id, Cmp).ToDictionary(g => g.Key, g => g.First(), Cmp);
         var reused = new List<SettingDecision>();
@@ -344,8 +344,8 @@ public static class DecisionLibrary
             var scriptChanged = proofs.For(r) != d.Proof;
             // "keep" your own value where this list has none of yours: keep would keep this list's value, so the row
             // carries your value from the other list instead
-            var (value, reason) = d.Source == "user" && r.User == null && d.Basis != null && d.Value.Equals("keep", StringComparison.OrdinalIgnoreCase)
-                ? (d.Basis, $"your own value on the other list ({d.Basis}); none of yours here")
+            var (value, reason) = d.Source == "user" && r.User == null && d.Basis != null && !Extract.Secrets.IsMask(d.Basis) && d.Value.Equals("keep", StringComparison.OrdinalIgnoreCase)
+                ? (d.Basis, $"your own value on the other list ({Settings.SettingsPage.Shown(r, d.Basis)}); none of yours here")
                 : (d.Value, d.Reason);
             var why = Sig(r) != d.Sig ? "option changed"
                 : scriptChanged && !SelfDescribing(r) ? "menu script changed (and what the option sets is not known)"
@@ -397,7 +397,7 @@ public static class DecisionLibrary
         }
         if (d.Source.StartsWith("job:")) return Same(now, d.Basis) ? null : $"role in job {d.Source[4..]} differs ({d.Basis} there, {now} here)";
         if (d.Source.StartsWith("rule:")) return Same(now, d.Basis) ? null : $"rule {d.Source[5..]} changed";
-        if (d.Source == "user") return now == null || SettingDecisions.Same(r, now, d.Basis) ? null : $"your own value here differs ({d.Basis} there, {now} here)";
+        if (d.Source == "user") return now == null || SettingDecisions.Same(r, now, d.Basis) ? null : $"your own value here differs ({Settings.SettingsPage.Shown(r, d.Basis)} there, {Settings.SettingsPage.Shown(r, now)} here)";
         return null;
     }
 

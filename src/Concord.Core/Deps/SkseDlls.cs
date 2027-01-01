@@ -96,19 +96,63 @@ public static partial class SkseDlls
     public static string FileFor(Workspace ws) => Path.Combine(ws.StateDir, "skse-dlls.json");
 
     /// <summary>The game's runtime (the file version of SkyrimSE.exe, or of SkyrimVR.exe) and the installed SKSE (its runtime
-    /// DLL's file version, "2.3.1"), or null when not found.</summary>
-    public static (string? Runtime, string? Skse) Versions(Instance inst)
+    /// DLL's file version, "2.3.1", in the game folder or an enabled mod's Root folder for Root Builder), or null when not found.</summary>
+    public static (string? Runtime, string? Skse) Versions(Instance inst, IReadOnlyList<string>? enabledModsHighToLow = null)
     {
         var exe = Exe(inst.GamePath, out var vr);
         var runtime = File.Exists(exe) ? FileVersionInfo.GetVersionInfo(exe).FileVersion?.Replace(", ", ".") : null;
         string? skse = null;
         var parts = runtime?.Split('.') ?? [];
-        var dll = parts.Length >= 3 ? Path.Combine(inst.GamePath, $"{(vr ? "sksevr" : "skse64")}_{parts[0]}_{parts[1]}_{parts[2]}.dll") : null;
+        var dllName = parts.Length >= 3 ? $"{(vr ? "sksevr" : "skse64")}_{parts[0]}_{parts[1]}_{parts[2]}.dll" : null;
+        var dll = dllName != null ? FindRootFile(inst, dllName, enabledModsHighToLow) : null;
         // SKSE's runtime DLL carries 0.<major>.<minor>.<build>: skse64_1_7_104.dll is "0, 2, 3, 1" = SKSE 2.3.1
         if (dll != null && File.Exists(dll) && FileVersionInfo.GetVersionInfo(dll) is var fv)
             skse = fv.FileMajorPart == 0 ? $"{fv.FileMinorPart}.{fv.FileBuildPart}.{fv.FilePrivatePart}"
                                          : $"{fv.FileMajorPart}.{fv.FileMinorPart}.{fv.FileBuildPart}";
         return (runtime, skse);
+    }
+
+    /// <summary>The same for a profile's own mods (without one, those of the profile Mod Organizer has selected).</summary>
+    public static (string? Runtime, string? Skse) Versions(Profile profile) =>
+        Versions(profile.Instance, profile.EnabledModsLowToHigh().AsEnumerable().Reverse().ToList());
+
+    private static string? FindRootFile(Instance inst, string fileName, IReadOnlyList<string>? enabledModsHighToLow)
+    {
+        var direct = Path.Combine(inst.GamePath, fileName);
+        if (File.Exists(direct)) return direct;
+        IEnumerable<string>? mods = enabledModsHighToLow;
+        if (mods == null)
+        {
+            try { mods = inst.Profile().EnabledModsLowToHigh().AsEnumerable().Reverse(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { return null; }
+        }
+        foreach (var mod in mods)
+        {
+            var candidate = Path.Combine(inst.ModsDir, mod, "Root", fileName);
+            if (File.Exists(candidate)) return candidate;
+        }
+        return null;
+    }
+
+    private static IEnumerable<string> SkseRuntimeDlls(Instance inst, IReadOnlyList<string>? enabledModsHighToLow)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        IEnumerable<string> InDir(string dir)
+        {
+            if (!Directory.Exists(dir)) yield break;
+            foreach (var pattern in new[] { "skse64_*.dll", "sksevr_*.dll" })
+            {
+                string[] files;
+                try { files = Directory.GetFiles(dir, pattern); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
+                foreach (var f in files)
+                    if (seen.Add(Path.GetFileName(f))) yield return f;
+            }
+        }
+        foreach (var f in InDir(inst.GamePath)) yield return f;
+        IEnumerable<string> mods = enabledModsHighToLow ?? [];
+        foreach (var mod in mods)
+            foreach (var f in InDir(Path.Combine(inst.ModsDir, mod, "Root"))) yield return f;
     }
 
     private static string Exe(string gamePath, out bool vr)
@@ -124,12 +168,15 @@ public static partial class SkseDlls
     // the last number is the shop (SKSE's own number for GOG's 1.6.1179 ends in 1), which the game's file does not tell
     private static bool SameGame(string a, string b) => SkseDll.Pack(a) >> 4 == SkseDll.Pack(b) >> 4;
 
+    /// <summary>The game versions a plugin names, each once. There is no Special Edition before 1.1: a "1.0.0.0" is a place its author left open.</summary>
+    private static string Versions(SkseDllHeader h) => string.Join(", ", (h.Compatible ?? []).Distinct().Where(c => Cmp(c, "1.1.0") >= 0));
+
     public static (string Verdict, string Basis, string Why) Judge(SkseDllHeader h, string? runtime, string? skse)
     {
         if (h.Api == "none") return ("helper", "-", "exports neither SKSEPlugin_Version nor SKSEPlugin_Query: a library, not a plugin");
         if (h.Bit32 == true) return ("refused", "32-bit", "a 32-bit plugin, made for the old Skyrim (LE): it loads on no Special Edition");
         if (runtime == null) return ("unknown", "?", "Concord did not find out your game version, so it cannot say whether this one loads" +
-            (h.Compatible is { Count: > 0 } known ? $" (it is built for {string.Join(", ", known)})" : ""));
+            (Versions(h) is { Length: > 0 } builds ? $" (it is built for {builds})" : ""));
         if (Cmp(runtime, "1.6.0") < 0)
             return h.Api == "query-only" || h.Query == true ? ("ok", "SE API", "has the entry SKSE for this game version asks; the plugin itself checks the game there")
                 : h.Query == null ? ("unknown", "SE API", "built for game 1.6 or newer; whether it is for older games too was not read")
@@ -161,7 +208,7 @@ public static partial class SkseDlls
         }
         if (listed) return ("ok", "runtime list", $"built for {runtime}");
         return ("refused", "runtime list", list.Count == 0 ? "declares no runtime it supports"
-            : $"built only for {string.Join(", ", list)}; the game is {runtime}");
+            : Versions(h) is { Length: > 0 } known ? $"built only for {known}; the game is {runtime}" : $"names no game version it is built for; the game is {runtime}");
     }
 
     /// <summary>The rules' row with SKSE's word on that very file: "loaded correctly" beats every rule.</summary>
@@ -254,7 +301,7 @@ public static partial class SkseDlls
             _data = data;
             _mods = inst.ModsDir;
             Exe(inst.GamePath, out var vr);
-            File = Path.Combine(myGames ?? Verify.GameLogs.DefaultMyGames(), "SKSE", vr ? "sksevr.log" : "skse64.log");
+            File = Path.Combine(myGames ?? Verify.GameLogs.DefaultMyGames(inst), "SKSE", vr ? "sksevr.log" : "skse64.log");
             _said = ReadLog(File, out var top);
             (Runtime, Skse) = (top.Runtime, top.Skse);
             if (_said.Count == 0) return;
@@ -356,7 +403,8 @@ public static partial class SkseDlls
 
     public static SkseDllReport Build(Map.MapContext ctx, Instance inst, string? myGames = null)
     {
-        var (runtime, skse) = Versions(inst);
+        var enabledHighToLow = ctx.Profile.EnabledModsLowToHigh().AsEnumerable().Reverse().ToList();
+        var (runtime, skse) = Versions(inst, enabledHighToLow);
         var start = new LastStart(inst, ctx.Ws.Config.Profile, ctx.Data, myGames, runtime, skse);
         var (logFile, stranger) = (start.File, start.Stranger);
         if (start.Speaks) (runtime, skse) = (runtime ?? start.Runtime, skse ?? start.Skse);
@@ -414,7 +462,7 @@ public static partial class SkseDlls
         var natives = ctx.HasRecords ? NativeCheck(ctx, inst, rows) : null;
         var notes = new List<string>();
         if (natives == null) notes.Add("natives not checked: 'concord records' has not run (scripts attached to records count as used); records runs this check again");
-        if (runtime == null) notes.Add("the game's version was not found (no SkyrimSE.exe in the game folder): the plugins are not judged");
+        if (runtime == null) notes.Add("the game's version was not found (no SkyrimSE.exe or SkyrimVR.exe in the game folder): the plugins are not judged");
         if (skse == null) notes.Add("SKSE's runtime DLL for this game version not found: SKSE minimums and the 2.3.1 rule cannot be judged");
         if (newer.Count > 0) notes.Add($"SKSE's log does not speak of {newer.Count} DLL(s) as they are now (another file, or a changed list), so its word on them is not used: {string.Join(", ", newer.Take(5))}{(newer.Count > 5 ? ", ..." : "")}");
         if (stranger != null) notes.Insert(0, stranger);
@@ -444,10 +492,11 @@ public static partial class SkseDlls
         if (scripts.Count == 0) return [];
         var wanted = new HashSet<string>(scripts.SelectMany(s => s.Natives!.Append(s.Name)), StringComparer.OrdinalIgnoreCase);
         // what each provider names, of the wanted strings only; the DLLs side by side, in a stable order
+        var enabledHighToLow = ctx.Profile.EnabledModsLowToHigh().AsEnumerable().Reverse().ToList();
         var sources = dlls.Where(d => d.Wins && d.Verdict != "refused")
             .Select(d => ctx.Data.Winner(d.File) is { Loose: true } w ? ($"{Path.GetFileName(d.File)} ({d.Mod})", w.FullPath) : default)
             .Where(x => x.Item2 != null)
-            .Concat((Directory.Exists(inst.GamePath) ? Directory.GetFiles(inst.GamePath, "skse64_*.dll") : []).Select(f => ($"{Path.GetFileName(f)} (SKSE)", f)))
+            .Concat(SkseRuntimeDlls(inst, enabledHighToLow).Select(f => ($"{Path.GetFileName(f)} (SKSE)", f)))
             .ToList();
         var scanned = new (string Who, string File, HashSet<string> Has)?[sources.Count];
         using (var meter = Util.RunLog.Counting(null, "SKSE natives: reading the DLLs", sources.Count, "DLLs"))
@@ -520,7 +569,7 @@ public static partial class SkseDlls
     private static string? Pairing(ScriptSummary s, List<string> providerFiles, List<SkseDllRow> dlls)
     {
         var parts = new List<string> { $"script {s.Name} from '{s.Layer}'{(s.Compiled != null ? $", compiled {s.Compiled}" : "")}" };
-        foreach (var file in providerFiles.Where(f => !f.StartsWith("skse64_", StringComparison.OrdinalIgnoreCase)))
+        foreach (var file in providerFiles.Where(f => !f.StartsWith("skse64_", StringComparison.OrdinalIgnoreCase) && !f.StartsWith("sksevr_", StringComparison.OrdinalIgnoreCase)))
         {
             var rows = dlls.Where(d => Path.GetFileName(d.File).Equals(file, StringComparison.OrdinalIgnoreCase)).ToList();
             var win = rows.FirstOrDefault(d => d.Wins);

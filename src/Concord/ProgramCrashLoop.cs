@@ -28,7 +28,7 @@ public static partial class Program
         var json = o.ContainsKey("json");
         Workspace? ws = o.ContainsKey("store") ? TryWorkspace(o) : OpenWorkspace(o);
         var store = o.GetValueOrDefault("store") ?? CrashLoop.StoreFor(ws!);
-        var folder = o.GetValueOrDefault("dir") ?? Path.Combine(GameLogs.DefaultMyGames(), "SKSE");
+        var folder = o.GetValueOrDefault("dir") ?? Path.Combine(GameLogs.DefaultMyGames(InstanceOrNull(ws)), "SKSE");
         switch (a[1])
         {
             case "status":
@@ -120,7 +120,8 @@ public static partial class Program
                 }
                 if (fixes.Count == 0) Console.WriteLine($"no tracked crash fix yet ({store})");
                 else Console.Write(CrashLoop.Render(fixes));
-                Console.WriteLine($"read {folder}; {sessions.Count} game session(s) of this profile in MO2's logs; a fix needs {need} clean run(s) to count as resolved");
+                if (!Directory.Exists(folder)) Console.WriteLine($"NOTE: no folder {folder}: no crash log was read, so no game session counts as a clean run");
+                else Console.WriteLine($"read {folder}; {sessions.Count} game session(s) of this profile in MO2's logs; a fix needs {need} clean run(s) to count as resolved");
                 return fixes.Any(f => f.Status == CrashFixStatus.Recurred) ? ExitCodes.Warnings : 0;
             }
         }

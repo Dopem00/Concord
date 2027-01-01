@@ -413,7 +413,7 @@ window.Concord = window.Concord || {};
 
     // ---- drops (route B: the window takes the drop and posts where it landed) ----
     // the zone under the pointer decides: a [data-drop] element's value, else setup on the first steps of setup (Find MO2),
-    // settings on #settings, else settool:any: a helper program's zip, folder or .exe works on every page (tooldrop_1224). The host runs the folder check (M21); the page gets the verdict. A tool
+    // settings on #settings, else settool:any: a helper program's zip, folder or .exe works on every page. The host runs the folder check (M21); the page gets the verdict. A tool
     // row's zone (data-drop="tool:<name>", the full version's zip install) gets the path back unchecked; a tool row or
     // panel on Settings / Your tools (settool:<name> | settool:any) gets the host's answer as d.tool (tooldrop020).
     async drop(d) {

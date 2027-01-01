@@ -161,14 +161,20 @@ public static class Release020Tests
     // ---- S2 ----
 
     [Test]
-    public static void The_path_rule_reads_the_last_option_as_the_program_does()
+    public static void The_path_rule_refuses_a_folder_named_twice()
     {
         var ws = Temp("s2");
         try
         {
             var outside = Path.Combine(Path.GetTempPath(), "concord-s2-elsewhere");
-            Assert.Contains("outside the workspace", McpServer.PathRefusal(["library", "export", "--to", ws, "--to", outside], ws) ?? "", "the real to= is the last one");
-            Assert.Null(McpServer.PathRefusal(["library", "export", "--to", outside, "--to", Path.Combine(ws, "lib")], ws), "and only that one counts");
+            // a folder is a workspace only when it holds its workspace.json
+            File.WriteAllText(Path.Combine(ws, "workspace.json"), new JsonObject { ["instance"] = Path.Combine(ws, "mo2"), ["profile"] = "P", ["created"] = "x", ["concord_version"] = "x" }.ToJsonString());
+            var inside = Path.Combine(ws, "lib");
+            Assert.Null(McpServer.PathRefusal(["library", "export", "--to", inside], ws), "one folder in the workspace");
+            Assert.Contains("outside the workspace", McpServer.PathRefusal(["library", "export", "--to", outside], ws) ?? "", "one folder somewhere else");
+            // twice: refused in every order, so that one folder cannot hide behind the other
+            foreach (var (a, b) in new[] { (inside, outside), (outside, inside), (inside, inside) })
+                Assert.Contains("is there twice", McpServer.PathRefusal(["library", "export", "--to", a, "--to", b], ws) ?? "", $"{a}, then {b}");
         }
         finally { Directory.Delete(ws, true); }
     }

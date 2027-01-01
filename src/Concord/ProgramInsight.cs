@@ -89,10 +89,11 @@ public static partial class Program
         Console.WriteLine($"references to \"{a[0]}\" (as {string.Join(" / ", r.As)}): {r.Hits.Count}" +
                           (r.Hits.Count > 0 ? " - " + string.Join(", ", r.Hits.GroupBy(h => h.Kind).Select(g => $"{g.Count()} {g.Key}")) : ""));
         foreach (var g in r.Hits.GroupBy(h => h.Kind))
-            foreach (var h in g.Take(5)) Console.WriteLine($"  [{h.Kind}] {h.Layer}: {h.Who}");
+            foreach (var h in g.Take(5)) Console.WriteLine($"  [{h.Kind}] {h.Layer}: {h.Who}{(h.Kind == "master-off" ? " - " + h.How[(h.How.LastIndexOf(", but ", StringComparison.Ordinal) + 6)..] : "")}");
         if (r.Hits.Count == 0 && PluginsOfMod(ws, a[0]) is { } own)
             Console.WriteLine(own.Count > 0 ? $"  That is the name of a mod. 0 does not mean that nobody needs it: ask for its plugins ({string.Join(", ", own)})."
                 : "  That is the name of a mod without a plugin. 0 does not mean that nobody uses its files.");
+        else if (r.Hits.Count == 0 && r.None is { Length: > 0 } none) Console.WriteLine("  " + none);
         foreach (var n in r.Notes) Console.WriteLine("  note: " + n);
         Console.WriteLine($"-> {md}");
         return 0;
@@ -140,6 +141,7 @@ public static partial class Program
         var inst = new Instance(ws.Config.Instance);
         var v = VirtualData.Build(ws.OpenProfile(inst), new RunLog { Quiet = true });
         var budget = (int.TryParse(o.GetValueOrDefault("budget"), out var mb) && mb > 0 ? mb : 1024) * (1L << 20);
+        if (o.GetValueOrDefault("under") is { } typed) o["under"] = typed.TrimEnd('*');   // "a name that starts with", as for which --under
         var r = Conflicts.Find(ws, v, o.GetValueOrDefault("under"), o.GetValueOrDefault("mod"), budget);
         var outFile = InWorkspace(ws, o.GetValueOrDefault("out")) ?? Path.Combine(ws.StateDir, "conflicts.jsonl");
         Json.WriteLines(outFile, r.Rows);
@@ -173,6 +175,9 @@ public static partial class Program
                             string.Join(" > ", row.Copies.AsEnumerable().Reverse().Select(c => c.Layer + (c.Loose ? "" : $" [{c.Archive}]") + (c.SameAsWinner && c != row.Copies[^1] ? " (=)" : ""))));
         });
         Console.WriteLine($"{r.Paths:N0} path(s) with more than one provider: {r.Differ:N0} differ, {r.Identical:N0} identical (not conflicts), {r.Unknown:N0} not compared");
+        // 0 in a folder that is not there is no "no conflicts"
+        if (r.Paths == 0 && o.GetValueOrDefault("under") is { Length: > 0 } asked && !v.Files.Keys.Any(k => k.StartsWith(Paths.Norm(asked), StringComparison.Ordinal)))
+            Console.WriteLine($"  there is no file under '{asked}' in this list, so nothing was compared");
         foreach (var (pair, n) in r.Pairs.OrderByDescending(x => x.Value).Take(12)) Console.WriteLine($"  {pair}: {n}");
         if (r.Made.Count > 0) Console.WriteLine($"  as intended: {r.Made.Values.Sum():N0} files a tool made from your mods win over those mods ({string.Join(", ", r.Made.OrderByDescending(x => x.Value).Take(4).Select(x => x.Key))}{(r.Made.Count > 4 ? ", ..." : "")})");
         if (r.OwnArchive.Count > 0) Console.WriteLine($"  no conflict: {r.OwnArchive.Values.Sum():N0} loose files of a mod over that mod's own archive ({r.OwnArchive.Count} mod(s))");
@@ -183,17 +188,17 @@ public static partial class Program
 
     /// <summary>The folders 'crashes' / 'session' read outside reports from: --diag DIR(s) ("A;B"), else the recorders'
     /// usual folders that exist (SkyrimDiag's, My Games\SKSE\TheWatcher and \BlackBox).</summary>
-    internal static List<string> DiagDirs(Dictionary<string, string> o) =>
+    internal static List<string> DiagDirs(Dictionary<string, string> o, string? myGames = null) =>
         o.GetValueOrDefault("diag") is { Length: > 0 } d ? d.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
-            : SkyrimDiag.DefaultDirs(o.GetValueOrDefault("my-games"));
+            : SkyrimDiag.DefaultDirs(o.GetValueOrDefault("my-games") ?? myGames);
 
     /// <summary>The outside recorders' reports for a window (SkyrimDiag, BlackBox, The Watcher, Lean Crash Helper NG's
     /// pages in crashDir, Crash Logger's folder), one row per event, printed as a block; the lines for a report file.
-    /// shownElsewhere: tools the caller lists itself; an event only they saw is left out.</summary>
+    /// shownElsewhere: tools the caller lists itself; an event only they saw is left out. myGames: the folder of this list's game.</summary>
     internal static string? DiagBlock(Dictionary<string, string> o, DateTime? since, DateTime? until, string? crashDir = null,
-        IReadOnlyCollection<string>? shownElsewhere = null)
+        IReadOnlyCollection<string>? shownElsewhere = null, string? myGames = null)
     {
-        var dirs = DiagDirs(o);
+        var dirs = DiagDirs(o, myGames);
         if (dirs.Count == 0 && crashDir == null) return null;
         var reports = SkyrimDiag.Read(dirs, since, until, crashDir, shownElsewhere);
         Console.WriteLine($"hang / crash recorders ({string.Join("; ", crashDir != null ? [.. dirs, crashDir] : dirs)}): {reports.Count} event(s)" +

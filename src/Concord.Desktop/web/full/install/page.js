@@ -42,7 +42,7 @@ window.Concord = window.Concord || {};
       : internet === "never" ? skip(`Not compared with Nexus: your Internet setting is "Never".`)
       : internet === "allow" ? skip(`Not compared with Nexus.`)
       : skip(`Not compared with Nexus: your Internet setting is "Ask me each time". <button class="btn ghost" data-fingerprint>Compare with Nexus</button>`);
-    // houseCARL's setup program is not for Concord (LEAD_NOTE_1); the zip holds it, so the dialog says it too
+    // houseCARL's setup program is not for Concord; the zip holds it, so the dialog says it too
     const hc = v.tool === "houseCARL" && v.mode !== "ai" ? `<p data-part="hc-note"><b>Do not run houseCARL-Setup.exe. It is only for AI apps.</b> Concord does the rest.</p>` : "";
     // the version of the copy that is there; not every program tells one
     const hasNr = (x) => !!x.old && x.old.version !== "the installed copy";

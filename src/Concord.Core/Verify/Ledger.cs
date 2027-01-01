@@ -64,10 +64,12 @@ public static partial class Ledger
     private static readonly JsonSerializerOptions Line = new(Json.Options) { WriteIndented = false };
 
     /// <summary>The entries in file order, corrections applied (a correcting entry's text replaces the one it corrects,
-    /// which keeps its place and id); a damaged line is skipped and named in problems. raw: every line as written.</summary>
+    /// which keeps its place and id); a damaged line is skipped and named in problems. The texts are for showing (Told).
+    /// raw: every line as written, for what goes into a history file again.</summary>
     public static List<LedgerEntry> Read(string file, List<string>? problems = null, bool raw = false)
     {
         var all = ReadRaw(file, problems);
+        if (!raw) foreach (var e in all) e.What = Told(e.What);
         if (raw || !all.Any(e => e.Corrects != null)) return all;
         var byId = all.Where(e => e.Corrects == null).GroupBy(e => e.Id).ToDictionary(g => g.Key, g => g.First());
         foreach (var c in all.Where(e => e.Corrects != null))
@@ -98,6 +100,27 @@ public static partial class Ledger
             catch (JsonException) { problems?.Add($"{System.IO.Path.GetFileName(file)} line {n} is damaged: skipped"); }
         }
         return list;
+    }
+
+    // the two sentences SettingChanges writes: "setting MOD: LABEL from A to B (FILE, KEY) in ..." and
+    // "undo setting change ID: MOD: LABEL back from B to A"
+    private static readonly Regex Set = new(@"^setting (?<who>.+?) from (?<a>.+?) to (?<b>.*) \((?<file>.+), (?<key>[^,]+)\) in ", RegexOptions.CultureInvariant | RegexOptions.Singleline | RegexOptions.NonBacktracking),
+        Undone = new(@"^undo setting change \S+: (?<who>.+?) back from (?<a>.*?) to (?<b>.*?)(; the mod '.*)?$", RegexOptions.CultureInvariant | RegexOptions.Singleline | RegexOptions.NonBacktracking);
+
+    /// <summary>A line of the history for showing. 0.2.4 and older wrote down the old and the new value of settings that count
+    /// as a password or a key now. The file itself is never rewritten.</summary>
+    internal static string Told(string what)
+    {
+        if (what.StartsWith("redo ", StringComparison.Ordinal)) return Extract.Secrets.Hide(what);   // "redo ID: FILE - KEY = VALUE again ..."
+        if (!what.StartsWith("setting ", StringComparison.Ordinal) && !what.StartsWith("undo setting change ", StringComparison.Ordinal)) return what;
+        var m = Set.Match(what) is { Success: true } s ? s : Undone.Match(what);
+        if (!m.Success) return what;
+        var (who, key, a, b) = (m.Groups["who"].Value, m.Groups["key"].Value, m.Groups["a"], m.Groups["b"]);
+        var label = who[(who.LastIndexOf(": ", StringComparison.Ordinal) is >= 0 and var at ? at + 2 : 0)..];
+        bool Secret(string v) => v != "not set" && (Extract.Secrets.Is(label, v) || key.Length > 0 && Extract.Secrets.Is(key, v));
+        if (!Secret(a.Value) && !Secret(b.Value)) return what;
+        string Cover(string v) => v == "not set" ? v : Extract.Secrets.Mask;
+        return what[..a.Index] + Cover(a.Value) + what[(a.Index + a.Length)..b.Index] + Cover(b.Value) + what[(b.Index + b.Length)..];
     }
 
     /// <summary>Appends the entries whose id the file does not hold yet; returns those added. Never rewrites a line.</summary>
@@ -132,8 +155,10 @@ public static partial class Ledger
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..12].ToLowerInvariant();
     }
 
+    /// <summary>Null for a file that cannot be read, and for a closed one of SkyrimNet, which stays unopened.</summary>
     public static string? Sha256(string path)
     {
+        if (SkyrimNet.SnFiles.ClosedFile(path)) return null;
         try
         {
             using var fs = File.OpenRead(path);

@@ -310,7 +310,8 @@ public static class Connect
                 if (taken) failed += back ? "; the entry that was there before is back" : $"; the entry that was there before is gone, it started: {before}";
                 if (kept != null && before != null && (!taken || back && Lost(entry!, EntryOf(detected.ConfigFile, server)).Count == 0)) File.Delete(kept);
                 else if (kept != null) r.Notes.Add(Stays(kept));
-                return Done(r, "failed", 1, failed);
+                // Claude Code's own error can repeat the entry with its values
+                return Done(r, "failed", 1, Extract.Secrets.Hide(failed));
             }
             if (c is ["plugin", "marketplace", "add", ..]) marketAdded = true;
             if (before != null && c is ["mcp", "remove", ..]) taken = true;
@@ -565,7 +566,8 @@ public static class Connect
         var block = text[s..e];
         if (rec == null || Sha(block.Replace("\r\n", "\n")) != rec.Hash)
         {
-            r.Changes.Add(new("print", file, block));
+            // what somebody added can be a key and is not shown
+            r.Changes.Add(new("print", file, Extract.Secrets.Hide(block, Extract.ConfigExtractor.SecretsIn(".toml", block))));
             return Done(r, "edited", 2, $"Concord's block in {file} was changed since Concord wrote it; nothing was cut (the block is shown){offer}");
         }
         string next;

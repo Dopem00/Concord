@@ -167,7 +167,7 @@ public static partial class Program
         // what the Papyrus log shows since the start: a proposed result, never recorded by itself
         try
         {
-            var (proposed, lines) = TestPlans.Check(id, GameLogs.Read(o.GetValueOrDefault("my-games"), started.AddSeconds(-5)));
+            var (proposed, lines) = TestPlans.Check(id, GameLogs.Read(MyGames(o, InstanceOrNull(ws)), started.AddSeconds(-5), InstanceOrNull(ws)?.IsVr));
             run.Proposed = proposed;
             run.LogLines = lines.TakeLast(40).ToList();
         }

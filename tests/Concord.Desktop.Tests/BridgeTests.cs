@@ -324,6 +324,50 @@ public static class BridgeTests
         h.Dispose();
     }
 
+    /// <summary>The window writes down what it starts before Concord can say that a value is a password.</summary>
+    [Test]
+    public static void TheWindowsOwnFilesKeepNoTypedValue()
+    {
+        var root = Temp.Dir("typed");
+        string[] argv = ["settings", "change", "config:a.ini#Main.sNote", "--value", "hunter-typed", "--apply", "--json"];
+        var info = new RunningInfo { RunId = "r1", Pid = 999_999, StartTicks = 1, Argv = [.. argv], Started = "2026-12-20T10:00:00" };
+        RunningFile.Write(root, info);
+        var running = File.ReadAllText(RunningFile.PathFor(root));
+        Assert.True(running.Contains("Main.sNote") && running.Contains("--apply") && !running.Contains("hunter-typed"), running);
+        Assert.Equal("hunter-typed", info.Argv[4], "the process gets the real one");
+        RunningFile.Finish(root, info, null, 0);
+        Assert.False(File.ReadAllText(Directory.GetFiles(RunningFile.FinishedDir(root)).Single()).Contains("hunter-typed"), "nor the file of what ended");
+        var job = new JsonObject { ["id"] = "j1", ["state"] = "done", ["started"] = "2026-12-20T10:00:00", ["steps"] = new JsonArray(new JsonObject { ["id"] = "settings-page", ["args"] = Json.Arr(argv) }) };
+        Assert.True(RunHistory.Remember(root, job), "remembered");
+        var history = File.ReadAllText(RunHistory.PathFor(root));
+        Assert.True(history.Contains("settings-page") && !history.Contains("hunter-typed"), history);
+        Assert.Contains("hunter-typed", job.ToJsonString(), "the page's own copy stays as it was");
+        // the History page's "Write down a hand edit": the name stays, its value does not
+        string[] edit = ["redo", "add", "--mod", "Some Mod", "--file", "a.ini", "--change", "set it", "--set", "Main.sNote=hunter-typed=2", "--why", "mine"];
+        info = new RunningInfo { RunId = "r2", Pid = 999_999, StartTicks = 1, Argv = [.. edit], Started = "2026-12-20T10:00:00" };
+        RunningFile.Write(root, info);
+        running = File.ReadAllText(RunningFile.PathFor(root));
+        Assert.True(running.Contains("Main.sNote=") && running.Contains("mine") && !running.Contains("hunter-typed"), running);
+        RunningFile.Finish(root, info, null, 0);
+        Assert.False(Directory.GetFiles(RunningFile.FinishedDir(root)).Any(f => File.ReadAllText(f).Contains("hunter-typed")), "nor the file of what ended");
+        // what the write printed holds both values, and so does taking it back
+        foreach (var (id, command) in new (string, string[])[] { ("j2", argv), ("j3", ["settings", "undo", "s1", "--apply"]), ("j5", edit) })
+        {
+            var said = Json.Arr("{\"applied\": true, \"change\": {\"from\": \"hunter-old\", \"new_value\": \"hunter-typed\"}}", "  read back: hunter-typed");
+            job = new JsonObject { ["id"] = id, ["state"] = "failed", ["title"] = "Change Note", ["started"] = "2026-12-20T10:00:00", ["stdout"] = said, ["log"] = said.DeepClone(),
+                ["error"] = new JsonObject { ["exit_code"] = 1, ["first_line"] = id != "j3" ? "'hunter-typed=2' or 'hunter-typed' does not fit" : "nothing undone: close MO2 first", ["tail"] = said.DeepClone() },
+                ["steps"] = new JsonArray(new JsonObject { ["id"] = "settings-page", ["args"] = Json.Arr(command), ["last"] = "read back: hunter-typed" }) };
+            Assert.True(RunHistory.Remember(root, job), "remembered: " + id);
+        }
+        // a check beside it keeps its lines
+        Assert.True(RunHistory.Remember(root, new JsonObject { ["id"] = "j4", ["state"] = "done", ["started"] = "2026-12-20T10:00:00", ["stdout"] = Json.Arr("1,240 mods read"), ["log"] = Json.Arr("all is well"),
+            ["steps"] = new JsonArray(new JsonObject { ["id"] = "extract", ["args"] = Json.Arr("extract"), ["last"] = "1,240 mods read" }) }), "a check");
+        history = File.ReadAllText(RunHistory.PathFor(root));
+        Assert.True(!history.Contains("hunter") && history.Contains("Main.sNote="), history);
+        Assert.True(history.Contains("it repeats the value") && history.Contains("close MO2 first"), "why it did not work: " + history);
+        Assert.True(history.Contains("Change Note") && history.Contains("1,240 mods read") && history.Contains("all is well"), "the title, and the lines of the check: " + history);
+    }
+
     [Test]
     public static async Task RunningFileFromAnEarlierWindow()
     {

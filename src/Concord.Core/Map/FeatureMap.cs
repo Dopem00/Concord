@@ -544,8 +544,8 @@ public static class FeatureMaps
                 if (ctx.Data.Winner(d.Path) is { Loose: true } w)
                     try
                     {
-                        lines = File.ReadLines(w.FullPath).Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith(';') && !l.StartsWith('#') && !l.StartsWith('['))
-                            .Take(8).ToList();
+                        lines = File.ReadLines(SkyrimNet.SnFiles.Openable(w.FullPath)).Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith(';') && !l.StartsWith('#') && !l.StartsWith('['))
+                            .Take(8).Select(l => Extract.Secrets.Hide(l)).ToList();
                     }
                     catch (IOException) { }
                 map.Features.Add(new Feature

@@ -186,7 +186,7 @@ public sealed class ExtractContext
     }
 
     /// <summary>Skyrim translation files are usually UTF-16 LE with a BOM; some are UTF-8.</summary>
-    public static string ReadText(string path) => Decode(File.ReadAllBytes(path));
+    public static string ReadText(string path) => Decode(File.ReadAllBytes(SkyrimNet.SnFiles.Openable(path)));
 
     /// <summary>The text of the copy a provider holds: a loose file, or an entry of a BSA (FullPath = the archive, Archive =
     /// the path inside it).</summary>
@@ -195,7 +195,8 @@ public sealed class ExtractContext
     /// <summary>The bytes of the copy a provider holds, as ReadText finds it.</summary>
     public static byte[] ReadBytes(Provider p)
     {
-        if (p.Loose) return File.ReadAllBytes(p.FullPath);
+        if (p.Loose) return File.ReadAllBytes(SkyrimNet.SnFiles.Openable(p.FullPath));
+        if (SkyrimNet.SnFiles.IsClosed(p.Archive!)) throw new IOException(SkyrimNet.SnFiles.Closed);
         var bsa = Formats.Bsa.Open(p.FullPath);
         return bsa.Read(bsa.Find(p.Archive!) ?? throw new FileNotFoundException($"{p.Archive} not in {p.FullPath}"));
     }

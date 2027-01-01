@@ -90,7 +90,9 @@ public static class WontStart
     public static readonly TimeSpan NotesTime = TimeSpan.FromSeconds(2);
 
     private const string SksePage = "https://skse.silverlock.org", AddressPage = "https://www.nexusmods.com/skyrimspecialedition/mods/32444",
-        BackportPage = "https://www.nexusmods.com/skyrimspecialedition/mods/106441";
+        VrAddressPage = "https://www.nexusmods.com/skyrimspecialedition/mods/58101",
+        BackportPage = "https://www.nexusmods.com/skyrimspecialedition/mods/106441",
+        VrEslPage = "https://www.nexusmods.com/skyrimspecialedition/mods/106712";
     private const StringComparison Oic = StringComparison.OrdinalIgnoreCase;
 
     /// <summary>A file's version, null = it has none (tests put their own in: a made-up game folder has no real .exe).</summary>
@@ -98,7 +100,8 @@ public static class WontStart
 
     public static string? WindowsVersion(string file) => FileVersionInfo.GetVersionInfo(file).FileVersion?.Replace(", ", ".");
 
-    public static WontStartReport Run(Profile profile, WontStartInput input)
+    /// <param name="logs">false: only what the files say about the next start (checks 1 to 6), not the logs of the last one</param>
+    public static WontStartReport Run(Profile profile, WontStartInput input, bool logs = true)
     {
         var clock = Stopwatch.StartNew();
         var r = new WontStartReport { Taken = input.Now.ToString("yyyy-MM-ddTHH:mm:ss"), Profile = profile.Name };
@@ -110,8 +113,11 @@ public static class WontStart
         Masters(s);
         Slots(s);
         NewerGame(s);
-        SkseLog(s);
-        Crash(s);
+        if (logs)
+        {
+            SkseLog(s);
+            Crash(s);
+        }
         r.Findings = r.Findings.OrderBy(f => f.Severity == Stops ? 0 : f.Severity == May ? 1 : 2).ThenBy(f => f.Check).ToList();
         Finish(s);
         r.Ms = clock.ElapsedMilliseconds;
@@ -132,7 +138,7 @@ public static class WontStart
         public Version? Game;
         /// <summary>.NET Script Framework is there: it writes the crash logs then (games before 1.6).</summary>
         public volatile bool NetFramework;
-        /// <summary>Skyrim VR: its own SKSE and Address Library, which the checks 2, 3 and 7 do not know.</summary>
+        /// <summary>Skyrim VR: it has its own SKSE (SKSEVR), Address Library and log.</summary>
         public bool Vr;
         /// <summary>Folders Windows did not open (no rights, a link to a place that is gone), and its words.</summary>
         public readonly SortedDictionary<string, string> Closed = new(StringComparer.OrdinalIgnoreCase);
@@ -158,8 +164,6 @@ public static class WontStart
         }
 
         public void Skip(int check, string why) => R.Checks.Add(new(check, CheckNames[check - 1], "not needed", why));
-
-        public void NotForVr(int check) => R.Checks.Add(new(check, CheckNames[check - 1], Unknown, "This is Skyrim VR, and Concord does not know this for VR."));
 
         /// <summary>One look into every place the game loads from, the lowest priority first: each folder is listed once, not
         /// once for each question (on a list of 4,200 mods that is most of the time this takes).</summary>
@@ -199,7 +203,7 @@ public static class WontStart
                 foreach (var f in seen[i].Plugins) Plugins[Path.GetFileName(f)] = (layer, f);
                 foreach (var f in seen[i].Skse)
                     if (f.EndsWith(".dll", Oic)) Dlls[Path.GetFileName(f)] = (layer, f);
-                    else if (f.EndsWith(".bin", Oic)) Libraries[Path.GetFileName(f)] = (layer, f);
+                    else if (f.EndsWith(".bin", Oic) || f.EndsWith(".csv", Oic)) Libraries[Path.GetFileName(f)] = (layer, f);
                 // the game's Data folder is no mod: a Root folder in it goes nowhere
                 if (seen[i].Root is { } root && layer != VirtualData.GameLayer) Roots.Insert(0, root);
             }
@@ -221,13 +225,13 @@ public static class WontStart
     private static void Game(State s)
     {
         s.Scan();
-        var exe = Path.Combine(s.Inst.GamePath, "SkyrimSE.exe");
-        s.Vr = !File.Exists(exe) && File.Exists(Path.Combine(s.Inst.GamePath, "SkyrimVR.exe"));
-        if (s.Vr)
-            s.Add(1, "game-vr", Unknown, "SKSE and Address Library for Skyrim VR", "This is Skyrim VR. Concord knows which SKSE and Address Library fit Skyrim Special Edition, not VR, so it left those checks out.",
-                "Look at the pages of SKSE VR and VR Address Library yourself.", link: SksePage);
-        else if (!File.Exists(exe))
-            s.Add(1, "game-exe", Stops, "SkyrimSE.exe is not there", $"Mod Organizer starts the game from {s.Inst.GamePath}, and that folder has no SkyrimSE.exe.",
+        var seExe = Path.Combine(s.Inst.GamePath, "SkyrimSE.exe");
+        var vrExe = Path.Combine(s.Inst.GamePath, "SkyrimVR.exe");
+        s.Vr = !File.Exists(seExe) && File.Exists(vrExe);
+        var exeName = s.Vr ? "SkyrimVR.exe" : "SkyrimSE.exe";
+        var exe = s.Vr ? vrExe : seExe;
+        if (!File.Exists(exe))
+            s.Add(1, "game-exe", Stops, $"{exeName} is not there", $"Mod Organizer starts the game from {s.Inst.GamePath}, and that folder has no {exeName}.",
                 "Check the game folder in Mod Organizer's settings. If it is right, let Steam or GOG verify the game's files.");
         else
         {
@@ -235,31 +239,32 @@ public static class WontStart
             try { version = FileVersion(exe); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             if (Version.TryParse(version, out var v) && v.Build >= 0) { s.Game = v; s.R.Game = version; }
-            else s.Add(1, "game-version", Unknown, "The game's version", "SkyrimSE.exe is there, but Concord could not read its version. Without it Concord cannot tell which SKSE and Address Library fit.",
-                "Let Steam or GOG verify the game's files. A damaged SkyrimSE.exe does not start.");
+            else s.Add(1, "game-version", Unknown, "The game's version", $"{exeName} is there, but Concord could not read its version. Without it Concord cannot tell which SKSE and Address Library fit.",
+                $"Let Steam or GOG verify the game's files. A damaged {exeName} does not start.");
         }
-        var gone = s.Closed.ContainsKey(VirtualData.GameLayer) ? [] : EslSlots.BaseMasters.Where(m => !s.Plugins.ContainsKey(m)).ToList();
+        var masters = VirtualData.GameMasters(s.Inst);
+        var gone = s.Closed.ContainsKey(VirtualData.GameLayer) ? [] : masters.Where(m => !s.Plugins.ContainsKey(m)).ToList();
         if (gone.Count > 0)
             s.Add(1, "game-files", Stops, $"{Names(gone)} {(gone.Count > 1 ? "are" : "is")} missing", $"The game does not start without its own master files. Concord looked in {s.Inst.DataDir} and in the mods that are on.",
                 "Let Steam or GOG verify the game's files.");
-        s.Done(1, $"SkyrimSE.exe {s.R.Game} and the five master files are there.");
+        s.Done(1, $"{exeName} {s.R.Game} and the {(s.Vr ? "six" : "five")} master files are there.");
     }
 
     // ---------------------------------------------------------------- 2 SKSE
 
     private static void Skse(State s)
     {
-        if (s.Vr) { s.NotForVr(2); return; }
-        const string loader = "skse64_loader.exe";
+        var prefix = s.Vr ? "sksevr" : "skse64";
+        var loader = $"{prefix}_loader.exe";
         // Root Builder: the Root folder of a mod goes into the game folder when the game starts
         var roots = s.Roots.Prepend(s.Inst.GamePath).Where(Directory.Exists).ToList();
         var hasLoader = roots.Any(d => File.Exists(Path.Combine(d, loader)));
-        var builds = roots.SelectMany(d => SkseFiles(s, d)).Select(f => (File: f, Build: BuildOf(f))).Where(x => x.Build != null).ToList();
+        var builds = roots.SelectMany(d => SkseFiles(s, d, prefix)).Select(f => (File: f, Build: BuildOf(f))).Where(x => x.Build != null).ToList();
         if (!hasLoader && builds.Count == 0)
         {
             if (s.Dlls.Count == 0) { s.Skip(2, "SKSE is not there, and no mod that is on brings an SKSE plugin."); return; }
             s.Add(2, "skse-missing", Stops, "SKSE is missing", $"Your mods bring {Plural(s.Dlls.Count, "SKSE plugin")}, but SKSE is not in the game folder, and not in the Root folder of a mod that is on. The SKSE entry in Mod Organizer has nothing to start.",
-                $"Install SKSE for {(s.Game != null ? $"game version {Short(s.Game)}" : "your game version")}.", link: SksePage);
+                $"Install {(s.Vr ? "SKSEVR" : "SKSE")} for {(s.Game != null ? $"game version {Short(s.Game)}" : "your game version")}.", link: SksePage);
             s.Done(2, "");
             return;
         }
@@ -269,25 +274,25 @@ public static class WontStart
             s.Done(2, "");
             return;
         }
-        var want = $"skse64_{s.Game.Major}_{s.Game.Minor}_{s.Game.Build}.dll";
+        var want = $"{prefix}_{s.Game.Major}_{s.Game.Minor}_{s.Game.Build}.dll";
         var right = builds.FirstOrDefault(b => Path.GetFileName(b.File).Equals(want, Oic)).File;
         if (right == null)
         {
             var has = builds.Select(b => b.Build!).Distinct().ToList();
             s.Add(2, "skse-version", Stops, "SKSE does not fit the game", $"Your game is {Short(s.Game)}. " +
                 (has.Count > 0 ? $"The SKSE you have is for {string.Join(" and ", has)}." : $"SKSE's start program is there, but its file {want} is not.") + " SKSE does not start a game version it was not made for.",
-                $"Install SKSE for game version {Short(s.Game)}: the .exe and the .dll files.", link: SksePage);
+                $"Install {(s.Vr ? "SKSEVR" : "SKSE")} for game version {Short(s.Game)}: the .exe and the .dll files.", link: SksePage);
         }
         else if (!hasLoader)
             s.Add(2, "skse-loader", Stops, $"{loader} is missing", $"SKSE's {want} is there, but the program that starts the game with it is not.",
-                $"Copy {loader} from the SKSE download for game version {Short(s.Game)} into the game folder. If your antivirus removed it, restore it there.", link: SksePage);
+                $"Copy {loader} from the {(s.Vr ? "SKSEVR" : "SKSE")} download for game version {Short(s.Game)} into the game folder. If your antivirus removed it, restore it there.", link: SksePage);
         else s.R.Skse = SkseVersion(right);
         s.Done(2, $"{want} and {loader} are there.");
     }
 
-    private static string[] SkseFiles(State s, string dir)
+    private static string[] SkseFiles(State s, string dir, string prefix)
     {
-        try { return Directory.GetFiles(dir, "skse64_*.dll"); }
+        try { return Directory.GetFiles(dir, $"{prefix}_*.dll"); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { s.Closed[dir] = e.Message; return []; }
     }
 
@@ -310,10 +315,11 @@ public static class WontStart
     private static void AddressLib(State s)
     {
         if (s.Dlls.Count == 0) { s.Skip(3, "No mod that is on brings an SKSE plugin."); return; }
-        if (s.Vr) { s.NotForVr(3); return; }
+        var page = s.Vr ? VrAddressPage : AddressPage;
+        var label = s.Vr ? "VR Address Library for SKSEVR" : "Address Library for SKSE Plugins";
         if (s.Game == null)
         {
-            s.Add(3, "address-library", Unknown, "Whether Address Library fits the game", "The game's version is not known, so Concord cannot tell which file of Address Library it needs.", "See the game's version above.", link: AddressPage);
+            s.Add(3, "address-library", Unknown, "Whether Address Library fits the game", "The game's version is not known, so Concord cannot tell which file of Address Library it needs.", "See the game's version above.", link: page);
             s.Done(3, "");
             return;
         }
@@ -324,17 +330,17 @@ public static class WontStart
             try
             {
                 var lib = AddressLibrary.Read(at.Path);
-                if (Version.TryParse(lib.Version, out var v) && Short(v) != Short(s.Game)) bad = $"its content is for {lib.Version}";
+                if (!s.Vr && lib.Format != 0 && Version.TryParse(lib.Version, out var v) && Short(v) != Short(s.Game)) bad = $"its content is for {lib.Version}";
                 else if (lib.Count == 0) bad = "it is empty";
             }
             catch (Exception e) when (e is InvalidDataException or ArgumentException or EndOfStreamException) { bad = "it is damaged"; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                s.Add(3, "address-library", Unknown, "Whether Address Library fits the game", $"{name} is in {In(at.Layer)}, but it could not be read. {e.Message}", "Close the game and Mod Organizer, then check again.", at.Layer, AddressPage);
+                s.Add(3, "address-library", Unknown, "Whether Address Library fits the game", $"{name} is in {In(at.Layer)}, but it could not be read. {e.Message}", "Close the game and Mod Organizer, then check again.", at.Layer, page);
             }
             if (bad != null)
                 s.Add(3, "address-library-damaged", Stops, "Address Library's file is no good", $"{name} is in {In(at.Layer)}, but {bad}. Most SKSE plugins need it and stop the game without it.",
-                    $"Install Address Library again, the file for game version {Short(s.Game)}.", at.Layer, AddressPage);
+                    $"Install {label} again, the file for game version {Short(s.Game)}.", at.Layer, page);
             s.Done(3, $"{name} is in {In(at.Layer)}.");
             return;
         }
@@ -345,7 +351,7 @@ public static class WontStart
             (others.Count > 0 ? $"Your list has it for {Names(others)}, but your game is {Short(s.Game)}. " : $"No mod that is on has the file {name}. ") +
             (needs.Key != null ? $"{needs.Key}, in {In(needs.Value.Layer)}, says it needs that file. Without it such a plugin stops the game."
                 : "Most SKSE plugins need that file and stop the game without it. Your SKSE plugins do not say whether they do."),
-            $"Install Address Library for SKSE Plugins, the file for game version {Short(s.Game)}, and turn it on.", link: AddressPage);
+            $"Install {label}, the file for game version {Short(s.Game)}, and turn it on.", link: page);
         s.Done(3, "");
     }
 
@@ -369,7 +375,7 @@ public static class WontStart
     private static void Headers(State s)
     {
         s.Active = VirtualData.ActivePluginsInOrder(s.Profile, s.Plugins.ContainsKey).Where(s.Plugins.ContainsKey).ToList();
-        // the game loads these whether loadorder.txt knows them yet or not (ActivePluginsInOrder goes by loadorder.txt)
+        // the game's own are in there already; VR has one more
         s.Active.AddRange(VirtualData.ImplicitPlugins(s.Inst).Append(s.Vr ? "SkyrimVR.esm" : "Skyrim.esm").Where(s.Plugins.ContainsKey).Except(s.Active, StringComparer.OrdinalIgnoreCase).ToList());
         foreach (var (layer, why) in s.Closed)
             s.Add(4, "folder-unread", Unknown, $"What is in {(IsMod(layer) ? layer : LayerName(layer))}", $"Windows did not open {(IsMod(layer) ? $"the folder of the mod \"{layer}\"" : LayerName(layer))}, so its plugins and SKSE plugins are missing in all checks here. {why}",
@@ -405,14 +411,15 @@ public static class WontStart
     private static void Masters(State s)
     {
         var active = s.Active.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var own = VirtualData.GameMasters(s.Inst);
         var need = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in s.Active.Where(s.Heads.ContainsKey))
-            // the game's own five are the first check's
-            foreach (var m in s.Heads[p].Masters.Where(m => m.Length > 0 && !active.Contains(m) && !EslSlots.BaseMasters.Contains(m, StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase))
+            // the game's own are the first check's
+            foreach (var m in s.Heads[p].Masters.Where(m => m.Length > 0 && !active.Contains(m) && !own.Contains(m, StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase))
                 (need.TryGetValue(m, out var l) ? l : need[m] = []).Add(p);
         var absent = need.Keys.Where(m => !s.Plugins.ContainsKey(m)).ToList();
         var off = InModsThatAreOff(s, absent);
-        var pages = NexusNotes(s.In.CatalogDir, absent.Where(m => !off.ContainsKey(m)).ToList());
+        var pages = NexusNotes(s.In.CatalogDir, absent.Where(m => !off.ContainsKey(m)).ToList(), out var all);
         foreach (var (m, users) in need.OrderByDescending(x => x.Value.Count).ThenBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
         {
             var first = users[0];
@@ -433,7 +440,7 @@ public static class WontStart
             else if (pages.TryGetValue(m, out var page))
                 f = s.Add(4, "master-missing", Stops, $"{m} is missing", $"{who} It comes with \"{page.Name}\" on Nexus.", $"Install \"{page.Name}\", or turn off what needs it.", layer, $"https://www.nexusmods.com/skyrimspecialedition/mods/{page.Id}");
             else
-                f = s.Add(4, "master-missing", Stops, $"{m} is missing", $"{who} None of your mods has it, and the Nexus pages saved on this PC do not say which mod brings it.",
+                f = s.Add(4, "master-missing", Stops, $"{m} is missing", $"{who} None of your mods has it{(s.In.CatalogDir != null && all ? ", and the Nexus pages saved on this PC do not say which mod brings it" : "")}.",
                     "Look at the requirements on the Nexus page of the mod that needs it, or turn off what needs it.", layer);
             f.Plugins.AddRange(users.Select(u => new WontStartPlugin(u, LayerName(s.Plugins[u].Layer))));
             if (users.All(s.Ticked.Contains))
@@ -454,8 +461,10 @@ public static class WontStart
     }
 
     /// <summary>The Nexus page whose files list a plugin, from the pages saved on this PC (concord catalog). Nexus is not asked.</summary>
-    private static Dictionary<string, (int Id, string Name)> NexusNotes(string? dir, List<string> plugins)
+    /// <param name="all">every saved page was looked at (the time for it did not run out, and it could be read)</param>
+    private static Dictionary<string, (int Id, string Name)> NexusNotes(string? dir, List<string> plugins, out bool all)
     {
+        all = true;
         var map = new Dictionary<string, (int, string)>(StringComparer.OrdinalIgnoreCase);
         // opening the catalog makes its folder, so one that is not there is not opened
         if (plugins.Count == 0 || dir == null || !Directory.Exists(dir)) return map;
@@ -465,13 +474,13 @@ public static class WontStart
             using var catalog = new Steward.Catalog.NexusCatalog(new Steward.Catalog.NexusCatalogOptions { Dir = dir });
             foreach (var id in catalog.StoredPages())
             {
-                if (map.Count == plugins.Count || clock.Elapsed > NotesTime) break;
+                if (map.Count == plugins.Count || clock.Elapsed > NotesTime) { all = map.Count == plugins.Count; break; }
                 if (catalog.Peek(id) is not { } page) continue;
                 var files = catalog.ContentsFor(page).Values.SelectMany(v => v.Entries).Select(e => e.Path[(e.Path.LastIndexOfAny(['/', '\\']) + 1)..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 foreach (var p in plugins.Where(files.Contains)) map.TryAdd(p, (id, page.Name));
             }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) { all = false; }
         return map;
     }
 
@@ -479,11 +488,20 @@ public static class WontStart
 
     private static void Slots(State s)
     {
-        int light = s.Heads.Count(x => x.Value.Light || x.Key.EndsWith(".esl", Oic)), full = s.Heads.Count - light;
+        int flagged = s.Heads.Count(x => x.Value.Light || x.Key.EndsWith(".esl", Oic));
+        // VR does not know light plugins without Skyrim VR ESL Support: each one takes a full slot then
+        var noLight = s.Vr && !s.Dlls.ContainsKey(VirtualData.VrLightDll);
+        int light = noLight ? 0 : flagged, full = s.Heads.Count - light;
         void Over(string kind, int has, int limit, string todo)
         {
             if (has > limit)
-                s.Add(5, $"too-many-{kind}", May, $"{Plural(has - limit, $"{kind} plugin")} too many", $"{has:N0} {kind} plugins are on, and the game has room for {limit:N0}. It can stop at the start, or run with broken mods.", todo);
+                s.Add(5, $"too-many-{kind}", May, $"{Plural(has - limit, $"{kind} plugin")} too many", $"{has:N0} {kind} plugins are on, and the game has room for {limit:N0}. It can stop at the start, or run with broken mods.", todo, link: noLight ? VrEslPage : null);
+        }
+        if (noLight)
+        {
+            Over("full", full, EslSlots.FullLimit, $"Turn off plugins you can do without, or install Skyrim VR ESL Support: without it Skyrim VR counts light plugins as full ones{(flagged > 0 ? $", and you have {flagged:N0} of them" : "")}. Its author says that it needs a new game.");
+            s.Done(5, $"{full:N0} of {EslSlots.FullLimit} plugins{(flagged > 0 ? $", with {flagged:N0} light ones that Skyrim VR counts as full without Skyrim VR ESL Support" : "")}.");
+            return;
         }
         Over("full", full, EslSlots.FullLimit, "Turn off plugins you can do without. Some can be made light instead: the page Maintenance shows which ones, under Plugin slots. Read the note about saves there first.");
         Over("light", light, EslSlots.LightLimit, "Turn off light plugins you can do without.");
@@ -492,20 +510,22 @@ public static class WontStart
 
     private static void NewerGame(State s)
     {
-        // header 1.71 came with game 1.6.1130; an older game reads it only with Backported Extended ESL Support
+        // header 1.71 came with game 1.6.1130; an older SE reads it with Backported Extended ESL Support, VR with Skyrim VR ESL Support
         var newer = s.Active.Where(p => s.Heads.TryGetValue(p, out var h) && h.Version > 1.705f).ToList();
         if (newer.Count == 0) { s.Done(6, "None of your plugins has the newer plugin format."); return; }
         var have = $"{Names(newer)} {(newer.Count > 1 ? "have" : "has")} the plugin format of game version 1.6.1130 and later";
+        var hasSupport = s.Vr ? s.Dlls.Keys.Any(d => d.StartsWith("skyrimvresl", Oic)) : s.Dlls.Keys.Any(d => d.StartsWith("BackportedESL", Oic));
+        var supportName = s.Vr ? "Skyrim VR ESL Support" : "Backported Extended ESL Support";
         if (s.Game == null)
             s.Add(6, "newer-plugins", Unknown, "Whether your plugins fit the game", $"{have}, and the version of your game is not known.", "See the game's version above.");
-        else if (s.Game < new Version(1, 6, 1130) && !s.Dlls.Keys.Any(d => d.StartsWith("BackportedESL", Oic)))
+        else if (s.Game < new Version(1, 6, 1130) && !hasSupport)
         {
             var f = s.Add(6, "newer-plugins", May, newer.Count == 1 ? $"{newer[0]} is made for a newer game version" : $"{newer.Count:N0} plugins are made for a newer game version", $"{have}. Your game is {Short(s.Game)}.",
-                "Install Backported Extended ESL Support, or get the file of the mod that is made for your game version.", newer.Count == 1 ? s.Plugins[newer[0]].Layer : null, BackportPage);
+                $"Install {supportName}, or get the file of the mod that is made for your game version.", newer.Count == 1 ? s.Plugins[newer[0]].Layer : null, s.Vr ? VrEslPage : BackportPage);
             f.Plugins.AddRange(newer.Select(p => new WontStartPlugin(p, LayerName(s.Plugins[p].Layer))));
             if (newer.Count == 1 && s.Ticked.Contains(newer[0])) f.Fixes.Add(new($"Turn off {newer[0]} and what needs it", ["wontstart", "off", "--plugin", newer[0]]));
         }
-        s.Done(6, $"{Plural(newer.Count, "plugin")} in the newer format, and your game reads it{(s.Game < new Version(1, 6, 1130) ? " with Backported Extended ESL Support" : "")}.");
+        s.Done(6, $"{Plural(newer.Count, "plugin")} in the newer format, and your game reads it{(s.Game < new Version(1, 6, 1130) ? $" with {supportName}" : "")}.");
     }
 
     // ---------------------------------------------------------------- 7 SKSE's log
@@ -513,11 +533,10 @@ public static class WontStart
     private static void SkseLog(State s)
     {
         if (s.Dlls.Count == 0) { s.Skip(7, "No mod that is on brings an SKSE plugin."); return; }
-        if (s.Vr) { s.NotForVr(7); return; }
-        var file = Path.Combine(s.In.MyGames, "SKSE", "skse64.log");
+        var file = Path.Combine(s.In.MyGames, "SKSE", s.Vr ? "sksevr.log" : "skse64.log");
         GameLogs? log = null;
         string? why = null;
-        try { log = GameLogs.ReadSkse(s.In.MyGames); }
+        try { log = File.Exists(file) ? GameLogs.ReadSkse(s.In.MyGames, s.Vr) : null; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { why = $"SKSE's log could not be read. {e.Message}"; }
         if (why == null && log == null) why = $"There is no SKSE log ({file}). SKSE writes it at every start, so it has not started the game yet, or it did not get that far.";
         else if (log is { SkseDlls.Count: 0 }) why = "SKSE's log names no plugin at all: SKSE stopped before it looked at them, or the log is cut off.";
@@ -601,7 +620,7 @@ public static class WontStart
         var module = c.Location.Contains('+') ? c.Location[..c.Location.LastIndexOf('+')] : null;
         var layer = module != null && !CrashLogs.IsGame(module) && !CrashLogs.IsSkse(module) && !CrashLogs.SystemModules.Contains(module) && !CrashLogs.Hosts.Contains(module) && s.Dlls.TryGetValue(module, out var w) ? w.Layer : null;
         // SKSE writes its log anew at every start
-        var log = Path.Combine(s.In.MyGames, "SKSE", "skse64.log");
+        var log = Path.Combine(s.In.MyGames, "SKSE", s.Vr ? "sksevr.log" : "skse64.log");
         var since = File.Exists(log) && File.GetLastWriteTime(log) > at.AddMinutes(1) && OtherProfile(s, File.GetLastWriteTimeUtc(log)) == null;
         s.Add(8, "crash-log", May, c.Uptime == null ? "The game crashed" : since ? "The game crashed at an earlier start" : "The game crashed at its last start",
             $"The crash log is from {At(at)}{(c.Uptime is { } up ? $", {(int)up.TotalSeconds} seconds after the start" : ". It does not say how long the game had run, so this may not have been at the start")}. " +
@@ -647,8 +666,8 @@ public static class WontStart
             r.Logs.Add(new(name, path, there, there ? File.GetLastWriteTime(path).ToString("yyyy-MM-ddTHH:mm:ss") : null));
         }
         var skse = Path.Combine(s.In.MyGames, "SKSE");
-        Log("SKSE: which SKSE plugins loaded", Path.Combine(skse, "skse64.log"));
-        Log("SKSE's start program: whether it found the game", Path.Combine(skse, "skse64_loader.log"));
+        Log("SKSE: which SKSE plugins loaded", Path.Combine(skse, s.Vr ? "sksevr.log" : "skse64.log"));
+        Log("SKSE's start program: whether it found the game", Path.Combine(skse, s.Vr ? "sksevr_loader.log" : "skse64_loader.log"));
         try { Log("The newest crash log", NewestCrash(s).File); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         Log("Papyrus: the scripts, once the game is open", Path.Combine(s.In.MyGames, "Logs", "Script", "Papyrus.0.log"));

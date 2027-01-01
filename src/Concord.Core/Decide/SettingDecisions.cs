@@ -71,9 +71,11 @@ public static class SettingDecisions
     public static bool IsTemplate(SettingRow r) => r.Notes?.StartsWith("label computed at runtime") == true && r.Live == null;
 
     /// <summary>Checks a decision file against the mod's sheet: ids exist, values fit the setting's kind / range / choices,
-    /// sources and strengths are valid, reasons are given. Returns errors, warnings and the undecided rows.</summary>
+    /// sources and strengths are valid, reasons are given. Returns errors, warnings and the undecided rows.
+    /// stored (<see cref="Stored"/>) = what was decided before this answer. An older Concord stored decisions for settings
+    /// that count as a password or a key now: such a one is a note for the player, and it does not stop the rest.</summary>
     public static (List<string> Errors, List<string> Warnings, List<SettingRow> Undecided) Check(
-        SheetFile sheet, SettingDecisionFile f, IReadOnlyDictionary<string, Answer> answers, IReadOnlyCollection<string> jobIds)
+        SheetFile sheet, SettingDecisionFile f, IReadOnlyDictionary<string, Answer> answers, IReadOnlyCollection<string> jobIds, IReadOnlySet<(string Id, string Value)>? stored = null)
     {
         var errors = new List<string>();
         var warnings = new List<string>();
@@ -91,7 +93,9 @@ public static class SettingDecisions
             var w = $"'{d.Id}'";
             Meta(w, d.Reason, d.Source, d.Strength);
             if (!rows.TryGetValue(d.Id, out var r)) { errors.Add($"{w}: no such setting in {sheet.Mod}'s sheet"); continue; }
-            if (ValueProblem(r, d.Value) is { } p) (p.StartsWith('!') ? errors : warnings).Add($"{w}: {p.TrimStart('!')}");
+            if (stored?.Contains((d.Id.ToLowerInvariant(), d.Value)) == true && Settings.SettingsPage.WhyNot(r, d.Value.Trim()) != null && !d.Value.Trim().Equals("keep", StringComparison.OrdinalIgnoreCase))
+                warnings.Add($"{w}: decided with an older Concord. It looks like a password or a key, so Concord does not write it: set it in the mod's own menu or by hand");
+            else if (ValueProblem(r, d.Value) is { } p) (p.StartsWith('!') ? errors : warnings).Add($"{w}: {p.TrimStart('!')}");
             // a taste setting only the user's answer decides (SkyrimNet's Decision Gate): no default, no Claude's taste
             if (SkyrimNet.SnRecall.QuestionFor(d.Id) is { } q && !d.Value.Equals("keep", StringComparison.OrdinalIgnoreCase) &&
                 d.Source != "answer:" + q && d.Source != "user")
@@ -111,11 +115,15 @@ public static class SettingDecisions
         return (errors, warnings, undecided);
     }
 
+    /// <summary>The decisions of a stored file, for <see cref="Check"/>: taken before an answer is put into it.</summary>
+    public static IReadOnlySet<(string Id, string Value)> Stored(SettingDecisionFile? f) => (f?.Settings ?? []).Select(d => (d.Id.ToLowerInvariant(), d.Value)).ToHashSet();
+
     /// <summary>Null when the value fits; a message otherwise ("!" first = error).</summary>
     public static string? ValueProblem(SettingRow r, string value)
     {
         var v = value.Trim();
         if (v.Equals("keep", StringComparison.OrdinalIgnoreCase)) return null;
+        if (Settings.SettingsPage.WhyNot(r, v) is { } not) return "!" + not;
         switch (r.Kind)
         {
             case "toggle":
@@ -179,6 +187,16 @@ public static class SettingDecisions
         return a.Trim().Equals(b.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
+    // the reason 'decide auto' gives a value of the player's own
+    private static readonly Regex OwnValue = new(@"(?<=your own value \().+(?=(, from .*)?\) stays)", RegexOptions.CultureInvariant);
+
+    /// <summary>A reason for showing: one an older Concord stored can have a password or a key in it.</summary>
+    private static string Told(SettingRow r, string reason, string? value)
+    {
+        if (value is { Length: > 2 } && Settings.SettingsPage.IsSecret(r, value)) reason = reason.Replace(value, Extract.Secrets.Mask, StringComparison.Ordinal);
+        return OwnValue.Replace(reason, m => m.Value.Split(", from ")[0] is var own && Settings.SettingsPage.IsSecret(r, own) ? Extract.Secrets.Mask + m.Value[own.Length..] : m.Value);
+    }
+
     /// <summary>Rule A3: the user's own value wins unless the decision is required (then it is flagged).</summary>
     public static List<FinalSetting> Reconcile(SheetFile sheet, SettingDecisionFile? f)
     {
@@ -187,7 +205,8 @@ public static class SettingDecisions
         {
             var (one, group) = For(f, r.Id);
             var value = one?.Value ?? group?.Value;
-            var reason = one?.Reason ?? group?.Reason ?? "";
+            var reason = Told(r, one?.Reason ?? group?.Reason ?? "", value);
+            string? Shown(string? v) => Settings.SettingsPage.Shown(r, v);
             var source = one?.Source ?? group?.Source ?? "";
             var strength = one?.Strength ?? group?.Strength ?? "suggested";
             if (value == null) { list.Add(new FinalSetting(r, r.Live, "undecided", "", "", false)); continue; }
@@ -195,8 +214,8 @@ public static class SettingDecisions
             if (r.User != null && !Same(r, value, r.User))
             {
                 list.Add(strength == "required"
-                    ? new FinalSetting(r, value, "override", $"{reason} (the user had {r.User})", source, true)
-                    : new FinalSetting(r, r.User, "user-wins", $"the user's own value {r.User} stays (decided {value}: {reason})", "user", false));
+                    ? new FinalSetting(r, value, "override", $"{reason} (the user had {Shown(r.User)})", source, true)
+                    : new FinalSetting(r, r.User, "user-wins", $"the user's own value {Shown(r.User)} stays (decided {Shown(value)}: {reason})", "user", false));
                 continue;
             }
             list.Add(new FinalSetting(r, value, r.Live != null && Same(r, value, r.Live) ? "same" : "set", reason, source, false));

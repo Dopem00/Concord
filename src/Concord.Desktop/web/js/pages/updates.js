@@ -63,7 +63,9 @@
     // no_answer: Nexus was asked and stayed silent (no network, an outage): not_asked mods have no answer either
     const askedAt = u.offline || u.no_answer ? u.nexus_taken || "" : u.taken;
     const look = newer || counts.held || counts.hand || counts.filegone || counts.pagegone || notAsked;
-    return { state: "ok", level: look ? "look" : u.linked ? "ok" : "ref", u, v, rows, counts, newer, latest, care, redo, internet, notAsked, askedAt, offline: !!u.offline, noAnswer: !!u.no_answer };
+    // --mod: the last check looked at a few mods only and says nothing about the rest of the list
+    const only = (u.only || []).length;
+    return { state: "ok", level: look ? "look" : u.linked && !only && counts.noid < u.linked ? "ok" : "ref", only, u, v, rows, counts, newer, latest, care, redo, internet, notAsked, askedAt, offline: !!u.offline, noAnswer: !!u.no_answer };
   }
 
   function onlineNote(m) {
@@ -91,11 +93,12 @@
     const also = [c.held ? `${n(c.held)} held back` : "", c.hand ? `${n(c.hand)} to check by hand` : "",
       c.filegone ? `${plural(c.filegone, "installed file")} removed from Nexus` : "", c.pagegone ? `${plural(c.pagegone, "page")} gone` : ""].filter(Boolean);
     return Object.assign(base, {
-      badgeText: m.newer ? `${n(m.newer)} newer` : m.notAsked ? "Not known" : also.length ? "Look" : "Up to date",
+      badgeText: m.newer ? `${n(m.newer)} newer` : m.notAsked ? "Not known" : also.length ? "Look" : m.level === "ref" ? "Not all checked yet" : "Up to date",
       big: m.newer ? `${plural(m.newer, "mod has", "mods have")} a newer version.${m.care ? ` ${n(m.care)} ${m.care === 1 ? "needs" : "need"} care: a step to redo after updating, or a DLL to check.` : ""}`
         : all ? (m.noAnswer ? "Not known yet: Nexus did not answer." : "Not known yet: Concord has not asked Nexus about your mods.") : m.notAsked ? "No newer version among the mods Concord has answers for."
-        : also.length ? "No update ready to install." : "Every linked mod is on its newest version.",
-      small: `${notKnown}${also.length ? also.join(", ") + ". " : ""}${m.redo ? `${m.redo === 1 ? "1 update" : n(m.redo) + " updates"} would undo a hand edit of yours.` : ""}${!all ? "" : m.internet === "never" ? "Internet is set to Never in Settings, so the update check does not ask Nexus." : "Open this card and press Check again: it asks Nexus for newer versions of your mods."}`,
+        : also.length ? "No update ready to install." : m.only ? `The last check was only for ${plural(m.only, "mod")}: no newer version.`
+        : c.noid ? "No newer version among the mods Concord can compare." : "Every linked mod is on its newest version.",
+      small: `${notKnown}${c.noid ? `${plural(c.noid, "mod has", "mods have")} no file number in Mod Organizer, so Concord cannot tell which file you have. ` : ""}${also.length ? also.join(", ") + ". " : ""}${m.redo ? `${m.redo === 1 ? "1 update" : n(m.redo) + " updates"} would undo a hand edit of yours.` : ""}${!all ? "" : m.internet === "never" ? "Internet is set to Never in Settings, so the update check does not ask Nexus." : "Open this card and press Check again: it asks Nexus for newer versions of your mods."}`,
       foot: m.askedAt ? `${m.offline || m.noAnswer ? "Nexus answers from" : "Asked Nexus"} ${when(m.askedAt, C.app.now())}${m.offline ? "; not asked this time (offline)" : m.noAnswer ? "; Nexus did not answer this time" : ""}${m.internet === "never" ? " (Internet is Never now)" : ""}`
         : m.noAnswer ? `Nexus did not answer ${when(m.u.taken, C.app.now())}` : `Nexus not asked: the check ran offline${m.internet === "never" ? " (Internet is Never)" : ""}`
     });

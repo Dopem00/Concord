@@ -77,7 +77,7 @@ public static class McmHelperExtractor
         {
             var l = IniLine.Parse(raw);
             if (l.Kind == IniLineKind.Section) section = l.Section;
-            else if (l.Kind == IniLineKind.Key) into[section + "." + l.Key] = l.Value(raw);
+            else if (l.Kind == IniLineKind.Key) into[section + "." + l.Key] = l.Value(raw) is { Length: > 0 } v && Secrets.Is(section + "." + l.Key, v) ? Secrets.Mask : l.Value(raw);
         }
     }
 

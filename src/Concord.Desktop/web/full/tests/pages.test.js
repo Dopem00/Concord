@@ -95,6 +95,44 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   }
 
   const led = await F.ledger.read(new C.FullFakeAdapter({}));
+  // what an older Concord wrote down of a changed password is not shown; the file stays as it is
+  {
+    const lh = new C.FullFakeAdapter({}), file = F.ledger.FILE, one = (what, id) => JSON.stringify({ id, when: "2026-12-30T10:00:00", kind: "setting", what, files: [], source: "user" });
+    const text = [one("setting Voice Mod: Main.sUserPass from one-made-up to two-made-up (skse/plugins/voicemod.ini, Main.sUserPass) in the mod 'Concord - Settings'", "p1"),
+      one("undo setting change 20261230-100000-abcd: Voice Mod: Main.sUserPass back from two-made-up to one-made-up; the mod 'Concord - Settings' moved out of MO2's mods", "p2"),
+      one("setting Voice Mod: Login from not set to two-made-up (mcm/settings/voice.ini, Main.sLicenseKey) in MO2's Overwrite folder", "p3"),
+      one("setting Rainfall: Main.fRainRate from 1.5 to 2 (skse/plugins/rainfall.ini, Main.fRainRate) in the mod 'Concord - Settings'", "p4"),
+      one("setting Doors: Password doors from true to false (x.ini, Main.bPasswordDoors) in the mod 'Concord - Settings'", "p5"),
+      one("redo r1: Voice Mod\\VoiceMod.ini - Main.fSpeed = 2, Main.sUserPass = two-made-up again (an update had undone it)", "p6"),
+      one("setting HUD: Show compass from top to left (x.ini, Main.sCompass) in the mod 'Concord - Settings'", "p7"), one("setting Shop: Reward tokens from 1500 to 2000 (x.ini, Main.iTokens) in the mod 'Concord - Settings'", "p8"),
+      // the same words as in Secrets.cs: a name missing here would show on the History page only
+      ...["sDbPw", "sPsw", "mdp", "sClave", "senha", "hasło", "sifre", "parola", "contraseña", "sTwitchOAuth", "sGroqKey", "LobbyPassCode", "StandbyPassWd", "sLobbyPass", "Shadow Realm.pass"].map((k, i) =>
+        one(`setting Voice Mod: Main.${k} from one-made-up to two-made-up (x.ini, Main.${k}) in the mod 'Concord - Settings'`, "w" + i)),
+      one("setting Shader: Main.fBlurPass from 0.5 to 0.7 (x.ini, Main.fBlurPass) in the mod 'Concord - Settings'", "p9"),
+      one("setting Voice Mod: Main.TTSKey from F9 to Numpad0 (x.ini, Main.TTSKey) in the mod 'Concord - Settings'", "pa"),
+      one("setting Roads: Bypass code from north to south (x.ini, Main.sBypassCode) in the mod 'Concord - Settings'", "pb")].join("\n");
+    const was = lh.readText;
+    lh.readText = async (f, ...r) => f === file ? text : was.call(lh, f, ...r);
+    const got = Object.fromEntries((await F.ledger.read(lh)).map((e) => [e.id, e.what]));
+    ok(!/made-up/.test(JSON.stringify(got)) && /sUserPass from <secret> to <secret> \(skse/.test(got.p1) && /back from <secret> to <secret>; the mod/.test(got.p2) && /from not set to <secret> \(/.test(got.p3), "ledger: old lines name no password", JSON.stringify(got));
+    ok(/from 1\.5 to 2 \(/.test(got.p4) && /from true to false/.test(got.p5) && /from top to left/.test(got.p7) && /from 1500 to 2000/.test(got.p8) && /from 0\.5 to 0\.7/.test(got.p9) && /from F9 to Numpad0/.test(got.pa) && /from north to south/.test(got.pb), "ledger: all others as they are", JSON.stringify(got));
+    ok(/Main\.fSpeed = 2, Main\.sUserPass = <secret> again/.test(got.p6), "ledger: a hand edit made again", got.p6);
+    // and its pins and hand edits, with the decision list of this Concord or only the files of the older one
+    const pins = { pins: [{ id: "p1", file: "C:\\x\\VoiceMod.ini", key: "Main.sUserPass", value: "pin-made-up", date: "2026-12-30", why: "sUserPass=why-made-up" }, { id: "p2", file: "C:\\x\\PasswordDoors.ini", key: "Main.sName", value: "oak door", date: "2026-12-30" }] };
+    const redo = { edits: [{ id: "r1", mod: "Voice Mod", file: "VoiceMod.ini", change: "[Main] sUserPass = redo-made-up, fSpeed = 2", how: "set sUserPass=how-made-up", added: "2026-12-30" }] };
+    for (const made of [false, true]) {
+      lh.files["state\\decisions.json"] = made ? { format: "concord-decisions/1", taken: "2026-12-30T10:00:00", counts: {}, items: [{ kind: "pin", id: "p1", what: "VoiceMod.ini Main.sUserPass", state: "DRIFT", value: "pin-made-up", now: "now-made-up" },
+        { kind: "pin", id: "p2", what: "PasswordDoors.ini Main.sName", state: "same", value: "oak door" }, { kind: "redo", id: "r1", mod: "Voice Mod", what: "[Main] sUserPass = redo-made-up, fSpeed = 2", state: "lost", value: "set sUserPass=how-made-up" }] } : null;
+      lh.files["decisions\\pins.json"] = pins; lh.files["decisions\\redo.json"] = redo; lh.files["decisions\\crash-verdicts.json"] = null;
+      let all = "";
+      for (const r of ["history", "history/decisions", "history/edits"]) { sandbox.location.hash = "#" + r; all += await F.pages.find((p) => p.route.test(r)).render({ adapter: lh, openModal: async () => null, closeModal() {} }, r.split("/")); }
+      ok(!/made-up/.test(all) && /&lt;secret&gt;/.test(all) && /oak door/.test(all) && /fSpeed = 2/.test(all), `history: old pins and hand edits name no password (${made ? "listed" : "files"})`, (/.{80}made-up.{40}/.exec(strip(all)) || [""])[0]);
+    }
+    const page = F.pages.find((p) => p.route.test("history"));
+    sandbox.location.hash = "#history";
+    const html = await page.render({ adapter: lh, openModal: async () => null, closeModal() {} }, ["history"]);
+    ok(!/made-up/.test(html) && /&lt;secret&gt;/.test(html), "history: the page too");
+  }
   const qcf = led.filter((e) => /follower limit/.test(e.what));
   ok(qcf.length === 1 && qcf[0].corrected && /limit 4/.test(qcf[0].what), "ledger correction folded", JSON.stringify(qcf));
   ok(led[0].when >= led[led.length - 1].when, "ledger newest first");
@@ -758,9 +796,11 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     };
     const saved = (mode, hours) => ({ taken: new Date(Date.now() - hours * 3600000).toISOString(), mode, rows: [{ id: "mo2", name: "MO2", status: "ok" }], ai_apps: [] });
     const args = ["setup", "--json", "--mode", "solo"];
-    const slow = (d, answer) => ({ asked: 0, read: async () => d, call() { this.asked++; return new Promise((r) => setTimeout(r, 60, answer)); } });
-    const fast = async (p) => Promise.race([p, new Promise((r) => setTimeout(r, 30, "waits"))]);
-    const later = () => new Promise((r) => setTimeout(r, 90));
+    // the fresh answer comes when the test says so (later), never by the clock: on a busy PC 60 ms came before 30 ms
+    const held = [], turns = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
+    const slow = (d, answer) => ({ asked: 0, read: async () => d, call() { this.asked++; return new Promise((r) => held.push(() => r(answer))); } });
+    const fast = (p) => Promise.race([p, turns().then(() => "waits")]);
+    const later = () => { held.splice(0).forEach((f) => f()); return turns(); };
     const other = { exit_code: 0, stdout: JSON.stringify({ ...saved("solo", 0), rows: [] }) }, same = (d) => ({ exit_code: 0, stdout: JSON.stringify({ ...d, taken: "now" }) });
     const d1 = saved("solo", 3);
     let again = 0, a1 = slow(d1, other), G = load().full;
@@ -871,8 +911,9 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     const pa = new C.FullFakeAdapter({}), pv = await patchPage({ adapter: pa });
     ok(["Still right", "Out of date", "Not needed any more", "Needs your answer", "Not as Concord wrote it", "Loads too early"].every((t) => pv.includes(t)), "patches: every state is named");
     ok(/data-refresh="2"/.test(pv) && /2 patches need a look from you\. One patch is not as Concord wrote it\. Refresh leaves them alone/.test(pv), "patches: what Refresh does and what it leaves");
-    ok(/data-undo-refresh="20261222-200000-f6a7"/.test(pv) && /Not checked:<\/b> Concord - FaceGen Fixes/.test(pv) && /#card\/recordclashes/.test(pv), "patches: the undo, what was not checked, where to answer");
+    ok(/data-undo-refresh="20261222-200000-f6a7"/.test(pv) && /Not checked:<\/b> Concord - Hotkeys/.test(pv) && /#card\/recordclashes/.test(pv), "patches: the undo, what was not checked, where to answer");
     ok(pv.indexOf("Record Choices Patch") < pv.indexOf("NPC Gear Duplicates Patch"), "patches: the ones that need you come first");
+    ok(["Dark faces", "Recipe lines", "Plugin update"].every((t) => pv.includes(` ${t}</span>`)) && /copied dark face files, recipe lines and plugin update patches/.test(pv), "patches: face, recipe and update patches say what they are");
     const pe = await patchPage({ adapter: new C.FullFakeAdapter({ scenario: "empty" }) });
     ok(/Not checked since the last refresh or undo/.test(pe) && /data-check-patches>Check my patches</.test(pe) && !/data-refresh=/.test(pe), "patches: not checked since, no Refresh button");
     // not sure: what the page says when not all of it was looked at, and when a refresh was stopped in the middle
@@ -903,14 +944,18 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     ok(patchRuns().pop() === "patches refresh", "patches: Check runs the preview");
     const ptRight = (r) => { r.patches = r.patches.filter((p) => p.state === "right"); };
     ok(/All your Concord patches still fit your list/.test(await ptSays((r) => { ptRight(r); r.not_checked = []; r.notes = []; })), "patches: all is said when all were checked");
-    for (const [why, less] of [["a patch it cannot check", (r) => { r.not_checked = ["Concord - FaceGen Fixes"]; r.notes = []; }], ["a damaged record", (r) => { r.not_checked = []; r.notes = ["the record cannot be read"]; }]]) {
+    for (const [why, less] of [["a patch it cannot check", (r) => { r.not_checked = ["Concord - Hotkeys"]; r.notes = []; }], ["a damaged record", (r) => { r.not_checked = []; r.notes = ["the record cannot be read"]; }]]) {
       const pl = await ptSays((r) => { ptRight(r); less(r); });
       ok(!/All your Concord patches/.test(pl) && /patch(es)? Concord checked still fits? your list/.test(pl), `patches: not "all" with ${why}`);
     }
     const landRow = { id: "20261225-120000-aa11", kind: "land", mod: "Concord - Lost Land Patch", enabled: true, state: "not checked", action: "none", blocked: null, ask: [], items: [],
       why: "it holds ground, and this page does not check ground", notes: ["press Look again and write the patch once more ('concord land look --yes')"] };
-    const plOne = await ptSays((r) => { ptRight(r); r.not_checked = []; r.notes = []; r.patches.push(landRow); });
+    // the sample has more than one right patch: beside one of them, and beside all
+    let ptCount = 0;
+    const plOne = await ptSays((r) => { ptRight(r); r.patches.length = 1; r.not_checked = []; r.notes = []; r.patches.push(landRow); });
+    const plAll = await ptSays((r) => { ptRight(r); ptCount = r.patches.length; r.not_checked = []; r.notes = []; r.patches.push(landRow); });
     ok(!/All your Concord patches|needs? a look/.test(plOne) && /The patch Concord checked still fits your list\. Not everything was checked/.test(plOne), "patches: the lost land patch is named, not judged");
+    ok(ptCount > 1 && !/All your Concord patches|needs? a look/.test(plAll) && plAll.includes(`The ${ptCount} patches Concord checked still fit your list. Not everything was checked`), "patches: the lost land patch is not counted with those that were", String(ptCount));
     ok(/href="#card\/landback">Open Put lost land back/.test(plOne) && !/concord land look/.test(plOne), "patches: where the lost land patch is renewed");
     ok(/One patch needs a look from you/.test(await ptSays((r) => { ptRight(r); r.patches.push(Object.assign({}, landRow, { blocked: "take it out first" })); })), "patches: a half written lost land patch needs a look");
     const plOnly = await ptSays((r) => { r.not_checked = []; r.notes = []; r.patches = [landRow]; });
@@ -937,6 +982,8 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     ok(/data-look-again>Look again/.test(pn) && /then press Look again/.test(pn) && !/First press Undo/.test(pn), "patches: and what to press then");
     const pg = await ptSays((r, c) => { c[0].half_done = null; c[0].can_undo = false; c[0].outcome = "undone 2026-12-22T21:05:33"; });
     ok(/Undone 22 Dec[^<]*21:05\./.test(pg) && !/2026-12-22T21/.test(pg), "patches: when it was undone, as people write it");
+    const po = await ptSays((r, c) => { c[0].half_done = null; c[0].can_undo = true; c[0].why = "you took it <out> since"; });
+    ok(/You took it &lt;out&gt; since\./.test(po) && /data-undo-refresh/.test(po), "patches: what an undo leaves out stands beside its button");
     const pm = await ptSays((r, c) => { c[0].half_done = "Concord was stopped"; c[0].can_undo = true; c[0].why = "something is in the <way>"; });
     ok(/Something is in the &lt;way&gt;\./.test(pm) && /data-stopped>Undo/.test(pm), "patches: what the player has to move stands beside Undo");
     await F.myPatches.undo({ adapter: pa, openModal: async (h) => { ptShown.push(h); return null; } }, "1", 2, true);
@@ -1213,21 +1260,28 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
   const mv = await F.pages.find((p) => p.route.test("full/maintain")).render(mctx, ["full", "maintain"]);
   ok(/data-part="slots"/.test(mv) && /data-part="faces"/.test(mv) && /data-part="itm"/.test(mv), "maintain: three cards");
   {
-    // 4,000 mods (23 Dec): the face report takes 5 s; the page shows without it and draws again when it is there
+    // 4,000 mods (23 Dec): the face report takes 5 s; the page shows without it and draws again when it is there. The
+    // report comes when the test says so, not by the clock: drawing this page alone took 2.8 s on a busy PC
     const sa = new C.FullFakeAdapter({}), call = sa.call.bind(sa), page = F.pages.find((p) => p.route.test("full/maintain"));
-    let asked = 0, drawn = 0;
-    sa.call = async (x, ...r) => { if (x[0] === "darkface") { asked++; await new Promise((z) => setTimeout(z, 700)); } return call(x, ...r); };
+    let asked = 0, drawn = 0, come;
+    const report = new Promise((z) => { come = z; });
+    sa.call = async (x, ...r) => { if (x[0] === "darkface") { asked++; await report; } return call(x, ...r); };
     const sctx = { adapter: sa, openModal: async () => null, closeModal() {}, rerender: () => { drawn++; } }, was = F.ctx, hash = sandbox.location.hash;
     F.ctx = sctx; sandbox.location.hash = "#full/maintain";
-    const t0 = Date.now(), first = await page.render(sctx, ["full", "maintain"]), took = Date.now() - t0;
-    ok(took < 650 && /data-part="slots"/.test(first) && /fills in by itself/.test(first), "maintain: the page does not wait for the face report", `${took} ms`);
-    await new Promise((z) => setTimeout(z, 700));
+    const first = await Promise.race([page.render(sctx, ["full", "maintain"]), new Promise((z) => setTimeout(z, 60000, "it waits"))]);
+    ok(/data-part="slots"/.test(first) && /fills in by itself/.test(first) && drawn === 0, "maintain: the page does not wait for the face report", strip(first).slice(0, 200));
+    come();
+    for (let i = 0; i < 200 && !drawn; i++) await new Promise((z) => setTimeout(z, 50));
     ok(drawn === 1, "maintain: it draws again when the report is there", String(drawn));
     const second = await page.render(sctx, ["full", "maintain"]);
     ok(/1 face Concord can fix/.test(second) && asked === 1, "maintain: with the report, asked for once", String(asked));
     F.ctx = was; sandbox.location.hash = hash;
   }
   ok(/Full plugins: 241 \/ 254/.test(mv) && /Light plugins: 1,312 \/ 4,096/.test(mv) && /data-pct="95"/.test(mv), "maintain: full and light slot counts with bars");
+  {
+    const vr = F.maintain.slotsPanel({ pressure: "no-need", full: 9, light: 0, full_limit: 254, light_limit: 0, notes: ["Skyrim VR takes light plugins only with the mod Skyrim VR ESL Support"] }, null);
+    ok(/Full plugins: 9 \/ 254/.test(vr) && !/Light plugins:/.test(vr) && /only with the mod Skyrim VR ESL Support/.test(vr), "maintain: Skyrim VR without its ESL mod has no light slots, and the card says why");
+  }
   ok(/Getting tight/.test(mv) && /18 can be flagged as they are/.test(mv) && /6 only by renumbering/.test(mv), "maintain: pressure, flag-only and renumbering counts");
   ok(/Frost Armour Pack\.esp/.test(mv) && /renumbering breaks that save/.test(mv), "maintain: a renumbering pick with its save warning");
   ok(/1 thing to fix/.test(mv) && /FrostArmourHub\.esp lists Frost Armour Pack\.esp/.test(mv), "maintain: ESLifier check status and what is missing");
@@ -1845,6 +1899,10 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
       const uj = await HK.undoKey(kz, "20261222-121001-cd01", "Show map");
       ok(uj && uj.state === "done" && /goes back from F7 to G/.test(kz.modals[0]) && /href="#history\/entry\/c1b2c3d4e5f6"/.test(kz.modals[1]), "undo: its preview, then the result with its entry");
       ok(!/data-hk-undo="20261222-121001-cd01"/.test(await hview(ka)), "undo: the change leaves the list");
+      ka.scenario = "since";
+      const kw = wctx(ka, ["ok"]), wj = await HK.undoKey(kw, "20261222-121002-cd02", "Toggle hood");
+      ok(wj && wj.state === "done" && /role="alert"/.test(kw.modals[0]) && />Undo only this one</.test(kw.modals[0]) && ka.log.some((x) => x.run && / --changed 0a1b2c3d4e5f$/.test(x.run.steps[0].args.join(" "))), "undo: a file written since is said first, and the yes carries its code");
+      ka.scenario = null;
       const kn = wctx(ka, ["ok"]);
       ok((await HK.undoKey(kn, "20261222-000000-ffff", "x")) === null && /no hotkey change/.test(kn.modals[0]) && !/data-close="ok"/.test(kn.modals[0]), "undo: a change that is not there cannot be undone");
 
@@ -1890,7 +1948,7 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
       ok(has(v0, RAIN) && has(v0, STYLE) && has(v0, LEDGER) && has(v0, 'mcm:Ledger Menu|Town|"Closed" sign#0') && has(v0, "gameini:Skyrim.ini#Display.fShadowDistance"), "settings: Change on what Concord can write");
       ok(!has(v0, CAMP) && !has(v0, KEY) && !has(v0, "config:skse/plugins/rainfall.ini#Login.sApiKey") && !has(v0, "config:skse/plugins/rainfall.ini#Main.sNotRead"), "settings: none on a save value, a key, a password, an unproven file");
       ok(["Change here", "Import in the game", "Requires Concord Companion", "In a file, not proven"].every((m) => strip(v0).includes(m)), "settings: the marks");
-      ok(/Hidden: it looks like a password/.test(v0) && /Only the game knows it/.test(v0) && /href="#card\/hotkeys">Change it on the Hotkeys page/.test(v0), "settings: hidden, not known, the hotkeys page");
+      ok(/Hidden: it looks like a password/.test(v0) && /Only the game knows it/.test(v0) && v0.includes(`data-as-key="${C.util.esc(KEY)}"`), "settings: hidden, not known, a key with its own button");
       ok(/Default: <\/span>40/.test(v0) && /<b class="as-v">Short<\/b> <span class="small muted">\(0\)/.test(v0) && /In the game: MCM &gt; Ledger Menu &gt; Files &gt; Load settings/.test(v0), "settings: default, a choice by its name, what to press");
       ok(!/Pack up/.test(v0) && /<b>12 settings<\/b> of 5 mods/.test(v0), "settings: a button line stays out until asked for", (/data-as-count>.{0,120}/.exec(v0) || [])[0]);
       ok(/looks renamed to <b>Hood up in the cold/.test(v0) && /<b>Old fur look<\/b> is gone/.test(v0) && /Values left over/.test(v0), "settings: the update panel");
@@ -1935,6 +1993,38 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
       const cu = wctx(sa, ["ok"]), ju = await AS.undo(cu, "20261222-121001-ce01", "fRainAmount");
       ok(ju && ju.state === "done" && /goes back from 2\.5 to 1\.5/.test(cu.modals[0]) && /History|history/.test(cu.modals[1]) && sa.files[PG].rows[0][8] === "1.5", "undo: preview, result, the old value");
       ok((await AS.undo(wctx(sa, [null]), "20261222-121002-ce02", "Cloak style")) === null && runs(sa, /^settings undo/).length === 1, "undo: Cancel writes nothing");
+      // something else wrote the file since: said, and the yes is for the file as it is now
+      sa.scenario = "since";
+      const cs2 = wctx(sa, [null]);
+      ok((await AS.undo(cs2, "20261222-121002-ce02", "Cloak style")) === null && /role="alert"/.test(cs2.modals[0]) && /has changed since/.test(cs2.modals[0]) && !/LOOK FIRST|run it:/.test(cs2.modals[0]) && />Undo only this one</.test(cs2.modals[0]) && runs(sa, /^settings undo/).length === 1, "undo: a file written since is said first, and Cancel leaves it");
+      const cs3 = wctx(sa, ["ok"]);
+      ok((await AS.undo(cs3, "20261222-121002-ce02", "Cloak style")).state === "done" && runs(sa, /^settings undo 20261222-121002-ce02 --apply --changed 0a1b2c3d4e5f$/).length === 1, "undo: the second yes goes along with its code");
+      sa.scenario = "lost";
+      const lo = wctx(sa, [null]); await AS.undo(lo, "20261222-121002-ce02", "Cloak style");
+      ok(/<li>Afterwards: the mod is off in MO2<\/li>/.test(lo.modals[0]), "undo: the question says what counts afterwards");
+      const late = F.hotkeys.undoSaid("Preview: x\n  afterwards: another copy of a.yaml wins over Concord's. That copy counts\n  run it: concord settings undo a --apply  (x)");
+      ok(late.after === "Another copy of a.yaml wins over Concord's. That copy counts." && late.said.length === 2 && F.hotkeys.undoSaid("Preview: x").after === null, "undo: the result promises what the preview said, not a fixed line");
+      ok(F.hotkeys.undoSaid("Preview: x\n  run it: concord settings undo a --apply --changed 0a1b2c3d4e5f; rm  (the game closed)").code === null && F.hotkeys.undoSaid("").code === null, "undo: only a clean code is taken");
+      sa.scenario = null;
+      // a key: its button opens the Hotkeys page's own dialogs; the change is listed here too
+      const ck = wctx(sa, [54, "ok"]), jk = await AS.askKey(ck, KEY);
+      ok(ck.modals.length > 0 && /Toggle hood/.test(ck.modals[0]), "change key: the Hotkeys page's dialog, from the settings page");
+      const sl = F.hotkeys.rowsOf(sa.files["state\\hotkeys-summary.json"]).find((x) => x.setting === KEY), sid = sl.setting;
+      sl.setting = "skyrimnet:skse/plugins/skyrimnet/config/hotkey.yaml#recordSpeech";
+      const cn = wctx(sa, [null]);
+      await AS.askKey(cn, "config:skse/plugins/skyrimnet/config/hotkey.yaml#recordSpeech");
+      ok(cn.modals.length === 1 && /Toggle hood/.test(cn.modals[0]), "change key: SkyrimNet's own keys are found under the Hotkeys page's name");
+      sl.setting = sid;
+      ok((await AS.askKey(wctx(sa, ["ok"]), "config:nothing#here")) === null, "change key: a key the Hotkeys page does not know changes nothing");
+      sa.files[PG].changes.unshift({ id: "20261222-121009-cd09", when: "2026-12-22T12:10:00", setting: KEY, mod: "Frost Armour Pack", label: "Toggle hood", mark: "here", file: "mcm/settings/frostarmour.ini", key: "Controls.iHoodKey", from: "N", new_value: "F7", where: "own", press: null, outcome: null, ledger_id: "x", can_undo: true, why: "", is_key: true, overridden: "MO2's Overwrite folder has its own copy of frostarmour.ini by now.", mod_off: true });
+      AS.forget();
+      const vk = await draw(sa);
+      ok(!/Turn on <b>Concord - Hotkeys<\/b>/.test(vk), "settings: no advice to turn the mod on when another copy wins anyway");
+      ok(/data-as-undo="20261222-121009-cd09"/.test(vk) && /Does not count</.test(vk) && /its own copy of frostarmour\.ini/.test(vk) && /F7/.test(vk), "settings: a changed key is listed by its name, and a change that lost to the Overwrite says so");
+      sa.files[PG].changes[0].overridden = null; AS.forget();
+      ok(/Turn on <b>Concord - Hotkeys<\/b> in MO2/.test(await draw(sa)), "settings: a key whose mod is off says so");
+      sa.files[PG].changes.shift();
+      AS.forget();
       const sb = new C.FullFakeAdapter({});
       sb.scenario = "busy";
       AS.forget();
@@ -1965,6 +2055,15 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
       const cx = wctx(sa);
       ok((await AS.compare(cx)) === null && /cannot read this file/.test(cx.modals[0]), "compare: an unreadable file says so");
 
+      // a page of an older Concord can show passwords this one hides: not drawn, and it says why it is empty
+      for (const schema of [1, undefined]) {
+        const old = new C.FullFakeAdapter({});
+        old.files[PG] = Object.assign({}, old.files[PG], { schema });
+        old.files["state\\settings-page.json"].texts = (old.files[PG].texts || []).concat("old-made-up");
+        const oh = await draw(old);
+        ok(/Read them once more/.test(oh) && /older Concord read these settings/.test(oh) && !/Not read yet|data-wish=/.test(oh) && /data-steps="[^"]*settings/.test(oh), `settings: a page of an older Concord (${schema}) is asked for anew`, strip(oh).slice(0, 300));
+        ok(!BAD.test(strip(oh)), "settings: said in plain words");
+      }
       // no data yet; an older concord.exe
       const so = new C.FullFakeAdapter({});
       delete so.files[PG];
@@ -2255,9 +2354,11 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     await bb.run({ title: "t", steps: [{ id: "hccheck", label: "h", args: ["hccheck"] }] }, {});
     await new Promise((r) => setTimeout(r, 20));
     handlers["run.started"]({ runId: "r1" });
-    const n0 = ticks.length;
+    const n0 = ticks.length, two = () => ticks.length - n0 >= 2 && ticks[ticks.length - 1] >= 2;
     await new Promise((r) => setTimeout(r, 2300));
-    ok(ticks.length - n0 >= 2 && ticks[ticks.length - 1] >= 2, "the running step's time ticks every second with no line", JSON.stringify(ticks));
+    // on a busy PC the second tick comes late: waited for, but only without a line
+    for (let i = 0; i < 77 && !two(); i++) await new Promise((r) => setTimeout(r, 100));
+    ok(two(), "the running step's time ticks every second with no line", JSON.stringify(ticks));
     handlers["run.exit"]({ runId: "r1", code: 0, outcome: "ok", seconds: 2.3 });
     const n1 = ticks.length;
     await new Promise((r) => setTimeout(r, 1200));
@@ -2542,7 +2643,7 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     t = await page({ missing: ["The broken-link plan has not been made yet (concord fixit links, after the plugin check): no patch for broken links."] }); ok(/All your SKSE mods fit/.test(t), "fixit page: the links have a panel of their own");
   }
 
-  // a list and a plan 0.2.3 left on 1.5.97 or VR: its "wrong file" steps were judged by the rules of 1.6 (joinrev024_1225)
+  // a list and a plan 0.2.3 left on 1.5.97 or VR: its "wrong file" steps were judged by the rules of 1.6
   {
     const wrong = { kind: "dll", do: "Install the file of True Walk made for your game version 1.5.97.0: TrueWalk.dll is built only for 1.6.1170.0.", mod: "True Walk", file: "SKSE/Plugins/TrueWalk.dll" };
     const act = { id: "skse-dlls", severity: "Critical", tier: "ExternalTool", title: "Get the right file for 1 SKSE plugin or fix", steps: [wrong.do] };
@@ -2566,9 +2667,14 @@ const SCEN = ["normal", "nohc", "empty", "old", "override"];
     const a = new C.FullFakeAdapter({}); a.files["state\\fixit.json"] = { taken: "2026-12-25T10:00:00", rules: 1, items: [], missing: [] };
     const card = await F.homeCards.find((c) => c.id === "fixit").render({ adapter: a }), t = strip(await F.pages.find((p) => p.route.test("full/fixit")).render({ adapter: a }, ["full", "fixit"]));
     ok(!/card good/.test(card) && !/All your SKSE mods fit/.test(t) && /did not find your game version/.test(t), "fixit: no praise without a game version");
+    // the check ran and had no answer: that is not "has not run yet"
+    a.files["state\\fixit.json"].no_answer = ["Concord did not find your game version, so it could not check your SKSE plugins. Is the game folder in Mod Organizer's settings the right one?"];
+    a.files["state\\health-plan.json"] = { taken: "2026-12-25T10:00:00", rules: 1, sources: [], actions: [] };
+    const card2 = strip(await F.homeCards.find((c) => c.id === "fixit").render({ adapter: a })), t2 = strip(await F.pages.find((p) => p.route.test("full/fixit")).render({ adapter: a }, ["full", "fixit"]));
+    ok(/1 check gave no answer/.test(card2) && !/not run yet/.test(card2) && /so it could not check your SKSE plugins/.test(t2) && !/All your SKSE mods fit/.test(t2), "fixit: a check without an answer is said, not called missing", card2);
   }
 
-  // the link repair names what houseCARL could not look at, instead of a green tick (joinrev024_1225)
+  // the link repair names what houseCARL could not look at, instead of a green tick
   {
     const links = async (notes) => { const a = new C.FullFakeAdapter({}); a.files["state\\fixit.json"] = { taken: "2026-12-25T10:00:00", runtime: "1.6.1170.0", rules: 1, items: [] }; a.files["state\\linkfix.json"] = { records: [], notes };
       return strip(await F.pages.find((p) => p.route.test("full/fixit")).render({ adapter: a }, ["full", "fixit"])).replace(/\s+/g, " "); };

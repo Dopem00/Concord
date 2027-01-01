@@ -4,6 +4,8 @@ using System.Text.Json.Nodes;
 using Concord.Core.Clash;
 using Concord.Core.Formats;
 using Concord.Core.Mo2;
+using Concord.Core.Recipes;
+using Concord.Core.Update;
 using Concord.Core.Util;
 using Concord.Core.Verify;
 using Concord.Core.Vfs;
@@ -79,7 +81,7 @@ public static partial class Program
         if (saved == null) return Fail("no preview yet: run concord patches refresh (without --apply) first and look at it");
         // the window: another check since then (the command line, the AI) put a preview there that its reader has not seen
         if (o.TryGetValue("shown", out var shown) && !shown.Equals(saved.Key, StringComparison.OrdinalIgnoreCase))
-            return Fail("nothing written: your patches were checked again since this page showed them, and the result is another one. Look at it, then press Refresh again");
+            return Fail("nothing written: your patches were checked again since this page showed them, and the result is another one. Look at it, then press Refresh again (in a terminal: concord patches refresh, then concord patches refresh --apply)");
         if (PatchRefresh.Fingerprint(saved) != PatchRefresh.Fingerprint(report))
         {
             PatchRefresh.SavePreview(ws.StateDir, report);
@@ -137,7 +139,8 @@ public static partial class Program
     {
         var mine = s.Steps.SelectMany(x => new[] { x.ModDir, x.NewModDir ?? x.ModDir }).ToHashSet(StringComparer.OrdinalIgnoreCase);
         // the PC's clock can go back and a folder can get another name: what replaced a patch of the other one came later
-        static bool Follows(PatchRefreshSession a, PatchRefreshSession b) => a.Steps.Any(x => x.Kind != "itm" && b.Steps.Any(y => y.NewId != null && y.NewId == x.OldId));
+        static bool Follows(PatchRefreshSession a, PatchRefreshSession b) => a.Steps.Any(x => x.Kind != "itm" && b.Steps.Any(y => y.NewId != null && y.NewId == x.OldId) && !PatchRefresh.ByFile(x.Kind)) ||
+            PatchRefresh.WroteOver(a, b) && !PatchRefresh.WroteOver(b, a);
         // newest first: the ones in front of it came later
         var all = PatchRefresh.Changes(ws.StateDir);
         var at = all.FindIndex(x => x.Id == s.Id);
@@ -161,10 +164,10 @@ public static partial class Program
         if (o.ContainsKey("json")) { Console.WriteLine(JsonSerializer.Serialize(new { applied = apply, id = s.Id, session = s }, Json.Options)); return 0; }
         var back = s.Steps.Count(x => x.Undone);
         var would = apply ? [] : PatchRefresh.GoingBack(s, PatchesAt(ws)).Select(x => Path.GetFileName(x.ModDir)).ToList();
-        Console.WriteLine(apply ? $"Done: refresh {s.Id} is undone, {(back == 0 ? "no patch from before is" : back == 1 ? "the patch from before is" : $"the {back} patches from before are")} back."
+        Console.WriteLine(apply ? $"Done: refresh {s.Id} is undone, {(back == 0 ? s.Steps.Any(x => x.PartBack) ? "a part of a patch from before is" : "no patch from before is" : back == 1 ? "the patch from before is" : $"the {back} patches from before are")} back."
             : "Preview: nothing has changed yet. " + (would.Count == 0 ? "No patch from before can come back now." : $"{(would.Count == 1 ? "The patch" : $"The {would.Count} patches")} from before would come back: {string.Join(", ", would)}"));
         if (!apply && why != "") Console.WriteLine($"  {why}");
-        foreach (var x in s.Steps.Where(x => x.Left != null)) Console.WriteLine($"  left as it is now: {x.Left}");
+        foreach (var x in s.Steps.Where(x => x.Left != null)) Console.WriteLine($"  {(x.PartBack ? "partly back" : "left as it is now")}: {x.Left}");
         foreach (var x in s.Steps.Where(x => x.BegunKept != null)) Console.WriteLine($"  the new '{Path.GetFileName(x.ModDir)}' Concord had begun is in {x.BegunKept}, in case you had changed it");
         foreach (var x in (s.PutAway ?? []).Where(Directory.Exists)) Console.WriteLine($"  a folder the stop had left among your mods is in {x}, in case you had changed something in it");
         Console.WriteLine(apply ? "  If you opened MO2 since the refresh, check there that they are still turned on." : $"  do it: concord patches undo {s.Id} --apply");
@@ -194,7 +197,7 @@ public static partial class Program
         public bool Cleaned => Row.Kind == "itm";
     }
 
-    private sealed class PatchPlanner : IDisposable
+    private sealed partial class PatchPlanner : IDisposable
     {
         private readonly Workspace _ws;
         private readonly Dictionary<string, string> _o;
@@ -244,7 +247,9 @@ public static partial class Program
         public PatchReport Run()
         {
             Find();
+            FindMore();
             foreach (var s in _slots.Where(s => s.Itm != null).OrderBy(s => s.At)) PlanItm(s);
+            foreach (var m in _more.Where(m => m.S is { Settled: false, Row.Kind: "update" }).OrderBy(m => m.S.At)) PlanUpdate(m);
             foreach (var s in _slots.Where(s => s.Xfix != null).OrderBy(s => s.At).ThenBy(s => s.Row.Id, StringComparer.Ordinal))
             {
                 if (s.Settled) continue;
@@ -254,13 +259,17 @@ public static partial class Program
             }
             foreach (var s in _slots.Where(s => s.Link != null && !s.Settled).OrderBy(s => s.At)) { PlanLink(s); Shared(s); }
             Early();
+            foreach (var m in _more.Where(m => m.S is { Settled: false, Row.Kind: "face" })) PlanFace(m);
+            foreach (var m in _more.Where(m => m.S is { Settled: false, Row.Kind: "recipe" })) PlanRecipe(m);
             // cleaned copies first (the patches were planned on them), then in load order, houseCARL's last
             var order = _slots.OrderBy(s => s.Itm != null ? 0 : s.Link != null ? 2 : 1).ThenBy(s => s.At).ThenBy(s => s.Row.Id, StringComparer.Ordinal).ToList();
             foreach (var s in order.Where(s => s.Row.Action != "none")) Jobs.Add(new PatchJob(s.Row, s.ModDir, (step, ledger) => { AsChecked(s); s.Write!(step, ledger); }));
-            var known = _slots.Select(s => Path.GetFileName(s.ModDir)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var more = _more.OrderBy(m => m.S.Row.Kind == "update" ? 0 : 1).ThenBy(m => m.S.At).ThenBy(m => m.S.Row.Id, StringComparer.Ordinal).ToList();
+            Jobs.AddRange(more.Where(m => m.S.Row.Action != "none").Select(JobOf));
+            var known = order.Concat(more.Select(m => m.S)).Select(s => Path.GetFileName(s.ModDir)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var report = new PatchReport
             {
-                Taken = DateTime.Now.ToString("s"), Profile = _profile.Name, RunXedit = _o.ContainsKey("run-xedit"), Patches = [.. order.Select(s => s.Row)],
+                Taken = DateTime.Now.ToString("s"), Profile = _profile.Name, RunXedit = _o.ContainsKey("run-xedit"), Patches = [.. order.Concat(more.Select(m => m.S)).Select(s => s.Row)],
                 NotChecked = [.. (Directory.Exists(_inst.ModsDir) ? Directory.GetDirectories(_inst.ModsDir, "Concord - *") : []).Select(d => Path.GetFileName(d)!)
                     .Where(n => !known.Contains(n)).Order(StringComparer.OrdinalIgnoreCase)],
             };
@@ -271,12 +280,13 @@ public static partial class Program
             if (_slots.Any(s => !s.Settled && !s.Cleaned) && Damaged([.. _active.Where(a => a.Path != "")], null) is { Count: > 0 } hurt)
                 report.Notes.Add($"with a damaged record inside: {string.Join(", ", hurt.Take(5))}{(hurt.Count > 5 ? $" and {hurt.Count - 5} more" : "")}. A patch has nothing from that record. An update of that mod may help");
             // a patch whose record is damaged is not in the list above, and neither is one a stopped refresh took out
-            foreach (var dir in new[] { XfixWrite.SessionsDir(_ws.StateDir), LinkFix.SessionsDir(_ws.StateDir), PatchRefresh.SessionsDir(_ws.StateDir) })
+            foreach (var dir in new[] { XfixWrite.SessionsDir(_ws.StateDir), LinkFix.SessionsDir(_ws.StateDir), PatchRefresh.SessionsDir(_ws.StateDir),
+                PluginUpdateApply.SessionsDir(_ws.StateDir), Path.Combine(DarkFace.Dir(_ws), "journal"), RecipeWriter.JournalDir(_ws) })
                 report.Notes.AddRange(HalfDone.DamagedIn(dir, _ws.BackupsDir));
             foreach (var x in PatchRefresh.Changes(_ws.StateDir))
                 if (Stopped(_ws, x) is { } half) report.Notes.Add($"{half}. Undo brings the patches back ('concord patches undo {x.Id} --apply')");
             // a patch that is right here says nothing about the profile next to it
-            foreach (var s in _slots.Where(s => s.Row.State == PatchRefresh.Right)) s.Row.OtherProfiles = [.. UsedBy(s.Row.Mod).Select(p => p.Name)];
+            foreach (var s in order.Concat(more.Select(m => m.S)).Where(s => s.Row.State == PatchRefresh.Right)) s.Row.OtherProfiles = [.. UsedBy(s.Row.Mod).Select(p => p.Name)];
             report.Notes.AddRange(_darkProfiles.Select(n => $"the profile '{n}' could not be read, so Concord cannot tell whether it uses your patches too"));
             return report;
         }
@@ -310,7 +320,7 @@ public static partial class Program
                     var on = VirtualData.ActivePluginsInOrder(p, f => FileOf(f) != null);
                     // Creation Club content that came after this profile was last open: the game loads it, MO2's lists do not have it yet
                     var ignored = p.IgnoredPlugins();
-                    on.InsertRange(HcCheck.BaseMasters.Length, VirtualData.ImplicitPlugins(_inst).Where(f => FileOf(f) != null && !ignored.Contains(f) && !on.Contains(f, StringComparer.OrdinalIgnoreCase)));
+                    on.InsertRange(VirtualData.GameMasters(_inst).Length, VirtualData.ImplicitPlugins(_inst).Where(f => FileOf(f) != null && !ignored.Contains(f) && !on.Contains(f, StringComparer.OrdinalIgnoreCase)));
                     return on;
                 });
                 _others.Add(new OtherProfile(n, p, mods, order, new(() => order.Value.ToHashSet(StringComparer.OrdinalIgnoreCase)), FileOf));
@@ -351,7 +361,7 @@ public static partial class Program
             {
                 if (p.FileOf(n) is not { } file)
                 {
-                    if (HcCheck.BaseMasters.Contains(n, StringComparer.OrdinalIgnoreCase)) continue;
+                    if (VirtualData.GameMasters(_inst).Contains(n, StringComparer.OrdinalIgnoreCase)) continue;
                     return $"there {n} is on, but no mod has the file. Open that profile in MO2 once, so that MO2 tidies its list, or install the mod again. Then check once more";
                 }
                 var one = here.GetValueOrDefault(n);
@@ -577,7 +587,7 @@ public static partial class Program
                 var a = _active[i];
                 var s = _slots.FirstOrDefault(x => x.At == i);
                 if (s == me || s != null && !s.Cleaned && i > me.At || a.Path == "") continue;
-                if (s == null) list.Add(a);
+                if (s == null) { if (AfterRefresh(a, i) is { } then) list.Add(then); }
                 else if (s.Use != null) list.Add(s.Use == a.Path ? a : a with { Path = s.Use });
             }
             return list;
@@ -585,8 +595,8 @@ public static partial class Program
 
         private XfixLoadOrder Order(List<ClashIndex.Active> input)
         {
-            var lo = XfixLoadOrder.Build(input.Select(a => (a.Name, a.Path)));
-            (lo.Data, lo.Language) = (_v, GameLanguage(_profile.Path));
+            var lo = XfixLoadOrder.Build(input.Select(a => (a.Name, a.Path)), VirtualData.TakesLight(_profile));
+            (lo.Data, lo.Language) = (_v, GameLanguage(_profile.Path, _inst));
             return lo;
         }
 
@@ -607,7 +617,7 @@ public static partial class Program
         /// <summary>The plugins that are on and have no file. The game's own five are always put into the order, listed or not:
         /// one of them counts only when it is needed.</summary>
         private List<string> Gone(List<string> needed) =>
-            [.. _active.Where(a => a.Path == "" && (!HcCheck.BaseMasters.Contains(a.Name, StringComparer.OrdinalIgnoreCase) || needed.Contains(a.Name, StringComparer.OrdinalIgnoreCase))).Select(a => a.Name)];
+            [.. _active.Where(a => a.Path == "" && (!VirtualData.GameMasters(_inst).Contains(a.Name, StringComparer.OrdinalIgnoreCase) || needed.Contains(a.Name, StringComparer.OrdinalIgnoreCase))).Select(a => a.Name)];
 
         /// <summary>A plugin is on, but its file is not there: a patch made without it could be a smaller one. Any plugin counts:
         /// the patch does not name every one whose values it has.</summary>
@@ -933,7 +943,7 @@ public static partial class Program
             if (broken.Count > 0) { Leave(s, PatchRefresh.Unchecked, $"{string.Join(", ", broken.Take(3))} could not be read", ReadAgain); return; }
 
             var from = s.From = winners.Values.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            var moving = _slots.Where(y => y != s && y.Row.Action != "none" && from.Contains(y.Row.Plugin, StringComparer.OrdinalIgnoreCase)).Select(y => y.Row.Mod).ToList();
+            var moving = _slots.Where(y => y != s && y.Row.Action != "none" && from.Contains(y.Row.Plugin, StringComparer.OrdinalIgnoreCase)).Concat(MoreMoving.Where(y => from.Contains(y.Row.Plugin, StringComparer.OrdinalIgnoreCase))).Select(y => y.Row.Mod).ToList();
             if (moving.Count > 0)
             {
                 Leave(s, PatchRefresh.Unchecked, $"it was made from '{moving[0]}', which this refresh changes");

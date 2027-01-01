@@ -16,7 +16,8 @@ window.Concord = window.Concord || {};
   const { esc, n, badge, cmd, plural, day } = C.util;
 
   // ---------- decisions: M11 list, or Concord's stores without their states ----------
-  async function decisions(a) {
+  const decisions = async (a) => F.ledger.covered(await stored(a));
+  async function stored(a) {
     const d = await a.read("state\\decisions.json");
     if (d) return F.read.decisions(d);
     const [cv, pins, redo] = await Promise.all([a.read("decisions\\crash-verdicts.json"), a.read("decisions\\pins.json"), a.read("decisions\\redo.json")]);

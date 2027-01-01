@@ -31,7 +31,7 @@ body.b-dragging [data-drop] [data-drop] { outline-color: var(--navy-75); }
 .b-fold { margin-top: 10px; }
 .b-fold > summary { padding: 6px 0; }
 
-/* the three ways to give Concord a helper program (toolways.js, tooldrop_1224): one row over the whole table */
+/* the three ways to give Concord a helper program (toolways.js): one row over the whole table */
 .b-waysrow > td { padding-top: 0; }
 .b-ways { border: 1px solid var(--navy-38); border-radius: 8px; padding: 10px 12px; margin: 2px 0 8px; }
 .b-wayfor { margin-bottom: 8px; }

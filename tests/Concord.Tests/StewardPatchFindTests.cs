@@ -366,4 +366,33 @@ public static class StewardPatchFindTests
         Assert.Contains("SkySteward by Piranha91", sw.ToString(), "credit line");
         Assert.Contains("candidate, not a fix", sw.ToString(), "wording kept");
     });
+
+    [Test]
+    public static void SurveyWithoutOtherListsSaysNoOtherListWasSearchedAndMarksIncomplete() => With(m =>
+    {
+        var json1 = Path.Combine(m.Root, "survey-no-roots.json");
+        var (code1, o1, e1) = StewardFixtures.Capture((ow, ew) => PatchFindRun.Run(
+            new PatchFindOptions(m.Target, null, [], m.Pool, [], Json: json1), ow, ew));
+        Assert.Equal(0, code1, o1 + e1);
+        Assert.Contains("no other MO2 list was searched", o1, "explicitly states no other list was searched");
+        Assert.Contains("--roots", o1, "tells the user how to search other lists");
+        Assert.False(o1.Contains("<- the answer", StringComparison.Ordinal), "does not report a misleading 0 answer");
+        var doc1 = Assert.NotNull(StewardFixtures.ReadJson(json1), "hit list written");
+        var unsearched1 = doc1["sourcesNotSearched"]!.AsArray().Where(s => (string?)s!["kind"] == "other-lists").ToList();
+        Assert.Equal(1, unsearched1.Count, "other-lists recorded in sourcesNotSearched");
+        Assert.Contains("--roots", (string)unsearched1[0]!["why"]!, "why mentions --roots");
+        Assert.False((bool)doc1["complete"]!, "survey with no other lists is incomplete");
+
+        var emptyRoot = Directory.CreateDirectory(Path.Combine(m.Root, "empty-root")).FullName;
+        var json2 = Path.Combine(m.Root, "survey-empty-root.json");
+        var (code2, o2, e2) = StewardFixtures.Capture((ow, ew) => PatchFindRun.Run(
+            new PatchFindOptions(m.Target, null, [emptyRoot], m.Pool, [], Json: json2), ow, ew));
+        Assert.Equal(0, code2, o2 + e2);
+        Assert.Contains("no other MO2 list", o2, "explicitly states no other list was found under --roots");
+        Assert.False(o2.Contains("<- the answer", StringComparison.Ordinal), "does not report a misleading 0 answer");
+        var doc2 = Assert.NotNull(StewardFixtures.ReadJson(json2), "hit list written");
+        var unsearched2 = doc2["sourcesNotSearched"]!.AsArray().Where(s => (string?)s!["kind"] == "other-lists").ToList();
+        Assert.Equal(1, unsearched2.Count, "other-lists recorded when root holds no other list");
+        Assert.False((bool)doc2["complete"]!, "survey with empty root is incomplete");
+    });
 }

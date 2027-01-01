@@ -7,8 +7,9 @@ using Concord.Core.Util;
 
 namespace Concord.Core.Update;
 
-/// <summary>One file on a Nexus page as the keyless v2 GraphQL API lists it. Date: unix seconds.</summary>
-public sealed record LiveFile(long FileId, string Name, string Version, string Category, long Date, long Size = 0, List<string>? Changelog = null);
+/// <summary>One file on a Nexus page as the keyless v2 GraphQL API lists it. Date: unix seconds. Description: the author's
+/// text under the file (null: not asked for, or an answer kept by an older Concord).</summary>
+public sealed record LiveFile(long FileId, string Name, string Version, string Category, long Date, long Size = 0, List<string>? Changelog = null, string? Description = null);
 
 /// <summary>A Nexus page: its facts and every file. Page null = Nexus does not know the id (hidden, removed, not SSE).</summary>
 public sealed class LivePage
@@ -62,7 +63,7 @@ public static class NexusLive
         $"m{id}:mod(modId:\"{id}\", gameId:\"1704\"){{name version updatedAt status author}}";
 
     private static string FilesField(string id, bool changelog) =>
-        $"f{id}:modFiles(modId:{id}, gameId:1704){{fileId name version category date size{(changelog ? " changelogText" : "")}}}";
+        $"f{id}:modFiles(modId:{id}, gameId:1704){{fileId name version category date size{(changelog ? " changelogText description" : "")}}}";
 
     /// <summary>Pages for the ids (each id once). changelog: the files' changelogText too (asked for candidates only - it is
     /// the long part of an answer). A page Nexus gives no answer for (no network, an error page) is left out, never marked
@@ -151,7 +152,7 @@ public static class NexusLive
             if (o["changelogText"] is JsonArray a) cl = a.Select(Str).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToList();
             else if (Str(o["changelogText"]) is { Length: > 0 } one) cl = [one];
             page.Files.Add(new LiveFile(Long(o["fileId"]), Str(o["name"]) ?? "", Str(o["version"]) ?? "", Str(o["category"]) ?? "", Long(o["date"]),
-                Long(o["size"]), cl));
+                Long(o["size"]), cl, Str(o["description"])));
         }
     }
 
@@ -193,7 +194,8 @@ public sealed class PlanRow
     public string Verdict { get; set; } = "";
     /// <summary>Why a same-name newer file is no update (the verdict is then CURRENT): META-SAYS-UPDATED (meta.ini's version
     /// already is the successor's: the file id is stale) or SAME-VERSION (a re-upload of the installed version); why it
-    /// needs a look by hand: OLDER-VERSION, NOT-COMPARABLE.</summary>
+    /// needs a look by hand: REPLACED (the author took the installed file away and put a newer one with the same name and number in
+    /// its place), OLDER-VERSION, NOT-COMPARABLE.</summary>
     public string? Verdict2 { get; set; }
     public LiveFile? Successor { get; set; }
     public string? SuccessorDate { get; set; }
@@ -202,6 +204,11 @@ public sealed class PlanRow
     public List<string> Why { get; set; } = [];
     public string Changelog { get; set; } = "";
     public List<string> ChangelogFlags { get; set; } = [];
+    /// <summary>The author's sentence behind each flag that the short Changelog line does not show.</summary>
+    public Dictionary<string, string> AuthorSays { get; set; } = [];
+    /// <summary>The game versions the author names for the new file, when the player's is none of them.</summary>
+    public string? OtherGame { get; set; }
+    internal Version? Game { get; set; }
     public bool HasDll { get; set; }
     public List<RedoHit> Redo { get; set; } = [];
     public string? HeldReason { get; set; }
@@ -229,6 +236,8 @@ public sealed class UpdatePlanReport
     public int NotAsked { get; set; }
     /// <summary>Nexus was asked and did not answer (no network, an outage): NotAsked pages have no answer.</summary>
     public bool NoAnswer { get; set; }
+    /// <summary>The mods asked for with --mod: the plan is only for these. Null: the whole list.</summary>
+    public List<string>? Only { get; set; }
 }
 
 /// <summary>`concord updates plan`: the update sweep as code (method of the 18 Dec updsweep / updheld lanes). Every enabled
@@ -253,6 +262,7 @@ public static class UpdatePlan
             var meta = ModMeta.Read(dir);
             if (meta.ModId == null || !long.TryParse(meta.ModId, out var id) || id <= 0) continue;
             if (meta.GameName != null && !meta.GameName.Equals("SkyrimSE", StringComparison.OrdinalIgnoreCase) &&
+                !meta.GameName.Equals("SkyrimVR", StringComparison.OrdinalIgnoreCase) &&
                 !meta.GameName.Equals("skyrimspecialedition", StringComparison.OrdinalIgnoreCase)) continue;
             var metaFile = Path.Combine(dir, "meta.ini");
             var t = File.Exists(metaFile) ? new DateTimeOffset(File.GetLastWriteTimeUtc(metaFile)).ToUnixTimeSeconds() : 0;
@@ -593,8 +603,9 @@ public static class UpdatePlan
     };
 
     /// <summary>One mod against its live page. <paramref name="elsewhere"/>: the file ids other folders of the list hold
-    /// from the same page (those files are no update of this folder).</summary>
-    public static PlanRow Analyze(InstalledMod mod, LivePage? page, IReadOnlyCollection<string>? elsewhere = null)
+    /// from the same page (those files are no update of this folder). <paramref name="game"/>: the player's game version, null when it is
+    /// not known or on Skyrim VR.</summary>
+    public static PlanRow Analyze(InstalledMod mod, LivePage? page, IReadOnlyCollection<string>? elsewhere = null, Version? game = null)
     {
         var row = new PlanRow { Folder = mod.Folder, ModId = mod.ModId, Installed = mod.Version, Have = mod.Version };
         if (page == null) { row.Verdict = "NOT-FETCHED"; return row; }
@@ -660,7 +671,11 @@ public static class UpdatePlan
             {
                 row.Successor = best;
                 row.SuccessorDate = DateTimeOffset.FromUnixTimeSeconds(best.Date).ToString("yyyy-MM-dd");
-                if (known.Any(i => SameVersion(i.Version, best.Version)))
+                var same = known.Where(i => SameVersion(i.Version, best.Version)).ToList();
+                // a changed file under the old number: nothing on the page says so, only that the installed one was retired for it
+                if (same.Count > 0 && same.All(i => Dead.Contains(i.Category) && SameName(i.Name, best.Name) && best.Date > i.Date + 600))
+                    row.Verdict2 = "REPLACED";
+                else if (same.Count > 0)
                     row.Verdict2 = "SAME-VERSION";
                 else if (SameVersion(best.Version, mod.Version))
                     row.Verdict2 = "META-SAYS-UPDATED";
@@ -682,6 +697,10 @@ public static class UpdatePlan
         var logged = row.Successor != null
             ? page.Files.Where(f => f.Date > refDate + 600 && f.Date <= row.Successor.Date && (f == row.Successor || Similar(Stem(f.Name), stem) >= 0.6))
             : row.Verdict == "NEWER-OTHER-FILE" ? newer.Where(UpdateLike) : [];
+        // the whole notes and the text under the files: a "requires a new game" often stands far down, or only there
+        foreach (var (flag, says) in Update.AuthorSays.Risks(Update.AuthorSays.News(logged, known)))
+            row.AuthorSays.TryAdd(flag, Flat(says, 160));
+        if (row.Successor is { } file) (row.OtherGame, row.Game) = (Update.AuthorSays.OtherGame(file, game), game);
         var lines = logged.Where(f => f.Changelog is { Count: > 0 })
             .OrderBy(f => f.Date).Select(f => $"{f.Version}: {Flat(string.Join(" / ", f.Changelog!), 240)}").Distinct().ToList();
         row.Changelog = lines.Count > 0 ? string.Join(" | ", lines) : row.Successor != null ? $"{row.Successor.Version} (no changelog text)" : "";
@@ -720,7 +739,7 @@ public static class UpdatePlan
             Sentences(own).Any(x => PreSentence.Matches(x).Any(m => !PreNot.IsMatch(x[..(m.Index + m.Length)])))) yield return "pre-release";
         var all = Sentences(row.Changelog);
         foreach (var (flag, rx) in RiskWords)
-            if (all.Any(x => rx.Matches(x).Any(m => !Negated.IsMatch(x[..m.Index])))) yield return flag;
+            if (row.AuthorSays.ContainsKey(flag) || all.Any(x => rx.Matches(x).Any(m => !Negated.IsMatch(x[..m.Index])))) yield return flag;
     }
 
     private static readonly (string Flag, Regex Rx)[] RiskWords =
@@ -728,7 +747,7 @@ public static class UpdatePlan
         ("new game", new(@"(?i)\b(new game|clean save|not save[- ]safe|start a new)\b")),
         ("removes files", new(@"(?i)\b(removed|deleted|delete the folder|no longer (?:needed|required|included)|dropped|retired)\b")),
         ("new requirement", new(@"(?i)\b(now requires?|requires? (?:the )?(?:latest|new)|new requirement|needs? .{0,30}\b\d+\.\d+)")),
-        ("runtime", new(@"(?i)\b(1\.6\.\d{3,4}|1\.5\.97|1\.7\.\d+|address library|vr only|gog)\b")),
+        ("runtime", new(@"(?i)\b(1\.6\.\d{3,4}|1\.5\.97|1\.7\.\d+|(?:AE|SE|SSE|skyrim|runtime|game(?: version)?) v?1\.7(?![.\d])|address library|vr only|gog)\b")),
         ("install rule", new(@"(?i)\b(replace,? not merge|uninstall (?:the )?old|install fresh|clean install)\b")),
     ];
 
@@ -742,10 +761,15 @@ public static class UpdatePlan
     /// <summary>From this many plugins of other mods on, an update is never "safe".</summary>
     public const int ManyDependents = 10;
 
+    private static readonly Regex VrMention = new(@"(?i)\b(?:vr|sksevr|skyrimvr)\b(?! (?:is |are )?un)(?![^.,;!?\n]{0,25}(?:\bnot\b|n't\b|\bunsupported\b|\bremoved\b|\bdropped\b))");
+
+    /// <summary>Whether a text speaks for Skyrim VR ("no VR support" and "VR is not supported" do not).</summary>
+    private static bool NamesVr(string text) => VrMention.Matches(text).Any(m => !Negated.IsMatch(text[..m.Index]));
+
     /// <summary>The tier and its reasons, from code: held first, then pre-release words (a held entry the plan cleared as GO /
     /// GO-BUILD wins over them: they become a reason), the redo hits' kinds, what the changelog says. A DLL in the folder
-    /// adds a reason only (check the new DLL loads on this runtime); it does not change the tier.</summary>
-    public static void Tier(PlanRow row, IReadOnlyList<HeldItem> held, bool hasDll, int dependents = 0, bool feedsPgPatcher = false)
+    /// adds a reason only on SE/AE; on Skyrim VR (1.4.15), a flat-game SKSE DLL update without a VR mention is never Tier 1.</summary>
+    public static void Tier(PlanRow row, IReadOnlyList<HeldItem> held, bool hasDll, int dependents = 0, bool feedsPgPatcher = false, bool vr = false)
     {
         row.HasDll = hasDll;
         row.Dependents = dependents;
@@ -765,6 +789,7 @@ public static class UpdatePlan
             };
             if (row.Verdict2 is "META-SAYS-UPDATED") { row.Tier = "-"; row.Why.Add("already updated: meta.ini's file id is stale"); }
             else if (row.Verdict2 is "SAME-VERSION") { row.Tier = "-"; row.Why.Add($"{row.Successor?.Version} is the installed version (a re-upload or a variant): nothing to update"); }
+            else if (row.Verdict2 is "REPLACED") { row.Tier = "Q"; row.Why.Add($"the author replaced your file on {row.SuccessorDate} with one of the same name and number ({row.Successor?.Version}). Concord can't see what changed in it: look at the page, or get it again"); }
             else if (row.Verdict2 is "OLDER-VERSION") { row.Tier = "Q"; row.Why.Add($"the newest same-name file says {row.Successor?.Version}, older than the installed {row.Installed}: another file line, check by hand"); }
             else if (row.Verdict2 is "NOT-COMPARABLE") { row.Tier = "Q"; row.Why.Add($"versions not comparable ({row.Installed} vs {row.Successor?.Version}): check by hand"); }
             else if (row.Tier == "Q") row.Why.Add(row.Verdict == "NEWER-OTHER-FILE"
@@ -798,9 +823,21 @@ public static class UpdatePlan
         // PGPatcher works PBR files into its output, and that output wins over the mod: until it runs again the list shows the old ones
         if (feedsPgPatcher) { tier = 3; row.Why.Add("PBR files that PGPatcher reads: run PGPatcher again after the update"); }
         if (row.ByVersion) tier = Math.Max(tier, 2);
-        if (hasDll) row.Why.Add("SKSE DLL in the folder: check the new DLL loads on this runtime");
-        if (row.ChangelogFlags.Contains("removes files") || row.ChangelogFlags.Contains("install rule")) { tier = Math.Max(tier, 2); row.Why.Add("changelog: files removed / install rule"); }
-        if (row.ChangelogFlags.Contains("new requirement") || row.ChangelogFlags.Contains("new game")) { tier = Math.Max(tier, 3); row.Why.Add("changelog: " + string.Join(", ", row.ChangelogFlags.Where(f => f is "new requirement" or "new game"))); }
+        if (row.OtherGame != null) { tier = Math.Max(tier, 2); row.Why.Add($"the page says this file is for {row.OtherGame}; your game is {row.Game}"); }
+        if (hasDll)
+        {
+            if (vr && !NamesVr($"{row.Folder} | {row.Page} | {row.Successor?.Name} | {row.Changelog}"))
+            {
+                tier = Math.Max(tier, 2);
+                row.Why.Add(row.ChangelogFlags.Contains("runtime")
+                    ? "Skyrim VR 1.4.15: update names SE/AE versions without mentioning VR - verify VR 1.4.15 support before installing"
+                    : "Skyrim VR 1.4.15: SKSE DLL update does not mention VR - verify VR 1.4.15 support before installing");
+            }
+            else row.Why.Add("SKSE DLL in the folder: check the new DLL loads on this runtime");
+        }
+        string Says(params string[] flags) => flags.Select(f => row.AuthorSays.GetValueOrDefault(f)).FirstOrDefault(s => s != null) is { } s ? $" (\"{s}\")" : "";
+        if (row.ChangelogFlags.Contains("removes files") || row.ChangelogFlags.Contains("install rule")) { tier = Math.Max(tier, 2); row.Why.Add("changelog: files removed / install rule" + Says("removes files", "install rule")); }
+        if (row.ChangelogFlags.Contains("new requirement") || row.ChangelogFlags.Contains("new game")) { tier = Math.Max(tier, 3); row.Why.Add("changelog: " + string.Join(", ", row.ChangelogFlags.Where(f => f is "new requirement" or "new game")) + Says("new game", "new requirement")); }
         // a file built for other game versions than the user's does not load, or crashes: never "safe" by itself
         if (row.ChangelogFlags.Contains("runtime")) { tier = Math.Max(tier, 2); row.Why.Add("changelog names game versions or Address Library: check that this file fits your game"); }
         if (row.Why.Count == 0) row.Why.Add(row.Changelog.Length == 0 ? "no redo step; no changelog to check" : "no redo step, no risk words");
@@ -809,17 +846,19 @@ public static class UpdatePlan
 
     public static UpdatePlanReport Build(IReadOnlyList<InstalledMod> mods, IReadOnlyDictionary<string, LivePage> pages,
         Dictionary<string, List<(string Title, string Text)>> redo, List<Dictionary<string, string>> registry, IReadOnlyList<HeldItem> held,
-        Func<string, bool> hasDll, Func<string, int>? dependents = null, Func<string, bool>? feedsPgPatcher = null)
+        Func<string, bool> hasDll, Func<string, int>? dependents = null, Func<string, bool>? feedsPgPatcher = null, bool vr = false, string? game = null)
     {
+        // what is said about the flat game's versions says nothing about VR
+        var version = !vr && Version.TryParse(game, out var v) && v.Build >= 0 ? new Version(v.Major, v.Minor, v.Build) : null;
         var r = new UpdatePlanReport { Taken = DateTime.Now.ToString("s"), Linked = mods.Count, Pages = pages.Count };
         var byPage = mods.ToLookup(m => m.ModId);
         foreach (var m in mods)
         {
-            var row = Analyze(m, pages.GetValueOrDefault(m.ModId), byPage[m.ModId].Where(o => o != m).SelectMany(o => o.FileIds).Except(m.FileIds).ToHashSet());
+            var row = Analyze(m, pages.GetValueOrDefault(m.ModId), byPage[m.ModId].Where(o => o != m).SelectMany(o => o.FileIds).Except(m.FileIds).ToHashSet(), version);
             if (row.Successor != null || row.Verdict is "FILE-GONE" or "OUTDATED" or "FILE-REMOVED" or "NEWER-OTHER-FILE")
                 row.Redo = RedoFor(m.Folder, m.ModId, redo, registry, row.Page);
             Tier(row, held, hasDll(m.Folder), row.Successor != null && dependents != null ? dependents(m.Folder) : 0,
-                row.Successor != null && feedsPgPatcher != null && feedsPgPatcher(m.Folder));
+                row.Successor != null && feedsPgPatcher != null && feedsPgPatcher(m.Folder), vr);
             r.Rows.Add(row);
         }
         r.Verdicts = r.Rows.GroupBy(x => x.Verdict).OrderBy(g => g.Key).ToDictionary(g => g.Key, g => g.Count());
@@ -857,9 +896,10 @@ public static class UpdatePlan
     public static string Summary(UpdatePlanReport r)
     {
         int T(string t) => r.Rows.Count(x => x.Tier == t);
-        return $"updates plan ({r.Taken}): {r.Linked} Nexus-linked mods, {r.Pages} pages - tier 1: {T("1")}, tier 2: {T("2")}, tier 3: {T("3")}, " +
+        return $"updates plan ({r.Taken}{(r.Only != null ? ", only the mods you named" : "")}): {r.Linked} Nexus-linked mods, {r.Pages} pages - tier 1: {T("1")}, tier 2: {T("2")}, tier 3: {T("3")}, " +
                $"held: {T("H")}, by hand: {T("Q")}, page gone: {T("!")}; {r.Rows.Count(x => x.Verdict2 == "META-SAYS-UPDATED")} already updated (stale file id), " +
                $"{r.Rows.Count(x => x.Verdict2 == "SAME-VERSION")} re-uploads of the installed version" +
+               (r.Rows.Count(x => x.Verdict == "NO-FILEID") is > 0 and var noFile ? $"; {noFile} not compared for certain (Mod Organizer does not know which file of the page is installed)" : "") +
                (r.NoAnswer ? $"; Nexus did not answer: {r.NotAsked} page(s) not looked up" : "");
     }
 

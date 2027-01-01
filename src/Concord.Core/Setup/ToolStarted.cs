@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 
 namespace Concord.Core.Setup;
 
-/// <summary>"Found" means it really started once (tooldrop_1224): houseCARL without its .NET was called Found and the full
+/// <summary>"Found" means it really started once: houseCARL without its .NET was called Found and the full
 /// check ended after one step. The start test (ToolInstall.Probe) runs once per program file; the answer is kept with the
 /// file's size and time in %LOCALAPPDATA%\Concord\tools-started.json, so the next look costs nothing. A failed start is
 /// kept for a minute only, and not when its .NET changed: Check again sees a repaired program.</summary>

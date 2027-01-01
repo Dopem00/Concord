@@ -74,7 +74,7 @@ public static partial class Program
         // a dump of named menus says so: 'live keys' and 'live page' lay it over the last whole one
         if (asked != null) result["asked"] = asked;
         Directory.CreateDirectory(Path.GetDirectoryName(keep)!);
-        AtomicFile.WriteAllText(keep, result.ToJsonString(Json.Options));
+        AtomicFile.WriteAllText(keep, Companion.Hidden(result).ToJsonString(Json.Options));
         return (result, id, keep, null);
     }
 
@@ -84,6 +84,13 @@ public static partial class Program
     {
         var (undo, cannot) = Companion.Undo(result);
         foreach (var c in cannot) say("  no way back: " + c);
+        // an old value that is a password is not kept in a file, and 'live apply' would not send it
+        foreach (var c in undo.ToList())
+            if (Companion.Refused([c!.DeepClone()]) != null)
+            {
+                undo.Remove(c);
+                say($"  no way back: {c["option"]?["label"] ?? c["option"]?["state"]}: its old value is a password or a key");
+            }
         if (undo.Count == 0) return null;
         var back = Path.Combine(ws.StateDir, "live", id + ".undo.json");
         AtomicFile.WriteAllText(back, undo.ToJsonString(Json.Options));
@@ -91,11 +98,7 @@ public static partial class Program
         return back;
     }
 
-    private static List<SettingRow> LiveSheets(Workspace ws)
-    {
-        var dir = Path.Combine(ws.StateDir, "sheets");
-        return Directory.Exists(dir) ? Directory.GetFiles(dir, "*.json").SelectMany(f => Json.Read<SheetFile>(f)?.Settings ?? []).ToList() : [];
-    }
+    private static List<SettingRow> LiveSheets(Workspace ws) => Sheets.AllStored(ws.StateDir).SelectMany(s => s.Settings).ToList();
 
     /// <summary>The dump a command reads: the named one (a file, or an id in state\live), else what the game last showed.</summary>
     private static (string File, JsonObject Dump)? LiveDump(Workspace ws, string? name)
@@ -145,6 +148,8 @@ public static partial class Program
     {
         if (a.Count != 2 || new[] { "key", "code", "none" }.Count(o.ContainsKey) != 1)
             return Fail("usage: concord live key SETTING --key NAME | --code N | --none [--write] (SETTING: an id of 'concord live keys', or \"menu / option\")");
+        var inst = InstanceOrNull(ws);
+        if (inst?.IsVr == true) return Fail(Companion.NotForVr);
         int? to = null;
         if (!o.ContainsKey("none"))
         {
@@ -158,7 +163,7 @@ public static partial class Program
         if (!Companion.GameRunning()) return Fail("the game is not running - a menu's key can only be changed in the running game: start it, load a save, then run this again");
         var (own, write, json) = (LiveOwn(o), o.ContainsKey("write"), o.ContainsKey("json"));
         Action<string> say = json ? _ => { } : Console.WriteLine;
-        var companion = new Companion(o.GetValueOrDefault("skse-logs"));
+        var companion = new Companion(o.GetValueOrDefault("skse-logs"), inst);
         if (companion.NotInThisSession(own) is { } notStarted) return Fail(notStarted);
         var (st, versionNote) = LiveStatus(companion, own, say);
         if (own && Companion.OwnRefusal(st) is { } tooOld) return Fail(tooOld);

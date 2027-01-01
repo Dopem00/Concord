@@ -658,9 +658,10 @@ public sealed partial class BridgeHost : IDisposable
                 kept.Clock = Stopwatch.StartNew();
                 if (LeftIn(kept) is { } at) LeftChecks.Started(at.Root, at.Key, at.Step, runId, began);
             }
-            PostToAll(runId, id => Protocol.Event("run.started", new { runId = id, pid = h.Pid, argv }));
+            // the note first: a window closed the moment the page knows of the run is found again by the next one, which would else start it twice
             if (track && root != null)
                 TryWriteRunning(root, new RunningInfo { RunId = runId, Pid = h.Pid, StartTicks = h.StartTicks, Argv = argv, Steps = steps, Started = DateTime.Now.ToString("s") });
+            PostToAll(runId, id => Protocol.Event("run.started", new { runId = id, pid = h.Pid, argv }));
             var res = await h.Completion.ConfigureAwait(false);
             // the same fields as the event run.exit
             kept.End = new { runId, code = res.Code, outcome = res.Outcome, errorKey = res.ErrorKey, errorLine = res.ErrorLine, seconds = Math.Round(res.Took.TotalSeconds, 1), tail = res.Tail ?? [] };
@@ -1063,7 +1064,7 @@ public sealed partial class BridgeHost : IDisposable
 
     private async Task<JsonObject> LogsPickAsync()
     {
-        var dir = await _ui.PickFolderAsync(@"Pick the folder the game writes its logs to (My Games\Skyrim Special Edition, or the SKSE folder in it)").ConfigureAwait(false);
+        var dir = await _ui.PickFolderAsync(@"Pick the folder the game writes its logs to (My Games\Skyrim Special Edition, for Skyrim VR My Games\Skyrim VR, or the SKSE folder in it)").ConfigureAwait(false);
         if (dir == null) return new JsonObject { ["cancelled"] = true };
         return await SetLogsAsync(dir, "picked").ConfigureAwait(false);
     }
@@ -1085,7 +1086,7 @@ public sealed partial class BridgeHost : IDisposable
 
     private async Task<object> PickFolderAsync(Request r)
     {
-        // Already installed? Show Concord its folder (tooldrop_1224): the same answers as a drop on that row
+        // Already installed? Show Concord its folder: the same answers as a drop on that row
         if (r.Need("target") is var way && way.StartsWith("settool:", StringComparison.Ordinal))
         {
             var kind = ToolDrop.Get(way[8..]) ?? throw new BridgeError("bad-field", "a tool's folder is settool:<tool> (" + string.Join(", ", ToolDrop.Known.Select(k => k.Name)) + ")");
@@ -1141,7 +1142,7 @@ public sealed partial class BridgeHost : IDisposable
         if (target == "none") return new { ignored = true };
         // the game logs folder's drop zone (Settings): remembered as the folder every log reader uses
         if (target == "logs") return await SetLogsAsync(path, "dropped").ConfigureAwait(false);
-        // a helper program works on every page (tooldrop_1224): its zip, its .exe, or a folder that is no Mod Organizer folder
+        // a helper program works on every page: its zip, its .exe, or a folder that is no Mod Organizer folder
         if (ToolDrop.IsArchive(path) || ToolDrop.IsToolFile(path)) return await SetDroppedToolAsync(path, null).ConfigureAwait(false);
         var folderCheck = await _cli.CheckFolderAsync(path).ConfigureAwait(false);
         if (folderCheck.Verdict is "not-mo2" or "not-a-folder" && Directory.Exists(path)

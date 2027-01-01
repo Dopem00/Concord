@@ -31,7 +31,7 @@ public static class SettingsHostTests
             Assert.False(CommandPolicy.NeedsToken(r), "reads: " + Line(r));
             Assert.Equal(Line(r) + $" --workspace {Ws.Root}", Line([.. CommandPolicy.Build(r, Ctx("settings-page")).Argv]), "runs as given: " + Line(r));
         }
-        string[][] writes = [["settings", "change", Ini, "--value", "2.5", "--apply", "--json"], ["settings", "undo", Undo, "--apply"], ["settings", "reapply", "--apply", "--json"]];
+        string[][] writes = [["settings", "change", Ini, "--value", "2.5", "--apply", "--json"], ["settings", "undo", Undo, "--apply"], ["settings", "undo", Undo, "--apply", "--changed", "0a1b2c3d4e5f"], ["settings", "reapply", "--apply", "--json"]];
         foreach (var w in writes)
         {
             Assert.True(CommandPolicy.NeedsToken(w), "writes: " + Line(w));
@@ -58,7 +58,7 @@ public static class SettingsHostTests
             ["settings", "change", "mcm:a\nb", "--value", "1"], ["settings", "change", "mcm:" + new string('a', 1000), "--value", "1"], ["settings", "change", "mcm:", "--value", "1"],
             // options the window has no use for, and files that are no settings
             ["settings", "change", Ini, "--value", "1", "--workspace", @"C:\other"], ["settings", "change", Ini, "--value", "1", "--force"], ["settings", "change", Ini, "--value", "1", "--apply=1"],
-            ["settings", "changes", "--apply"], ["settings", "undo"], ["settings", "undo", @"..\x"], ["settings", "reapply", "x"], ["settings", "export", "--out", @"C:\x.json"], ["settings", "export", @"C:\x.json"],
+            ["settings", "changes", "--apply"], ["settings", "undo", Undo, "--apply", "--changed"], ["settings", "undo", Undo, "--apply", "--changed", "0A1B2C3D4E5F"], ["settings", "undo", Undo, "--apply", "--changed", "--source"], ["settings", "undo"], ["settings", "undo", @"..\x"], ["settings", "reapply", "x"], ["settings", "export", "--out", @"C:\x.json"], ["settings", "export", @"C:\x.json"],
             ["settings", "compare", "--file", @"C:\x\save.ess"], ["settings", "compare", "--file", @"C:\x\..\y.json"], ["settings", "compare", "--file", @"\\srv\y.json"], ["settings", "compare", "--folder", @"C:\x"],
         ];
         foreach (var r in refused)

@@ -107,13 +107,13 @@ public static partial class McpServer
         ("--with-plugins", MoveWay), ("concord wontstart off", MoveWay),
         ("Open the Crashes page", "the Crashes page is concord_logs action=crashes"), ("Open Plugin check for which ones", "Plugin check is concord_look action=wontstart"),
         ("then Lost script settings", "Lost script settings is concord_scan action=lost"), ("then IDs in light plugins", "IDs in light plugins is concord_scan action=lightid"),
-        ("concord patches refresh --apply", MyPatches), ("concord patches undo ", MyPatches),
+        ("concord patches refresh --apply", "concord_steward action=patches args=[refresh] apply=true" + MyPatches), ("concord patches undo ", "concord_steward action=patches args=[undo, ID] apply=true" + MyPatches),
         ("concord mo2 set", MoveWay),
         ("Skyrim does not start: concord wontstart", "concord_look action=wontstart, concord_logs action=crashes, concord_scan action=hccheck"),
         ("the same command with --apply", "the same call with apply=true; it needs the player's yes"),
     ];
 
-    private const string MyPatches = "that write is the player's: the page My Concord patches in the Concord window. Do not run it for them";
+    private const string MyPatches = "; it needs the player's yes. The player can also do it on the page My Concord patches in the Concord window";
 
     private const string MoveWay = "concord_release action=\"mo2 set\" plugin= or mod=, on=false: first the plugins that need it, then the mod " +
                                    "(on=true: the mod first). A preview; apply=true needs the player's yes";
@@ -131,6 +131,12 @@ public static partial class McpServer
 
     /// <summary>Tools whose text starts with the answer, not with a log: the room of a short answer goes to its start.</summary>
     private static readonly HashSet<string> AnswerFirst = new(StringComparer.Ordinal) { "concord_hotkeys", "concord_symptom", "concord_place", "concord_wontstart", "concord_takeout" };
+
+    /// <summary>The last look at an answer before an AI gets it: every command hides passwords and keys by itself, and a line that
+    /// slipped through is covered here. In JSON only what has the shape of a key: the text must stay JSON.</summary>
+    internal static string Covered(string text) => text.TrimStart() is ['{' or '[', ..]
+        ? Concord.Core.Extract.Secrets.HideShapes(text)
+        : Concord.Core.Extract.Secrets.Hide(text);
 
     /// <summary>What differs from the last answer (SinceLast), before the text. Of an answer that starts with what was asked
     /// and will be cut only its first line stays, so that it never pushes the answer out.</summary>
@@ -155,11 +161,12 @@ public static partial class McpServer
         var file = Path.Combine(dir, key + ".txt");
         var lines = Filled(text);
         string? note = null;
-        if (File.Exists(file))
+        // an answer an older Concord kept can hold a password, and would be quoted as "gone": it is written new instead
+        const string kept = "#" + Concord.Core.Extract.Extractor.Version + " ";
+        if (File.Exists(file) && File.ReadAllLines(file) is var before && before.Length > 0 && before[0].StartsWith(kept, StringComparison.Ordinal))
         {
-            var before = File.ReadAllLines(file);
             var when = File.GetLastWriteTime(file);
-            var old = before.Length > 0 && before[0].StartsWith("#cmd ", StringComparison.Ordinal) ? before.Skip(1).ToList() : before.ToList();
+            var old = before.Skip(1).ToList();
             // compared without times and timings, shown as the answers said them
             var left = old.GroupBy(Normal, StringComparer.Ordinal).ToDictionary(g => g.Key, g => new Queue<string>(g), StringComparer.Ordinal);
             var added = new List<string>();
@@ -179,7 +186,7 @@ public static partial class McpServer
                 note = sb.ToString();
             }
         }
-        try { Concord.Core.Util.AtomicFile.WriteAllLines(file, lines.Prepend("#cmd " + string.Join(" ", cmd))); }
+        try { Concord.Core.Util.AtomicFile.WriteAllLines(file, lines.Prepend(kept + Concord.Core.Extract.Secrets.ReportArgs(cmd))); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         return note;
     }
@@ -267,12 +274,12 @@ public static partial class McpServer
                 var (code, text) = await RunChild(cmd, TimeoutFor(tool, cmd), job.Cancel.Token, exe, l =>
                 {
                     Interlocked.Increment(ref job.Lines);
-                    if (l.Trim().Length > 0) job.Last = l.Length > 200 ? l[..200] : l;
+                    if (l.Trim().Length > 0) job.Last = Covered(l) is { Length: > 200 } c ? c[..200] : Covered(l);
                 }, p => job.Child = p);
                 job.Code = code;
-                job.Text = text;
+                job.Text = Covered(text);
             }
-            catch (Exception e) { job.Code = -1; job.Text = e.Message; }
+            catch (Exception e) { job.Code = -1; job.Text = Covered(e.Message); }
             job.Child = null;
             job.Ended = DateTime.Now;
             job.Done.TrySetResult();
@@ -447,7 +454,7 @@ public static partial class McpServer
         ("settings", "change") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
             $"set {Text(own["name"])} to '{Text(own["value"])}' in Concord's own mod '{Concord.Core.Settings.SettingChanges.ModName}', which the user then turns on in MO2 (undo in one step; MO2 and the game closed). Only a file SkyrimNet keeps in the Overwrite folder is changed there, and counts at once",
         ("settings", "undo") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
-            $"UNDO the setting change {Text(own["name"])}: put the value from before back into its file (the game must be closed, and MO2 too unless the file is SkyrimNet's in the Overwrite folder)",
+            $"UNDO the setting change {Text(own["name"])}: put the value from before back into its file{(own["changed"] != null ? ", although SkyrimNet or another program wrote that file since (only this one value goes back)" : "")}. If it is the last change in Concord's own mod, that mod is turned off in MO2 and its folder moves into Concord's backups (the game must be closed, and MO2 too unless the file is SkyrimNet's in the Overwrite folder)",
         ("update", "renames") when own["apply"]?.GetValueKind() == JsonValueKind.True => "move maps, decisions and hand-offs to renamed mod folders",
         ("perf", "on") => PerfOnWhat + " until Performance mode is turned off",
         ("perf", "next game") => PerfOnWhat + " for the next game only (it ends when the game exits)",
@@ -483,6 +490,7 @@ public static partial class McpServer
                 _ => $"{(ca.Any(x => Text(x) == "--drop") ? "TAKE BACK a choice in" : "WRITE a choice into")} Concord's record choices patch, a mod folder of its own in MO2's mods: " +
                      $"{string.Join(" ", ca.Select(Text))} (the other mods are not changed; undo gives the patch before back; MO2 and the game must be closed)",
             },
+        ("patches", _) => PatchWrite(own),
         ("fixit", "undo") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
             $"UNDO the link patch {Text(own["id"])}: its mod folder moves out of MO2's mods into Concord's backups (then it is turned off if it is on; MO2 and the game must be closed)",
         ("redo", "apply") when own["apply"]?.GetValueKind() == JsonValueKind.True =>
@@ -506,23 +514,50 @@ public static partial class McpServer
 
     private const string SetLimits = " (MO2's lists are backed up first; undo works only until you open MO2 again; MO2 and the game must be closed)";
 
-    /// <summary>A change to MO2's lists, looked at before the user is asked: one that cannot be made is refused without a
-    /// question, and the question names the plugin that stops the game afterwards. run: a concord command line to its exit
-    /// code and text. What: the question, null = nothing to ask (Refused says why).</summary>
-    internal static async Task<(string? Refused, string? What)> LookFirst(string what, string[] cmd, Func<string[], Task<(int Code, string Text)>> run)
+    /// <summary>A change to MO2's lists or of one setting, looked at before the user is asked: one that cannot be made is refused
+    /// without a question (and nothing of it gets into the log of the answers), and for MO2 the question names the plugin that
+    /// stops the game afterwards. run: a concord command line to its exit code and text. What: the question, null = nothing to
+    /// ask (Refused says why). look gets what the preview of a setting says: it goes into the question.</summary>
+    internal static async Task<(string? Refused, string? What)> LookFirst(string what, string[] cmd, Func<string[], Task<(int Code, string Text)>> run, List<string>? look = null)
     {
+        if (cmd is ["settings", "change", ..] && cmd.Contains("--apply"))
+        {
+            // its preview knows the setting with its label, this server only its id: "sCode:Main" can be "Your password"
+            var (can, said) = await run([.. cmd.Where(c => c is not ("--apply" or "--json"))]);
+            if (can != 0) return (Covered("nothing was changed: " + Calls(said.Replace("(finished with warnings - see above)", "").Replace(NothingYet, "").Trim())), null);
+            look?.AddRange(PreviewLines(said));
+            return (null, what);
+        }
         if (cmd is not ["mo2", "set" or "undo", ..] || !cmd.Contains("--apply")) return (null, what);
         var open = Concord.Core.Verify.Mo2Change.Game.Append("ModOrganizer").Where(Program.RunningNow().Contains).ToList();
         if (open.Count > 0) return ($"nothing was changed: {string.Join(", ", open)} is running. Close MO2 and the game first, then call again.", null);
         var set = cmd[1] == "set";
-        string[] look = [.. cmd.Where(c => c != "--apply"), .. set ? ["--json"] : Array.Empty<string>()];
-        var (code, text) = await run(look);
+        string[] preview = [.. cmd.Where(c => c != "--apply"), .. set ? ["--json"] : Array.Empty<string>()];
+        var (code, text) = await run(preview);
         if (code != 0) return ("nothing was changed: " + text.Replace("(finished with warnings - see above)", "").Replace("Preview: nothing has changed yet. ", "").Trim(), null);
         if (!set) return (null, what);
         string? stops;
         try { stops = text.IndexOf('{') is >= 0 and var at ? Text(JsonNode.Parse(text[at..])?["plan"]?["wont_start"]) : null; }
         catch (JsonException) { stops = "Concord could not look if the game still starts then."; }
         return (null, stops == null ? what : what.Replace(SetLimits, "") + ". " + stops.TrimEnd('.') + SetLimits);
+    }
+
+    private const string NothingYet = "Preview: nothing has changed yet.";
+
+    /// <summary>What the preview of a setting says, for the question and for the answer after the yes: the old and the new value, the
+    /// file, what to do afterwards. Covered, and each in one line. A long preview is cut, but a warning never falls out: it is the
+    /// reason to say no.</summary>
+    internal static List<string> PreviewLines(string said)
+    {
+        if (said.IndexOf(NothingYet, StringComparison.Ordinal) is >= 0 and var at) said = said[(at + NothingYet.Length)..];
+        static bool Warns(string l) => l.StartsWith("WARNING", StringComparison.Ordinal);
+        static string Cut(string l) => l.Length > (Warns(l) ? 400 : 240) ? l[..(Warns(l) ? 400 : 240)] + " ..." : l;
+        var lines = Covered(said).Split('\n').Select(l => Cut(OneLine(l).Trim())).Where(l => l.Length > 0 && !l.StartsWith("write it: ", StringComparison.Ordinal)).ToList();
+        // the first line is the setting with its old and its new value, the file comes right after the warnings
+        var room = Math.Max(500, 900 - lines.Where(Warns).Sum(l => l.Length));
+        var kept = lines.Where((l, i) => Warns(l) || (room -= l.Length) >= 0 || i == 0).ToList();
+        if (kept.Count < lines.Count) kept.Add($"({lines.Count - kept.Count} more line(s) in the preview: the same call without apply=true)");
+        return kept;
     }
 
     private const string PerfOnWhat = "turn Performance mode ON: a hidden watcher gives the game the fast cores and High priority and " +
@@ -534,8 +569,12 @@ public static partial class McpServer
     /// <summary>The clock the tokens use (tests move it).</summary>
     internal static Func<DateTime> Now = () => DateTime.UtcNow;
 
-    /// <summary>Approval tokens printed and not used yet: token -> the command it was printed for, and until when.</summary>
-    private static readonly ConcurrentDictionary<string, (string Key, DateTime Until)> Tokens = new();
+    /// <summary>Approval tokens printed and not used yet: token -> the command it was printed for, until when, and what the question showed.</summary>
+    private static readonly ConcurrentDictionary<string, (string Key, DateTime Until, List<string> Look)> Tokens = new();
+
+    /// <summary>Is this the token of a question that was asked for exactly this command, and still good?</summary>
+    internal static bool Held(string? confirm, string[] cmd, string? workspace) =>
+        !CanElicit && confirm is { Length: > 0 } && Tokens.TryGetValue(confirm, out var t) && t.Until >= Now() && t.Key == ApprovalKey(cmd, workspace);
 
     /// <summary>What one approval is bound to: the exact command line and the workspace it runs on (sha256, hex).</summary>
     internal static string ApprovalKey(string[] cmd, string? workspace)
@@ -553,21 +592,34 @@ public static partial class McpServer
     internal static bool ChatApproval => ChatApprovalForTests ?? Environment.GetEnvironmentVariable("CONCORD_APPROVE_IN_CHAT") is { } v &&
         (v == "1" || v.Equals("true", StringComparison.OrdinalIgnoreCase) || v.Equals("yes", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>A name or value of the AI app stands in Concord's question: with its line breaks it read like Concord's own words.</summary>
+    internal static string OneLine(string s) => string.Concat(s.Select(c => char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.Format
+        or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator ? ' ' : c));
+
     /// <summary>The user's yes for a write outside the workspace. A client that can ask the user always gets the form
     /// (confirm= never skips it). Without one the write is refused: the user runs the command themselves (a terminal, or the
     /// window), since nothing the AI sends back can prove the user said yes (review C6). Only when the user set
     /// CONCORD_APPROVE_IN_CHAT=1 does the refusal print a one-time token bound to this exact command and workspace, valid
     /// TokenLife; only that token passes, once; any other confirm= is refused with the question again (and a new token).
     /// Every yes is logged (LogApproval). Refused: the answer when it may not go ahead; Approved: a line for the answer
-    /// saying how it was approved and where that is logged.</summary>
+    /// saying how it was approved and where that is logged. look: what the preview said (<see cref="PreviewLines"/>), shown with the
+    /// question, logged, and said again after the yes.</summary>
     internal static async Task<(string? Refused, string? Approved)> Approval(string what, string? confirm, string[] cmd, string? workspace,
-        CancellationToken cancel)
+        CancellationToken cancel, List<string>? look = null)
     {
+        static string Told(List<string> seen) => string.Concat(seen.Select(l => "  " + l + "\n"));
+        static string After(List<string> seen) => seen.Count == 0 ? "" : "\nThe question showed:\n" + Told(seen).TrimEnd();
+        look ??= [];
         var key = ApprovalKey(cmd, workspace);
-        var line = string.Join(" ", cmd);
+        // a password typed by mistake is refused before this; what is asked and logged shows none either, in the command and in the
+        // sentence about it
+        string[] shown = [.. Concord.Core.Extract.Secrets.HiddenArgs(cmd)];
+        var line = OneLine(string.Join(" ", shown));
+        foreach (var typed in cmd.Where((c, i) => c.Length > 0 && shown[i] == Concord.Core.Extract.Secrets.Mask)) what = what.Replace($"'{typed}'", $"'{Concord.Core.Extract.Secrets.Mask}'", StringComparison.Ordinal);
+        what = OneLine(Concord.Core.Extract.Secrets.Hide(what));
         if (CanElicit)
         {
-            var (action, content) = await Elicit($"Concord wants to {what}.\n\nCommand: concord {line}\n\nGo ahead?", new JsonObject
+            var (action, content) = await Elicit($"Concord wants to {what}.\n\n{(look.Count == 0 ? "" : Told(look) + "\n")}Command: concord {line}\n\nGo ahead?", new JsonObject
             {
                 ["type"] = "object",
                 ["properties"] = new JsonObject { ["approve"] = new JsonObject { ["type"] = "boolean", ["title"] = "Go ahead", ["default"] = false } },
@@ -576,13 +628,13 @@ public static partial class McpServer
             if (action != "accept" || content?["approve"]?.GetValueKind() != JsonValueKind.True)
                 return ($"The user did not approve ({(action == "accept" ? "answered no" : action)}): nothing was done.", null);
             return (null, $"approved by the user through the client's form{(confirm is { Length: > 0 } ? " (confirm= is not used when the client can ask)" : "")}; " +
-                          LogApproval(workspace, "form", line, what));
+                          LogApproval(workspace, "form", line, what, look) + After(look));
         }
         if (!ChatApproval)
-            return ($"This would {what}. Nothing was done.\nCommand: concord {line}\n" +
+            return ($"This would {what}. Nothing was done.\n{Told(look)}Command: concord {line}\n" +
                     "This AI app cannot show Concord's question to the user, and Concord does not take a yes passed on through the " +
                     "chat. Tell the user what it would do and ask them to run it themselves: in a terminal (PowerShell) in " +
-                    $"Concord's folder, .\\concord.exe {string.Join(" ", cmd.Select(c => c.Length == 0 || c.Any(char.IsWhiteSpace) ? $"\"{c}\"" : c))}" +
+                    $"Concord's folder, .\\concord.exe {string.Join(" ", shown.Select(OneLine).Select(c => c.Length == 0 || c.Any(char.IsWhiteSpace) ? $"\"{c}\"" : c))}" +
                     " - or to do it in the Concord window. (A user who wants to answer in the chat instead can set " +
                     "CONCORD_APPROVE_IN_CHAT=1 in this AI app's settings for the Concord server.) confirm= is not taken.", null);
         var now = Now();
@@ -592,23 +644,23 @@ public static partial class McpServer
         else if (Tokens.TryGetValue(confirm, out var held) && held.Key == key && held.Until >= now)
         {
             if (Tokens.TryRemove(confirm, out _))
-                return (null, "approved with the one-time token the question printed; " + LogApproval(workspace, "token", line, what));
+                return (null, "approved with the one-time token the question printed; " + LogApproval(workspace, "token", line, what, held.Look) + After(held.Look));
             why = "that token was already used. ";
         }
         else why = Tokens.TryGetValue(confirm, out var other) && other.Key != key
             ? "that token was printed for another command or workspace. "
             : "confirm= takes only the token a refusal printed (unknown, used or expired: they last 10 minutes, once). ";
         var token = "ok-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(5)).ToLowerInvariant();
-        Tokens[token] = (key, now + TokenLife);
-        return ($"{why}This would {what}. Nothing was done.\nCommand: concord {line}\n" +
-                $"Ask the user this question in plain words. Only after they say yes, call again with exactly the same arguments and " +
+        Tokens[token] = (key, now + TokenLife, look);
+        return ($"{why}This would {what}. Nothing was done.\n{Told(look)}Command: concord {line}\n" +
+                $"Ask the user this question in plain words{(look.Count == 0 ? "" : ", with the old value, the new value and every WARNING")}. Only after they say yes, call again with exactly the same arguments and " +
                 $"confirm=\"{token}\" (valid 10 minutes, once, for this command and workspace only; the approval is logged).", null);
     }
 
     /// <summary>Appends one approval to &lt;workspace&gt;\ledger\approvals.jsonl (else %LOCALAPPDATA%\Concord\approvals.jsonl):
     /// when, how (form | token), the command, what it does. Its own file, not changes.jsonl: an approval is no change to the
     /// setup, and bisect / the session report rank every changes.jsonl entry as one. Returns where it was logged.</summary>
-    internal static string LogApproval(string? workspace, string how, string line, string what)
+    internal static string LogApproval(string? workspace, string how, string line, string what, List<string>? look = null)
     {
         var dir = workspace is { Length: > 0 } && Directory.Exists(workspace) ? Path.Combine(workspace, "ledger")
             : Path.Combine(Concord.Core.Util.UserFolders.LocalAppData(), "Concord");
@@ -619,6 +671,7 @@ public static partial class McpServer
             ["by"] = how == "form" ? "the user, through the client's form" : "the caller, with the one-time token the refusal printed",
             ["command"] = "concord " + line, ["what"] = what,
         };
+        if (look is { Count: > 0 }) entry["shown"] = new JsonArray([.. look.Select(l => (JsonNode)l)]);
         try
         {
             Directory.CreateDirectory(dir);

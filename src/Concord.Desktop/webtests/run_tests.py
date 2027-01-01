@@ -50,6 +50,7 @@ SUITES = {
     "nohcoff022": "scenario=normal&speed=20",
     "firstuse": "scenario=normal&speed=20",
     "window023": "scenario=normal&speed=20",
+    "falsefine": "scenario=normal&speed=20",
     "small024": "scenario=normal&speed=20",
     "small025": "scenario=normal&speed=20",
     "tools024": "scenario=normal&speed=20",

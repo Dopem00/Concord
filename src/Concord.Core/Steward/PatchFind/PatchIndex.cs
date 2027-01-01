@@ -109,14 +109,14 @@ public sealed class PatchIndex
     }
 
     /// <summary>What a profile has switched on, for applicability (no order is measured): plugins.txt's ticked plugins plus
-    /// the ones the game loads without it - the five base masters, and Skyrim.ccc's entries whose file is in Data. Plugins
+    /// the ones the game loads without it - its base masters, and Skyrim.ccc's entries whose file is in Data. Plugins
     /// only ignored mods provide are left out.</summary>
     public static HashSet<string> ActivePlugins(Profile profile)
     {
         var ignored = profile.IgnoredPlugins();
         var active = new HashSet<string>(profile.Plugins().Where(p => p.Active && !ignored.Contains(p.Name)).Select(p => p.Name),
             StringComparer.OrdinalIgnoreCase);
-        foreach (var m in Verify.HcCheck.BaseMasters) active.Add(m);
+        foreach (var m in Vfs.VirtualData.GameMasters(profile.Instance)) active.Add(m);
         var inst = profile.Instance;
         if (!string.IsNullOrEmpty(inst.GamePath) && Path.IsPathFullyQualified(inst.GamePath))
             foreach (var p in Vfs.VirtualData.ImplicitPlugins(inst))
@@ -164,7 +164,7 @@ public sealed class PatchIndex
         foreach (var dir in FindInstanceFolders(roots, notSearched))
         {
             string profileName;
-            HashSet<string> active;
+            HashSet<string> active, modsOn, left;
             Instance inst;
             try
             {
@@ -175,6 +175,10 @@ public sealed class PatchIndex
                 var profile = inst.Profile(profileName, isTarget ? targetIgnored : null);
                 // Applicability, not an order measured: implicit always-on masters count too.
                 active = ActivePlugins(profile);
+                // as Mod Organizer has them, whatever Concord's own ignore list says
+                modsOn = profile.ModList().Where(m => m is { Enabled: true, Separator: false }).Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var ignored = profile.IgnoredPlugins();
+                left = profile.Plugins().Where(p => p.Active && ignored.Contains(p.Name)).Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
             {
@@ -182,7 +186,7 @@ public sealed class PatchIndex
                 err.WriteLine($"Cannot read MO2 instance '{dir}': {ex.Message}; check its settings in MO2.");
                 continue;
             }
-            instances.Add(new ListInstance(Path.GetFileName(Norm(dir)), dir, inst.ModsDir, profileName, active));
+            instances.Add(new ListInstance(Path.GetFileName(Norm(dir)), dir, inst.ModsDir, profileName, active, modsOn, left));
         }
 
         var targetInst = instances.FirstOrDefault(i => string.Equals(Norm(i.Dir), Norm(target), StringComparison.OrdinalIgnoreCase));
@@ -219,10 +223,13 @@ public sealed class PatchIndex
                     if (masters.Length < 2) continue;
 
                     string file = Path.GetFileName(pl);
+                    // plugins.txt can keep the tick of a mod that is switched off: nothing of it loads all the same
+                    var modOn = inst.ModsOn.Contains(Path.GetFileName(modDir));
+                    var on = modOn && inst.Active.Contains(file);
                     var state = inst == targetInst
-                        ? (inst.Active.Contains(file) ? Where.Active : Where.Installed)
-                        : (inst.Active.Contains(file) ? Where.OtherListActive : Where.OtherListPresent);
-                    var f = new Found(file, inst.Name, Path.GetFileName(modDir), state, pl, masters);
+                        ? (on ? Where.Active : Where.Installed)
+                        : (on ? Where.OtherListActive : Where.OtherListPresent);
+                    var f = new Found(file, inst.Name, Path.GetFileName(modDir), state, pl, masters, modOn, modOn && inst.Left.Contains(file));
 
                     if (!seenPlugin.TryGetValue(file, out var lst)) seenPlugin[file] = lst = new List<Found>();
                     lst.Add(f);
@@ -308,6 +315,8 @@ public sealed class PatchIndex
 public enum Where { Active = 0, Installed = 1, OtherListActive = 2, OtherListPresent = 3 }
 /// <param name="FullPath">Kept so a verifier can reopen the candidate and read its RECORDS, not just its header.</param>
 /// <param name="Masters">The full declared master set — what applicability is decided from.</param>
-public sealed record Found(string Plugin, string Instance, string Mod, Where State, string FullPath, string[] Masters);
+/// <param name="ModOn">Its mod is switched on in that list's Mod Organizer.</param>
+/// <param name="Left">It loads in the game, and only Concord leaves it out (the ignore list).</param>
+public sealed record Found(string Plugin, string Instance, string Mod, Where State, string FullPath, string[] Masters, bool ModOn, bool Left);
 /// <summary>One MO2 instance as the sweep read it (SkySteward's <c>Instance</c>; renamed beside Concord's Mo2.Instance).</summary>
-public sealed record ListInstance(string Name, string Dir, string Mods, string Profile, HashSet<string> Active);
+public sealed record ListInstance(string Name, string Dir, string Mods, string Profile, HashSet<string> Active, HashSet<string> ModsOn, HashSet<string> Left);

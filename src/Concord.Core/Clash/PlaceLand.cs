@@ -25,9 +25,9 @@ internal sealed class PlaceLand(PlaceIndex index, PlaceFind find)
     private readonly Dictionary<(ulong, int, int, bool), int> _hidden = [];
     private readonly Dictionary<ulong, ulong> _landOf = [];
 
-    /// <summary>The game's five master files: what they hold is "the game", not a mod.</summary>
+    /// <summary>The game's five master files, and the sixth of Skyrim VR: what they hold is "the game", not a mod.</summary>
     private static readonly HashSet<string> GameFiles = new(StringComparer.OrdinalIgnoreCase)
-        { "Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm" };
+        { "Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm", "SkyrimVR.esm" };
 
     public bool IsGame(int plugin) => GameFiles.Contains(index.Plugins[plugin].Name);
 

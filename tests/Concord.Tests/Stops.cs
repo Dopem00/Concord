@@ -54,8 +54,17 @@ internal static class Stops
         finally { Directory.Delete(shot, true); }
     }
 
+    /// <summary>The path, if it lies inside a folder a test made for itself in TEMP. A test deletes nothing else.</summary>
+    public static string Own(string path)
+    {
+        var (full, temp) = (Path.GetFullPath(path), Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())) + Path.DirectorySeparatorChar);
+        if (!full.StartsWith(temp + "concord-", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException($"{full} is not in a folder of this test: nothing is deleted");
+        return full;
+    }
+
     private static void Empty(string folder)
     {
+        Own(folder);
         foreach (var d in Directory.GetDirectories(folder)) Directory.Delete(d, true);
         foreach (var f in Directory.GetFiles(folder)) File.Delete(f);
     }

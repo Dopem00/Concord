@@ -75,7 +75,7 @@ public sealed record FaceJournal(string Stamp, string ModDir, bool CreatedDir, b
 /// dedicated override mod ("Concord - FaceGen Fixes"). Reads the facegen rows hccheck stored and the virtual Data
 /// folder as it is now; never edits another mod's files (it only reads them) and writes only on apply, only inside the
 /// override folder, every write journalled with its backup for undo.</summary>
-public static class DarkFace
+public static partial class DarkFace
 {
     public const string DefaultModName = "Concord - FaceGen Fixes";
     public const string MeshDir = "meshes/actors/character/facegendata/facegeom/";

@@ -184,14 +184,14 @@ public static class MapLibrary
         string? KeySet(Provider p)
         {
             if (!p.Loose || !ConfigExts.Contains(Path.GetExtension(p.FullPath))) return null;
-            try { return "keys:" + Hashing.Lines(ConfigExtractor.Keys(Path.GetExtension(p.FullPath), File.ReadAllText(p.FullPath)).Select(k => k.Key).Order(StringComparer.Ordinal)); }
+            try { return "keys:" + Hashing.Lines(ConfigExtractor.Keys(Path.GetExtension(p.FullPath), File.ReadAllText(SkyrimNet.SnFiles.Openable(p.FullPath))).Select(k => k.Key).Order(StringComparer.Ordinal)); }
             catch (IOException) { return null; }
         }
 
         // 1. its own key files that another layer replaces
         foreach (var (rel, _, wins) in ctx.FilesByMod.GetValueOrDefault(mod) ?? [])
         {
-            if (wins || !Hashing.IsKeyFile(rel)) continue;
+            if (wins || !Hashing.IsKeyFile(rel) || SkyrimNet.SnFiles.IsClosed(rel)) continue;
             var provs = ctx.Data.Files[rel];
             var w = provs[^1];
             if (w.Layer.Equals(mod, StringComparison.OrdinalIgnoreCase)) continue; // its loose copy beats its own archive

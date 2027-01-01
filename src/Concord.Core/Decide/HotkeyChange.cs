@@ -61,7 +61,11 @@ public sealed class HotkeyChange
     /// <summary>Only for a file changed where it lies: the file, its copy from before, and the file as this change left it.</summary>
     public string? Target { get; set; }
     public string? Backup { get; set; }
+    public string? ShaBefore { get; set; }
     public string? ShaAfter { get; set; }
+    /// <summary>The file an undo found, and as the undo left it.</summary>
+    public string? UndoneFrom { get; set; }
+    public string? UndoneTo { get; set; }
     public string? Outcome { get; set; }
     public string? Kept { get; set; }
     public string? LedgerId { get; set; }
@@ -96,7 +100,7 @@ public sealed record HotkeyStale(string File, string Mod, List<string> Keys, boo
 /// hotkey mod is always the winning file of the other mods with the changed keys put in, so an update of that mod is taken
 /// over by making it again (Reapply), never kept hidden silently. A file of SkyrimNet in MO2's Overwrite wins over every mod:
 /// it is changed where it lies, by SnFiles' rules, with a copy kept first, and only the game has to be closed for it.</summary>
-public sealed class HotkeyChanges(HotkeyHomes homes, string modsDir, IReadOnlyList<string> modsLowToHigh, string stateDir, string backupsDir, string ledgerFile)
+public sealed partial class HotkeyChanges(HotkeyHomes homes, string modsDir, IReadOnlyList<string> modsLowToHigh, string stateDir, string backupsDir, string ledgerFile)
 {
     public const string ModName = "Concord - Hotkeys";
     private const StringComparison Oic = StringComparison.OrdinalIgnoreCase;
@@ -151,7 +155,7 @@ public sealed class HotkeyChanges(HotkeyHomes homes, string modsDir, IReadOnlyLi
     {
         if (!own && (at ?? homes.InPlace(rel)?.FullPath) is { } place)
         {
-            var there = File.Exists(place) ? File.ReadAllBytes(place) : null;
+            var there = File.Exists(place) ? SnFiles.Bytes(place) : null;
             var made = there == null ? [] : All().Where(c => c.Outcome == null && place.Equals(c.Target, Oic)).OrderBy(c => c.Id, StringComparer.Ordinal).ToList();
             return new(rel, place, there, null, null, null, made, true);
         }
@@ -159,21 +163,22 @@ public sealed class HotkeyChanges(HotkeyHomes homes, string modsDir, IReadOnlyLi
         var spelled = under is { Loose: true } && under.FullPath.Replace('\\', '/').EndsWith(rel, Oic) ? under.FullPath.Replace('\\', '/')[^rel.Length..]
             : homes.Spelled(rel);
         var target = Path.Combine(ModDir, spelled.Replace('/', Path.DirectorySeparatorChar));
-        var ours = File.Exists(target) ? File.ReadAllBytes(target) : null;
+        var ours = File.Exists(target) ? SnFiles.Bytes(target) : null;
         // the file taken out by hand = its changes are gone with it
         var active = ours == null ? [] : All().Where(c => c.Outcome == null && c.Target == null && c.File.Equals(rel, Oic)).OrderBy(c => c.Id, StringComparer.Ordinal).ToList();
-        return new(rel, target, ours, Files().FirstOrDefault(f => f.File.Equals(rel, Oic)), under, under is { Loose: true } ? File.ReadAllBytes(under.FullPath) : under == null ? homes.Seed(rel) : null, active);
+        return new(rel, target, ours, Files().FirstOrDefault(f => f.File.Equals(rel, Oic)), under, under is { Loose: true } ? SnFiles.Bytes(under.FullPath) : under == null ? homes.Seed(rel) : null, active);
     }
 
     private Now Look(HotkeyChange c) => Look(c.File, c.Target, c.Target == null);
 
     private static IEnumerable<(string Key, string Value)> Values(IEnumerable<HotkeyChange> changes) => changes.Select(c => (c.Key, c.Stored.ToString()));
 
-    /// <summary>The file under ours with the changes put in; the last one of a key counts.</summary>
-    private static byte[] Build(Now n, IEnumerable<(string Key, int Stored)> changes)
+    /// <summary>The file under ours with the changes put in; the last one of a key counts. They are on record already, all but
+    /// the one of the key fresh.</summary>
+    private static byte[] Build(Now n, IEnumerable<(string Key, int Stored)> changes, string? fresh = null)
     {
         var bytes = n.UnderBytes;
-        foreach (var g in changes.GroupBy(c => c.Key, StringComparer.OrdinalIgnoreCase)) bytes = HotkeyPatch.Set(n.Rel, bytes, g.Key, g.Last().Stored);
+        foreach (var g in changes.GroupBy(c => c.Key, StringComparer.OrdinalIgnoreCase)) bytes = HotkeyPatch.Set(n.Rel, bytes, g.Key, g.Last().Stored, known: !g.Key.Equals(fresh, Oic));
         return bytes ?? [];
     }
 
@@ -227,17 +232,19 @@ public sealed class HotkeyChanges(HotkeyHomes homes, string modsDir, IReadOnlyLi
             if (Hotkeys.ParseCode(there.Trim('\'')) == null) return No("The value in the file is no key number. " + SnFiles.Dashboard);
             p.Start = Sha(n.Ours);
         }
+        else if (Secret(n)) return No(SnFiles.HoldsSecret);
         if (n.Under is { Loose: false }) return No($"{r.Home.File} sits inside an archive. Concord does not change it.");
         if (n.ByHand && n.BaseNew) return No($"Both the mod's own {Path.GetFileName(n.Rel)} and Concord's copy have changed since. {HandAdvice(n)}");
         byte[] bytes;
         try
         {
-            bytes = n.ByHand || n.InPlace ? HotkeyPatch.Set(n.Rel, n.Ours, r.Home.Key, code) : Build(n, [.. n.Active.Select(c => (c.Key, c.Stored)), (r.Home.Key, code)]);
+            bytes = n.ByHand || n.InPlace ? HotkeyPatch.Set(n.Rel, n.Ours, r.Home.Key, code) : Build(n, [.. n.Active.Select(c => (c.Key, c.Stored)), (r.Home.Key, code)], r.Home.Key);
         }
         catch (InvalidOperationException e) { return No(e.Message + "."); }
         p.Base = n.ByHand ? ModName : n.Under?.Layer;
         p.OldValue = (n.Ours ?? n.UnderBytes) is { } old ? HotkeyPatch.Read(n.Rel, old, r.Home.Key) : null;
         p.NewValue = HotkeyPatch.Read(n.Rel, bytes, r.Home.Key);
+        if (SnFiles.Under(n.Rel) && !n.InPlace) p.Notes.Add(InAMod(n));
         if (n.ByHand) p.Notes.Add("This file was changed in the game or by hand since. Those changes stay.");
         if (n.BaseNew && !n.ByHand) p.Notes.Add($"{n.Under?.Layer ?? "The mod"} has a new version of this file. Concord starts from the new one and puts your key changes back in.");
         if (Partners(n.Rel, bytes, r.Home.Key) is { Count: > 0 } mods) p.Notes.Add($"It works together with {string.Join(" and ", mods)}. Concord leaves that alone.");
@@ -279,6 +286,7 @@ public sealed class HotkeyChanges(HotkeyHomes homes, string modsDir, IReadOnlyLi
         l.Add($"  {p.Key}: {p.OldValue ?? "(not set)"} -> {p.NewValue}");
         l.Add(p.InOverwrite ? "  the file lies in MO2's Overwrite folder and is changed there; Concord keeps a copy of it first"
             : $"  it goes into the mod '{ModName}'; no other mod's file is edited{(p.ModOn ? "" : ". That mod is not on in MO2 yet: turn it on afterwards")}");
+        if (p.InOverwrite || p.ModOn) l.Add("  the new key works from the next game start");
         l.AddRange(p.Notes.Select(n => "  note: " + n));
         return l;
     }
@@ -290,7 +298,7 @@ public sealed class HotkeyChanges(HotkeyHomes homes, string modsDir, IReadOnlyLi
         if (!p.Sha.Equals(previewedSha, Oic)) throw new InvalidOperationException("nothing written: something changed since the preview; look at the new preview and apply again");
         var n = Look(p.File!);
         if (n.InPlace != p.InOverwrite || n.InPlace && (n.Ours == null || Sha(n.Ours) != p.Start)) throw new InvalidOperationException("nothing written: the file changed since the preview; look at the new preview and apply again");
-        if (SnFiles.Under(n.Rel) && (SnFiles.IsClosed(n.Rel) || SnFiles.SecretIn(n.Ours) || SnFiles.SecretIn(bytes))) throw new InvalidOperationException("nothing written: " + SnFiles.HoldsSecret);
+        if (Secret(n) || SnFiles.Under(n.Rel) && SnFiles.SecretIn(bytes)) throw new InvalidOperationException("nothing written: " + SnFiles.HoldsSecret);
         var (stored, _) = Hotkeys.StoredCode(r.Home, p.From, p.To);
         var c = new HotkeyChange
         {
@@ -300,16 +308,16 @@ public sealed class HotkeyChanges(HotkeyHomes homes, string modsDir, IReadOnlyLi
         };
         if (n.InPlace)
         {
-            (c.Target, c.Backup, c.ShaAfter) = (n.Target, Path.Combine(backupsDir, c.Id, Path.GetFileName(n.Target)), Sha(bytes));
+            (c.Target, c.Backup, c.ShaBefore, c.ShaAfter) = (n.Target, Path.Combine(backupsDir, c.Id, Path.GetFileName(n.Target)), Sha(n.Ours!), Sha(bytes));
             Directory.CreateDirectory(Path.GetDirectoryName(c.Backup)!);
             AtomicFile.WriteAllBytes(c.Backup, n.Ours!);
         }
         // on record before the file is written, so a stop in between leaves nothing without an undo
         Save(c);
         try { Place(n, bytes, [(c.Key, c.Stored)]); }
-        catch
+        catch (Exception x)
         {
-            if (AsBefore(n.Target, n.Ours)) File.Delete(Path.Combine(SessionsDir, c.Id + ".json"));
+            if (x is WrittenMeanwhile || AsBefore(n.Target, n.Ours)) File.Delete(Path.Combine(SessionsDir, c.Id + ".json"));
             throw;
         }
         if (n.Ours == null)
@@ -326,10 +334,11 @@ public sealed class HotkeyChanges(HotkeyHomes homes, string modsDir, IReadOnlyLi
     /// <summary>Writes the file and reads it back from disk; a file that does not read back goes straight back to what it was.</summary>
     private static void Place(Now n, byte[] bytes, IEnumerable<(string Key, int Stored)> keys)
     {
+        if (!AsBefore(n.Target, n.Ours)) throw new WrittenMeanwhile(n.Target);
         Directory.CreateDirectory(Path.GetDirectoryName(n.Target)!);
         AtomicFile.WriteAllBytes(n.Target, bytes);
         var (back, why) = ReadBack(n.Target);
-        if (back != null && back.AsSpan().SequenceEqual(bytes) && keys.All(k => HotkeyPatch.Read(n.Rel, back, k.Key) is { } got && Hotkeys.ParseCode(got.Trim('\'')) == k.Stored)) return;
+        if (back != null && back.AsSpan().SequenceEqual(bytes) && keys.All(k => HotkeyPatch.Held(n.Rel, back, k.Key) is { } got && Hotkeys.ParseCode(got.Trim('\'')) == k.Stored)) return;
         if (n.Ours != null) AtomicFile.WriteAllBytes(n.Target, n.Ours); else File.Delete(n.Target);
         throw new InvalidOperationException($"nothing changed: {n.Target} {why}, so Concord put the old file back");
     }
@@ -348,13 +357,13 @@ public sealed class HotkeyChanges(HotkeyHomes homes, string modsDir, IReadOnlyLi
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    private void Remember(Now n, byte[]? ours, IEnumerable<HotkeyChange>? holds = null)
+    private void Remember(Now n, byte[]? ours, IEnumerable<HotkeyChange>? holds = null, bool oldBase = false)
     {
         var files = Files();
         var had = files.FirstOrDefault(f => f.File.Equals(n.Rel, Oic));
         files.RemoveAll(f => f.File.Equals(n.Rel, Oic));
         // a file changed in the game keeps the base it was made from
-        if (ours != null) files.Add(new HotkeyFile { File = n.Rel, Base = n.Under?.Layer, BaseSha = n.ByHand && had != null ? had.BaseSha : n.UnderBytes == null ? null : Sha(n.UnderBytes), Sha = Sha(ours), Mixed = n.ByHand, Holds = HotkeyFile.Held(Values(holds ?? [])) });
+        if (ours != null) files.Add(new HotkeyFile { File = n.Rel, Base = n.Under?.Layer, BaseSha = (n.ByHand || oldBase) && had != null ? had.BaseSha : n.UnderBytes == null ? null : Sha(n.UnderBytes), Sha = Sha(ours), Mixed = n.ByHand, Holds = HotkeyFile.Held(Values(holds ?? [])) });
         Json.Write(FilesFile, files);
         damaged = false;
     }
@@ -389,31 +398,40 @@ public sealed class HotkeyChanges(HotkeyHomes homes, string modsDir, IReadOnlyLi
         if (c.Outcome != null) return (false, $"it was {c.Outcome} already", false);
         var n = Look(c);
         if (n.Ours == null) return (false, $"{n.Target} is gone (moved or removed by hand)", false);
-        if (SnFiles.Under(n.Rel) && (SnFiles.SecretIn(n.Ours) || !n.InPlace && SnFiles.SecretIn(n.UnderBytes)))
+        if (Secret(n))
             return (false, "the file holds a password or a key by now, and Concord does not copy it. Change the key back in SkyrimNet's dashboard", false);
         if (n.Active.LastOrDefault(x => x.Key.Equals(c.Key, Oic)) is { } later && later.Id != c.Id) return (false, $"the same key was changed again later: undo {later.Id} first", false);
         if (Exact(n, c)) return (true, "the file from before comes back", false);
-        var value = HotkeyPatch.Read(n.Rel, n.Ours, c.Key);
-        if (value == null || Hotkeys.ParseCode(value.Trim('\'')) != c.Stored) return (false, $"the key was changed again since, in the game or by hand (now {value ?? "gone"})", false);
+        if (HotkeyPatch.Held(n.Rel, n.Ours, c.Key) is not { } value || Hotkeys.ParseCode(value.Trim('\'')) != c.Stored)
+            return (false, $"the key was changed again since, in the game or by hand (now {HotkeyPatch.Read(n.Rel, n.Ours, c.Key) ?? "gone"})", false);
         if ((n.ByHand || n.InPlace) && c.StoredBefore == null) return (false, "the file was changed in the game or by hand since, and Concord does not know the old value", false);
         var last = !n.InPlace && !n.ByHand && n.Active.Count == 1 && Directory.EnumerateFiles(ModDir, "*", SearchOption.AllDirectories)
             .All(f => f.Equals(n.Target, Oic) || Path.GetFileName(f).Equals("meta.ini", Oic));
         return (true, last ? $"the last change: the mod '{ModName}' goes too" : "the old key comes back", last);
     }
 
-    /// <summary>A file changed where it lies, still as Concord left it: its copy from before is put back byte for byte.</summary>
-    private static bool Exact(Now n, HotkeyChange c) => n.InPlace && c.Backup != null && File.Exists(c.Backup) && Sha(n.Ours!) == c.ShaAfter;
+    /// <summary>A file changed where it lies, still as Concord left it: its copy from before is put back byte for byte, when the copy is still whole.</summary>
+    private static bool Exact(Now n, HotkeyChange c)
+    {
+        if (!n.InPlace || c.Backup == null || !File.Exists(c.Backup) || Sha(n.Ours!) != c.ShaAfter) return false;
+        try { return Sha(File.ReadAllBytes(c.Backup)) is var there && (c.ShaBefore == null || there == c.ShaBefore); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
 
-    public HotkeyChange Undo(string id, ISet<string> running, string source, DateTime now)
+    /// <summary>changed = the player's yes to a file that something else wrote since (ChangedSince).</summary>
+    public HotkeyChange Undo(string id, ISet<string> running, string source, DateTime now, string? changed = null)
     {
         var c = All().FirstOrDefault(x => x.Id.Equals(id, Oic)) ?? throw new InvalidOperationException($"no hotkey change {id} in this workspace ('concord hotkeys changes' lists them)");
         RefuseToStart(running, source, "undone", c.Target != null);
         var (ok, why, last) = Undoable(c);
         if (!ok) throw new InvalidOperationException($"hotkey change {c.Id} cannot be undone: {why}");
         var n = Look(c);
+        SnSince.Ask(ChangedSince(n, c), changed, n.Rel, "key", $"concord hotkeys undo {c.Id} --apply");
         var kept = n.InPlace ? Path.Combine(backupsDir, c.Id, "undone") : Path.Combine(backupsDir, c.Id);
         Directory.CreateDirectory(kept);
         var rest = n.Active.Where(x => x.Id != c.Id).Select(x => (x.Key, x.Stored)).ToList();
+        // the mod under Concord's copy of a SkyrimNet file has a new version: only this one key goes back, the rest waits for the reapply
+        var alone = n.BaseNew && SnFiles.Under(n.Rel) && c.StoredBefore != null;
         string file;
         if (last)
         {
@@ -424,10 +442,11 @@ public sealed class HotkeyChanges(HotkeyHomes homes, string modsDir, IReadOnlyLi
         }
         else if (n.InPlace)
         {
-            var bytes = Exact(n, c) ? File.ReadAllBytes(c.Backup!) : HotkeyPatch.Set(n.Rel, n.Ours, c.Key, c.StoredBefore!.Value);
+            var bytes = Exact(n, c) ? File.ReadAllBytes(c.Backup!) : HotkeyPatch.Set(n.Rel, n.Ours, c.Key, c.StoredBefore!.Value, known: true);
             c.Kept = Path.Combine(kept, Path.GetFileName(n.Target));
             AtomicFile.WriteAllBytes(c.Kept, n.Ours!);
             Place(n, bytes, []);
+            (c.UndoneFrom, c.UndoneTo) = (Sha(n.Ours!), Sha(bytes));
             file = n.Target;
         }
         else if (!n.ByHand && rest.Count == 0)
@@ -441,14 +460,14 @@ public sealed class HotkeyChanges(HotkeyHomes homes, string modsDir, IReadOnlyLi
         {
             var before = n.Active.LastOrDefault(x => x.Id != c.Id && x.Key.Equals(c.Key, Oic))?.Stored ?? c.StoredBefore;
             byte[] bytes;
-            if (n.ByHand) bytes = HotkeyPatch.Set(n.Rel, n.Ours, c.Key, before!.Value);
+            if (n.ByHand || alone) bytes = HotkeyPatch.Set(n.Rel, n.Ours, c.Key, before!.Value, known: true);
             else
                 try { bytes = Build(n, rest); }
                 catch (InvalidOperationException e) { throw new InvalidOperationException($"nothing undone: another key change in the same file no longer fits the mod's new version ({e.Message}); undo that one first"); }
             c.Kept = Path.Combine(kept, Path.GetFileName(n.Target));
             File.Copy(n.Target, c.Kept, true);
-            Place(n, bytes, n.ByHand ? [(c.Key, before!.Value)] : rest.GroupBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Select(g => (g.Key, g.Last().Stored)));
-            Remember(n, bytes, n.Active.Where(x => x.Id != c.Id));
+            Place(n, bytes, n.ByHand || alone ? [(c.Key, before!.Value)] : rest.GroupBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Select(g => (g.Key, g.Last().Stored)));
+            Remember(n, bytes, n.Active.Where(x => x.Id != c.Id), alone);
             file = n.Target;
         }
         var e2 = Ledger.Make("revert", $"undo hotkey change {c.Id}: {c.Mod}: {c.Label} back from {c.ToName} to {c.FromName}{(last ? $"; the mod '{ModName}' moved out of MO2's mods" : "")}",

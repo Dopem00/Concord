@@ -32,7 +32,7 @@ public static partial class Program
         PlaceAnswer a;
         if (crash)
         {
-            var folder = o.GetValueOrDefault("dir") ?? Path.Combine(GameLogs.DefaultMyGames(), "SKSE");
+            var folder = o.GetValueOrDefault("dir") ?? Path.Combine(GameLogs.DefaultMyGames(profile.Instance), "SKSE");
             var file = Named("crash") is { } n ? File.Exists(n) ? n : Path.Combine(folder, n) : CrashLogs.Files(folder).LastOrDefault();
             if (file == null) return Fail($"no crash log in {folder}");
             if (!File.Exists(file)) return Fail($"no such crash log: {file}");

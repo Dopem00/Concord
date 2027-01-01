@@ -351,22 +351,23 @@ public static partial class Program
         {
             // a bug: the message and where, on screen; the whole report in a file to attach to an issue
             var report = Path.Combine(Path.GetDirectoryName(LastWorkspaceFile)!, "last-error.txt");
+            var typed = Concord.Core.Extract.Secrets.Typed(args);
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(report)!);
-                Concord.Core.Util.AtomicFile.WriteAllText(report, Concord.Core.Verify.HelpText.Anonymize($"concord {string.Join(" ", args)}\n{DateTime.Now:s}\n\n{e}"));
+                Concord.Core.Util.AtomicFile.WriteAllText(report, Concord.Core.Verify.HelpText.Anonymize($"concord {Concord.Core.Extract.Secrets.ReportArgs(args)}\n{DateTime.Now:s}\n\n{Concord.Core.Extract.Secrets.HideTyped(e.ToString(), typed)}"));
             }
             catch (IOException) { report = "(could not be written)"; }
             var at = e.StackTrace?.Split('\n').FirstOrDefault(l => l.Contains(".cs:"))?.Trim();
-            return Fail($"{e.GetType().Name}: {e.Message}{(at != null ? $"\n  {at}" : "")}\n  this is a bug in Concord; the full report: {report}");
+            return Fail($"{e.GetType().Name}: {Concord.Core.Extract.Secrets.HideTyped(e.Message, typed)}{(at != null ? $"\n  {at}" : "")}\n  this is a bug in Concord; the full report: {report}");
         }
     }
 
-    /// <summary>MO2's gameName of Skyrim VR (with its folder check's "other-game" verdict, the one other edition init lets in).</summary>
+    /// <summary>MO2's gameName of Skyrim VR: init lets it in and says what it reads there.</summary>
     internal static bool IsSkyrimVr(string? game) => game?.Trim().Equals("Skyrim VR", StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>The words for a file Windows refused (IOException, UnauthorizedAccessException).</summary>
-    internal static string WindowsRefused(Exception e) => ReadOnlyFile(e) is { } file
+    internal static string WindowsRefused(Exception e) => e.Message == Concord.Core.SkyrimNet.SnFiles.Closed ? e.Message : ReadOnlyFile(e) is { } file
         ? $"nothing was written: {file} is marked read-only. Right-click the file, open Properties, take the tick off \"Read-only\" and try again."
         : $"Windows refused: {e.Message.Trim().TrimEnd('.')}. Nothing is wrong with Concord; close the program holding the file or pick another folder.";
 
@@ -399,7 +400,7 @@ public static partial class Program
         "profile", "progress", "quest", "repo", "risky-active", "risky-storage-mb", "risky-suspended", "session", "since", "size", "skse-logs",
         "source", "symptom", "tier", "to", "top", "code", "sev", "goals", "world", "prior", "reports", "voxel", "strings", "until", "wait", "what", "when", "why", "with", "key", "value", "workspace", "year",
         // redo add; release check / art / package
-        "change", "how", "stock", "stock-sha", "email", "name", "title", "subtitle", "line", "font", "pdb", "version", "docs", "folder",
+        "change", "changed", "how", "stock", "stock-sha", "email", "name", "title", "subtitle", "line", "font", "pdb", "version", "docs", "folder",
         // setup --mode / --apps; instances --picked; connect --part / --plugin
         "mode", "apps", "picked", "part", "plugin",
         // devbench status / run
@@ -473,6 +474,9 @@ public static partial class Program
                               "                 13 rolled back, 14 needs --update, 15 unreadable\n" +
                               "  tools get NAME [--dry-run] [--update] [--offline] [--json]   download the tool's own release from Concord's fixed list (now: housecarl),\n" +
                               "                 check its size and SHA-256, then install it as above; --dry-run says what, from where, to where. Exit: as above, 16 failed, 17 offline\n" +
+                              "  tools newer [--online] [--offline] [--json]   is there a newer version of a program Concord installed (housecarl, wham)? --online asks GitHub now\n" +
+                              "  tools update NAME [--dry-run] [--offline] [--json] | back NAME [--dry-run] [--json]   get the newer version: it is started once before it takes over,\n" +
+                              "                 and the old one stays when it does not start | go back to the version before\n" +
                               "  perf [status [--json]] | explain | on [--until-exit] [--elevated] | off | watch [--until-exit] [--elevated] [--wait MIN]\n" +
                               "      | ab --log FILE [--arm A|B] [--note TEXT]   [--game NAME] [--every S] [--helpers FILE]   performance mode: while the game runs\n" +
                               "                 it gets the fast cores + High priority, the helpers in perf-helpers.json the slow cores; put back when it exits\n" +
@@ -486,14 +490,14 @@ public static partial class Program
                               "      worst first, with command, safety and undo (a note older than N days, default 7, is stale); fix runs only a fix's read, preview or copy - a write is refused with its exact apply command\n" +
                               "  inventory | deps | extract [--force] [--offline] | records [--force] | status [--json]\n" +
                               "      extract --force looks through every mod folder and reads every mod again (for example after you changed mods from Linux)\n" +
-                              "  which PATH... | which --under PREFIX [--out FILE]\n" +
+                              "  which PATH... | which --under PREFIX [--mod MOD] [--out FILE]   (--mod: only the files this mod has)\n" +
                               "  which --conflicts [--under PREFIX] [--mod MOD] [--budget MB] [--out FILE]   paths whose copies differ (identical copies are no conflict)\n" +
                               "  settings find NAME [--source gameini|config|mcmhelper|skyui|storageutil|gmst|glob] [--exact] [--all-json] [--my-games DIR] [--limit N]\n" +
                               "      one name across game INIs, mod configs, MCM Helper, SkyUI menus, StorageUtil JSON, GMST / GLOB: effective value + the file that wins\n" +
                               "  settings set NAME VALUE [--source S] [--file PATH] [--mod MOD] [--into FOLDER]   STAGES a patch mod (staging\\settings-set) with a before/after diff\n" +
                               "  settings page [--json]   every setting of every mod: its value, where it lives, how it can be changed (state\\settings-page.json)\n" +
-                              "  settings change ID --value V [--apply] [--json]   change one setting with the game closed: a preview, then --apply (mod 'Concord - Settings')\n" +
-                              "  settings changes [--json] | settings undo ID [--apply] | settings reapply [--apply] [--json]   the changes, their undo, and again after an update\n" +
+                              "  settings change ID --value V [--apply] [--json]   change one setting with the game closed: a preview, then --apply (mod 'Concord - Settings'; a key: --value F7)\n" +
+                              "  settings changes [--json] | settings undo ID [--apply] [--changed CODE] | settings reapply [--apply] [--json]   the changes, their undo, and again after an update\n" +
                               "  settings export [--out FILE] | settings compare --file FILE [--json]   your settings as one file; your settings next to someone else's\n" +
                               "  refs NAME [--kind script|event|key|plugin|form] [--limit MB]   who references a script, mod event, settings key, plugin or form\n" +
                               "  clashes [read] --mod \"A;B\" [--name RECORD] [--filter look|wanted|harmless|wins|TYPE] [--limit N] [--force] [--json]   which records of a mod another plugin changes, and what it loses (plugins only: what SkyPatcher or SPID change in the game is not seen)\n" +
@@ -525,7 +529,7 @@ public static partial class Program
                               "  xfix relevel --opt-in-relevel [--plugins A;B] --out PATCH.esp [--dry-run] [--esl] [--json]   OPT-IN: write the Relevel Gear plan as a new override plugin (without --out: preview only)\n" +
                               "  xfix write stacked|keywords|gear|zrange|udr|relevel [--opt-in-relevel] [--apply] [--json]   preview, then --apply: the patch in a NEW mod folder (MO2 and the game closed), read back, ledger, undo id\n" +
                               "  xfix changes [--json] | xfix undo ID [--all] [--apply]   the patches xfix write made, and their undo (the folder moves into backups; --all: no earlier write comes back)\n" +
-                              "  patches status [--json]   the patches Concord wrote (xfix write, clashes fix, link repairs, cleaned copies): right, source changed, no longer needed, changed by you or loads too early\n" +
+                              "  patches status [--json]   the patches Concord wrote (xfix write, clashes fix, link repairs, cleaned copies, dark face files, recipe lines, plugin updates): right, source changed, no longer needed, changed by you or loads too early\n" +
                               "  patches refresh [--run-xedit] [--apply] [--json]   preview, then --apply: writes the outdated ones again, all or none (MO2 and the game closed) | patches changes [--json] | patches undo ID [--apply]\n" +
                               "  pex SCRIPT... [--calls REGEX]\n" +
                               "  ignore [add|remove MOD...]   mods every analysis treats as disabled\n" +
@@ -547,7 +551,7 @@ public static partial class Program
                               "  hotkeys --verdict here|companion|in-game|fixed|unsure | --find MOD or KEY | --free [--json]   how each key can be changed, and why\n" +
                               "  hotkeys set SETTING --key NAME | --code N [--apply] [--json]   change one key: a preview, then --apply writes it into the mod\n" +
                               "                        \"Concord - Hotkeys\" (MO2 and the game closed; only keys whose file the game reads again)\n" +
-                              "  hotkeys changes [--json] | hotkeys undo ID [--apply] | hotkeys reapply [--apply] [--json]   the keys changed, their undo,\n" +
+                              "  hotkeys changes [--json] | hotkeys undo ID [--apply] [--changed CODE] | hotkeys reapply [--apply] [--json]   the keys changed, their undo,\n" +
                               "                        and the same keys in the new file after a mod's update\n" +
                               "  keys FILE             one config file's keys, values and comments (INI, TOML, YAML, JSON)\n" +
                               "  deliver build | install-test | install --to NEW_PROFILE [--resync] | verify   delivery (S7), installed only into a new profile\n" +
@@ -650,7 +654,8 @@ public static partial class Program
                               "  wontstart off --plugin NAME | --needs MASTER  [--apply --sha CODE] [--json]   untick a plugin (or all that needs MASTER) with every\n" +
                               "                 plugin that needs it, as one change (a preview without --apply; undo: mo2 undo ID --apply)\n" +
                               "  launch-check [--save NAME] [--lock FILE] [--floor N]   before a launch: game / MO2 running, ticked plugins vs the floor, the MO2 lock,\n" +
-                              "                 stale SEQ files; with a save: the plugins it lists that this profile lacks (the missing-content box), its number and place\n" +
+                              "                 stale SEQ files, what 'wontstart' finds in the files (masters, SKSE, Address Library); NOT SURE = Concord could not look;\n" +
+                              "                 with a save: the plugins it lists that this profile lacks (the missing-content box), its number and place\n" +
                               "  mo2 begin --reason TEXT [--holder WHO] [--lock FILE] [--floor N] | check | end [--accept] | rollback [--accept] | status   around an MO2 write:\n" +
                               "                 lock + backup of modlist / plugins / loadorder, what changed, ticked-count drop, ledger entry, restore (MO2 closed)\n" +
                               "  mo2 set --mod NAME | --plugin NAME  --on | --off | --before OTHER | --after OTHER  [--apply] [--json]   turn a mod / plugin\n" +
@@ -1009,14 +1014,14 @@ public static partial class Program
         // with the known instances, so a mods folder kept outside its instance still names it (as instances --check does)
         var check = FolderCheck.Check(instPath, InstanceHints.Find(program: AppContext.BaseDirectory).Instances.Select(i => i.Path).ToList());
         if (check.DroppedFile != null && check.Verdict == "ok") instPath = check.Use!;
-        else if (check.Verdict is not "ok" && !(check.Verdict == "other-game" && IsSkyrimVr(check.Game)))
+        else if (check.Verdict != "ok")
             return Fail($"--instance {instPath}: {check.Message}" +
                         (check.Use != null && check.UseVerdict == "ok" ? $" (concord init --instance \"{check.Use}\")" : ""));
-        // Skyrim VR reads SE's plugins and most of its mods, so it is let in, said plainly; Skyrim LE (MO2's "Skyrim"),
-        // whose plugins and SKSE differ, is refused above with the folder check's words (review 22 Dec, C45)
-        if (check.Verdict == "other-game")
-            Console.WriteLine($"warning:   this MO2 is set up for {check.Game}; Concord is made for Skyrim Special Edition / AE - its VR-only " +
-                              "plugins, SKSE VR DLLs and the game's VR INIs are not checked, so treat what it says about them as unverified");
+        // Skyrim LE (MO2's "Skyrim"), whose plugins and SKSE differ, is refused above with the folder check's words (review 22 Dec, C45)
+        if (IsSkyrimVr(check.Game))
+            Console.WriteLine($"note:      this MO2 is set up for {check.Game}. Concord reads its plugins, SkyrimVR.ini, SKSEVR and its plugins, the VR Address Library " +
+                              "and its logs; changing settings in the running game (Concord Companion) does not work on VR. " +
+                              "VR is new in Concord and hardly tried on real lists, so look twice at what it says about yours");
         var inst = new Instance(instPath);
         var profile = o.GetValueOrDefault("profile") ?? inst.SelectedProfile;
         inst.Profile(profile); // validates
@@ -1218,7 +1223,7 @@ public static partial class Program
     /// extract; `concord loot` runs it alone.</summary>
     private static Concord.Core.Deps.LootReport RunLootCheck(Workspace ws, Instance inst, VirtualData vdata, DependencyGraph g, RunLog log)
     {
-        var r = Concord.Core.Deps.Loot.Check(Concord.Core.Deps.Loot.DefaultMasterlist(), inst, vdata, g.Plugins, Path.Combine(ws.CacheDir, "crc32.json"));
+        var r = Concord.Core.Deps.Loot.Check(Concord.Core.Deps.Loot.DefaultMasterlist(inst), inst, vdata, g.Plugins, Path.Combine(ws.CacheDir, "crc32.json"));
         Json.Write(Path.Combine(ws.StateDir, "loot.json"), r);
         // LOOT's own fix suggestions (a message or requirement that links a page) as known fixes, named first
         var fixes = Concord.Core.Verify.KnownFixes.FromLoot(r);
@@ -1314,15 +1319,15 @@ public static partial class Program
     {
         var inst = new Instance(ws.Config.Instance);
         var ctx = LoadWithoutRecords(ws, inst, new RunLog { Quiet = true });
-        var folder = Path.Combine(o.GetValueOrDefault("my-games") ?? Concord.Core.Verify.GameLogs.DefaultMyGames(), "Logs", "Script");
+        var folder = Path.Combine(o.GetValueOrDefault("my-games") ?? Concord.Core.Verify.GameLogs.DefaultMyGames(inst), "Logs", "Script");
         var pick = o.GetValueOrDefault("log") ?? "0";
         var file = int.TryParse(pick, out var n) ? Path.Combine(folder, $"Papyrus.{n}.log") : pick;
-        if (!File.Exists(file)) return Fail($"no Papyrus log at {file} (enable bEnableLogging under [Papyrus] in Skyrim.ini, play once)");
+        if (!File.Exists(file)) return Fail($"no Papyrus log at {file} (enable bEnableLogging under [Papyrus] in {inst.MainIni}, play once)");
         var r = Concord.Core.Verify.PapyrusTriage.Read(file, script => ctx.Data.Winner($"scripts/{script.ToLowerInvariant()}.pex")?.Layer is { } l &&
                                                                        l != VirtualData.GameLayer ? l : null);
         if (Concord.Core.Mo2.Sessions.Note(inst.Path, ws.Config.Profile, file, "This Papyrus log") is { } other) r.Notes.Insert(0, other);
         // MO2's session logs are only in the instance that started the game; the SKSE log tells another instance's run
-        else if (pick == "0" && Concord.Core.Verify.Verifier.ForeignSession(Concord.Core.Verify.GameLogs.Read(o.GetValueOrDefault("my-games")).SkseDlls, ctx.Data) is { } foreign)
+        else if (pick == "0" && Concord.Core.Verify.Verifier.ForeignSession(Concord.Core.Verify.GameLogs.Read(MyGames(o, inst), vr: inst.IsVr).SkseDlls, ctx.Data) is { } foreign)
             r.Notes.Insert(0, "This Papyrus log comes from a game session of another list: " + foreign);
         Json.Write(Concord.Core.Verify.PapyrusTriage.FileFor(ws), r);
         // known fixes first: an error family a published fix mod is made for (rules\knownfixes.json "papyrus" patterns)
@@ -1351,7 +1356,7 @@ public static partial class Program
                 : Fail($"no co-save (.skse) in {folder} - save once with SKSE running", Directory.Exists(folder) && Directory.EnumerateFiles(folder, "*.ess").Any() ? ErrorKeys.NoCoSave : ErrorKeys.NoSaves);
         var r = Concord.Core.Verify.CoSave.Read(file);
         var vdata = VirtualData.Build(profile, new RunLog { Quiet = true });
-        var (runtime, skse) = Concord.Core.Deps.SkseDlls.Versions(inst);
+        var (runtime, skse) = Concord.Core.Deps.SkseDlls.Versions(profile);
         var dlls = vdata.Files.Where(kv => kv.Key.StartsWith("skse/plugins/", StringComparison.Ordinal) && kv.Key.EndsWith(".dll", StringComparison.Ordinal) &&
                                            kv.Key.Count(c => c == '/') == 2 && kv.Value.Count > 0 && kv.Value[^1].Loose)
             .Select(kv => (Path.GetFileName(kv.Key), kv.Value[^1].FullPath)).ToList();
@@ -1964,7 +1969,7 @@ public static partial class Program
                 .Where(s => all || Concord.Core.Extract.SksePluginExtractor.IsUiString(s))
                 .Where(s => filter == null || s.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
             Console.WriteLine($"== {d.Rel}: {strings.Count} {(all ? "strings" : "UI-like strings")}{(filter != null ? $" containing '{filter}'" : "")} (file order)");
-            foreach (var s in strings.Take(limit)) Console.WriteLine("  " + s);
+            foreach (var s in strings.Take(limit)) Console.WriteLine("  " + Concord.Core.Extract.Secrets.HideShapes(s));
             if (strings.Count > limit) Console.WriteLine($"  ... +{strings.Count - limit} more (--limit N or --filter TEXT)");
         }
         return 0;
@@ -1988,7 +1993,7 @@ public static partial class Program
         using (var meter = log.Part("reading the mods' menus from their catalogs", recs.Count, "mods"))
             Parallel.For(0, recs.Count, i =>
             {
-                read[i] = Json.ReadOnly<Concord.Core.Extract.ModCatalog>(
+                read[i] = Concord.Core.Extract.ModCatalog.Stored(
                     Path.Combine(ws.CatalogDir, recs[i].Name, recs[i].EffectiveFingerprint + ".json"), nameof(Concord.Core.Extract.ModCatalog.McmMenus));
                 meter.Tick();
             });
@@ -2163,15 +2168,15 @@ public static partial class Program
             Out(Concord.Core.SkyrimNet.SnWorldCheck.Summary(wc));
             if (!all) return 0;
         }
-        var log = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs"));
-        if (log == null) Out($"no SkyrimNet.log in {o.GetValueOrDefault("skse-logs") ?? Concord.Core.SkyrimNet.SnLog.DefaultFolder()}: live registries and render evidence unavailable (start the game once)");
+        var log = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs") ?? Concord.Core.SkyrimNet.SnLog.DefaultFolder(InstanceOrNull(ws)));
+        if (log == null) Out($"no SkyrimNet.log in {o.GetValueOrDefault("skse-logs") ?? Concord.Core.SkyrimNet.SnLog.DefaultFolder(InstanceOrNull(ws))}: live registries and render evidence unavailable (start the game once)");
         else if (log.BuildWarning is { } newer) Out("NOTE: " + newer);
         // static SkyrimNetApi.RegisterDecorator calls in the mods' compiled scripts (extraction)
         var regs = ctx.Catalogs.SelectMany(kv => kv.Value.SkyrimNet.RuntimeRegistrations
                 .Where(x => x.Kind.Equals("RegisterDecorator", StringComparison.OrdinalIgnoreCase) && !x.Name.StartsWith('<'))
                 .Select(x => new Concord.Core.SkyrimNet.SnStaticDecorator(x.Name, kv.Key, x.Script))).ToList();
         // Papyrus.0.log sits beside the SKSE log folder's parent (My Games\Skyrim Special Edition\Logs\Script)
-        var papyrusSpan = Concord.Core.Verify.GameLogs.PapyrusSpan(o.GetValueOrDefault("skse-logs") is { } sl ? Path.GetDirectoryName(sl.TrimEnd('\\', '/')) : null);
+        var papyrusSpan = Concord.Core.Verify.GameLogs.PapyrusSpan(o.GetValueOrDefault("skse-logs") is { } sl ? Path.GetDirectoryName(sl.TrimEnd('\\', '/')) : Concord.Core.Verify.GameLogs.DefaultMyGames(InstanceOrNull(ws)));
         var pr = Concord.Core.SkyrimNet.SnPromptAudit.Run(st, log, regs, papyrusSpan);
         if (action == "prompts" || all)
         {
@@ -2295,10 +2300,11 @@ public static partial class Program
     {
         if (a.Count != 1) return Fail("usage: concord keys FILE");
         if (!File.Exists(a[0])) return Fail($"no such file: {a[0]}");
+        if (Concord.Core.SkyrimNet.SnFiles.PathProblem(a[0]) is { } closed) return Fail(closed);
         foreach (var k in Concord.Core.Extract.ConfigExtractor.Keys(Path.GetExtension(a[0]), Concord.Core.Extract.ExtractContext.ReadText(a[0])))
         {
             Console.WriteLine($"{k.Key} = {k.Value}");
-            if (k.Help != null) Console.WriteLine("    # " + k.Help.Replace("\n", "\n    # "));
+            if (k.Help != null) Console.WriteLine("    # " + (Concord.Core.SkyrimNet.SnFiles.SecretIn(k.Help) ? Concord.Core.Extract.ConfigExtractor.SecretValue : k.Help).Replace("\n", "\n    # "));
         }
         return 0;
     }
@@ -2365,7 +2371,7 @@ public static partial class Program
     {
         if (a.Count == 0) return Fail("usage: concord decide auto [MOD...] [--dry-run] | queue MOD...|--all | answer FILE [--dry-run] | status | check FILE | put FILE | show MOD");
         var sheetDir = Path.Combine(ws.StateDir, "sheets");
-        Concord.Core.Decide.SheetFile? Sheet(string mod) => Json.Read<Concord.Core.Decide.SheetFile>(Path.Combine(sheetDir, mod + ".json"));
+        Concord.Core.Decide.SheetFile? Sheet(string mod) => Concord.Core.Decide.Sheets.Stored(Path.Combine(sheetDir, mod + ".json"));
         Concord.Core.Decide.SettingDecisionFile? Decisions(string mod) => Json.Read<Concord.Core.Decide.SettingDecisionFile>(
             Concord.Core.Decide.SettingDecisions.FileFor(ws, mod));
         switch (a[0])
@@ -2377,7 +2383,7 @@ public static partial class Program
                 if (!Directory.Exists(sheetDir)) return Fail("no sheets - run 'concord sheet' first");
                 if (a.Count < 2 && !all) return Fail("usage: concord decide queue MOD... | --all");
                 var qctx = Concord.Core.Map.MapContext.Load(ws, new Instance(ws.Config.Instance), new RunLog { Quiet = true });
-                var sheets = Directory.GetFiles(sheetDir, "*.json").Select(Json.Read<Concord.Core.Decide.SheetFile>).OfType<Concord.Core.Decide.SheetFile>()
+                var sheets = Directory.GetFiles(sheetDir, "*.json").Select(Concord.Core.Decide.Sheets.Stored).OfType<Concord.Core.Decide.SheetFile>()
                     .Where(s => qctx.Inventory.ModsByName.ContainsKey(s.Mod)).ToList();
                 var answers = Concord.Core.Decide.Questions.Answers(ws);
                 var jobIds = Concord.Core.Map.Rules.Jobs(ws).Select(j => j.Id).ToHashSet();
@@ -2471,10 +2477,11 @@ public static partial class Program
                     var existing = Decisions(sheet.Mod);
                     if (Concord.Core.Decide.DecideQueues.Hash(Concord.Core.Decide.DecideQueues.Undecided(sheet, existing, answers, jobIds)) != q.Hash)
                     { Console.WriteLine($"ERROR   {who}: its settings or decisions changed since queue {q.Hash} was built - run 'concord decide queue \"{sheet.Mod}\"' again"); return 1; }
+                    var before = Concord.Core.Decide.SettingDecisions.Stored(existing);
                     var (file, fromLines, fromRest, aerr) = Concord.Core.Decide.DecideQueues.Apply(q, sheet, existing, rest, lines);
                     foreach (var e in aerr.Take(40)) Console.WriteLine($"ERROR   {who}: {e}");
                     if (aerr.Count > 0) { Console.WriteLine($"{who}: NOT stored ({aerr.Count} errors)"); return 1; }
-                    var (errors, warnings, undecided) = Concord.Core.Decide.SettingDecisions.Check(sheet, file, answers, jobIds);
+                    var (errors, warnings, undecided) = Concord.Core.Decide.SettingDecisions.Check(sheet, file, answers, jobIds, before);
                     foreach (var e in errors.Take(40)) Console.WriteLine($"ERROR   {who}: {e}");
                     foreach (var w in warnings.Take(20)) Console.WriteLine($"warning {who}: {w}");
                     if (warnings.Count > 20) Console.WriteLine($"warning {who}: ... {warnings.Count - 20} more");
@@ -2499,7 +2506,7 @@ public static partial class Program
                 // (B14), technical mods kept as they are; only undecided rows; --dry-run writes nothing
                 if (!Directory.Exists(sheetDir)) return Fail("no sheets - run 'concord sheet' first");
                 var wanted = a.Skip(1).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var sheets = Directory.GetFiles(sheetDir, "*.json").Select(Json.Read<Concord.Core.Decide.SheetFile>)
+                var sheets = Directory.GetFiles(sheetDir, "*.json").Select(Concord.Core.Decide.Sheets.Stored)
                     .OfType<Concord.Core.Decide.SheetFile>().Where(s => wanted.Count == 0 || wanted.Contains(s.Mod)).ToList();
                 var actx = Concord.Core.Map.MapContext.Load(ws, new Instance(ws.Config.Instance), new RunLog { Quiet = true });
                 var dry = autoDryRun;
@@ -2539,7 +2546,7 @@ public static partial class Program
                 int rows = 0, decided = 0, changes = 0, flags = 0, userWins = 0, mods = 0, done = 0, empty = 0;
                 foreach (var f in Directory.GetFiles(sheetDir, "*.json").OrderBy(x => x))
                 {
-                    var sheet = Json.Read<Concord.Core.Decide.SheetFile>(f)!;
+                    var sheet = Concord.Core.Decide.Sheets.Stored(f)!;
                     var fin = Concord.Core.Decide.SettingDecisions.Reconcile(sheet, Decisions(sheet.Mod));
                     var und = fin.Count(x => x.Outcome == "undecided");
                     rows += fin.Count; decided += fin.Count - und; mods++;
@@ -2555,7 +2562,7 @@ public static partial class Program
                                   $"{changes:N0} changes ({flags} override the user's own value - flagged), {userWins} where the user's value wins");
                 // the job decisions' switch-offs must be carried out by setting decisions (sheet texts are already
                 // translated, and feature maps quote the dossier's translated texts: no translation needed here)
-                var sheets = Directory.GetFiles(sheetDir, "*.json").Select(Json.Read<Concord.Core.Decide.SheetFile>).OfType<Concord.Core.Decide.SheetFile>().ToList();
+                var sheets = Directory.GetFiles(sheetDir, "*.json").Select(Concord.Core.Decide.Sheets.Stored).OfType<Concord.Core.Decide.SheetFile>().ToList();
                 DeferredAnswers(ws);
                 var switches = Concord.Core.Decide.JobSwitches.Check(ws, sheets, s => s);
                 if (switches.Count > 0)
@@ -2574,7 +2581,7 @@ public static partial class Program
                 var f = Json.Read<Concord.Core.Decide.SettingDecisionFile>(a[1]) ?? throw new InvalidDataException($"{a[1]}: not a decision file");
                 var sheet = Sheet(f.Mod) ?? throw new InvalidOperationException($"no sheet for '{f.Mod}' - run 'concord sheet'");
                 var jobIds = Concord.Core.Map.Rules.Jobs(ws).Select(j => j.Id).ToHashSet();
-                var (errors, warnings, undecided) = Concord.Core.Decide.SettingDecisions.Check(sheet, f, Concord.Core.Decide.Questions.Answers(ws), jobIds);
+                var (errors, warnings, undecided) = Concord.Core.Decide.SettingDecisions.Check(sheet, f, Concord.Core.Decide.Questions.Answers(ws), jobIds, Concord.Core.Decide.SettingDecisions.Stored(Decisions(sheet.Mod)));
                 foreach (var e in errors) Console.WriteLine("ERROR   " + e);
                 foreach (var w in warnings) Console.WriteLine("warning " + w);
                 if (undecided.Count > 0)
@@ -2596,7 +2603,7 @@ public static partial class Program
                     var sheet = Sheet(m);
                     if (sheet == null) { Console.WriteLine($"{m}: no sheet"); continue; }
                     foreach (var x in Concord.Core.Decide.SettingDecisions.Reconcile(sheet, Decisions(sheet.Mod)).Where(x => x.Outcome is not ("keep" or "undecided")))
-                        Console.WriteLine($"{x.Outcome,-9} {x.Row.Id}  live={x.Row.Live ?? "?"} -> {x.Final}  [{x.Source}] {x.Reason}");
+                        Console.WriteLine($"{x.Outcome,-9} {x.Row.Id}  live={Concord.Core.Settings.SettingsPage.Shown(x.Row, x.Row.Live) ?? "?"} -> {Concord.Core.Settings.SettingsPage.Shown(x.Row, x.Final)}  [{x.Source}] {Concord.Core.Extract.Secrets.Hide(x.Reason ?? "")}");
                 }
                 return 0;
             }
@@ -2697,7 +2704,7 @@ public static partial class Program
     private static int RunVerify(Workspace ws, Dictionary<string, string> o)
     {
         var ctx = LoadWithoutRecords(ws, new Instance(ws.Config.Instance), new RunLog { Quiet = true });
-        var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs"));
+        var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs") ?? Concord.Core.SkyrimNet.SnLog.DefaultFolder(InstanceOrNull(ws)));
         var r = Concord.Core.Verify.Verifier.Run(ws, ctx, snLog, o.GetValueOrDefault("my-games"));
         // known fixes first: what the last SKSE plugin check (dlls / extract) found that a fix mod is made for
         if (Json.Read<Concord.Core.Deps.SkseDllReport>(Concord.Core.Deps.SkseDlls.FileFor(ws)) is { } dllReport)
@@ -2737,7 +2744,8 @@ public static partial class Program
         if (a[0] == "key") return RunLiveKey(ws, a, o);
         if (a[0] == "page") return a.Count <= 2 ? RunLivePage(ws, a.ElementAtOrDefault(1), o.GetValueOrDefault("out")) : Fail(usage);
         if (a[0] == "diff") return a.Count == 3 ? RunLiveDiff(ws, a[1], a[2], o.GetValueOrDefault("out")) : Fail(usage);
-        var companion = new Concord.Core.Live.Companion(o.GetValueOrDefault("skse-logs"));
+        var inst = InstanceOrNull(ws);
+        var companion = new Concord.Core.Live.Companion(o.GetValueOrDefault("skse-logs"), inst);
         var own = LiveOwn(o);
         var request = new System.Text.Json.Nodes.JsonObject();
         switch (a[0])
@@ -2758,6 +2766,7 @@ public static partial class Program
                     _ => null,
                 };
                 if (changes == null) return Fail($"{a[1]}: expected a JSON array of changes, or an object with \"changes\"");
+                if (Concord.Core.Live.Companion.Refused(changes) is { } refused) return Fail(refused);
                 request["action"] = "apply";
                 request["dry_run"] = !o.ContainsKey("write");
                 // C19: a write never lands on an option found by label + position when its setting id / state missed
@@ -2768,6 +2777,12 @@ public static partial class Program
                 break;
             default:
                 return Fail(usage);
+        }
+        if (inst?.IsVr == true)
+        {
+            if (a[0] is not ("status" or "stop")) return Fail(Concord.Core.Live.Companion.NotForVr);
+            Console.WriteLine("live: " + Concord.Core.Live.Companion.NotForVr);
+            return 0;
         }
         if (!Concord.Core.Live.Companion.GameRunning())
         {
@@ -2826,7 +2841,7 @@ public static partial class Program
             var file = File.Exists(name) ? name : Path.Combine(ws.StateDir, "live", name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? name : name + ".json");
             if (!File.Exists(file)) return Fail($"no dump '{name}': give a file, or an id in {Path.Combine(ws.StateDir, "live")}");
             if (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file)) is not System.Text.Json.Nodes.JsonObject dump) return Fail($"{file}: not a dump");
-            dumps.Add(dump);
+            dumps.Add(Concord.Core.Live.Companion.Hidden(dump)); // one of an older Concord can hold a password
         }
         var d = Concord.Core.Live.McmDiff.Between(dumps[0], dumps[1]);
         Console.WriteLine($"{d.Compared} options compared: {d.Changed.Count} settings and {d.ChangedText.Count} text lines differ; only in OLD: {d.OnlyOld.Count}, only in NEW: {d.OnlyNew.Count}, not compared: {d.NotCompared.Count}");
@@ -2897,7 +2912,7 @@ public static partial class Program
             Json.Write(verdictFile, verdicts);
             Console.WriteLine($"verdict stored: {g.Signature} -> {a[2]}{(mod != null ? $" ({mod})" : "")} -> {verdictFile}");
         }
-        var folder = o.GetValueOrDefault("dir") ?? Path.Combine(Concord.Core.Verify.GameLogs.DefaultMyGames(), "SKSE");
+        var folder = o.GetValueOrDefault("dir") ?? Path.Combine(Concord.Core.Verify.GameLogs.DefaultMyGames(InstanceOrNull(ws)), "SKSE");
         DateTime? since = null;
         if (o.TryGetValue("since", out var s))
         {
@@ -2972,9 +2987,13 @@ public static partial class Program
         foreach (var g in r.Current)
             foreach (var c in g.KnownCauses) Console.WriteLine($"{c.Line} [signature {g.Number}: {g.Location}, {g.Files.Count}x, last {g.Last:yyyy-MM-dd}]");
         Console.WriteLine($"{r.Logs} crash logs{(since != null ? $" since {since:yyyy-MM-dd}" : "")}: {r.Groups.Count} different (by signature: error and place), {r.Unparsed.Count} unreadable");
+        if (!Directory.Exists(folder)) Console.WriteLine($"  NOTE: there is no folder {folder}, so no crash log was read there");
         if (logs.Count(l => Concord.Core.Verify.Verifier.ForeignSession(l.SksePlugins, vdata) != null) is > 0 and var foreign)
             Console.WriteLine($"  NOTE: {foreign} of {logs.Count} crash logs are from another list (their SKSE plugins are mostly not in this one: " +
                               "another MO2 instance or profile) - they count against no mod here");
+        // 0 is an answer only when something writes the logs
+        if (r.Logs == 0 && vdata.Winner("skse/plugins/crashlogger.dll") == null && vdata.Winner("skse/plugins/trainwreck.dll") == null)
+            Console.WriteLine("  NOTE: there is no crash logger in this profile that Concord reads (Crash Logger or Trainwreck), so a crash leaves no log here: 0 does not mean that the game did not crash");
         foreach (var g in r.Groups.Take(12))
         {
             if (g.OldGame != null && r.Groups.First(x => x.OldGame != null) == g) Console.WriteLine(r.OldHead);
@@ -2985,7 +3004,7 @@ public static partial class Program
         }
         // hangs and crashes the outside recorders caught (SkyrimDiag's folder, BlackBox, The Watcher, copies: --diag), Lean
         // Crash Helper NG's pages beside the logs; one row per event, a crash log of the same crash named with it
-        if (DiagBlock(o, since, null, folder) is { Length: > 0 } diag)
+        if (DiagBlock(o, since, null, folder, myGames: MyGames(o, InstanceOrNull(ws))) is { Length: > 0 } diag)
             File.AppendAllText(Path.Combine(ws.StateDir, "crashes.md"), "\n## Hang / crash recorders (SkyrimDiag, BlackBox, The Watcher, Lean Crash Helper NG)\n\n" + diag);
         Console.WriteLine($"-> {Path.Combine(ws.StateDir, "crashes.md")}");
         return 0;
@@ -3004,7 +3023,7 @@ public static partial class Program
             {
                 // the plans as DevBench scenarios (state\tests\<id>.scenario.json) for the DevBench Companion skills to run
                 var ctx = Concord.Core.Map.MapContext.Load(ws, new Instance(ws.Config.Instance), new RunLog { Quiet = true });
-                var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs"));
+                var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs") ?? Concord.Core.SkyrimNet.SnLog.DefaultFolder(InstanceOrNull(ws)));
                 var only = a.Skip(1).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var dir = Path.Combine(ws.StateDir, "tests");
                 var n = 0;
@@ -3026,7 +3045,7 @@ public static partial class Program
             case "plan":
             {
                 var ctx = Concord.Core.Map.MapContext.Load(ws, new Instance(ws.Config.Instance), new RunLog { Quiet = true });
-                var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs"));
+                var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs") ?? Concord.Core.SkyrimNet.SnLog.DefaultFolder(InstanceOrNull(ws)));
                 var only = a.Skip(1).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var dir = Path.Combine(ws.StateDir, "tests");
                 Directory.CreateDirectory(dir);
@@ -3056,7 +3075,7 @@ public static partial class Program
                         return Fail($"--since '{s}': use yyyy-MM-dd HH:mm");
                     since = t;
                 }
-                var logs = Concord.Core.Verify.GameLogs.Read(o.GetValueOrDefault("my-games"), since);
+                var logs = Concord.Core.Verify.GameLogs.Read(MyGames(o, InstanceOrNull(ws)), since, InstanceOrNull(ws)?.IsVr);
                 var (proposed, lines) = Concord.Core.Verify.TestPlans.Check(a[1], logs);
                 Console.WriteLine($"{a[1]} since {(since?.ToString("yyyy-MM-dd HH:mm") ?? "the log's start")} (log {logs.PapyrusOpened:yyyy-MM-dd HH:mm}-{logs.PapyrusLast:HH:mm}): {proposed}");
                 foreach (var l in lines.TakeLast(60)) Console.WriteLine("  " + l);
@@ -3069,7 +3088,7 @@ public static partial class Program
                 var kind = Concord.Core.Bridges.BridgeSpecs.All(ws).Any(x => x.Spec.Id.Equals(a[1], StringComparison.OrdinalIgnoreCase)) ? "bridge"
                     : Concord.Core.Chronicle.ChronicleSpecs.All(ws).Any(x => x.Spec.Type.Equals(a[1], StringComparison.OrdinalIgnoreCase)) ? "chronicle" : null;
                 if (kind == null) return Fail($"'{a[1]}' is no bridge id or Chronicle type");
-                var logs = Concord.Core.Verify.GameLogs.Read(o.GetValueOrDefault("my-games"));
+                var logs = Concord.Core.Verify.GameLogs.Read(MyGames(o, InstanceOrNull(ws)), vr: InstanceOrNull(ws)?.IsVr);
                 var rec = new Concord.Core.Verify.TestRecord
                 {
                     Id = a[1], Kind = kind, Result = a[2], Date = DateTime.Now.ToString("yyyy-MM-dd HH:mm"), Note = o.GetValueOrDefault("note"),
@@ -3161,7 +3180,7 @@ public static partial class Program
         // status would compare fresh sheets with none and call every setting of every changed mod "new"
         if (a[0] == "accept") RunSheet(ws, [], o);
         var ctx = Concord.Core.Map.MapContext.Load(ws, inst, new RunLog { Quiet = true });
-        var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs"));
+        var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs") ?? Concord.Core.SkyrimNet.SnLog.DefaultFolder(InstanceOrNull(ws)));
         Concord.Core.HouseCarl.HouseCarlClient? hc = null;
         try { hc = Concord.Core.HouseCarl.HouseCarlClient.Start(); }
         catch (Exception e) when (e is FileNotFoundException or InvalidOperationException or TimeoutException) { Console.WriteLine("houseCARL not reachable: its API is not compared (" + e.Message + ")"); }
@@ -3272,7 +3291,7 @@ public static partial class Program
                 else
                 {
                     var ctx = Concord.Core.Map.MapContext.Load(ws, inst, new RunLog { Quiet = true });
-                    var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs"));
+                    var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs") ?? Concord.Core.SkyrimNet.SnLog.DefaultFolder(InstanceOrNull(ws)));
                     using var hc = a[0] == "check" ? Concord.Core.HouseCarl.HouseCarlClient.Start() : null;
                     results = Concord.Core.Chronicle.ChroniclePackage.Check(ws, ctx, snLog, hc, selectedOnly: false);
                 }
@@ -3292,7 +3311,7 @@ public static partial class Program
             case "build":
             {
                 var ctx = Concord.Core.Map.MapContext.Load(ws, inst, new RunLog { Quiet = true });
-                var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs"));
+                var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs") ?? Concord.Core.SkyrimNet.SnLog.DefaultFolder(InstanceOrNull(ws)));
                 using var hc = Concord.Core.HouseCarl.HouseCarlClient.Start();
                 var b = Concord.Core.Chronicle.ChroniclePackage.Build(ws, ctx, inst, snLog, hc, log);
                 foreach (var p in b.Problems) Console.WriteLine("PROBLEM  " + p);
@@ -3483,7 +3502,7 @@ public static partial class Program
                 else
                 {
                     var ctx = Concord.Core.Map.MapContext.Load(ws, inst, new RunLog { Quiet = true });
-                    var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs"));
+                    var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs") ?? Concord.Core.SkyrimNet.SnLog.DefaultFolder(InstanceOrNull(ws)));
                     using var hc = a[0] == "check" ? Concord.Core.HouseCarl.HouseCarlClient.Start() : null;
                     results = Concord.Core.Bridges.BridgePackage.Check(ws, ctx, snLog, hc, selectedOnly: false);
                     if (snLog == null) Console.WriteLine("no SkyrimNet.log: eligibility decorators not verified (start the game once)");
@@ -3514,7 +3533,7 @@ public static partial class Program
             case "build":
             {
                 var ctx = Concord.Core.Map.MapContext.Load(ws, inst, new RunLog { Quiet = true });
-                var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs"));
+                var snLog = Concord.Core.SkyrimNet.SnLog.Read(o.GetValueOrDefault("skse-logs") ?? Concord.Core.SkyrimNet.SnLog.DefaultFolder(InstanceOrNull(ws)));
                 using var hc = Concord.Core.HouseCarl.HouseCarlClient.Start();
                 var b = Concord.Core.Bridges.BridgePackage.Build(ws, ctx, inst, snLog, hc, log);
                 foreach (var p in b.Problems) Console.WriteLine("PROBLEM  " + p);
@@ -3589,7 +3608,7 @@ public static partial class Program
                 var undecided = new Dictionary<string, int>();
                 foreach (var f in Directory.GetFiles(sheetDir, "*.json"))
                 {
-                    var sheet = Json.Read<Concord.Core.Decide.SheetFile>(f)!;
+                    var sheet = Concord.Core.Decide.Sheets.Stored(f)!;
                     var dec = Json.Read<Concord.Core.Decide.SettingDecisionFile>(Concord.Core.Decide.SettingDecisions.FileFor(ws, sheet.Mod));
                     var fin = Concord.Core.Decide.SettingDecisions.Reconcile(sheet, dec);
                     finals.AddRange(fin);
@@ -3605,7 +3624,7 @@ public static partial class Program
                 var profileSettings = Path.Combine(profile.Path, "settings.ini");
                 if (items.Any(i => i.Route == "game-ini")) look.File("the profile's settings.ini (it says which game INIs are used)", profileSettings);
                 var localInis = File.Exists(profileSettings) && IniFile.Load(profileSettings).Get("General", "LocalSettings") is "true";
-                var iniSource = localInis ? profile.Path : Concord.Core.Util.UserFolders.MyGames();
+                var iniSource = localInis ? profile.Path : Concord.Core.Util.UserFolders.MyGames(inst);
                 var mem = Concord.Core.Decide.McmMemoryState.Load(v);
                 Concord.Core.Deliver.Builders.LookAt(look, v, mem, items, opt, dead.Keys, iniSource);
                 if (opt.UseMcmMemory) results.Add(Concord.Core.Deliver.Builders.McmMemory(mem, items, outRoot, opt, Tr));
@@ -3627,7 +3646,7 @@ public static partial class Program
                 var liveFile = Path.Combine(stagingRoot, "live-apply.json");
                 var liveCount = File.Exists(liveFile) ? (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(liveFile))?["changes"] as System.Text.Json.Nodes.JsonArray)?.Count ?? 0 : 0;
                 Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(stagingRoot, "MANUAL.md"), Concord.Core.Deliver.Reports.Manual(opt, items, results, Concord.Core.Deliver.DeliveryPlan.Adapters(ws), memBuilt, recBuilt, liveCount));
-                var sheetFiles = Directory.GetFiles(sheetDir, "*.json").Select(Json.Read<Concord.Core.Decide.SheetFile>).OfType<Concord.Core.Decide.SheetFile>().ToList();
+                var sheetFiles = Directory.GetFiles(sheetDir, "*.json").Select(Concord.Core.Decide.Sheets.Stored).OfType<Concord.Core.Decide.SheetFile>().ToList();
                 var switches = Concord.Core.Decide.JobSwitches.Check(ws, sheetFiles, s => s);
                 Concord.Core.Util.AtomicFile.WriteAllText(Path.Combine(stagingRoot, "FLAGS.md"), Concord.Core.Deliver.Reports.Flags(finals, jobs, open, undecided, switches));
                 var notDone = switches.Count(s => s.State is "missing" or "unresolved" or "other");
@@ -3654,7 +3673,7 @@ public static partial class Program
                     return Fail($"name the new profile to install into: --to \"Concord {ws.Config.Profile}\" (Concord makes it from '{ws.Config.Profile}'; your profile stays as it is)");
                 if (!Directory.Exists(outRoot)) return Fail("build a delivery first ('concord deliver build')");
                 FreshLook.Demand(builtFrom, () => VirtualData.Build(profile, new RunLog { Quiet = true }), "concord deliver build");
-                var target = Concord.Core.Deliver.Installer.MakeProfile(profile, to, Concord.Core.Util.UserFolders.MyGames(), opt.ConfigModName,
+                var target = Concord.Core.Deliver.Installer.MakeProfile(profile, to, Concord.Core.Util.UserFolders.MyGames(inst), opt.ConfigModName,
                     ws.BackupsDir, o.ContainsKey("resync"), log);
                 var r = Concord.Core.Deliver.Installer.Install(target, outRoot, iniRoot, opt.ConfigModName, ws.BackupsDir, log);
                 Json.Write(DeliveryInstallFile(ws), new DeliveryInstall(target.Name, DateTime.Now.ToString("s"), opt.ConfigModName));
@@ -3819,11 +3838,13 @@ public static partial class Program
         if (a.Count < 2) return Fail("usage: concord patch-test FILE KEY=VALUE... [--out FILE]");
         if (o.TryGetValue("out", out var outFile) && Path.GetFullPath(outFile).Equals(Path.GetFullPath(a[0]), StringComparison.OrdinalIgnoreCase))
             return Fail("--out names the file itself, and patch-test never writes the original: give --out another file");
+        if (Concord.Core.SkyrimNet.SnFiles.PathProblem(a[0]) is { } closed) return Fail(closed);
         var text = Concord.Core.Util.LiveFile.Read(a[0], out var encoding);
         var changes = a.Skip(1).Select(x => x.Split('=', 2)).ToDictionary(p => p[0], p => p.Length > 1 ? p[1] : "", StringComparer.OrdinalIgnoreCase);
         var r = Concord.Core.Deliver.ConfigPatcher.Patch(Path.GetExtension(a[0]), text, changes);
         var before = text.Replace("\r\n", "\n").Split('\n');
         var after = r.Text.Replace("\r\n", "\n").Split('\n');
+        string[] secrets = [.. Concord.Core.Extract.ConfigExtractor.SecretsIn(Path.GetExtension(a[0]), text), .. Concord.Core.Extract.ConfigExtractor.SecretsIn(Path.GetExtension(a[0]), r.Text)];
         Console.WriteLine($"changed keys: {string.Join(", ", r.Changed)}; lines {before.Length} -> {after.Length}");
         // line diff by longest common subsequence (files here are small)
         var lcs = new int[before.Length + 1, after.Length + 1];
@@ -3834,8 +3855,8 @@ public static partial class Program
         for (int i = 0, j = 0; (i < before.Length || j < after.Length) && shown < 40;)
         {
             if (i < before.Length && j < after.Length && before[i] == after[j]) { i++; j++; }
-            else if (j < after.Length && (i == before.Length || lcs[i, j + 1] >= lcs[i + 1, j])) { Console.WriteLine($"+ {after[j++]}"); shown++; }
-            else { Console.WriteLine($"- {before[i++]}"); shown++; }
+            else if (j < after.Length && (i == before.Length || lcs[i, j + 1] >= lcs[i + 1, j])) { Console.WriteLine($"+ {Concord.Core.Extract.Secrets.Hide(after[j++], secrets)}"); shown++; }
+            else { Console.WriteLine($"- {Concord.Core.Extract.Secrets.Hide(before[i++], secrets)}"); shown++; }
         }
         foreach (var p in r.Problems) Console.WriteLine("PROBLEM " + p);
         Console.WriteLine(r.Problems.Count == 0 ? "self-check: OK (decided keys changed, every other key unchanged)" : $"self-check: {r.Problems.Count} problem(s)");
@@ -4559,7 +4580,7 @@ public static partial class Program
             .ToDictionary(g => g.Key, g => g.Select(t => t.Name).ToList(), StringComparer.Ordinal);
     }
 
-    /// <summary>concord which PATH... | --under PREFIX [--out FILE.jsonl]: the winning layer and every provider per path.</summary>
+    /// <summary>concord which PATH... | --under PREFIX [--mod MOD] [--out FILE.jsonl]: the winning layer and every provider per path.</summary>
     private static int Which(Workspace ws, List<string> paths, Dictionary<string, string> o)
     {
         VirtualData vdata = null!;
@@ -4571,8 +4592,11 @@ public static partial class Program
             return there.Count == 0 ? "no file of this name directly in Data, nor in a folder of it"
                 : $"not directly in Data. Give the path with its folders: {string.Join(", ", there.Take(3))}{(there.Count > 3 ? $" and {there.Count - 3} more" : "")}";
         }
+        var mod = o.GetValueOrDefault("mod") is { Length: > 0 } named ? named : null;
+        if (o.ContainsKey("conflicts") && paths.Count > 0) return Fail("which --conflicts looks through whole folders, not single paths: give --under FOLDER, or leave --conflicts out to ask about the path");
+        if (mod != null && UnknownMods(ws, [mod], layers: true) is { } bad) return bad;
         if (o.ContainsKey("conflicts")) return WhichConflicts(ws, o);
-        if (paths.Count == 0 && !o.ContainsKey("under")) return Fail("usage: concord which PATH... | which --under PREFIX [--out FILE] | which --conflicts [--under PREFIX] [--mod MOD]");
+        if (paths.Count == 0 && !o.ContainsKey("under")) return Fail("usage: concord which PATH... | which --under PREFIX [--mod MOD] [--out FILE] | which --conflicts [--under PREFIX] [--mod MOD]");
         var inst = new Instance(ws.Config.Instance);
         vdata = VirtualData.Build(ws.OpenProfile(inst), new RunLog { Quiet = true });
         IEnumerable<string> keys = paths.Select(Paths.Norm);
@@ -4581,17 +4605,19 @@ public static partial class Program
             // a folder: "SKSE/Plugins/TrueHUD" is the folder's files, not also truehud.dll beside it (a name ending in "*" is a prefix)
             var pre = Paths.Norm(under.TrimEnd('*'));
             if (!under.EndsWith('*') && !pre.EndsWith('/')) pre += "/";
-            keys = keys.Concat(vdata.Files.Keys.Where(k => k.StartsWith(pre, StringComparison.Ordinal)).OrderBy(k => k, StringComparer.Ordinal));
+            keys = keys.Concat(vdata.Files.Keys.Where(k => k.StartsWith(pre, StringComparison.Ordinal) && (mod == null || Has(k))).OrderBy(k => k, StringComparer.Ordinal));
         }
+        bool Has(string k) => vdata.Files.TryGetValue(k, out var l) && l.Any(p => p.Layer.Equals(mod, StringComparison.OrdinalIgnoreCase));
         var rows = keys.Select(k => vdata.Files.TryGetValue(k, out var l)
             ? new { path = k, winner = l[^1].Layer, loose = l[^1].Loose, archive = l[^1].Loose ? null : Path.GetFileName(l[^1].FullPath),
                 providers = l.Select(p => p.Layer + (p.Loose ? "" : " [" + Path.GetFileName(p.FullPath) + "]")).ToList() }
             : new { path = k, winner = "ABSENT", loose = false, archive = (string?)null, providers = new List<string>() }).ToList();
         if (InWorkspace(ws, o.GetValueOrDefault("out")) is { } outFile) { Json.WriteLines(outFile, rows); Console.WriteLine($"{rows.Count} rows -> {outFile}"); }
         else if (rows.Count == 0 && o.TryGetValue("under", out var none))
-            Console.WriteLine(none.EndsWith('*') ? $"no path starts with '{none.TrimEnd('*')}'"
+            Console.WriteLine(mod != null ? $"'{mod}' has no file there ({none})"
+                : none.EndsWith('*') ? $"no path starts with '{none.TrimEnd('*')}'"
                 : $"no file under the folder '{none}' (a folder, Data-relative; end it with * for a name prefix: {none.TrimEnd('/')}*)");
-        else foreach (var r in rows) Console.WriteLine(r.providers.Count == 0 ? $"{r.path}\n  {Nowhere(r.path)}" : $"{r.path}\n  WINS: {r.winner}{(r.loose ? "" : " (archive " + r.archive + ")")}\n  providers: {string.Join(" > ", r.providers.AsEnumerable().Reverse())}");
+        else foreach (var r in rows) Console.WriteLine(r.providers.Count == 0 ? $"{r.path}\n  {Nowhere(r.path)}" : $"{r.path}\n  WINS: {r.winner}{(r.loose ? "" : " (archive " + r.archive + ")")}\n  providers: {string.Join(" > ", r.providers.AsEnumerable().Reverse())}{(mod == null || Has(r.path) ? "" : $"\n  '{mod}' has no file there")}");
         return 0;
     }
 
@@ -4621,18 +4647,27 @@ public static partial class Program
         Console.WriteLine($"  {"hccheck",-10} {(File.Exists(hcmd) ? File.GetLastWriteTime(hcmd).ToString("yyyy-MM-dd HH:mm") : "not run")}");
         var accepted = Path.Combine(Concord.Core.Update.Baselines.Dir(ws), "baseline.json");
         Console.WriteLine($"  {"baseline",-10} {(File.Exists(accepted) ? "accepted " + File.GetLastWriteTime(accepted).ToString("yyyy-MM-dd HH:mm") : "none (concord update accept)")}");
-        if (Concord.Core.Map.MapContext.MissingStep(ws.StateDir) is { } next)
+        var missing = Concord.Core.Map.MapContext.MissingStep(ws.StateDir);
+        // the readings of an older Concord: first of all once more, and then what would be next anyway
+        var another = missing is null or "records" ? Concord.Core.Extract.Extractor.ReadByAnother(ws) : 0;
+        if (another > 0)
         {
-            Console.WriteLine($"next: concord {next}");
+            Console.WriteLine("next: concord extract");
+            Console.WriteLine("  " + Concord.Core.Extract.Extractor.AnotherRead(another));
+        }
+        var then = another > 0 ? "then" : "next";
+        if (missing is { } next)
+        {
+            Console.WriteLine($"{then}: concord {next}");
             if (next == "records")
                 Console.WriteLine("  before it: dlls, papyrus, audio, crashes, loot, nexus, sheet, hotkeys, menus, verify, which, strings, " +
                                   "report configs | gameini, skyrimnet layers | usage | world | prompts | audit run already " +
                                   "(one that leaves something out until records has run says so)");
         }
         else if (!File.Exists(Path.Combine(ws.StateDir, "jobs-scan.json")))
-            Console.WriteLine("next: concord jobs, then concord map status");
+            Console.WriteLine($"{then}: concord jobs, then concord map status");
         else
-            Console.WriteLine("next: concord map status (feature maps), concord ask status (questions), concord decide status (settings)");
+            Console.WriteLine($"{then}: concord map status (feature maps), concord ask status (questions), concord decide status (settings)");
         if (Concord.Core.Map.MapContext.HasRecordsIn(ws.StateDir) &&
             Concord.Core.Map.MapContext.RecordsProblem(ws.StateDir, ws.Config.Profile) is { } recordsProblem)
             Console.WriteLine("  NOTE: " + recordsProblem);
@@ -4749,9 +4784,10 @@ public static partial class Program
     /// hold it, and left out; <paramref name="unknown"/> counts them (the command then ends with exit code 1).</summary>
     /// <summary>Mod names checked against the profile's enabled mods BEFORE any slow loading: an unknown name fails at once,
     /// with the near names; null when every name is an enabled mod.</summary>
-    private static int? UnknownMods(Workspace ws, IEnumerable<string> names)
+    /// <param name="layers">The game's Data and Overwrite are right answers too (a command that goes by what provides a file).</param>
+    private static int? UnknownMods(Workspace ws, IEnumerable<string> names, bool layers = false)
     {
-        var list = names.ToList();
+        var list = names.Where(n => !layers || n is not (VirtualData.GameLayer or VirtualData.OverwriteLayer)).ToList();
         if (list.Count == 0) return null;
         var enabled = ws.OpenProfile(new Instance(ws.Config.Instance)).EnabledModsLowToHigh();
         var set = enabled.ToHashSet(StringComparer.OrdinalIgnoreCase);

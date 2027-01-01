@@ -28,7 +28,7 @@ public static partial class Program
 
     private static string RunningLine(ISet<string> running)
     {
-        var game = new[] { "SkyrimSE", "SkyrimVR", "skse64_loader" }.Where(running.Contains).ToList();
+        var game = new[] { "SkyrimSE", "SkyrimVR", "skse64_loader", "sksevr_loader" }.Where(running.Contains).ToList();
         return $"game: {(game.Count > 0 ? "RUNNING" : "not running")}; MO2: {(running.Contains("ModOrganizer") ? "running" : "not running")}";
     }
 
@@ -52,13 +52,13 @@ public static partial class Program
                 if (save == null) return Fail($"no save '{name}' in {folder} - 'concord saves list' shows them by number");
             }
         }
-        var r = LaunchCheck.Run(profile, v, Mo2WriteGuard.Running(), Mo2LockFile(ws, o), floor, save);
+        var r = LaunchCheck.Run(profile, v, Mo2WriteGuard.Running(), Mo2LockFile(ws, o), floor, save, Concord.Core.Steward.Catalog.NexusCatalogLocation.Resolve());
         // configured commands (rules\launch.json + private packs): fail on a non-zero exit
         LaunchCheck.RunCommands(r, LaunchCheck.Commands());
         var md = Path.Combine(ws.StateDir, "launch-check.md");
         AtomicFile.WriteAllText(md, LaunchCheck.Render(r));
-        Console.WriteLine(r.Ready ? "launch check: READY" : "launch check: NOT READY - " + string.Join("; ", r.Items.Where(i => !i.Ok).Select(i => i.Name)));
-        foreach (var i in r.Items) Console.WriteLine($"  [{(i.Ok ? "ok" : "NO")}] {i.Name}: {i.What}");
+        Console.WriteLine("launch check: " + r.Headline);
+        foreach (var i in r.Items) Console.WriteLine($"  [{i.Mark}] {i.Name}: {i.What}");
         if (r.Save is { } s) Console.WriteLine($"  save {s.Number}: {s.Character}, level {s.Level}, {s.Location}, game time {s.GameTime}, written {s.Written:yyyy-MM-dd HH:mm}");
         Console.WriteLine($"-> {md}");
         return r.Ready ? 0 : 2;
@@ -95,10 +95,12 @@ public static partial class Program
                 var states = Concord.Core.Update.Pins.Check(f);
                 var md = Path.Combine(ws.StateDir, "pins.md");
                 AtomicFile.WriteAllText(md, Concord.Core.Update.Pins.Render(states));
-                var drift = states.Count(s => s.State != "same");
-                Console.WriteLine($"pins: {states.Count}, {states.Count(s => s.State == "DRIFT")} drift, {states.Count(s => s.State == "gone")} gone");
+                var drift = states.Count(s => s.State is "DRIFT" or "gone");
+                var closed = states.Count(s => s.State == "closed");
+                Console.WriteLine($"pins: {states.Count}, {states.Count(s => s.State == "DRIFT")} drift, {states.Count(s => s.State == "gone")} gone{(closed > 0 ? $", {closed} not compared" : "")}");
                 foreach (var s in states.Where(s => a.Count > 0 && a[0] == "list" || s.State != "same")) Console.WriteLine("  " + Concord.Core.Update.Pins.Line(s));
                 if (drift > 0) Console.WriteLine("  next: set the pinned values again (the file names them), then find what rewrites them (its launch / tool run)");
+                if (closed > 0) Console.WriteLine("  a pin that is not compared can go: concord pin drop ID");
                 Console.WriteLine($"-> {md}");
                 return drift > 0 && a.Count > 0 && a[0] == "check" ? 2 : 0;
             }
@@ -129,11 +131,11 @@ public static partial class Program
         IReadOnlyList<string>? MastersOf(string plugin)
         {
             if (data.TryGetValue(plugin, out var m)) return m;
-            // every plugin file's winning copy, once: the game's Data folder, then the enabled mods from lowest priority up
+            // every plugin file's winning copy, once: the game's Data folder, then the enabled mods from lowest priority up, then Overwrite
             if (where == null)
             {
                 where = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var dir in ModsOn(profileDir).Select(mod => Path.Combine(inst.ModsDir, mod)).Reverse().Prepend(inst.DataDir))
+                foreach (var dir in ModsOn(profileDir).Select(mod => Path.Combine(inst.ModsDir, mod)).Reverse().Prepend(inst.DataDir).Append(inst.OverwriteDir))
                 {
                     if (!Directory.Exists(dir)) continue;
                     foreach (var f in Directory.EnumerateFiles(dir))
@@ -153,8 +155,9 @@ public static partial class Program
             plan = withPlugins
                 ? Mo2Edit.PlanWithPlugins(profileDir, name, on!.Value, PluginsOf, x => PluginElsewhere(inst, profileDir, name, x),
                     // a mod that is off is not among the enabled ones: its plugins' masters come from its own folder
-                    x => MastersOf(x) ?? (Path.Combine(inst.ModsDir, name, x) is var own && File.Exists(own) ? Concord.Core.Steward.PatchFind.PatchIndex.TryReadMasters(own) : null))
-                : Mo2Edit.Plan(profileDir, kind, name, on, o.GetValueOrDefault("before"), o.GetValueOrDefault("after"), MastersOf, PluginsOf, x => PluginElsewhere(inst, profileDir, name, x));
+                    x => MastersOf(x) ?? (Path.Combine(inst.ModsDir, name, x) is var own && File.Exists(own) ? Concord.Core.Steward.PatchFind.PatchIndex.TryReadMasters(own) : null),
+                    VirtualData.GameMasters(inst))
+                : Mo2Edit.Plan(profileDir, kind, name, on, o.GetValueOrDefault("before"), o.GetValueOrDefault("after"), MastersOf, PluginsOf, x => PluginElsewhere(inst, profileDir, name, x), VirtualData.GameMasters(inst));
         }
         catch (InvalidOperationException e) { return Fail(e.Message); }
         if (kind == "plugin" && on == true && EslSlots.SlotWarning(EslSlots.FullWith(new Profile(inst, Path.GetFileName(profileDir)), plan.Name)) is { } slots) plan.Warnings.Add(slots);
@@ -218,7 +221,7 @@ public static partial class Program
             if (i.Command != null) Console.WriteLine($"     Concord does it (after a preview and your yes): {i.Command}");
         }
         foreach (var m in r.Old) Console.WriteLine("  OLD: " + m);
-        foreach (var m in r.Missing) Console.WriteLine("  NOT CHECKED: " + m);
+        foreach (var m in r.Missing.Concat(r.NoAnswer)) Console.WriteLine("  NOT CHECKED: " + m);
         Console.WriteLine($"-> {md}");
         return 0;
     }

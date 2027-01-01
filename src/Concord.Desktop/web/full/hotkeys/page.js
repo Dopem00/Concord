@@ -200,19 +200,29 @@ window.Concord = window.Concord || {};
   // SkyrimNet's files in MO2's Overwrite folder: MO2 may stay open for them
   const closed = (x) => x.in_overwrite ? "The game must be closed. MO2 may stay open." : "MO2 and the game must be closed.";
 
+  // What an undo's preview says. code = something else wrote the file since: Concord undoes nothing without a yes to that,
+  // and the code stands for the file as it is now
+  function undoSaid(stdout) {
+    const lines = String(stdout || "").split(/\r?\n/).filter((l) => l.trim()), run = lines.find((l) => /^\s+run it:/.test(l)) || "";
+    const late = (/^\s+afterwards: (.+)$/.exec(lines.find((l) => /^\s+afterwards: /.test(l)) || "") || [])[1];
+    return { said: lines.filter((l) => l !== run).map((l) => l.replace(/^\s*LOOK FIRST:\s*/, "").replace(/^\s+afterwards: /, "Afterwards: ")), after: late ? late[0].toUpperCase() + late.slice(1).replace(/\.?$/, ".") : null, code: (/ --changed ([0-9a-f]{12})(\s|$)/.exec(run) || [])[1] || null };
+  }
+  const SINCE = `<div class="panel small" role="alert">${badge("amber", "Look first")} The file has changed since. Read the last line below before you say yes.</div>`;
+
   // Undo one change: its own preview (`hotkeys undo ID`, a read), then --apply with the token
   async function undoKey(ctx, id, label, inOverwrite) {
     const r = await ctx.adapter.call(["hotkeys", "undo", id]).catch((e) => ({ exit_code: 1, stderr: (e && e.message) || "" }));
-    const said = String(r.stdout || "").split(/\r?\n/).filter((l) => l.trim() && !/^\s+run it:/.test(l)), can = r.exit_code === 0;
+    const { said, code, after } = undoSaid(r.stdout), can = r.exit_code === 0;
     const ok = await ctx.openModal(`<h2 id="modal-title">Undo the change of ${esc(label)}?</h2>
+      ${can && code ? SINCE : ""}
       ${can ? `<ul class="small">${said.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : `<div class="err" role="alert"><p class="small">${F.lineHtml(F.firstLine(r) || "Concord cannot undo this change.")}</p></div>`}
       <p class="small muted">Nothing is deleted. ${closed({ in_overwrite: inOverwrite })}</p>
-      <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn ghost" id="no" data-close>${can ? "Cancel" : "Close"}</button>${can ? `<button class="btn primary" data-close="ok">Undo it</button>` : ""}</div>
-      ${cmd(`hotkeys undo ${id}` + (can ? " · then --apply" : ""))}`);
+      <div class="row" data-fs="jc-flex-end-mt-12px"><button class="btn ghost" id="no" data-close>${can ? "Cancel" : "Close"}</button>${can ? `<button class="btn primary" data-close="ok">${code ? "Undo only this one" : "Undo it"}</button>` : ""}</div>
+      ${cmd(`hotkeys undo ${id}` + (can ? " · then --apply" + (code ? " --changed " + code : "") : ""))}`);
     if (ok !== "ok" || !can) return null;
-    const j = await F.write(ctx, `Undo: ${label}`, ["hotkeys", "undo", id, "--apply"], { id: "hotkeys-set" });
+    const j = await F.write(ctx, `Undo: ${label}`, ["hotkeys", "undo", id, "--apply"].concat(code ? ["--changed", code] : []), { id: "hotkeys-set" });
     if (F.ctx && F.ctx.rerender) F.ctx.rerender();
-    await F.result(ctx, `Undo: ${label}`, j, { next: "The old key works from the next game start.", undo: "Change the key again on this page." });
+    await F.result(ctx, `Undo: ${label}`, j, { next: after ? esc(after) : "The old key works from the next game start.", undo: "Change the key again on this page." });
     return j;
   }
 
@@ -345,5 +355,5 @@ window.Concord = window.Concord || {};
       root.querySelectorAll("[data-hk-reapply]").forEach((b) => b.addEventListener("click", () => busy(() => bringUp(ctx))(b)));
     }
   });
-  F.hotkeys = { fromList, load, changeKey, undoKey, bringUp, KEYS, keyOf, nameOf, where, takes, pickNote, rowsOf, button, wireChange, NAMED: KEYS.concat(MOUSE, WHEEL, PAD) };
+  F.hotkeys = { fromList, load, changeKey, undoKey, undoSaid, SINCE, bringUp, KEYS, keyOf, nameOf, where, takes, pickNote, rowsOf, button, wireChange, NAMED: KEYS.concat(MOUSE, WHEEL, PAD) };
 })(window.Concord);

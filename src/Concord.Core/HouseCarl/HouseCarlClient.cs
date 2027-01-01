@@ -48,6 +48,10 @@ public sealed class HouseCarlClient : IDisposable
     /// <summary>How often a waiting call looks at the process and the cancel file (2 s before 21 Dec: with three houseCARL
     /// processes closing 3 s each, Stop took 11 s to answer in the window's test).</summary>
     private static readonly TimeSpan Watch = TimeSpan.FromMilliseconds(500);
+    /// <summary>Told before each wait for an answer, for MO2's files or for houseCARL's own end how long Concord means to wait
+    /// there, in milliseconds (not told: the wait for a process it has just killed). The tests add these up: how long Concord
+    /// waits by its own choice, whatever a busy PC takes for the rest.</summary>
+    internal static Action<int>? Waits { get; set; }
 
     /// <summary>Path of housecarl-mcp.exe (Locate); FileNotFoundException with what to do when there is none.</summary>
     public static string FindServer() => Found(Locate());
@@ -236,7 +240,7 @@ public sealed class HouseCarlClient : IDisposable
                     "for a workspace of that profile)");
         }
         exe ??= FindServer();
-        // without its .NET it ends at once with a message nobody sees: said here (tooldrop_1224)
+        // without its .NET it ends at once with a message nobody sees: said here
         if (Setup.DotNet.For("houseCARL", exe) is { State: "missing" } net) throw new InvalidOperationException(net.Text);
         var psi = new ProcessStartInfo(exe)
         {
@@ -528,7 +532,13 @@ public sealed class HouseCarlClient : IDisposable
             if (attempt < ChangedOnDiskRetries && ProfileFileBusy(text))
             {
                 Retried?.Invoke($"houseCARL {name}: an MO2 profile file is held open (MO2 re-sorting?) - asking again in {5 + 10 * attempt} s");
-                Thread.Sleep(TimeSpan.FromSeconds(5 + 10 * attempt));
+                for (var left = TimeSpan.FromSeconds(5 + 10 * attempt); left > TimeSpan.Zero; left -= Watch)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    Util.Cancel.Check();
+                    Waits?.Invoke((int)Watch.TotalMilliseconds);
+                    Thread.Sleep(Watch);
+                }
                 continue;
             }
             // each refusal names one plugin and costs no time (the records are not read yet), so they go one by one
@@ -725,9 +735,17 @@ public sealed class HouseCarlClient : IDisposable
         var quiet = 0;
         var life = 0L;
         var said = false;
+        // after a line that is no answer: the looks below come only after half a second of silence, so a houseCARL that keeps
+        // talking could not be stopped. Only a stop is looked for here: one that talks is at work and gets no time limit from this
+        void StopAskedFor()
+        {
+            cancel.ThrowIfCancellationRequested();
+            Util.Cancel.Check();
+        }
         while (true)
         {
             _read ??= _proc.StandardOutput.ReadLineAsync();
+            Waits?.Invoke((int)Watch.TotalMilliseconds);
             if (!_read.Wait(Watch))
             {
                 cancel.ThrowIfCancellationRequested();
@@ -763,11 +781,11 @@ public sealed class HouseCarlClient : IDisposable
             finally { _read = null; }
             if (line == null) throw Failed(_proc.WaitForExit(2000) ? $"houseCARL closed the connection (exit code {_proc.ExitCode})" : "houseCARL closed the connection");
             Interlocked.Exchange(ref _lastOutput, Environment.TickCount64);
-            if (line.Length == 0 || line[0] != '{') continue;
+            if (line.Length == 0 || line[0] != '{') { StopAskedFor(); continue; }
             JsonNode? msg;
             try { msg = JsonNode.Parse(line); }
-            catch (JsonException) { continue; }
-            if (msg?["id"] is not JsonValue v || v.GetValue<int>() != id) continue; // notifications / other ids
+            catch (JsonException) { StopAskedFor(); continue; }
+            if (msg?["id"] is not JsonValue v || v.GetValue<int>() != id) { StopAskedFor(); continue; } // notifications / other ids
             if (msg["error"] is { } err) throw new InvalidOperationException($"houseCARL {method}: {err.ToJsonString()}");
             return msg["result"];
         }
@@ -847,7 +865,9 @@ public sealed class HouseCarlClient : IDisposable
             _proc.StandardInput.Close();
             // after a stop the user waits on this: houseCARL only reads during a check, so it gets a short moment, then ends;
             // after a kill, wait for the exit too: a tools install rolls back right after and must not meet held files (Grok p332)
-            if (!_proc.WaitForExit(Util.Cancel.Requested ? 300 : 3000)) { _proc.Kill(true); _proc.WaitForExit(5000); }
+            var moment = Util.Cancel.Requested ? 300 : 3000;
+            Waits?.Invoke(moment);
+            if (!_proc.WaitForExit(moment)) { _proc.Kill(true); _proc.WaitForExit(5000); }
         }
         catch (Exception) { }
         _proc.Dispose();

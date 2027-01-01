@@ -193,7 +193,12 @@ public static class FomodProbe
         o.WriteLine($"   {targets.Count:N0} enabled mods whose source archive is on disk");
         o.WriteLine($"   not examined: {noMeta:N0} without meta.ini, {noInstallFile:N0} with no installationFile, {archiveGone:N0} whose archive is gone");
         hitList?.Searched("instance", Instance, Path.GetFileName(PatchIndex.Norm(Instance)));
-        hitList?.Searched("download-pool", Pool, "the source archive of every enabled mod installed from it");
+        if (targets.Count == 0)
+        {
+            hitList?.NotSearched("download-pool", Pool, "no enabled mod's source archive was found");
+            o.WriteLine("   NOTHING TO SEARCH: no enabled mod's source archive was found");
+        }
+        else hitList?.Searched("download-pool", Pool, "the source archive of every enabled mod installed from it");
         if (noMeta > 0) hitList?.Unjudgeable($"{noMeta} enabled mod(s)", "no meta.ini, so the source archive is unknown");
         if (noInstallFile > 0) hitList?.Unjudgeable($"{noInstallFile} enabled mod(s)", "meta.ini names no installationFile");
         if (archiveGone > 0) hitList?.Unjudgeable($"{archiveGone} enabled mod(s)", "the source archive is no longer in the pool");

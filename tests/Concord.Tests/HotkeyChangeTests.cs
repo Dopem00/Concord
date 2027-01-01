@@ -401,6 +401,52 @@ public static class HotkeyChangeTests
             Assert.Contains(part, text, "the text preview");
     });
 
+    /// <summary>An AI app can ask for the write at once. Then only the question can tell the player what the preview says.</summary>
+    [Test]
+    public static void The_question_of_an_AI_app_shows_the_warning_the_old_value_and_the_file() => With(sb =>
+    {
+        var was = (Concord.Cli.McpServer.CanElicit, Concord.Cli.McpServer.ChatApprovalForTests);
+        try
+        {
+            (Concord.Cli.McpServer.CanElicit, Concord.Cli.McpServer.ChatApprovalForTests) = (false, true);
+            var (call, problem) = Concord.Cli.McpServer.Prepare("concord_decisions", new JsonObject { ["action"] = "settings change", ["name"] = IniId, ["value"] = "B", ["apply"] = true });
+            Assert.Null(problem, "prepared");
+            List<string> look = [];
+            var (no, what) = Concord.Cli.McpServer.LookFirst(call!.Outside!, call.Cmd!, c => Task.FromResult(sb.Run(c)), look).GetAwaiter().GetResult();
+            Assert.Null(no, "possible");
+            var question = Concord.Cli.McpServer.Approval(what!, null, call.Cmd!, sb.Ws, default, look).GetAwaiter().GetResult().Refused ?? "";
+            string[] parts = ["WARNING: B is in use already by Lantern", "file: skse/plugins/farview.ini", "0x2F -> 0x30", "turn it on afterwards"];
+            foreach (var part in parts) Assert.Contains(part, question, "the question");
+            Assert.False(question.Contains("write it:") || question.Contains("nothing has changed yet"), "and not what only a preview says: " + question);
+            var token = System.Text.RegularExpressions.Regex.Match(question, "ok-[0-9a-f]+").Value;
+            // the second call brings the yes and looks no more
+            var yes = Concord.Cli.McpServer.Approval(what!, token, call.Cmd!, sb.Ws, default).GetAwaiter().GetResult().Approved ?? "";
+            var log = File.ReadAllText(Path.Combine(sb.Ws, "ledger", "approvals.jsonl"));
+            foreach (var part in parts)
+            {
+                Assert.Contains(part, yes, "the answer after the yes");
+                Assert.True(JsonNode.Parse(log)!["shown"]!.AsArray().Any(l => S(l).Contains(part)), "the log: " + log);
+            }
+            var (code, text) = sb.Run(call.Cmd!);
+            Assert.Equal(0, code, "and the write is the one that was shown: " + text);
+        }
+        finally { (Concord.Cli.McpServer.CanElicit, Concord.Cli.McpServer.ChatApprovalForTests) = was; }
+    });
+
+    [Test]
+    public static void A_long_preview_is_cut_and_its_warning_stays()
+    {
+        var said = "note before\nPreview: nothing has changed yet.\nFar View: Zoom: V -> B\n" + string.Concat(Enumerable.Range(0, 30).Select(i => $"  note: {i} " + new string('n', 90) + "\n")) +
+                   $"  WARNING: B is in use already by {string.Join("; ", Enumerable.Range(0, 60).Select(i => "Lantern " + i))}\n  sPassword: hunter-old -> hunter-new\n  write it: concord settings change x --apply\n";
+        var lines = Concord.Cli.McpServer.PreviewLines(said);
+        Assert.True(lines[0] == "Far View: Zoom: V -> B" && lines.Any(l => l.StartsWith("WARNING: B is in use already by Lantern 0; Lantern 1", StringComparison.Ordinal)), string.Join("\n", lines));
+        Assert.True(lines.Sum(l => l.Length) < 1100 && lines[^1].Contains("more line(s) in the preview"), "short enough to read: " + lines.Sum(l => l.Length));
+        // four long warnings leave the old value and the file where they are
+        var four = Concord.Cli.McpServer.PreviewLines("Preview: nothing has changed yet.\nFar View: Zoom: V -> B\n" + string.Concat(Enumerable.Range(0, 4).Select(i => $"  WARNING: {i} " + new string('w', 600) + "\n")) + "  file: a.ini\n  iZoomKey: 47 -> 48\n");
+        Assert.True(four.Count == 7 && four.Contains("file: a.ini") && four.Contains("iZoomKey: 47 -> 48"), string.Join("\n", four));
+        Assert.False(lines.Any(l => l.Contains("hunter") || l.Contains("write it") || l.Contains("note before")), string.Join("\n", lines));
+    }
+
     [Test]
     public static void A_file_that_wins_over_the_mod_is_named() => With(sb =>
     {

@@ -156,6 +156,14 @@ public static partial class McpServer
         return l.ToArray();
     }
 
+    /// <summary>A word that would be left out of a command that writes: refused, because then something else would be written than
+    /// what the user was asked about. The words that mean yes are left out as before: only apply=true says that.</summary>
+    private static void Unknown(string command, string word, params string[] withValue)
+    {
+        if (word is "--yes" or "--apply" or "--dry-run") return;
+        throw new ArgumentException(withValue.Contains(word) ? $"{command}: {word} needs its value behind it (nothing was run)" : $"{command}: '{word}' is not known (nothing was run)");
+    }
+
     private static string[] With(JsonObject a, params string[] head)
     {
         var list = head.ToList();
@@ -291,6 +299,8 @@ public static partial class McpServer
                 for (var i = 0; i < w.Count; i++)
                     if (w[i] is "--mod" or "--card" or "--record" && i + 1 < w.Count && !w[i + 1].StartsWith("--")) { l.AddRange([w[i], w[i + 1]]); i++; }
                     else if (w[i] is "--drop" or "--allow-overwrite" or "--json" || !w[i].StartsWith('-')) l.Add(w[i]);
+                    // left out without a word, the command would write the patch anew from the old choices, and not what the user was asked about
+                    else Unknown("clashes fix", w[i], "--mod", "--card", "--record");
                 if (apply) l.Add("--yes");
                 return l.ToArray();
             }),
@@ -743,8 +753,9 @@ public static partial class McpServer
                 if (a["id"]?.GetValue<string>() is { Length: > 0 } id) l.Add(id);
                 // only the link options pass through args (the rest of the command line is this tool's own)
                 var w = (a["args"] as JsonArray ?? []).Select(x => x!.GetValue<string>()).ToList();
-                for (var i = 0; i + 1 < w.Count; i++)
-                    if (w[i] is "--plugin" or "--repoint" or "--max") { l.AddRange([w[i], w[i + 1]]); i++; }
+                for (var i = 0; i < w.Count; i++)
+                    if (w[i] is "--plugin" or "--repoint" or "--max" && i + 1 < w.Count && !w[i + 1].StartsWith("--")) { l.AddRange([w[i], w[i + 1]]); i++; }
+                    else Unknown("fixit", w[i], "--plugin", "--repoint", "--max");
                 if (a["apply"]?.GetValue<bool>() == true) l.Add("--apply");
                 return l.ToArray();
             }),
@@ -792,9 +803,10 @@ public static partial class McpServer
                     throw new ArgumentException($"plugin: args starts with update, write, changes, undo or diff (not '{w[0]}')");
                 if (w.Count > 0) l.Add(w[0]);
                 for (var i = 1; i < w.Count; i++)
-                    if (w[i] is "--old" or "--map" or "--out" && i + 1 < w.Count) { l.AddRange([w[i], w[i + 1]]); i++; }
+                    if (w[i] is "--old" or "--map" or "--out" && i + 1 < w.Count && !w[i + 1].StartsWith("--")) { l.AddRange([w[i], w[i + 1]]); i++; }
                     else if (w[i] is "--in-place" or "--esl" or "--allow-overwrite" or "--json") l.Add(w[i]);
                     else if (!w[i].StartsWith('-')) l.Add(w[i]);
+                    else Unknown("plugin", w[i], "--old", "--map", "--out");
                 if (a["apply"]?.GetValue<bool>() == true && w.Count > 0 && w[0] is "write") l.Add("--yes");
                 return l.ToArray();
             }),
@@ -1160,11 +1172,12 @@ public static partial class McpServer
             "pages; [wham, ...]: the two Nexus lookups (concord_lookup); [age, ...] / [review, prepare|local|housecarl|collect]: patch age; " +
             "[facts|track|plan|next|capture|compare|review|import|stash|order, ...]: patch tracking (capture: " +
             "minutes, background=true); [status|refresh|changes] / [undo, ID]: the patches Concord " +
-            "wrote. refresh and undo only preview here; the user does them on the page My Concord patches. " +
-            "The rest changes no mod. --tool, --7z, --xedit: CLI.",
+            "wrote. With apply=true, refresh and undo write into the mods folder: show the " +
+            "preview, ask the user first. The rest changes no mod. --tool, --7z, --xedit: CLI.",
             Schema(WorkspaceProp, ("action", "local|pool|fomod", "local | pool | fomod (or none, with args)", false),
                 ("pairs", "string[]", "local only: A.esp|B.esp (pool and fomod leave it out)", false),
-                ("args", "string[]", "The words after 'concord patches' (after the action: its own options).", false)),
+                ("args", "string[]", "The words after 'concord patches' (after the action: its own options).", false),
+                ("apply", "boolean", "refresh / undo: do it", false)),
             a =>
             {
                 // the parts with many options (search, wham, age, tracking: stewardpatch*1221) as the command line writes them,
@@ -1177,7 +1190,7 @@ public static partial class McpServer
                 {
                     if (words.Length == 0)
                         throw new ArgumentException("patches needs args=[find, MOD A, MOD B], or action=\"patches local\" (help topic=patches)");
-                    return With(a, ["patches", .. words]);
+                    return With(a, ["patches", .. PatchWords(a, words)]);
                 }
                 var l = With(a, "patches", action).ToList();
                 // pairs are local's; pool and fomod take none, so a pair passed along with them is left out instead of
@@ -1530,11 +1543,13 @@ public static partial class McpServer
             "patched into a COPY in staging\\settings-set\\<folder> (a mod folder with meta.ini) + CHANGES.md with the " +
             "before/after diff; nothing live is written. GMST / GLOB: a record spec for houseCARL. action=change name=<setting id " +
             "from state\\settings-page.json> value=: old -> new; apply=true writes it after the user's yes " +
-            "(SkyrimNet's own files in MO2's Overwrite too, never one with a password or a key). action=undo name=<change id>.",
+            "(SkyrimNet's own files in MO2's Overwrite too, never one with a password or an API key; a hotkey takes the key's name, value=F7). action=undo name=<change id>; " +
+            "changed=<code from the undo's preview> when SkyrimNet wrote the file since.",
             Schema(WorkspaceProp, ("action", "find|set|change|changes|undo", "find (default), set (stage), change, undo, changes (list).", false),
                 ("name", "string", "The setting: a key (fJumpHeightMin), Section.Key, [Section] Key, key:Section, an EditorID, or part of one (find).", false),
                 ("value", "string", "action=set / change: the new value.", false),
                 ("apply", "boolean", "change / undo: write it.", false),
+                ("changed", "string", "undo: the code the preview shows when the file was written since. Pass it only after the user said yes to that.", false),
                 ("source", "string", "Only these sources (comma-separated): gameini, config, mcmhelper, skyui, storageutil, gmst, glob.", false),
                 ("exact", "boolean", "find: whole names only (key or Section.Key), no partial matches.", false),
                 ("file", "string", "set: the Data path of the file to change, when several hold the name.", false),
@@ -1547,12 +1562,15 @@ public static partial class McpServer
                 var act = a["action"]?.GetValue<string>() ?? "find";
                 // before the question to the user and its log: both print the command
                 if (Concord.Core.SkyrimNet.SnFiles.LooksSecret(a["value"]?.GetValue<string>())) throw new ArgumentException(Concord.Core.SkyrimNet.SnFiles.SecretWish);
+                if (a["value"]?.GetValue<string>() is { Length: > 0 } wish && Concord.Core.Extract.Secrets.WhyNot(a["name"]?.GetValue<string>() ?? "", wish) is { } not) throw new ArgumentException(not);
                 if (act == "changes") return With(a, "settings", act);
                 // name and value are checked before this runs (Needs); the contract test calls it with the action alone
                 var l = With(a, "settings", act, a["name"]?.GetValue<string>() ?? "").ToList();
                 if (act is "change" or "undo")
                 {
                     if (act == "change") l.AddRange(["--value", a["value"]?.GetValue<string>() ?? ""]);
+                    if (act == "undo" && a["changed"]?.GetValue<string>() is { Length: > 0 } seen)
+                        l.AddRange(["--changed", Concord.Core.SkyrimNet.SnSince.IsToken(seen) ? seen : throw new ArgumentException("changed= takes the code of the undo's preview (12 signs)")]);
                     if (a["apply"]?.GetValue<bool>() == true) l.Add("--apply");
                     return l.ToArray();
                 }
@@ -1777,9 +1795,13 @@ public static partial class McpServer
                                 else if (pathRefusal != null) { refused = pathRefusal; failed = true; }
                                 else if (call.Own == null && call.Outside != null)
                                 {
-                                    var (no, what) = await LookFirst(call.Outside, cmd!, c => RunChild(c, TimeoutFor(call.Tool, c), cancel.Token));
+                                    // a yes to this server's own question: the call before looked, and the change is held to what it saw then
+                                    List<string> look = [];
+                                    var (no, what) = cmd is ["settings", "change", ..] && Held(call.Confirm, cmd, WorkspaceOf(cmd)) ? (null, call.Outside)
+                                        : await LookFirst(call.Outside, cmd!, c => RunChild(c, TimeoutFor(call.Tool, c), cancel.Token), look);
+                                    if (what != null) (no, what, cmd) = NameThePatches(what, cmd!, WorkspaceOf(cmd!));
                                     if (what == null) (refused, failed) = (no, true);
-                                    else (refused, approved) = await Approval(what, call.Confirm, cmd!, WorkspaceOf(cmd!), cancel.Token);
+                                    else (refused, approved) = await Approval(what, call.Confirm, cmd!, WorkspaceOf(cmd!), cancel.Token, look);
                                 }
                                 // a write that waits on a job writing the same workspace, or a read of its half-done state
                                 var (busyRefusal, busyNote) = call.Own == null ? JobConflict(call, cmd!) : (null, null);
@@ -1819,14 +1841,14 @@ public static partial class McpServer
                                             ["params"] = new JsonObject
                                             {
                                                 ["progressToken"] = progressToken.DeepClone(), ["progress"] = count,
-                                                ["message"] = l.Length > 200 ? l[..200] : l,
+                                                ["message"] = Covered(l) is { Length: > 200 } shown ? shown[..200] : Covered(l),
                                             },
                                         });
                                     };
                                     int code;
                                     (code, text) = await RunChild(cmd!, TimeoutFor(call.Tool, cmd!), cancel.Token, line: progress);
                                     failed = code is not (0 or 2);
-                                    text = Calls(text);
+                                    text = Covered(Calls(text));
                                     if (cmd![0] == "init" && !failed && InitWorkspace(text) is { } made) lock (PinLock) (_pinned, _placeNamed) = (made, true);
                                     // what differs from this tool's last answer to the same call (read tools; before the cut, so it stays)
                                     if (!failed && SinceLast(call.Tool, cmd, WorkspaceOf(cmd), text) is { } since) text = WithSince(call.Tool, since, text);
@@ -1855,7 +1877,7 @@ public static partial class McpServer
                             catch (Exception e)
                             {
                                 diagnostics.WriteLine(e);
-                                Send(protocol, Error(id, -32603, e.Message));
+                                Send(protocol, Error(id, -32603, Concord.Core.Extract.Secrets.Hide(e.Message)));
                             }
                             finally
                             {
@@ -1886,7 +1908,7 @@ public static partial class McpServer
                         {
                             try
                             {
-                                var (text, why) = await ReadResource(uri, CancellationToken.None);
+                                var (text, why) = await ReadResource(uri, CancellationToken.None) is var (found, reason) ? (found == null ? null : Covered(found), reason) : default;
                                 Send(protocol, text == null ? Error(readId, -32002, why!) : Result(readId, new JsonObject
                                 {
                                     ["contents"] = new JsonArray(new JsonObject { ["uri"] = uri, ["mimeType"] = "text/markdown", ["text"] = text }),
@@ -1895,7 +1917,7 @@ public static partial class McpServer
                             catch (Exception e)
                             {
                                 diagnostics.WriteLine(e);
-                                Send(protocol, Error(readId, -32603, e.Message));
+                                Send(protocol, Error(readId, -32603, Concord.Core.Extract.Secrets.Hide(e.Message)));
                             }
                         }));
                         pending.RemoveAll(t => t.IsCompleted);
@@ -1911,7 +1933,7 @@ public static partial class McpServer
             catch (Exception e)
             {
                 diagnostics.WriteLine(e);
-                Send(protocol, Error(id, -32603, e.Message));
+                Send(protocol, Error(id, -32603, Concord.Core.Extract.Secrets.Hide(e.Message)));
             }
         }
         Task.WaitAll(pending.ToArray()); // answer every call still running before the server ends
@@ -1952,6 +1974,7 @@ public static partial class McpServer
     /// max / tail: a shorter answer (the default summary: SummaryText, its last 900 characters).</summary>
     internal static string Cap(string text, string tool, string? workspace, int max = MaxText, int tail = 6_000)
     {
+        text = Covered(text); // the file with the whole answer shows no more than the answer
         if (text.Length <= max) return text;
         var state = workspace != null ? Path.Combine(workspace, "state") : null;
         var dir = state != null && Directory.Exists(state) ? state

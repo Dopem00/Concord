@@ -287,6 +287,7 @@ public static class PapyrusLint
         var rules = string.Join(", ", r.Findings.GroupBy(f => f.Rule).OrderByDescending(g => g.Count()).Select(g => $"{g.Key} {g.Count()}"));
         return $"papyrus lint: {r.Pex} compiled + {r.Psc} source scripts; {S("error")} error(s), {S("warning")} warning(s), {S("note")} note(s)" +
                (rules.Length > 0 ? " - " + rules : "") +
+               (r.Unreadable > 0 ? $"; {r.Unreadable} {(r.Unreadable == 1 ? "script" : "scripts")} could not be read" : "") +
                (r.Pitfalls == null ? " (none-array left out: Papyrus Pitfalls not found)" : "");
     }
 

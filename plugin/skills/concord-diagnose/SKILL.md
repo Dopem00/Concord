@@ -36,6 +36,8 @@ All of these read logs and saves only. They may run while the game runs, and the
 
 | What | MCP | CLI | Writes |
 |---|---|---|---|
+| The game does not start at all | `concord_look action=wontstart` | `concord wontstart` | |
+| Something looks or works wrong in the game (purple things, no sound, a menu missing) | `concord_look action=symptom filter="<what the user sees>"` | `concord symptom "WHAT"` | |
 | SKSE plugins that did not load, when the game last ran | `concord_logs action=verify [my_games=]` | `concord verify [--my-games DIR]` | `state\verify.md` |
 | Will each SKSE plugin load on this game + SKSE | `concord_scan action=dlls` | `concord dlls [--my-games DIR]` | `state\skse-dlls.md` |
 | Papyrus log triage | `concord_logs action=papyrus [log=N or a file path]` | `concord papyrus [--log N\|FILE]` | `state\papyrus.md` |
@@ -46,6 +48,7 @@ All of these read logs and saves only. They may run while the game runs, and the
 
 ## Steps
 
+0. The game never opened: `concord_look action=wontstart`. It runs, but something is wrong in it: `concord_look action=symptom`.
 1. `concord_logs action=verify`. Did the game run since the last change? Which SKSE plugins did not load, and why?
 2. For a crash: `concord_logs action=crashes` (add `since=` to skip old logs), then read `state\crashes.md`.
    - Logs are grouped by signature (exception + the code it crashed in). A repeating signature is the lead.

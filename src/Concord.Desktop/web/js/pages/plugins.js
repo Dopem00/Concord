@@ -170,13 +170,15 @@
     if (bad >= 0) return K.errorModel(read[bad].error, files[bad]);
     const masters = (health.data && health.data.missing_masters) || [];
     const lootPlugins = (loot.data && loot.data.plugins) || [];
-    const base = { masters, loot: loot.data, lootPlugins, health: health.data, light: light.data, lost: lost.data };
-    if (K.houseCarlMissing(ctx)) return Object.assign(base, { state: "gone", level: masters.length ? "needs" : "gone", noHouseCarl: true, off: C.noHc.isOff(ctx.setup), hc: hc.data });
+    // a plugin Concord could not read may need a master too: then nobody can say that none is missing
+    const unread = ((health.data && health.data.unreadable_files) || []).map((x) => String(x).split(": ")[0]).filter((x) => /\.es[pml]$/i.test(x));
+    const base = { masters, unread, loot: loot.data, lootPlugins, health: health.data, light: light.data, lost: lost.data };
+    if (K.houseCarlMissing(ctx)) return Object.assign(base, { state: "gone", level: masters.length ? "needs" : unread.length ? "look" : "gone", noHouseCarl: true, off: C.noHc.isOff(ctx.setup), hc: hc.data });
     if (!hc.data && !health.data && !loot.data && !light.data && !lost.data) return Object.assign(base, { state: "empty", level: "empty" });
     const h = hc.data;
     const total = h ? openOf(h).act.total : 0;
     // houseCARL is here but its check has not run (MO2 was not open): not a green "Fine" over "has not run yet" (polish020)
-    const level = masters.length ? "needs" : total || notChecked(h).length || lightLook(base) || lostLook(base) || lootPlugins.some((p) => p.findings.some((f) => f.kind === "warn" || f.kind === "error")) ? "look" : h ? "ok" : "ref";
+    const level = masters.length ? "needs" : unread.length || total || notChecked(h).length || lightLook(base) || lostLook(base) || lootPlugins.some((p) => p.findings.some((f) => f.kind === "warn" || f.kind === "error")) ? "look" : h ? "ok" : "ref";
     return Object.assign(base, { state: "ok", level, h });
   }
 
@@ -185,6 +187,7 @@
 
   // Concord's line says when the master is here but off: 'A.esp needs B.esm (not active: the mod "B" has it, but that mod is switched off)'
   const masterOff = (x) => /\(not active: .+ has it, but (that mod|the plugin) is switched off\)$/.exec(String(x));
+  const unreadWords = (m) => `${plural(m.unread.length, "plugin")} could not be read, so nobody knows which masters ${m.unread.length === 1 ? "it needs" : "they need"}: ${m.unread.slice(0, 3).join(", ")}${m.unread.length > 3 ? ", ..." : ""}.`;
   // the file that is missing, not the plugin that needs it: 'A.esp needs B.esm (not active)' names B.esm
   const masterFiles = (m) => [...new Set(m.masters.map((x) => String(x).replace(/^.+?\.es[pml] needs (.+?\.es[pml]) \(not active.*$/i, "$1").split(": ")[0]))];
   // several plugins can need the same file: the files are counted, so the number and the names in the brackets agree
@@ -199,14 +202,14 @@
     if (m.state === "gone") return Object.assign(base, { href: bad ? "#card/plugins/masters" : lostLook(m) ? "#card/plugins/lost" : lightLook(m) ? "#card/plugins/lightid" : "#card/plugins/loot", badgeText: bad ? "" : m.off ? "Switched off" : "Needs houseCARL", go: bad ? "Open the list" : "Open what works",
       big: (bad ? `${masterLead(m)}: the game crashes at the start menu until this is fixed. ` : "") + (m.off ? "You switched houseCARL off, so the full plugin check is left out" : "Needs houseCARL for the full plugin check") + " (broken references, empty script links, faces that turn dark in the game).",
       small: !m.loot && !m.health ? "Still here without it: LOOT's notes and missing masters. Press Check now to read them."
-        : `Still here without it: ${noMasterlist(m) ? "LOOT's notes once LOOT has run once (its list of known problems is not on this PC)" : m.loot ? `LOOT's ${plural(m.lootPlugins.length, "note")}` : "LOOT's notes (not read yet)"} and ${m.health ? plural(masterFiles(m).length, "missing master") : "missing masters (not read yet)"}.${lostLook(m) ? ` ${lostWords(m)}.` : ""}${lightLook(m) ? ` ${lightWords(m)}.` : ""}`, foot: "houseCARL: Settings &gt; Tools" });
+        : `Still here without it: ${noMasterlist(m) ? "LOOT's notes once LOOT has run once (its list of known problems is not on this PC)" : m.loot ? `LOOT's ${plural(m.lootPlugins.length, "note")}` : "LOOT's notes (not read yet)"} and ${m.health ? (m.unread || []).length && !m.masters.length ? "missing masters" : plural(masterFiles(m).length, "missing master") : "missing masters (not read yet)"}.${lostLook(m) ? ` ${lostWords(m)}.` : ""}${lightLook(m) ? ` ${lightWords(m)}.` : ""}`, foot: "houseCARL: Settings &gt; Tools" });
     const h = m.h, o = h && openOf(h);
     const parts = o ? kindOrder(o.kinds).filter(([k]) => ACT(k)).map(([k, v]) => kindWords(h, k, v)[1]) : [];
     return Object.assign(base, {
       badgeText: h || m.level !== "ref" ? "" : "Not all checked yet",
       big: o ? (!o.act.total && m.masters.length ? `${masterLead(m)}: the game crashes at the start menu until this is fixed. The full plugin check found nothing else for you to fix.` : o.act.total ? `${plural(o.act.total, "problem")} to look at in ${n(o.act.rows.length)} of ${n(h.plugins)} plugins${!m.masters.length ? "" : o.kinds.missing_master || o.kinds.missing_masters ? `. Among them: ${masterLead(m)}` : `, and ${masterLead(m)}`}.` : notChecked(h).length ? "Nothing found so far, but houseCARL did not check everything." : `Nothing for you to fix in ${n(h.plugins)} plugins.`)
-        : `The full plugin check has not run yet. ${!m.health ? "" : m.masters.length ? `${masterLead(m)}.` : "No master is missing."}`.trim(),
-      small: `${notChecked(h).length ? "What houseCARL did not check stands on the card's page. " : ""}${lostLook(m) ? `${lostWords(m)}. ` : ""}${lightLook(m) ? `${lightWords(m)}. ` : ""}${parts.length ? esc(parts.slice(0, 4).join(", ")) + (parts.length > 4 ? `, and ${parts.length - 4} more kinds` : "") + ". " : ""}${o && alsoNoted(o) ? alsoNoted(o) + " " : ""}${m.lootPlugins.length ? `LOOT adds ${plural(m.lootPlugins.length, "note")}.` : noMasterlist(m) ? "LOOT's list of known problems is not on this PC yet." : ""}`,
+        : `The full plugin check has not run yet. ${!m.health || (m.unread || []).length && !m.masters.length ? "" : m.masters.length ? `${masterLead(m)}.` : "No master is missing."}`.trim(),
+      small: `${(m.unread || []).length ? `${esc(unreadWords(m))} ` : ""}${notChecked(h).length ? "What houseCARL did not check stands on the card's page. " : ""}${lostLook(m) ? `${lostWords(m)}. ` : ""}${lightLook(m) ? `${lightWords(m)}. ` : ""}${parts.length ? esc(parts.slice(0, 4).join(", ")) + (parts.length > 4 ? `, and ${parts.length - 4} more kinds` : "") + ". " : ""}${o && alsoNoted(o) ? alsoNoted(o) + " " : ""}${m.lootPlugins.length ? `LOOT adds ${plural(m.lootPlugins.length, "note")}.` : noMasterlist(m) ? "LOOT's list of known problems is not on this PC yet." : ""}`,
       foot: h ? `Checked through houseCARL ${when(h.taken, C.app.now())}` : ""
     });
   }
@@ -255,8 +258,8 @@
     const h = m.h;
     const tabs = `<div class="tabs" role="tablist">
       <a class="tab${tab === "hc" ? " on" : ""}" role="tab" aria-selected="${tab === "hc"}" href="#card/plugins/hc">houseCARL check${m.off ? " (switched off)" : m.state === "gone" ? " (needs houseCARL)" : h ? ` (${n(openOf(h).act.total)})` : ""}</a>
-      <a class="tab${tab === "loot" ? " on" : ""}" role="tab" aria-selected="${tab === "loot"}" href="#card/plugins/loot">LOOT notes (${n(m.lootPlugins.length)})</a>
-      <a class="tab${tab === "masters" ? " on" : ""}" role="tab" aria-selected="${tab === "masters"}" href="#card/plugins/masters">Missing masters (${n(m.masters.length)})</a>
+      <a class="tab${tab === "loot" ? " on" : ""}" role="tab" aria-selected="${tab === "loot"}" href="#card/plugins/loot">LOOT notes${m.loot && !noMasterlist(m) ? ` (${n(m.lootPlugins.length)})` : ""}</a>
+      <a class="tab${tab === "masters" ? " on" : ""}" role="tab" aria-selected="${tab === "masters"}" href="#card/plugins/masters">Missing masters${m.masters.length || m.health && !(m.unread || []).length ? ` (${n(m.masters.length)})` : ""}</a>
       <a class="tab${tab === "lightid" ? " on" : ""}" role="tab" aria-selected="${tab === "lightid"}" href="#card/plugins/lightid">IDs in light plugins${m.light ? ` (${n(lightLook(m))})` : ""}</a>
       <a class="tab${tab === "lost" ? " on" : ""}" role="tab" aria-selected="${tab === "lost"}" href="#card/plugins/lost">Lost script settings${m.lost ? ` (${n(lostLook(m))})` : ""}</a></div>`;
     let body;
@@ -274,6 +277,7 @@
       // health.json not written yet (no deps run): not "No missing masters" over a list nothing read (polish020)
       body = !m.health && !m.masters.length ? ui.emptyState({ title: "Missing masters not checked yet", body: "Check now reads every active plugin's masters.", action: { label: "Check now", action: "check", card: "plugins" } })
         : m.masters.length ? m.masters.map((x) => `<div class="err" data-part="master"><h3>&#x2716; ${esc(x)}</h3><p>The game crashes at the start menu when a plugin's master is missing. ${masterOff(x) ? `You already have this one. Turn it on, or turn off the plugin that needs it: <a href="#full/switch">Mods on or off</a>.` : "Install the master, or turn off the plugin that needs it."}</p><p class="small muted">Known fix for this crash at startup: Chicken Soup names the missing master instead of crashing. ${ext("https://www.nexusmods.com/skyrimspecialedition/mods/198862", "Page")}</p></div>`).join("")
+        : (m.unread || []).length ? `<div class="panel" data-part="unread-plugins"><p>${badge("amber", "Not all read")} ${esc(unreadWords(m))} Every other plugin's masters are in your list.</p><p class="small">Install the mod again, or turn the plugin off.</p></div>`
         : `<div class="panel okbox"><h3>&#x2714; No missing masters</h3><p>Every active plugin's masters are in your list.</p></div>`;
     } else if (m.state === "gone" && m.off) {
       body = `<div class="panel" data-part="gone"><h3>${badge("grey", "Switched off")} The full plugin check is left out</h3><p>You switched houseCARL off. Broken references, empty script links and faces that turn dark in the game are read through it. LOOT's notes and missing masters work without it: see the other two tabs.</p>

@@ -444,7 +444,7 @@ public static partial class SessionReport
             var msg = NormMsg(curMsg);
             var key = msg + " || " + scriptTop;
             if (!groups.TryGetValue(key, out var g))
-                groups[key] = g = new SessionGroup { Msg = msg, Top = scriptTop, Own = own, First = curT!, Last = curT!, Chain = frames.Take(6).ToList(), Load = LoadNoise().IsMatch(curMsg) };
+                groups[key] = g = new SessionGroup { Msg = Extract.Secrets.Hide(msg), Top = scriptTop, Own = own, First = curT!, Last = curT!, Chain = frames.Take(6).ToList(), Load = LoadNoise().IsMatch(curMsg) };
             g.Count++;
             g.Last = curT!;
             curMsg = null;
@@ -708,7 +708,7 @@ public static partial class SessionReport
                 continue;
             }
             var lines = ReadLinesShared(path).ToList();
-            var r = new SessionDll { Name = d.Name, File = Path.GetFileName(path), Head = lines.Count > 0 ? Cut(lines[0], 160) : "" };
+            var r = new SessionDll { Name = d.Name, File = Path.GetFileName(path), Head = lines.Count > 0 ? Cut(Extract.Secrets.Hide(lines[0]), 160) : "" };
             var seen = new HashSet<string>();
             var lo = t0 ?? w0.AddMinutes(-1);
             var hi = t1 ?? w1;
@@ -722,7 +722,7 @@ public static partial class SessionReport
                 if (low.Contains("[e]") || low.Contains("[error]") || low.Contains("[critical]")) r.Errors++;
                 var k = Stamps().Replace(ln, "");
                 if (!DllKeep().IsMatch(k) || DllDrop().IsMatch(k)) continue;
-                k = Cut(Regex.Replace(k, "0x[0-9A-Fa-f]+", "0x.."), 170);
+                k = Cut(Regex.Replace(Extract.Secrets.Hide(k), "0x[0-9A-Fa-f]+", "0x.."), 170);
                 if (seen.Add(k) && r.Lines.Count < 10) r.Lines.Add(k);
             }
             var txt = all.ToString();
@@ -749,7 +749,7 @@ public static partial class SessionReport
                 {
                     if (!GenericBad().IsMatch(ln)) continue;
                     n++;
-                    if (first.Length == 0) first = Cut(Regex.Split(Stamps().Replace(ln.Trim(), ""), "[\"'{]")[0].Trim(), 120);
+                    if (first.Length == 0) first = Cut(Regex.Split(Extract.Secrets.Hide(Stamps().Replace(ln.Trim(), "")), "[\"'{]")[0].Trim(), 120);
                 }
                 if (n > 0) bad.Add((f.Name, n, first));
             }
@@ -838,7 +838,7 @@ public static partial class SessionReport
                 List<string> lines;
                 try { lines = HookMap.ReadShared(f); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
-                hits.AddRange(lines.Where(l => w.Rx!.IsMatch(l)).Select(l => $"{w.Label}: {(l.Trim().Length > 200 ? l.Trim()[..200] + "..." : l.Trim())} [{Path.GetFileName(f)}]"));
+                hits.AddRange(lines.Where(l => w.Rx!.IsMatch(l)).Select(l => Extract.Secrets.Hide(l)).Select(l => $"{w.Label}: {(l.Trim().Length > 200 ? l.Trim()[..200] + "..." : l.Trim())} [{Path.GetFileName(f)}]"));
             }
             found.AddRange(hits.TakeLast(Math.Max(1, w.Keep)));
         }

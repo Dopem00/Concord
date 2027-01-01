@@ -3,7 +3,7 @@ using Concord.Core.Setup;
 
 namespace Concord.Tests;
 
-/// <summary>tooldrop_1224 (0.2.2): houseCARL on the .NET Concord brings, Found only after a start, tools found in an
+/// <summary>0.2.2: houseCARL on the .NET Concord brings, Found only after a start, tools found in an
 /// Extract All folder, the zip lying in the tools folder.</summary>
 public static class ToolDropLaneTests
 {

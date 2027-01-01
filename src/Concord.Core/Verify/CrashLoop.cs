@@ -355,7 +355,8 @@ public static class CrashLoop
         if (cleanRunsNeeded < 1) throw new InvalidOperationException("--sessions must be 1 or more");
         var at = now ?? DateTime.Now;
         var store = Load(storePath);
-        var crashes = Directory.Exists(crashLogsDir) ? CrashLogs.Files(crashLogsDir).Select(f =>
+        var canRead = Directory.Exists(crashLogsDir);
+        var crashes = canRead ? CrashLogs.Files(crashLogsDir).Select(f =>
         {
             var log = CrashLogs.Parse(f);
             return (File: Path.GetFullPath(f), Time: log.Time ?? File.GetLastWriteTime(f), Sig: SignatureOf(log));
@@ -375,7 +376,8 @@ public static class CrashLoop
                 new() { Log = c.File, At = c.Time.ToString("s", CultureInfo.InvariantCulture), Signature = c.Sig?.Key ?? "unreadable" };
             t.Recurrences = after.Where(c => c.Sig != null && sig.Matches(c.Sig)).Select(Hit).ToList();
             t.OtherCrashes = after.Where(c => c.Sig == null || !sig.Matches(c.Sig)).Select(Hit).ToList();
-            var cleanSessions = sessionsObservedAfterFix.Count(s => s.Start >= since && s.End <= at - StillRunning &&
+            // without the folder a session is not known to be clean; the player's own check-ins still count
+            var cleanSessions = !canRead ? 0 : sessionsObservedAfterFix.Count(s => s.Start >= since && s.End <= at - StillRunning &&
                                                                     !crashes.Any(c => c.Time >= s.Start && c.Time <= s.End + SessionSlack));
             t.CleanRuns = cleanSessions + store.CheckIns.Count(c => DateTime.TryParseExact(c.At, "s", CultureInfo.InvariantCulture, DateTimeStyles.None, out var ct) && ct >= since);
             t.Status = t.Recurrences.Count > 0 ? CrashFixStatus.Recurred

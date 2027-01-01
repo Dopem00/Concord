@@ -75,7 +75,7 @@ public sealed class ClashIndex : IClashSource, IDisposable
     {
         // hand back what the virtual Data folder used, so the two do not add up to the peak
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, true, true);
-        var index = new ClashIndex(active, hashes, ClashFiles.Cache(ws));
+        var index = new ClashIndex(active, hashes, ClashFiles.Cache(ws), VirtualData.TakesLight(ws.OpenProfile(new Instance(ws.Config.Instance))));
         hashes.SaveIfChanged();
         log?.Info($"record clashes: {index.Records:N0} records in {index.Plugins.Count(p => p.Checked):N0} plugins ({index.FromFile:N0} read again), " +
                   $"{index.Chains.Count:N0} records in two or more" + (index._problems.Count > 0 ? $"; {index._problems.Count} not checked" : ""));
@@ -84,10 +84,10 @@ public sealed class ClashIndex : IClashSource, IDisposable
     }
 
     /// <summary>cache: the header cache file, null for none.</summary>
-    internal ClashIndex(IReadOnlyList<Active> active, HashCache hashes, string? cache)
+    internal ClashIndex(IReadOnlyList<Active> active, HashCache hashes, string? cache, bool takesLight = true)
     {
         _cache = cache;
-        _lo = XfixLoadOrder.Build(active.Select(a => (a.Name, a.Path)));
+        _lo = XfixLoadOrder.Build(active.Select(a => (a.Name, a.Path)), takesLight);
         var byName = new Dictionary<string, Active>(StringComparer.OrdinalIgnoreCase);
         foreach (var a in active)
         {
@@ -445,10 +445,10 @@ public sealed class ClashIndex : IClashSource, IDisposable
         }
     }
 
-    /// <summary>sLanguage from the profile's Skyrim.ini, or the game's.</summary>
+    /// <summary>sLanguage from the profile's main INI, or the game's.</summary>
     private static string Language(Profile profile)
     {
-        var ini = new[] { Path.Combine(profile.Path, "skyrim.ini"), Path.Combine(UserFolders.MyGames(), "Skyrim.ini") }.FirstOrDefault(File.Exists);
+        var ini = new[] { Path.Combine(profile.Path, profile.Instance.MainIni), Path.Combine(UserFolders.MyGames(profile.Instance), profile.Instance.MainIni) }.FirstOrDefault(File.Exists);
         try { return ini != null && IniFile.Load(ini).Get("General", "sLanguage") is { Length: > 0 } l ? l.Trim().ToLowerInvariant() : "english"; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return "english"; }
     }

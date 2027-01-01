@@ -12,7 +12,7 @@ namespace Concord.Core.Deliver;
 /// profile, so it is never touched: a file there that beats the delivery is reported.</summary>
 public static class Installer
 {
-    private static readonly string[] Blocking = ["ModOrganizer", "SkyrimSE", "skse64_loader", "SkyrimSELauncher", "SkyrimVR"];
+    private static readonly string[] Blocking = ["ModOrganizer", "SkyrimSE", "skse64_loader", "sksevr_loader", "SkyrimSELauncher", "SkyrimVR"];
 
     /// <summary>What a profile made by Concord carries, so a later install may update it (and nothing else).</summary>
     public const string Marker = "concord-profile.json";
@@ -88,8 +88,9 @@ public static class Installer
     private static void FillProfile(Profile source, string name, string dir, string globalIniFolder, RunLog log)
     {
         var copied = new List<string>();
+        string[] inis = source.Instance.IsVr ? ["skyrimvr.ini", .. GameIniFiles] : GameIniFiles;
         foreach (var f in Directory.Exists(source.Path) ? Directory.GetFiles(source.Path) : [])
-            if (ProfileFiles.Contains(Path.GetFileName(f).ToLowerInvariant()))
+            if (ProfileFiles.Concat(inis).Contains(Path.GetFileName(f).ToLowerInvariant()))
             {
                 File.Copy(f, Path.Combine(dir, Path.GetFileName(f)));
                 copied.Add(Path.GetFileName(f));
@@ -100,7 +101,7 @@ public static class Installer
         if (!local)
         {
             var fromGlobal = new List<string>();
-            foreach (var ini in GameIniFiles)
+            foreach (var ini in inis)
                 if (Directory.Exists(globalIniFolder) &&
                     Directory.EnumerateFiles(globalIniFolder, "*.ini").FirstOrDefault(f => Path.GetFileName(f).Equals(ini, StringComparison.OrdinalIgnoreCase)) is { } g &&
                     !copied.Contains(Path.GetFileName(g), StringComparer.OrdinalIgnoreCase))

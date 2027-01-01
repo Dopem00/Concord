@@ -8,6 +8,9 @@ public sealed class TestAttribute : Attribute;
 
 public sealed class AssertException(string message) : Exception(message);
 
+/// <summary>A test that could not look says so: it counts neither as passed nor as failed.</summary>
+public sealed class SkipException(string why) : Exception(why);
+
 public static class Assert
 {
     public static void True(bool condition, string what) { if (!condition) throw new AssertException(what); }
@@ -45,7 +48,7 @@ public static class Program
         // a second word "2/4" runs only the second of four parts, so parts can run side by side
         if (args.Length > 1 && args[1].Split('/') is [var part, var of])
             tests = tests.Where((_, i) => i % int.Parse(of) == int.Parse(part) - 1).ToList();
-        int passed = 0, failed = 0;
+        int passed = 0, failed = 0, skipped = 0;
         foreach (var m in tests)
         {
             var name = $"{m.DeclaringType!.Name}.{m.Name}";
@@ -55,6 +58,11 @@ public static class Program
                 if (TestSupport.Fence.Refused() is { Count: > 0 } refused) throw new TargetInvocationException(new AssertException($"a stand-in was given {string.Join(", ", refused)}"));
                 passed++;
             }
+            catch (TargetInvocationException e) when (e.InnerException is SkipException why)
+            {
+                skipped++;
+                Console.WriteLine($"SKIP {name}: {why.Message}");
+            }
             catch (TargetInvocationException e)
             {
                 failed++;
@@ -63,7 +71,7 @@ public static class Program
                 Console.WriteLine($"FAIL {name}: {(inner is AssertException ? inner.Message : inner.ToString())}");
             }
         }
-        Console.WriteLine($"{passed} passed, {failed} failed, of {tests.Count}");
+        Console.WriteLine($"{passed} passed, {failed} failed, of {tests.Count}{(skipped > 0 ? $", {skipped} skipped" : "")}");
         return failed == 0 ? 0 : 1;
     }
 }

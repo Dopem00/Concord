@@ -141,7 +141,12 @@ public static class PoolProbe
             .ToList();
         var never = pool.Where(f => !everInstalled.Contains(Path.GetFileName(f))).Take(max).ToList();
         o.WriteLine($"   pool holds {pool.Count:N0} archives; {never.Count:N0} of them were never installed anywhere");
-        hitList?.Searched("download-pool", Pool, "every never-installed archive's plugins extracted and read");
+        if (pool.Count == 0)
+        {
+            hitList?.NotSearched("download-pool", Pool, "no .7z, .zip or .rar archive in it");
+            o.WriteLine("   NOTHING TO SEARCH: no archive in the download folder");
+        }
+        else hitList?.Searched("download-pool", Pool, "every never-installed archive's plugins extracted and read");
 
         // ---------------------------------------------------------------------------------------
         // 4. Look inside

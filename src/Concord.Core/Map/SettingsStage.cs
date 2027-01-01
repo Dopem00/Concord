@@ -32,6 +32,7 @@ public static class SettingsStage
 
     public static StagedSetting Set(Workspace ws, Instance inst, SettingMatch m, string value, string? folderName = null)
     {
+        if ((Secrets.WhyNot(m.Key, value, m.Effective) ?? (m.Label is { } said ? Secrets.WhyNot(said, value, m.Effective) : null)) is { } not) throw new InvalidOperationException(not);
         if (SnFiles.LooksSecret(value)) throw new InvalidOperationException(SnFiles.SecretWish);
         if (SnFiles.Under(m.Target) && SnFiles.FileProblem(m.Target, VirtualData.Build(ws.OpenProfile(inst), new RunLog { Quiet = true }).Winner(Paths.Norm(m.Target))) is { } closed)
             throw new InvalidOperationException(closed);
@@ -110,12 +111,14 @@ public static class SettingsStage
         }
         var others = keys.Where(k => !k.Key.Equals(m.Key, StringComparison.OrdinalIgnoreCase) && (liveText == null || ValueOf(ext, liveText, k.Key) != k.Value)).ToList();
         if (others.Count > 0)
-            notes.Add("the staged copy also holds what you set before: " + string.Join(", ", others.Take(5).Select(k => $"{k.Key} = {k.Value}")) +
+            notes.Add("the staged copy also holds what you set before: " + string.Join(", ", others.Take(5).Select(k => $"{k.Key} = {Said(k.Key, k.Value)}")) +
                       (others.Count > 5 ? $", and {others.Count - 5} more (see CHANGES.md)" : ""));
         var before = ValueOf(ext, baseText, m.Key);
+        if (Secrets.WhyNot(m.Key, value, before) is { } not) throw new InvalidOperationException(not);
         var after = SetKey(ext, baseText, m.Key, value, m.Target);
         var bytes = Concord.Core.Util.LiveFile.Encode(after, encoding, written)
             ?? throw new InvalidOperationException($"{m.Target}: not staged - the file is in an old code page, so Concord cannot tell how to write the letters of '{string.Join("', '", written)}' in it. Make this edit by hand");
+        if (ConfigExtractor.SecretsIn(ext, after).Count > 0) notes.Add(Secrets.DoNotShare);
         Directory.CreateDirectory(Path.GetDirectoryName(staged)!);
         Concord.Core.Util.AtomicFile.WriteAllBytes(staged, bytes);
         var was = liveText == null ? null : ValueOf(ext, liveText, m.Key);
@@ -125,7 +128,7 @@ public static class SettingsStage
         all[id] = new StagedFrom(livePrint, FreshLook.Print(staged),
             [.. keys.Where(k => !k.Key.Equals(m.Key, StringComparison.OrdinalIgnoreCase)), new StagedKey(m.Key, ValueOf(ext, after, m.Key) ?? value, was, liveNow)], edited);
         Json.Write(records, all);
-        return new StagedSetting(folder, staged, live, before ?? "(not set)", value, Diff(baseText, after, m.Target), [steps], notes);
+        return new StagedSetting(folder, staged, live, before == null ? "(not set)" : Said(m.Key, before), Said(m.Key, value), Diff(baseText, after, m.Target, ext), [steps], notes);
     }
 
     /// <summary>May the next change build on the staged copy? Yes while the live file is the one it was made from (or is this
@@ -148,10 +151,11 @@ public static class SettingsStage
         foreach (var k in keys.Where(k => !k.Key.Equals(m.Key, StringComparison.OrdinalIgnoreCase)))
         {
             var now = ValueOf(ext, text, k.Key);
+            if (Secrets.WhyNot(k.Key, k.Value, now) is { } not) { notes.Add(not); continue; }
             if (now != k.Value && now != k.Was && now != k.Live)
             {
-                notes.Add(now == null ? $"{k.Key} is no longer in the file: your earlier {k.Value} is left out"
-                    : $"{k.Key} was changed in the file to {now} since: that stays, not your earlier {k.Value}");
+                notes.Add(now == null ? $"{k.Key} is no longer in the file: your earlier {Said(k.Key, k.Value)} is left out"
+                    : $"{k.Key} was changed in the file to {Said(k.Key, now)} since: that stays, not your earlier {Said(k.Key, k.Value)}");
                 continue;
             }
             if (now != k.Value) text = SetKey(ext, text, k.Key, k.Value, m.Target);
@@ -216,8 +220,9 @@ public static class SettingsStage
 
     /// <summary>A unified-style diff of the lines that changed (patches change lines in place, so the common start and end
     /// are cut away), with up to 2 lines of context.</summary>
-    public static string Diff(string a, string b, string name)
+    public static string Diff(string a, string b, string name, string ext = "")
     {
+        string[] secrets = [.. ConfigExtractor.SecretsIn(ext, a), .. ConfigExtractor.SecretsIn(ext, b)];
         var x = a.Replace("\r\n", "\n").Split('\n');
         var y = b.Replace("\r\n", "\n").Split('\n');
         var pre = 0;
@@ -227,12 +232,29 @@ public static class SettingsStage
         var sb = new StringBuilder($"--- {name} (before)\n+++ {name} (after)\n");
         var from = Math.Max(0, pre - 2);
         sb.AppendLine($"@@ -{from + 1},{x.Length - suf - from} +{from + 1},{y.Length - suf - from} @@");
-        for (var i = from; i < pre; i++) sb.AppendLine(" " + x[i]);
-        for (var i = pre; i < x.Length - suf; i++) sb.AppendLine("-" + x[i]);
-        for (var i = pre; i < y.Length - suf; i++) sb.AppendLine("+" + y[i]);
-        for (var i = x.Length - suf; i < Math.Min(x.Length, x.Length - suf + 2); i++) sb.AppendLine(" " + x[i]);
+        for (var i = from; i < pre; i++) sb.AppendLine(" " + Shown(x, i, ext, secrets));
+        for (var i = pre; i < x.Length - suf; i++) sb.AppendLine("-" + Shown(x, i, ext, secrets));
+        for (var i = pre; i < y.Length - suf; i++) sb.AppendLine("+" + Shown(y, i, ext, secrets));
+        for (var i = x.Length - suf; i < Math.Min(x.Length, x.Length - suf + 2); i++) sb.AppendLine(" " + Shown(x, i, ext, secrets));
         return sb.ToString();
     }
+
+    /// <summary>A line of a file without its passwords. The account numbers in [Bethesda.net] have no such name: there the section tells,
+    /// also for a line that is switched off (<see cref="GameInis.OfAccount"/>).</summary>
+    private static string Shown(string[] lines, int i, string ext, string[] secrets)
+    {
+        var line = lines[i];
+        if (ext.TrimStart('.').Equals("ini", StringComparison.OrdinalIgnoreCase) && line.IndexOf('=') is > 0 and var eq && line[(eq + 1)..].Trim().Length > 0)
+        {
+            var at = i;
+            while (at >= 0 && IniLine.Parse(lines[at]).Kind != IniLineKind.Section) at--;
+            if (at >= 0 && GameInis.OfAccount(IniLine.Parse(lines[at]).Section, line[..eq].Trim(' ', '\t', ';', '#'), line[(eq + 1)..].Split(';')[0].Trim())) return line[..(eq + 1)] + Secrets.Mask;
+        }
+        return Secrets.Hide(line, secrets);
+    }
+
+    /// <summary>A value of "Section.Key" as it is said: the same rule.</summary>
+    private static string Said(string key, string value) => key.LastIndexOf('.') is > 0 and var dot && GameInis.OfAccount(key[..dot], key, value) ? Secrets.Mask : value;
 
     private static string Safe(string s) => string.Concat(s.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
 

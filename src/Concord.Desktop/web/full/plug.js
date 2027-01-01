@@ -140,7 +140,7 @@ window.Concord = window.Concord || {};
     const a = C.app && C.app.a;
     if (!a || F._dropsHooked) return;
     F._dropsHooked = true;
-    if (C.B && C.B.dropAnywhere) C.B.dropAnywhere(a); // a helper program dropped on any page (tooldrop_1224)
+    if (C.B && C.B.dropAnywhere) C.B.dropAnywhere(a); // a helper program dropped on any page
     a.on("drop", (d) => { if (d && /^tool:/.test(d.target || "") && F.install) F.install.onDrop(d); });
   }
   const t = setInterval(() => { if (C.app && C.app.a) { clearInterval(t); hookDrops(); } }, 200);

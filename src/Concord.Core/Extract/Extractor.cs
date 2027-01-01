@@ -28,7 +28,21 @@ public sealed record CatalogCounts(string Fingerprint, string Version, int Confi
 /// (cached). Results: catalog\&lt;mod&gt;\&lt;fingerprint&gt;.json, plus state\extract-summary.json.</summary>
 public static class Extractor
 {
-    public const string Version = "m1.16";
+    public const string Version = "m1.17";
+
+    /// <summary>How many mods another version of Concord read last; 0 = none, or nothing was read yet. Those readings still
+    /// serve every command (ModCatalog.Stored covers what they show too much), so nothing refuses to work: status names
+    /// extract as the next step, and the window puts it before its next check.</summary>
+    public static int ReadByAnother(Workspace ws)
+    {
+        try { return (Json.Read<Dictionary<string, CatalogCounts>>(Path.Combine(ws.CacheDir, "extract-counts.json")) ?? []).Values.Count(c => c.Version != Version); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { return 0; }
+    }
+
+    /// <summary>What a player is told then. A list of thousands of mods takes minutes: it says so, and that it can wait.</summary>
+    public static string AnotherRead(int mods) =>
+        $"Another version of Concord read {(mods == 1 ? "1 of your mods" : $"{mods:N0} of your mods")}. This version finds more in them and hides more passwords, so it reads them once more with 'concord extract'. That happens once and takes a few minutes on a big list. " +
+        "You can stop it and go on: every command works with the old readings too, and the next 'concord extract' goes on where it stopped.";
 
     /// <summary>Tests only: called inside each mod's try block before its extraction (a stop thrown here must end the run,
     /// not be counted as that mod failing).</summary>
@@ -48,6 +62,8 @@ public static class Extractor
         // whole catalog again: one mod's configs alone can be 600 MB of JSON
         var countsFile = Path.Combine(ws.CacheDir, "extract-counts.json");
         var known = Json.Read<Dictionary<string, CatalogCounts>>(countsFile) ?? [];
+        if (known.Values.Count(k => k.Version != Version) is > 0 and var another)
+            log.Info($"why this takes longer now: another version of Concord read {another:N0} of these mods. This one finds more in them and hides more passwords, so it reads them again, once after an update");
         var archives = new ConcurrentDictionary<string, Bsa>(StringComparer.OrdinalIgnoreCase);
         // winning top-level scripts per layer, computed once (not once per mod)
         var scriptsByLayer = v.Files

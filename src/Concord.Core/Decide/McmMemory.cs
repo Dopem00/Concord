@@ -55,7 +55,7 @@ public sealed class McmMemoryState
     public static McmMemoryState Load(VirtualData v)
     {
         var st = new McmMemoryState { Installed = v.Winner("skse/plugins/mcmmemory.dll") != null };
-        if (v.Winner(SettingsRel) is { Loose: true } s && JsonNode.Parse(File.ReadAllText(s.FullPath)) is JsonObject so)
+        if (v.Winner(SettingsRel) is { Loose: true } s && JsonNode.Parse(File.ReadAllText(SkyrimNet.SnFiles.Openable(s.FullPath))) is JsonObject so)
         {
             st.Settings = so;
             st.Active = (string?)so["activeProfile"];
@@ -66,7 +66,7 @@ public sealed class McmMemoryState
             var w = provs[^1];
             if (!w.Loose) continue;
             JsonObject? root;
-            try { root = JsonNode.Parse(File.ReadAllText(w.FullPath)) as JsonObject; }
+            try { root = JsonNode.Parse(File.ReadAllText(SkyrimNet.SnFiles.Openable(w.FullPath))) as JsonObject; }
             catch (Exception) { continue; }
             if (root == null) continue;
             var p = new McmMemProfile { Name = Path.GetFileNameWithoutExtension(w.FullPath), Rel = rel, FullPath = w.FullPath, Layer = w.Layer, Root = root };

@@ -43,7 +43,7 @@ public static class Verifier
 
     public static VerifyReport Run(Workspace ws, MapContext ctx, SnLog? log, string? myGames)
     {
-        var r = new VerifyReport { Logs = GameLogs.Read(myGames) };
+        var r = new VerifyReport { Logs = GameLogs.Read(myGames ?? GameLogs.DefaultMyGames(ctx.Profile.Instance), vr: ctx.Profile.Instance.IsVr) };
         if (ForeignSession(r.Logs.SkseDlls, ctx.Data) is { } foreign) r.Findings.Add(foreign);
         var modlist = File.Exists(Path.Combine(ctx.Profile.Path, "modlist.txt")) ? File.ReadAllLines(Path.Combine(ctx.Profile.Path, "modlist.txt")) : [];
         var plugins = File.Exists(Path.Combine(ctx.Profile.Path, "plugins.txt")) ? Util.ListText.ReadLines(Path.Combine(ctx.Profile.Path, "plugins.txt")).ToArray() : [];

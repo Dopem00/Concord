@@ -159,7 +159,7 @@ public static class Baselines
         Util.SafeMove.Folder(dir, place);
     }
 
-    public static ModCatalog? Catalog(Workspace ws, string mod) => ReadGz<ModCatalog>(Path.Combine(Dir(ws), "catalog", SafeName(mod) + ".json.gz"));
+    public static ModCatalog? Catalog(Workspace ws, string mod) => ReadGz<ModCatalog>(Path.Combine(Dir(ws), "catalog", SafeName(mod) + ".json.gz"))?.Covered();
 
     /// <summary>Every baseline sheet by mod.</summary>
     public static Dictionary<string, SheetFile> Sheets(Workspace ws)
@@ -168,7 +168,7 @@ public static class Baselines
         var dir = Path.Combine(Dir(ws), "sheets");
         if (!Directory.Exists(dir)) return d;
         foreach (var f in Directory.GetFiles(dir, "*.json.gz"))
-            if (ReadGz<SheetFile>(f) is { } s) d[s.Mod] = s;
+            if (ReadGz<SheetFile>(f) is { } s) d[s.Mod] = Decide.Sheets.Covered(s);
         return d;
     }
 

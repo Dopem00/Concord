@@ -2,6 +2,7 @@ using System.Text;
 using Concord.Cli;
 using Concord.Core.Util;
 using Concord.Core.Verify;
+using Concord.TestSupport;
 
 namespace Concord.Tests;
 
@@ -272,7 +273,7 @@ public static class BuildThreeTests
             PrivatePack.Override = [];
             var plain = SessionRules.Load(null);
             Assert.Null(PrivatePack.Setting("own_prefix"), "no pack: no setting");
-            Assert.False(plain.DllLogs.Any(d => d.Name.StartsWith("HCS", StringComparison.OrdinalIgnoreCase)), "the shipped rules name no private DLL");
+            Assert.False(plain.DllLogs.Any(d => PrivateNames.Words().Any(w => d.Name.Contains(w, StringComparison.OrdinalIgnoreCase))), "the shipped rules name no private DLL");
             Assert.Equal(0, plain.Timings.Count, "the shipped rules have no private timing line");
             PrivatePack.Override = [pack];
             var r = SessionRules.Load(null);
@@ -313,13 +314,23 @@ public static class BuildThreeTests
         Assert.Contains("mods/203904", KnownFixes.LongStringFix(), "linked");
     }
 
+    /// <summary>The programs of a package (CONCORD_PUBLIC_BINARIES, set by tools\check-names.ps1), else the ones this test was built with.</summary>
+    private static List<string> PublicBinaries()
+    {
+        if (Environment.GetEnvironmentVariable("CONCORD_PUBLIC_BINARIES") is not { Length: > 0 } folder) return [typeof(McpServer).Assembly.Location, typeof(AtomicFile).Assembly.Location];
+        var found = Directory.GetFiles(folder, "*.dll", SearchOption.AllDirectories).Where(f => Path.GetFileName(f).ToLowerInvariant() is "concord.dll" or "concord.core.dll" or "concorddesktop.dll").ToList();
+        foreach (var name in new[] { "concord.dll", "Concord.Core.dll" })
+            Assert.True(found.Any(f => Path.GetFileName(f).Equals(name, StringComparison.OrdinalIgnoreCase)), $"{folder} holds no {name}");
+        return found;
+    }
+
     [Test]
     public static void The_public_binaries_carry_no_private_names()
     {
-        // a private rules pack names the author's own list (own_prefix / own_label); the assemblies must hold none (ASCII + UTF-16)
-        var words = new[] { PrivatePack.Setting("own_prefix"), PrivatePack.Setting("own_label") }
-            .Where(w => !string.IsNullOrWhiteSpace(w)).Select(w => w!.ToLowerInvariant()).Distinct().ToList();
-        foreach (var asm in new[] { typeof(McpServer).Assembly.Location, typeof(AtomicFile).Assembly.Location })
+        // ASCII + UTF-16
+        var words = PrivateNames.Words();
+        if (words.Count == 0) throw new SkipException(PrivateNames.None);
+        foreach (var asm in PublicBinaries())
         {
             // the texts a name could ride in: string literals (#US), identifiers (#Strings) and embedded resources. A scan of
             // every raw byte also met table bytes that happened to spell a short name (stewardmerge1221: a method table row of the
@@ -359,7 +370,8 @@ public static class BuildThreeTests
             var all = texts.ToString().ToLowerInvariant();
             Assert.True(all.Contains("concord"), $"{Path.GetFileName(asm)}: its strings were read");
             foreach (var w in words)
-                Assert.False(all.Contains(w) || Holds(blobText, w), $"{Path.GetFileName(asm)} holds '{w}'");
+                // a word of up to four letters counts only between other signs than letters, as everywhere: the game's "aipackages" holds no name
+                Assert.False(Holds(all, w) || Holds(blobText, w), $"{Path.GetFileName(asm)} holds '{w}'");
             // every other byte (gui-full's scan): the long words anywhere (a longer word that holds one is caught too)
             var raw = File.ReadAllBytes(asm);
             var ascii = Encoding.Latin1.GetString(raw).ToLowerInvariant();
@@ -367,6 +379,52 @@ public static class BuildThreeTests
             foreach (var w in words.Where(w => w.Length > 4))
                 Assert.False(Holds(ascii, w) || Holds(utf16, w), $"{Path.GetFileName(asm)} holds '{w}'");
         }
+    }
+
+    /// <summary>The source is public too, and a name in it with one letter in brackets is readable for everybody.</summary>
+    [Test]
+    public static void The_public_sources_carry_no_private_names()
+    {
+        var words = PrivateNames.Words();
+        if (words.Count == 0) throw new SkipException(PrivateNames.None);
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "Concord.sln"))) root = root.Parent;
+        var closed = PrivateNames.NotPublic();
+        var (bad, read) = (new List<string>(), 0);
+        void Look(string dir)
+        {
+            foreach (var at in Directory.EnumerateFileSystemEntries(dir))
+            {
+                var rel = Path.GetRelativePath(root!.FullName, at).Replace('\\', '/');
+                if (closed.Contains(rel, StringComparer.OrdinalIgnoreCase)) continue;
+                if (Directory.Exists(at))
+                {
+                    // what a build or a publish leaves here is not in the source
+                    if (Path.GetFileName(at) is not (".git" or ".vs" or "bin" or "obj" or "dist" or "release" or "__pycache__" or "node_modules")) Look(at);
+                    continue;
+                }
+                if (Path.GetFileName(at) == ".git" || new FileInfo(at).Length > 8 << 20) continue;
+                read++;
+                var bytes = File.ReadAllBytes(at);
+                // a picture or a compiled script: its bytes spell a short word by chance
+                var binary = bytes.AsSpan(0, Math.Min(bytes.Length, 8000)).Contains((byte)0);
+                var text = binary ? Encoding.Latin1.GetString(bytes).ToLowerInvariant() : Encoding.UTF8.GetString(bytes);
+                bad.AddRange(words.Where(w => binary ? w.Length > 4 && text.Contains(w, StringComparison.Ordinal) : PrivateNames.In(text, w) || PrivateNames.In(rel, w)).Select(w => $"{rel} holds '{w}'"));
+            }
+        }
+        Look(root!.FullName);
+        Assert.True(read > 300, "the source was read: " + read);
+        Assert.Equal(0, bad.Count, string.Join("\n", bad));
+    }
+
+    [Test]
+    public static void A_private_name_in_a_disguised_spelling_is_found()
+    {
+        foreach (var text in new[] { "by Zorblat", "x|[z]orblat", "z[oO]rblat", "\"zor\" + \"blat\"", "\"zor\" +\n    $\"blat\"", "\\u007aorblat", "zor\\x62lat", "&#122;orblat", "zor(b)lat", "Zor-blat" })
+            Assert.True(PrivateNames.In(text, "zorblat"), text);
+        foreach (var text in new[] { "the zq list", "ZQ+", "[z]q", "\"z\" + \"q\"", "rules/zq/x" }) Assert.True(PrivateNames.In(text, "zq"), text);
+        foreach (var text in new[] { "zqa", "azq", "z, q", "(z|q)" }) Assert.False(PrivateNames.In(text, "zq"), text);
+        Assert.False(PrivateNames.In("zorbs are late", "zorblat"), "another word");
     }
 
     private static bool Holds(string text, string word)

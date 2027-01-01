@@ -45,6 +45,9 @@ public static class DecisionLists
 
     public static string FileFor(Workspace ws) => Path.Combine(ws.StateDir, "decisions.json");
 
+    /// <summary>A text somebody typed or an older Concord stored, for showing.</summary>
+    private static string? Told(string? text) => text == null ? null : Extract.Secrets.Hide(text);
+
     /// <param name="modsDir">MO2's mods folder for the redo edits' states (null: their states are "unchecked").</param>
     public static DecisionList Collect(Workspace ws, string? modsDir)
     {
@@ -76,7 +79,7 @@ public static class DecisionLists
                 l.Items.Add(new DecisionItem
                 {
                     Kind = "pin", Id = s.Pin.Id, What = $"{Path.GetFileName(s.Pin.File)} {s.Pin.Key ?? "(whole file)"}", State = s.State,
-                    Value = s.Pin.Value, Now = s.Now, Why = s.Pin.Why, When = s.Pin.Date, Target = s.Pin.File, Source = pins, NeedsYou = s.State != "same",
+                    Value = s.Pin.Value, Now = s.Now, Why = Told(s.Pin.Why), When = s.Pin.Date, Target = s.Pin.File, Source = pins, NeedsYou = s.State != "same",
                 });
         });
 
@@ -89,8 +92,8 @@ public static class DecisionLists
                 var s = modsDir != null ? Update.RedoRecords.Check(e, modsDir) : null;
                 l.Items.Add(new DecisionItem
                 {
-                    Kind = "redo", Id = e.Id, What = e.Change, State = s?.State ?? "unchecked", Mod = e.Mod, Why = e.Why, When = e.Added,
-                    Target = s?.Path ?? (e.File.Length > 0 ? e.File : null), Value = e.How, Source = redo,
+                    Kind = "redo", Id = e.Id, What = Told(e.Change)!, State = s?.State ?? "unchecked", Mod = e.Mod, Why = Told(e.Why), When = e.Added,
+                    Target = s?.Path ?? (e.File.Length > 0 ? e.File : null), Value = Told(e.How), Source = redo,
                     NeedsYou = s != null && Update.RedoRecords.Owed(s),
                 });
             }

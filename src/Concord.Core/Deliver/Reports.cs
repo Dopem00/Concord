@@ -42,7 +42,7 @@ public static class Reports
                 var r = x.S.Row;
                 var where = r.Source == "mcm" ? $"MCM {r.MenuName ?? r.Menu} > {r.Page ?? "?"}{(r.Section != null ? " > " + r.Section : "")} > **{r.Label}**"
                     : $"`{r.File}` [{r.Key}]";
-                sb.AppendLine($"- {where}: **{x.S.Final}** (now {r.Live ?? "?"}) - {x.S.Reason}  _({x.Why})_");
+                sb.AppendLine($"- {where}: **{Settings.SettingsPage.Shown(r, x.S.Final)}** (now {Settings.SettingsPage.Shown(r, r.Live) ?? "?"}) - {Extract.Secrets.Hide(x.S.Reason ?? "")}  _({x.Why})_");
             }
         }
         return sb.ToString();
@@ -58,8 +58,8 @@ public static class Reports
         sb.AppendLine("Rule A3: your value wins unless one of your answers, a job's ownership or a rule requires otherwise. These are the exceptions.");
         foreach (var f in ov.OrderBy(f => f.Row.Mod))
             sb.AppendLine(f.Row.Source == "mcm"
-                ? $"- **{f.Row.Mod}** MCM {f.Row.MenuName ?? f.Row.Menu} > {f.Row.Page ?? "?"} > {f.Row.Label}: **{f.Final}** - {f.Reason} [{f.Source}]"
-                : $"- **{f.Row.Mod}** `{f.Row.File}` [{f.Row.Key}]: **{f.Final}** - {f.Reason} [{f.Source}]");
+                ? $"- **{f.Row.Mod}** MCM {f.Row.MenuName ?? f.Row.Menu} > {f.Row.Page ?? "?"} > {f.Row.Label}: **{Settings.SettingsPage.Shown(f.Row, f.Final)}** - {f.Reason} [{f.Source}]"
+                : $"- **{f.Row.Mod}** `{f.Row.File}` [{f.Row.Key}]: **{Settings.SettingsPage.Shown(f.Row, f.Final)}** - {f.Reason} [{f.Source}]");
         var notDone = (switches ?? []).Where(s => s.State is "missing" or "unresolved" or "other").ToList();
         sb.AppendLine().AppendLine($"## Job switches not carried out ({notDone.Count})");
         sb.AppendLine("A job decision switches these features off (or hands them over); the setting decisions do not do it yet, so the mods still overlap.");

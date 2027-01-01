@@ -342,7 +342,7 @@ public sealed partial class HotkeyHomes(VirtualData v, ScriptStore store)
     private static string? AllHelp(Provider p)
     {
         if (Path.GetExtension(p.FullPath).ToLowerInvariant() is not (".ini" or ".toml" or ".yaml" or ".yml")) return null;
-        try { return string.Join("\n", File.ReadLines(p.FullPath).Select(l => l.Trim()).Where(l => l.Length > 0 && l[0] is ';' or '#' || l.Contains(" ;") || l.Contains(" #") || l.Contains("\t;"))); }
+        try { return string.Join("\n", File.ReadLines(SnFiles.Openable(p.FullPath)).Select(l => l.Trim()).Where(l => l.Length > 0 && l[0] is ';' or '#' || l.Contains(" ;") || l.Contains(" #") || l.Contains("\t;"))); }
         catch (IOException) { return null; }
     }
 

@@ -32,6 +32,7 @@
 
   <ItemGroup>
     <Compile Include="..\Fence.cs" Link="Fence.cs" />
+    <Compile Include="..\PrivateNames.cs" Link="PrivateNames.cs" />
   </ItemGroup>
 
 </Project>

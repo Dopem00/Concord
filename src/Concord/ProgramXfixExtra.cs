@@ -80,8 +80,8 @@ public static partial class Program
             var profile = ws.OpenProfile(inst);
             var v = VirtualData.Build(profile, new Concord.Core.Util.RunLog { Quiet = true });
             var names = VirtualData.ActivePluginsInOrder(profile, v);
-            lo = XfixLoadOrder.Build(names.Select(n => (n, v.Winner(n) is { Loose: true } w ? w.FullPath : "")));
-            (lo.Data, lo.Language) = (v, GameLanguage(profile.Path));
+            lo = XfixLoadOrder.Build(names.Select(n => (n, v.Winner(n) is { Loose: true } w ? w.FullPath : "")), VirtualData.TakesLight(profile));
+            (lo.Data, lo.Language) = (v, GameLanguage(profile.Path, inst));
             where = $"Profile: {ws.Config.Profile}";
             dir ??= XfixCommon.RunDir(Path.Combine(ws.Root, "xfix"), port);
         }

@@ -37,7 +37,7 @@ public static class PublishScriptTests
             "'errors=' + $e.Count; $ast.ParamBlock.Parameters | ForEach-Object { 'param=' + $_.Name.VariablePath.UserPath }");
         Assert.Equal(0, exit, "the parse ran: " + output);
         Assert.Contains("errors=0", output, "publish.ps1 parses with no syntax errors");
-        foreach (var name in new[] { "Configuration", "Package", "Desktop", "RequireCompanion", "BuildRoot", "SelfContained", "NoRuntime", "Runtime", "DryRun" })
+        foreach (var name in new[] { "Configuration", "Package", "Desktop", "RequireCompanion", "BuildRoot", "SelfContained", "NoRuntime", "Private", "Runtime", "DryRun" })
             Assert.Contains("param=" + name + "\r\n", output + "\r\n", "publish.ps1 has -" + name);
     }
 
@@ -76,6 +76,43 @@ public static class PublishScriptTests
             Assert.Equal(1, PowerShell("-File", check, Path.Combine(dir, "empty")).Exit, "an empty folder is no package");
         }
         finally { Directory.Delete(dir, true); }
+    }
+
+    /// <summary>The test behind it was always green, because nobody gave it a word to look for.</summary>
+    [Test]
+    public static void A_package_with_a_private_name_in_it_or_without_the_look_is_refused()
+    {
+        var dir = Directory.CreateTempSubdirectory("concord-names-").FullName;
+        var was = new[] { "CONCORD_PRIVATE_NAMES", "CONCORD_PRIVACY_TERMS" }.ToDictionary(k => k, Environment.GetEnvironmentVariable);
+        try
+        {
+            var app = Directory.CreateDirectory(Path.Combine(dir, "Concord", "app")).FullName;
+            foreach (var f in new[] { "concord.dll", "Concord.Core.dll" }) File.Copy(Path.Combine(AppContext.BaseDirectory, f), Path.Combine(app, f));
+            Environment.SetEnvironmentVariable("CONCORD_PRIVACY_TERMS", null);
+            var words = Path.Combine(dir, "words.txt");
+            (int Exit, string Output) Check(string? text)
+            {
+                if (text != null) File.WriteAllText(words, text);
+                Environment.SetEnvironmentVariable("CONCORD_PRIVATE_NAMES", text == null ? null : words);
+                return PowerShell("-File", Path.Combine(Repo(), "tools", "check-names.ps1"), Path.Combine(dir, "Concord"), "-Tests", Path.Combine(AppContext.BaseDirectory, "Concord.Tests.dll"));
+            }
+            var (exit, output) = Check(null);
+            Assert.True(exit == 1 && output.Contains("SKIP ") && output.Contains("nobody looked"), "no list: refused, and it says why: " + output);
+            (exit, output) = Check("# notes only\n\n");
+            Assert.True(exit == 1 && output.Contains("holds no word"), "an empty list: " + output);
+            // made up at run time: a word that stood here would be in the source
+            var nobody = "zq" + Guid.NewGuid().ToString("N")[..12];
+            (exit, output) = Check(nobody + "   # made up\n");
+            Assert.True(exit == 0 && output.Contains("no private name"), "looked and found none: " + output);
+            (exit, output) = Check(nobody + "\nSkyrimNet\n");
+            Assert.True(exit == 1 && output.Contains("holds 'skyrimnet'"), "one is in it: " + output);
+        }
+        finally { foreach (var (k, v) in was) Environment.SetEnvironmentVariable(k, v); Directory.Delete(dir, true); }
+
+        var script = File.ReadAllText(Path.Combine(Repo(), "publish.ps1"));
+        int look = script.IndexOf("check-names.ps1\") $pack", StringComparison.Ordinal), zips = script.IndexOf("ZipArchiveMode]::Create", StringComparison.Ordinal);
+        Assert.True(look > 0 && look < zips, "publish.ps1 looks before it zips");
+        Assert.True(script.IndexOf("a package for the public needs", StringComparison.Ordinal) is > 0 and var early && early < script.IndexOf("dotnet @mainArgs", StringComparison.Ordinal), "and says at once when there is no list");
     }
 
     [Test]
@@ -134,6 +171,10 @@ public static class PublishScriptTests
         Assert.Equal(2, bring.Count, "the package's two bring .NET for win-x64, dist does not: " + inside);
         Assert.True(bring.Any(l => l.Contains("Concord.Desktop.csproj", StringComparison.Ordinal) && l.Contains("-p:PublishSingleFile=false", StringComparison.Ordinal)),
             "the window as loose files, so both use the same .NET files");
+
+        Assert.Contains("CONCORD_PRIVATE_NAMES", inside, "the look for private names belongs to it");
+        var mine = PowerShell("-File", script, "-Package", "-Private", "-DryRun");
+        Assert.True(mine.Exit == 0 && mine.Output.Contains($"Concord-{version}-private.zip") && !mine.Output.Contains("CONCORD_PRIVATE_NAMES"), "a package of one's own says so in its name: " + mine.Output);
 
         var (exit2, small) = PowerShell("-File", script, "-Package", "-NoRuntime", "-DryRun");
         Assert.Equal(0, exit2, "small dry run: " + small);

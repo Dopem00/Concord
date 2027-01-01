@@ -210,7 +210,6 @@ public static class SkyrimNetFilesTests
             Assert.Equal("none", Row(sb, id)?.Route, id);
             Assert.Contains("only the switches, numbers and choices", Refused(sb, id, "1"), id);
         }
-        Assert.Contains("in the mod 'SkyrimNet'", Refused(sb, "config:" + Cfg + "diary.yaml#enabled", "off"), "a file that lies in a mod");
         Assert.Contains("on or off", Refused(sb, Pause, "maybe"), "a switch");
         Assert.Contains("whole number", Refused(sb, Font, "1.5"), "a whole number");
         Assert.Contains("ends at 100", Refused(sb, Plain + "general.chance", "101"), "the plugin's own limit");

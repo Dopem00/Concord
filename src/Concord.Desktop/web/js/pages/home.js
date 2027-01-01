@@ -37,6 +37,10 @@
         <p>The folder <span class="mono small">${esc((C.app.info.workspace && C.app.info.workspace.root) || "")}</span> has no notes of this list: the set-up did not finish, or the folder was deleted, renamed or is on a drive that is not connected. Your game and your mods are not touched by this.</p>
         <p>Did you move it? Put it back and press Look again. Did the set-up stop, or did you delete it? Pick your list again: Concord makes a new folder and checks once more. Your own notes and the history in the old folder do not come back.</p>
         <div class="row mt8"><a class="btn primary" href="#setup/mo2">Pick my list again</a><button class="btn" data-action="look-again">Look again</button></div></div>`;
+    // another version of Concord read the mods: what the next check does about it, and that it can wait
+    const again = st && st.reread && !(C.app.jobs || []).some((j) => j.state === "running" && j.steps.some((s) => s.id === "extract"));
+    const reread = !again ? "" : `<div class="panel small row nowrap-row" role="status" data-part="reread-line">${badge("amber", "Read by an older Concord")} <span class="grow1">${C.app.rereadStopped && C.app.rereadStopped()
+      ? "The new reading of your mods was stopped or did not finish. The next check goes on without it. Concord can go on where it stopped at any time." : `The next check reads ${plural(st.reread.mods, "mod", "mods")} once more, because this version finds and hides more than the one before. That happens once and takes a few minutes on a big list. You can stop it and go on.`}</span><button class="btn" data-action="reread">Read them now</button></div>`;
     const more = C.homeExtra ? await C.homeExtra(ctx) : "";
     const tiles = models.map((x) => ui.cardTile(x.card.tile(x.m, ctx))).join("") + more;
     // a check that went on without houseCARL says so itself (homeLine)
@@ -57,7 +61,7 @@
       ${left}${found}
       ${C.noHc.endLine(C.app.jobs, ctx.setup, C.app.now())}
       ${((st && st.half_done) || []).map((h) => `<div class="panel small row nowrap-row" role="status" data-part="half-done">${badge("amber", "Half done")} <span class="grow1">${esc(h.text)}${h.next ? ` To put it right, run: <span class="mono">${esc(h.next)}</span>` : ""}</span></div>`).join("")}
-      ${nexusLine}
+      ${reread}${nexusLine}
       ${empty ? `<div class="row mb16"><button class="btn primary" data-action="check-all">&#x21BB; Check my list now</button><span class="muted small">Reads your list, crashes, SKSE plugins, saves and plugins. Nothing in your game or your mods is changed.</span></div>` : ""}
       <div class="cards" data-part="cards">${tiles}</div>`;
   }
@@ -77,7 +81,10 @@
     ((ctx.status && ctx.status.half_done) || []).forEach((h) => lines.push({ area: "Half done", level: "needs", say: h.text, next: h.next || "" }));
     const lg = models.crashes && models.crashes.logging;
     const worst = lg && (lg.findings || []).filter((f) => f.level !== "ok").sort((p, q) => (p.level === "needs" ? 0 : 1) - (q.level === "needs" ? 0 : 1))[0];
+    // .NET Script Framework is a crash logger too, but Concord does not read its logs: then no crash here is no good news
+    const unread = !worst && lg && (lg.findings || []).find((f) => f.id === "crash-logger" && f.do);
     lines.push(!lg ? { area: "Logging", level: "empty", say: "Not checked yet.", next: "" }
+      : unread ? { area: "Logging", level: "look", say: `${unread.title}. ${unread.say}`, next: unread.do }
       : worst ? { area: "Logging", level: worst.level, say: `${worst.title}. ${worst.say}`, next: worst.do || "" }
       : { area: "Logging", level: "ok", say: `A crash logger is in, the logs are where Concord looks, Papyrus logging is ${lg.papyrus_logging ? "on" : "off"}.`, next: "" });
     const c = models.crashes && models.crashes.c;

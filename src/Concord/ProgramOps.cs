@@ -54,6 +54,7 @@ public static partial class Program
         if (changed) { Directory.CreateDirectory(ws.DecisionsDir); Json.Write(srcFile, src); }
 
         var only = SplitList(o.GetValueOrDefault("mod"));
+        if (UnknownMods(ws, only) is { } unknown) return unknown;
         var mods = UpdatePlan.Installed(profile.EnabledModsLowToHigh().Where(m => only.Count == 0 || only.Contains(m, StringComparer.OrdinalIgnoreCase)), inst.ModsDir);
         // Nexus's answers are cached a day (cache\updates-nexus.json); --refresh asks again
         var cacheFile = Path.Combine(ws.CacheDir, "updates-nexus.json");
@@ -139,8 +140,10 @@ public static partial class Program
         // only a list that uses PGPatcher has an output to make again
         var pgOutput = new Lazy<bool>(() => profile.EnabledModsLowToHigh().Any(m => UpdatePlan.IsPgPatcherOutput(Path.Combine(inst.ModsDir, m))));
         bool FeedsPgPatcher(string folder) => UpdatePlan.HasPbrFiles(Path.Combine(inst.ModsDir, folder)) && pgOutput.Value;
-        var r = UpdatePlan.Build(mods, pages, redo, registry, held, HasDll, Dependents, FeedsPgPatcher);
+        var isVr = inst.IsVr;
+        var r = UpdatePlan.Build(mods, pages, redo, registry, held, HasDll, Dependents, FeedsPgPatcher, vr: isVr, game: Concord.Core.Deps.SkseDlls.Versions(inst).Runtime);
         r.Enabled = profile.EnabledModsLowToHigh().Count;
+        if (only.Count > 0) r.Only = only;
         r.NexusTaken = cache.Taken;
         (r.Offline, r.NoAnswer, r.NotAsked) = (offline, noAnswer, offline || noAnswer ? ids.Count : 0);
         r.Sources.Add(offline ? $"Nexus pages: {(cache.Taken.Length > 0 ? cache.Taken : "none cached")} (offline: Nexus not asked{(ids.Count > 0 ? $"; {ids.Count} page(s) not cached are left out" : "")})"
@@ -190,6 +193,7 @@ public static partial class Program
                 var modRoot = Path.GetFullPath(Path.Combine(inst.ModsDir, mod)) + Path.DirectorySeparatorChar;
                 rel = full.StartsWith(modRoot, StringComparison.OrdinalIgnoreCase) ? full[modRoot.Length..].Replace('\\', '/') : full;
                 if (!File.Exists(full)) return Fail($"no file {full}");
+                if (Concord.Core.SkyrimNet.SnFiles.ClosedFile(full)) return Fail(Concord.Core.SkyrimNet.SnFiles.Closed);
                 var id = o.GetValueOrDefault("id") ?? RedoRecords.NextId(data);
                 if (data.Edits.Any(e => e.Id.Equals(id, StringComparison.OrdinalIgnoreCase))) return Fail($"'{id}' exists: 'redo drop {id}' first, or another --id");
                 string? stock = null;
@@ -203,9 +207,12 @@ public static partial class Program
                     if (!System.Text.RegularExpressions.Regex.IsMatch(s, "^[0-9a-fA-F]{64}$")) return Fail("--stock-sha: 64 hex digits");
                     stock = s.ToLowerInvariant();
                 }
+                if (new[] { change, o.GetValueOrDefault("why"), o.GetValueOrDefault("how") }.Any(n => n != null && Concord.Core.Extract.Secrets.Hide(n) != n))
+                    return Fail("nothing recorded: the note holds something that looks like a password or a key. Write it without the value");
                 var e = new RedoEdit
                 {
-                    Id = id, Mod = mod, File = rel, Change = change, Why = o.GetValueOrDefault("why"), How = o.GetValueOrDefault("how"),
+                    Id = id, Mod = mod, File = rel, Change = change, Why = o.GetValueOrDefault("why"),
+                    How = o.GetValueOrDefault("how"),
                     Sha256 = RedoRecords.Sha256(full), StockSha256 = stock, Added = DateTime.Now.ToString("yyyy-MM-dd"),
                 };
                 if (o.GetValueOrDefault("set") is { Length: > 0 } setText)
@@ -276,6 +283,7 @@ public static partial class Program
             var forms = RedoApply.PluginForms(full);
             foreach (var set in sets)
             {
+                if (Concord.Core.Extract.Secrets.WhyNot(set.Key, set.Value) is { } not) throw new InvalidOperationException(not);
                 if (!forms.TryGetValue(set.Key, out var f)) throw new InvalidOperationException($"{Path.GetFileName(full)} has no GLOB or GMST '{set.Key}'");
                 set.Kind = f.Form.Kind;
                 if (!ConfigPatcher.Equivalent(f.Form.Value, RedoApply.AsRead(set.Value)))
@@ -291,6 +299,7 @@ public static partial class Program
             if (set.Kind != "key") throw new InvalidOperationException($"{set.Kind.ToUpperInvariant()} {set.Key}: the file is no plugin");
             var key = RedoApply.ResolveKey(ext, body, set.Key, out var why) ?? throw new InvalidOperationException(why!);
             var now = keys.LastOrDefault(k => k.Key.Equals(key, StringComparison.OrdinalIgnoreCase))?.Value;
+            if (Concord.Core.Extract.Secrets.WhyNot(key, set.Value, now) is { } not) throw new InvalidOperationException(not);
             if (now == null || !ConfigPatcher.Equivalent(now, set.Value))
                 throw new InvalidOperationException($"'{key}' is {(now == null ? "not in the file" : $"'{now}'")}, not '{set.Value}': record it after the edit");
             set.Key = key;
@@ -730,7 +739,7 @@ public static partial class Program
         var inst = new Instance(ws.Config.Instance);
         var log = o.GetValueOrDefault("log") ?? Concord.Core.SkyrimNet.SnBudget.FindLog([
             Path.Combine(inst.OverwriteDir, "SKSE", "Plugins", "SkyrimNet", "logs"),
-            Path.Combine(Concord.Core.SkyrimNet.SnLog.DefaultFolder(), "SkyrimNet", "logs"),
+            Path.Combine(Concord.Core.SkyrimNet.SnLog.DefaultFolder(inst), "SkyrimNet", "logs"),
         ]);
         if (log == null || !File.Exists(log)) return Fail("no SkyrimNet request log (logs\\*input*.log in overwrite\\SKSE\\Plugins\\SkyrimNet): --log FILE");
         var level = int.TryParse(o.GetValueOrDefault("level"), out var l) && l is >= 1 and <= 4 ? l : 2;
@@ -759,10 +768,12 @@ public static partial class Program
     /// script: Papyrus Pitfalls checks + speed patterns. -> state\papyrus-lint.md / .json</summary>
     private static int RunPapyrusLint(Workspace ws, Dictionary<string, string> o)
     {
+        var only = SplitList(o.GetValueOrDefault("mod"));
+        // the game's own scripts are never judged
+        if (UnknownMods(ws, only.Where(m => m != VirtualData.OverwriteLayer)) is { } bad) return bad;
         var inst = new Instance(ws.Config.Instance);
         // the winning scripts from the virtual Data folder (no extract needed)
         var v = VirtualData.Build(ws.OpenProfile(inst), new RunLog { Quiet = true });
-        var only = SplitList(o.GetValueOrDefault("mod"));
         bool Keep(Provider p) => p.Layer != VirtualData.GameLayer && (only.Count == 0 || only.Contains(p.Layer, StringComparer.OrdinalIgnoreCase));
         var limit = int.TryParse(o.GetValueOrDefault("max-string"), out var ms) && ms > 0 ? ms : PapyrusLint.DefaultLimit;
         var r = new LintReport { Taken = DateTime.Now.ToString("s") };
@@ -833,10 +844,11 @@ public static partial class Program
     private static int RunAssets(Workspace ws, List<string> a, Dictionary<string, string> o)
     {
         if (a.Count > 0 && a[0] != "budget") return Fail($"unknown: concord assets {a[0]} (budget)");
+        var only = SplitList(o.GetValueOrDefault("mod"));
+        if (UnknownMods(ws, only, layers: true) is { } bad) return bad;
         var inst = new Instance(ws.Config.Instance);
         var profile = ws.OpenProfile(inst);
         var v = VirtualData.Build(profile, new RunLog { Quiet = true });
-        var only = SplitList(o.GetValueOrDefault("mod"));
         var top = int.TryParse(o.GetValueOrDefault("top"), out var n) && n > 0 ? n : 50;
         var r = AssetBudget.Build(v, only.Count == 0 ? null : m => only.Contains(m, StringComparer.OrdinalIgnoreCase), top, m => Console.Error.WriteLine(m));
         Json.Write(Path.Combine(ws.StateDir, "assets-budget.json"), r);

@@ -1,3 +1,5 @@
+using Concord.Core.Util;
+
 namespace Concord.Core.Extract;
 
 /// <summary>Everything Concord extracted from ONE mod (cached per effective fingerprint in catalog\&lt;mod&gt;\).
@@ -19,6 +21,21 @@ public sealed class ModCatalog
     /// <summary>Documentation written into the Papyrus sources the mod ships (API guides, function docs, documented events).</summary>
     public List<ScriptDoc> ScriptDocs { get; set; } = [];
     public List<string> Notes { get; set; } = [];
+
+    /// <summary>A stored catalog, or null when there is none: the one way every command reads them. only = the parts the
+    /// caller needs, the rest of the file is skipped (one mod's configs can be 600 MB).</summary>
+    public static ModCatalog? Stored(string file, params string[] only) =>
+        (only.Length == 0 ? Json.Read<ModCatalog>(file) : Json.ReadOnly<ModCatalog>(file, [.. only, nameof(ConcordVersion)]))?.Covered();
+
+    /// <summary>A catalog an older Concord wrote holds passwords and keys under names it did not know yet: they are covered
+    /// here the way a new extraction covers them. This version's own catalogs are not looked at, so they cost nothing.
+    /// (The default of a menu option is covered by McmOption itself.)</summary>
+    internal ModCatalog Covered()
+    {
+        if (ConcordVersion == Extractor.Version) return this;
+        Configs = Configs.Where(c => !Concord.Core.SkyrimNet.SnFiles.IsClosed(c.Path)).Select(c => c with { Keys = ConfigExtractor.Covered(c.Keys), ParseError = c.ParseError == null ? null : Secrets.Hide(c.ParseError) }).ToList();
+        return this;
+    }
 }
 
 /// <summary>A config file the mod ships. Keys are flattened ("Section.Key" for INI/TOML, "a.b[0].c" for JSON/YAML).</summary>
@@ -74,7 +91,11 @@ public sealed record McmOption(string Kind, string? Text, string? RawText, strin
     string? RawPage = null, List<string>? RawChoices = null, bool? ReadOnly = null,
     // what the option shows (its value argument: a variable, a global's GetValue()...) and what its handler writes
     // (variables, globals, storage keys, quest calls, mod events, functions it calls) - the option -> setting link
-    string? Shows = null, List<string>? Writes = null);
+    string? Shows = null, List<string>? Writes = null)
+{
+    /// <summary>Hidden when the label or the id says it is a password, whoever reads the menu.</summary>
+    public string? Default { get; init; } = Default is { Length: > 0 } && (Secrets.Is(Text ?? "", Default) || Secrets.Is(Id ?? "", Default)) ? Secrets.Mask : Default;
+}
 
 /// <summary>SkyrimNet content a mod ships: packages, actions, triggers, prompts, plugin settings, and the actions /
 /// decorators / event types its scripts register at runtime.</summary>

@@ -519,7 +519,16 @@ window.Concord = window.Concord || {};
   // the step status names as never run (next_step, MapContext.MissingStep) goes first (rctest1221: on a list set up but
   // never read, the cards' steps failed with "'concord inventory' has not run"): extract for a list never read (it runs
   // inventory and deps too), records before the houseCARL check
-  const unread = () => app.status && ["inventory", "deps", "extract"].includes(app.status.next_step);
+  const unread = () => app.status && !app.status.reread && ["inventory", "deps", "extract"].includes(app.status.next_step);
+  // another version of Concord read the mods (status reread, after an update): the next check reads them once more, before
+  // its own steps. On a big list that takes minutes, so it can be stopped: the check after that goes on without it, and a
+  // later one takes it up where it stopped. The same when it failed: it must not stand in the way of every other check
+  const REREAD = "Reading your mods once more (only once after an update, you can stop it)";
+  const reread = () => !!(app.status && app.status.reread);
+  function rereadStopped() {
+    const last = (app.jobs || []).filter((j) => j.state !== "running").map((j, k) => ({ j, k, at: String(j.ended || j.started || "") })).sort((p, q) => q.at.localeCompare(p.at) || q.k - p.k)[0];
+    return !!last && (last.j.steps || []).some((s) => s.id === "extract" && (s.state === "stopped" || s.state === "failed"));
+  }
   // status next[] less the houseCARL check when houseCARL is missing (review C4: its card has never run, so it was
   // always "due", yet no plan runs it; Check again and the check on start then had nothing to do). null when nothing
   // else is due: Check again runs the whole slim check, the check on start does not run
@@ -599,10 +608,11 @@ window.Concord = window.Concord || {};
     // a check that went on without houseCARL's steps: they are due again, also when they never worked before
     const left = noHc ? null : C.noHc.lastLeft(app.jobs);
     let names = (next && next.length ? next : next ? [] : ["crashes", "dlls", "saves", "deps"].concat(noHc ? [] : ["hccheck"], "lost")).filter((s) => !(noHc && s === "hccheck"));
-    const missing = app.status && app.status.next_step;
+    const missing = app.status && (reread() ? app.status.reread.then : app.status.next_step);
+    const again = reread() && !rereadStopped();
     if (left && !names.includes("hccheck")) names = names.concat("hccheck");
     if (names.includes("hccheck") && (unread() || missing === "records" || (left && left.job.steps.some((s) => (s.args || [])[0] === "records" && s.state !== "done"))) && !names.includes("records")) names = names.flatMap((s) => s === "hccheck" ? ["records", s] : [s]);
-    if (unread() && !names.includes("extract")) names = ["extract"].concat(names);
+    if ((unread() || again) && !names.includes("extract")) names = ["extract"].concat(names);
     // records makes the emptied script settings too
     if (names.includes("records")) names = names.filter((s) => s !== "lost");
     // two cards say "the next full check does it" while they are empty (firstday023 F20). An older concord.exe says
@@ -614,7 +624,7 @@ window.Concord = window.Concord || {};
     }
     // Fix it reads the crash check, the SKSE check and the masters: with them it is filled too, instead of "Not made yet" after a full check
     if (["crashes", "dlls", "deps", "extract", "lost"].some((s) => names.includes(s))) names = names.filter((s) => s !== "fixit").concat("fixit", "health-plan");
-    return { title: next && next.length ? "Check again" : "Full check", steps: names.map((s) => ({ id: s, label: STEP_LABEL[s] || s, args: STEP_ARGS[s] || [s] })) };
+    return { title: next && next.length ? "Check again" : "Full check", steps: names.map((s) => ({ id: s, label: again && s === "extract" ? REREAD : STEP_LABEL[s] || s, args: STEP_ARGS[s] || [s] })) };
   }
 
   // ---------- writes: the confirm dialog gets the host's one-time token for exactly these arguments ----------
@@ -669,7 +679,9 @@ window.Concord = window.Concord || {};
     },
     "run-rest": async (b) => {
       const j = (await app.a.jobs()).find((x) => x.id === b.dataset.job);
-      if (j) return startPlan({ title: j.title + " (the rest)", steps: j.steps.filter((s) => s.state !== "done").map(({ id, label, args }) => ({ id, label, args })) }, { tell: true });
+      // the reading after an update, stopped: the rest goes on without it
+      const skip = (s) => s.state === "done" || reread() && j.steps.length > 1 && s.id === "extract" && s.state === "stopped";
+      if (j) return startPlan({ title: j.title + " (the rest)", steps: j.steps.filter((s) => !skip(s)).map(({ id, label, args }) => ({ id, label, args })) }, { tell: true });
     },
     "rerun": async (b) => {
       const j = (await app.a.jobs()).find((x) => x.id === b.dataset.job);
@@ -727,6 +739,7 @@ window.Concord = window.Concord || {};
       } catch (e) { showProblem(C.errors.explain({ first_line: e.message, code: e.code })); }
     },
     "close-modal": () => { ui.closeModal(); drawToast(); },
+    "reread": () => startPlan({ title: "Reading your mods once more", steps: [{ id: "extract", label: REREAD, args: ["extract"] }] }, { tell: true }),
     "refresh-nexus": () => startPlan({ title: "Nexus facts", steps: [{ id: "nexus", label: STEP_LABEL.nexus, args: ["nexus"] }] }, { online: true, tell: true }),
     "look-again": async () => { await reloadInfo(); return render(); },
     "hide-nexus-line": () => { app.nexusLineHidden = true; return render({ keepScroll: true }); },
@@ -930,6 +943,7 @@ window.Concord = window.Concord || {};
   app.gate = gate;
   app.fullPlan = fullPlan;
   app.dueNext = dueNext;
+  app.rereadStopped = rereadStopped;
   app.showSettingsNote = showSettingsNote;
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 })(window.Concord);

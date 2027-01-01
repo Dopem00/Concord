@@ -12,8 +12,11 @@ public sealed class Companion
 {
     public string Folder { get; }
 
-    public Companion(string? skseLogs = null) =>
-        Folder = Path.Combine(skseLogs ?? SkyrimNet.SnLog.DefaultFolder(), "ConcordCompanion");
+    /// <param name="inst">The list whose game is asked (its folder of game logs, when skseLogs names none).</param>
+    public Companion(string? skseLogs = null, Mo2.Instance? inst = null) =>
+        Folder = Path.Combine(skseLogs ?? SkyrimNet.SnLog.DefaultFolder(inst), "ConcordCompanion");
+
+    public const string NotForVr = "Concord Companion is made for Skyrim SE and AE, not for Skyrim VR: Concord cannot read or change anything in the running game of this list";
 
     public string RequestFile => Path.Combine(Folder, "request.json");
     public string ResultFile(string id) => Path.Combine(Folder, "results", id + ".json");
@@ -111,6 +114,45 @@ public sealed class Companion
                 : $"job {id} was asked to stop and still runs: a menu that does not answer can hold it for 15 s or more " +
                   "(a companion older than Concord 0.2.1 does not stop on request)");
         return (ended, said.Count > 0 ? string.Join("\n", said) : "nothing to stop: the companion runs no job");
+    }
+
+    /// <summary>A copy of a result with its passwords and keys covered: what state\live keeps. An option is named by its label,
+    /// its state or its setting id.</summary>
+    public static JsonObject Hidden(JsonObject result)
+    {
+        var copy = result.DeepClone().AsObject();
+        Cover(copy, []);
+        return copy;
+    }
+
+    private static readonly string[] Names = ["label", "state", "setting_id", "setting"];
+
+    private static void Cover(JsonNode? node, List<string> names)
+    {
+        if (node is JsonArray list) { foreach (var n in list) Cover(n, names); return; }
+        if (node is not JsonObject o) return;
+        static IEnumerable<string> Of(JsonObject x) => Names.Select(n => x[n]).OfType<JsonValue>().Where(v => v.GetValueKind() == System.Text.Json.JsonValueKind.String).Select(v => v.ToString()).Where(s => s.Length > 0);
+        var mine = Of(o).Concat(o["option"] is JsonObject p ? Of(p) : []).Concat(o["change"] is JsonObject c ? Of(c).Concat(c["option"] is JsonObject co ? Of(co) : []) : []).ToList();
+        if (mine.Count == 0) mine = names;
+        foreach (var (key, v) in o.ToList())
+            if (v is JsonValue value && value.GetValueKind() == System.Text.Json.JsonValueKind.String && !Names.Contains(key) && value.ToString() is { Length: > 0 } s)
+            {
+                if (key is "value" or "before" or "after" or "now" or "default" or "text" && mine.Any(n => Extract.Secrets.Is(n, s))) o[key] = Extract.Secrets.Mask;
+            }
+            else Cover(v, mine);
+    }
+
+    /// <summary>Why a list of changes is not sent, or null: no password or key goes to a menu, and never the mask.</summary>
+    public static string? Refused(JsonArray changes)
+    {
+        foreach (var c in changes.OfType<JsonObject>())
+        {
+            if (c["value"] is not JsonValue v || v.GetValueKind() != System.Text.Json.JsonValueKind.String) continue;
+            var o = c["option"] as JsonObject;
+            foreach (var n in Names.Select(n => o?[n]?.ToString() ?? c[n]?.ToString()).Where(n => !string.IsNullOrEmpty(n)).DefaultIfEmpty("value"))
+                if (Extract.Secrets.WhyNot(n!, v.ToString()) is { } no) return no;
+        }
+        return null;
     }
 
     /// <summary>The way back from a write: changes that set every option it touched to its old value, the last one first

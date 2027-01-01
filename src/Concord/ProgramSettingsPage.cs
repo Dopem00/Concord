@@ -17,7 +17,7 @@ namespace Concord.Cli;
 /// line, not the MCP server (its tool list is near its size cap).</summary>
 public static partial class Program
 {
-    private const string SettingsPageUsage = "usage: concord settings page [--json] | settings change ID --value VALUE [--apply] [--json] | settings changes [--json] | settings undo ID [--apply] | settings reapply [--apply] [--json] | settings export [--out FILE.json] [--json] | settings compare --file FILE|FOLDER [--json]";
+    private const string SettingsPageUsage = "usage: concord settings page [--json] | settings change ID --value VALUE [--apply] [--json] | settings changes [--json] | settings undo ID [--apply] [--changed CODE] | settings reapply [--apply] [--json] | settings export [--out FILE.json] [--json] | settings compare --file FILE|FOLDER [--json]";
     private static readonly string[] SettingsPageVerbs = ["page", "change", "changes", "undo", "reapply", "export", "compare"];
 
     private static int RunSettingsPage(Workspace ws, List<string> a, Dictionary<string, string> o) => a[0] switch
@@ -56,6 +56,9 @@ public static partial class Program
             };
         }
 
+        /// <summary>The keys Concord changed.</summary>
+        public HotkeyChanges Keys() => KeyChanges(new HotkeyHomes(V, Store) { ScriptCache = Path.Combine(Ws.StateDir, "hotkey-scripts.json") });
+
         public SettingsPage.Fresh Fresh() => new(V, IniFolder);
 
         public List<MenuImport> Imports() => MenuImports.Read(Json.Read<List<DecompiledMenu>>(Path.Combine(Ws.StateDir, "menus.json")) ?? [], Path.Combine(Ws.CacheDir, "decompiled"));
@@ -66,13 +69,12 @@ public static partial class Program
             var keys = new Dictionary<string, HotkeyRow>(StringComparer.OrdinalIgnoreCase);
             var homes = new HotkeyHomes(V, Store) { ScriptCache = Path.Combine(Ws.StateDir, "hotkey-scripts.json") };
             var (bound, more) = JudgeKeys(V, Store, homes, KeyChanges(homes), sheets.ToList(), GamePath, contexts: false);
-            foreach (var k in bound.Concat(more)) keys.TryAdd(k.B.Setting, k);
+            foreach (var k in bound.Concat(more)) keys.TryAdd(SheetId(k.B.Setting), k);
             return new SettingHomes(V, Store, imports, keys).Read(rows);
         }
     }
 
-    private static List<SheetFile> SheetsOf(Workspace ws) =>
-        Directory.GetFiles(Path.Combine(ws.StateDir, "sheets"), "*.json").AsParallel().AsOrdered().Select(Json.Read<SheetFile>).OfType<SheetFile>().ToList();
+    private static List<SheetFile> SheetsOf(Workspace ws) => Sheets.AllStored(ws.StateDir);
 
     private static string SettingsPageFile(Workspace ws) => Path.Combine(ws.StateDir, SettingsPage.FileName);
 
@@ -86,7 +88,7 @@ public static partial class Program
         var places = now.Places(rows, sheets, imports);
         var live = LiveMenus.Read(Path.Combine(ws.StateDir, "live"));
         places = SettingsPage.Guarded(rows, places, now.Fresh(), live);
-        var page = SettingsPage.Build(rows, places, now.Fresh(), live, imports, now.V, now.Changes, sheets.Max(s => s.Built) ?? "", DateTime.Now);
+        var page = SettingsPage.Build(rows, places, now.Fresh(), live, imports, now.V, now.Changes, sheets.Max(s => s.Built) ?? "", DateTime.Now, KeyChangeRows(now.Keys()));
         SettingsPage.Write(SettingsPageFile(ws), page);
         // the version the sheets were read with, not today's: else an update made since then would be noted without its settings
         var invFile = Path.Combine(ws.StateDir, "inventory.json");
@@ -107,11 +109,14 @@ public static partial class Program
 
     private const string NoSettingsPage = "no settings page yet - run 'concord settings page' first";
 
+    /// <summary>The settings as the page's file holds them; null = there is none, or an older Concord made it.</summary>
+    private static List<SettingOption>? PageRows(Workspace ws) => SettingsPage.Older(SettingsPageFile(ws)) ? null : SettingsCompare.Page(SettingsPageFile(ws));
+
     /// <summary>concord settings export [--out FILE]: your settings as one file for someone else to compare with.</summary>
     private static int RunSettingsExport(Workspace ws, List<string> a, Dictionary<string, string> o)
     {
         if (a.Count != 1) return Fail(SettingsPageUsage);
-        if (SettingsCompare.Page(SettingsPageFile(ws)) is not { } mine) return Fail(NoSettingsPage);
+        if (PageRows(ws) is not { } mine) return Fail(NoSettingsPage);
         var file = Path.GetFullPath(o.GetValueOrDefault("out") ?? Path.Combine(ws.StateDir, "my-settings.json"));
         if (!file.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) return Fail("the file's name must end with .json");
         if (File.Exists(file) && !SettingsCompare.IsExport(file)) return Fail($"{file} is there already and is not a settings file of Concord. Pick another name");
@@ -119,7 +124,7 @@ public static partial class Program
         AtomicFile.WriteAllBytes(file, bytes);
         if (o.ContainsKey("json")) { PrintJson(new { file, settings = count, left_out = left }); return 0; }
         Console.WriteLine($"{count:n0} settings -> {file}");
-        if (left > 0) Console.WriteLine($"  {left:n0} left out: passwords and keys, very long texts, and values that name a folder on this PC or an e-mail address");
+        if (left > 0) Console.WriteLine($"  {left:n0} left out: what Concord took for a password or a key, very long texts, and values that name a folder on this PC or an e-mail address. It can miss a password. Look through the file before you share it");
         return 0;
     }
 
@@ -127,7 +132,7 @@ public static partial class Program
     private static int RunSettingsCompare(Workspace ws, List<string> a, Dictionary<string, string> o)
     {
         if (a.Count != 1 || !o.TryGetValue("file", out var path)) return Fail(SettingsPageUsage);
-        if (SettingsCompare.Page(SettingsPageFile(ws)) is not { } mine) return Fail(NoSettingsPage);
+        if (PageRows(ws) is not { } mine) return Fail(NoSettingsPage);
         SettingsCompare.Result r;
         try { r = SettingsCompare.With(Path.GetFullPath(path), mine, DateTime.Now); }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { return Fail(e.Message); }
@@ -156,10 +161,11 @@ public static partial class Program
         var near = sheets.Where(s => s.Settings.Any(SameFile)).ToList();
         var rows = near.SelectMany(s => s.Settings).Where(SameFile).ToList();
         var place = state.Places(rows, near, state.Imports())[rows.IndexOf(row)];
+        if (IsKey(place) && !SnFiles.LooksSecret(wish)) return RunSettingKey(ws, row.Id, wish, o);
         var now = DateTime.Now;
         var (p, bytes) = state.Changes.Preview(row, place, wish, now);
-        // a refusal of these is said as it is: asking for the preview first would print what was typed
-        if (apply && p.Refusal != null && (SnFiles.LooksSecret(wish) || SnFiles.Under(p.File))) return Fail("nothing written: " + p.Refusal);
+        // a refusal is said as it is: asking for the preview first would hide the reason and print what was typed
+        if (apply && p.Refusal != null) return Fail("nothing written: " + p.Refusal);
         var onlyGame = SettingChanges.OnlyGame(p.Where, p.File);
         if (apply && SettingChanges.Busy(RunningNow().Contains, "written", onlyGame) is { } busy) return Fail(busy);
         var file = state.Changes.PreviewFile(row.Id);
@@ -202,46 +208,62 @@ public static partial class Program
     private static void Refresh(Workspace ws, Dictionary<string, string> o, SettingChange c)
     {
         var after = SettingsNow.Of(ws, o);
-        if (!SettingsPage.Touch(SettingsPageFile(ws), c.File, c.Where == "game-ini", after.Fresh(), after.Changes) && File.Exists(SettingsPageFile(ws)))
+        if (!SettingsPage.Touch(SettingsPageFile(ws), c.File, c.Where == "game-ini", after.Fresh(), after.Changes, KeyChangeRows(after.Keys())) && File.Exists(SettingsPageFile(ws)))
             Console.Error.WriteLine("NOTE: the settings page could not be renewed and shows the old value: run 'concord settings page'");
     }
 
     private static int RunSettingChanges(Workspace ws, Dictionary<string, string> o)
     {
-        var changes = SettingsNow.Of(ws, o).Changes;
+        var state = SettingsNow.Of(ws, o);
+        var (changes, keys) = (state.Changes, state.Keys());
         var stale = changes.Stale();
-        if (o.ContainsKey("json")) { PrintJson(new { mod = SettingChanges.ModName, mod_on = changes.ModOn, stale, changes = SettingsPage.ChangeList(changes) }); return 0; }
+        if (o.ContainsKey("json")) { PrintJson(new { mod = SettingChanges.ModName, mod_on = changes.ModOn, stale, changes = SettingsPage.ChangeList(changes, KeyChangeRows(keys)) }); return 0; }
         var rows = changes.All();
-        if (rows.Count == 0) { Console.WriteLine("no setting changed by Concord in this workspace"); return 0; }
+        var lost = keys.Overridden();
+        if (rows.Count == 0 && keys.All().Count == 0) { Console.WriteLine("no setting changed by Concord in this workspace"); return 0; }
         foreach (var c in rows)
         {
             var (ok, why, _) = changes.Undoable(c);
-            Console.WriteLine($"  {c.Id}  {c.When}  {c.Mod}: {c.Label}  {c.From ?? "not set"} -> {c.NewValue}  {c.Outcome ?? (c.Where == "own" ? $"in '{SettingChanges.ModName}'" : "in place")}  - {(ok ? $"undo: concord settings undo {c.Id} --apply" : "no undo: " + why)}");
+            Console.WriteLine($"  {c.Id}  {c.When}  {c.Mod}: {c.Label}  {changes.Shown(c, c.From) ?? "not set"} -> {changes.Shown(c, c.NewValue)}  {c.Outcome ?? (c.Where == "own" ? $"in '{SettingChanges.ModName}'" : "in place")}  - {(ok ? $"undo: concord settings undo {c.Id} --apply" : "no undo: " + why)}");
+            if (changes.Overridden(c) is { } lose) Console.WriteLine("    DOES NOT COUNT: " + lose);
+        }
+        foreach (var k in keys.All())
+        {
+            var (ok, why, _) = keys.Undoable(k);
+            Console.WriteLine($"  {k.Id}  {k.When}  {k.Mod}: {k.Label}  {k.FromName} -> {k.ToName} (a key)  {k.Outcome ?? "in place"}  - {(ok ? $"undo: concord settings undo {k.Id} --apply" : "no undo: " + why)}");
+            if (k.Outcome == null && k.Target == null && lost.FirstOrDefault(x => x.File.Equals(k.File, StringComparison.OrdinalIgnoreCase)).Why is { } lose) Console.WriteLine("    DOES NOT COUNT: " + lose);
         }
         foreach (var s in stale) Console.WriteLine($"  STALE {s.File} ({s.Mod}): {s.Why}{(s.CanReapply ? " Run: concord settings reapply" : "")}");
         if (!changes.ModOn && rows.Any(c => c.Outcome == null && c.Where == "own")) Console.WriteLine($"  the mod '{SettingChanges.ModName}' is not on in MO2: its changes do not count yet");
+        if (!keys.ModOn && keys.All().Any(k => k.Outcome == null && k.Target == null)) Console.WriteLine($"  the mod '{HotkeyChanges.ModName}' is not on in MO2: its keys do not count yet");
         return 0;
     }
+
+    private static string BackTo(string to, string? value) =>
+        Concord.Core.Extract.Secrets.IsMask(value) ? "to the value from before (it looks like a password or a key, so Concord does not show it)" : $"{to} {value ?? "not set"}";
 
     /// <summary>concord settings undo ID [--apply]: the old value back. Undoing the last change of the settings mod moves its
     /// folder out of MO2's mods into backups\settings\; a mod MO2 has on is turned off first through 'mo2 set'.</summary>
     private static int RunSettingUndo(Workspace ws, List<string> a, Dictionary<string, string> o)
     {
-        if (a.Count != 2) return Fail("usage: concord settings undo ID [--apply]  ('concord settings changes' lists the ids)");
-        var changes = SettingsNow.Of(ws, o).Changes;
+        if (a.Count != 2) return Fail("usage: concord settings undo ID [--apply] [--changed CODE]  ('concord settings changes' lists the ids)");
+        var state = SettingsNow.Of(ws, o);
+        var changes = state.Changes;
         var c = changes.All().FirstOrDefault(x => x.Id.Equals(a[1], StringComparison.OrdinalIgnoreCase));
+        if (c == null && state.Keys().All().Any(k => k.Id.Equals(a[1], StringComparison.OrdinalIgnoreCase))) return RunHotkeyUndo(ws, a, o, "settings");
         if (c == null) return Fail($"no setting change {a[1]} in this workspace ('concord settings changes' lists them)");
         var (ok, why, last) = changes.Undoable(c);
         var onlyGame = SettingChanges.OnlyGame(c.Where, c.File);
+        var (changed, after) = (changes.ChangedSince(c), ok ? AfterUndo(changes, c, last) : "");
         var profileDir = Mo2ProfileDir(ws, o);
         const string mod = SettingChanges.ModName;
         var off = last && ModsOn(profileDir).Contains(mod, StringComparer.OrdinalIgnoreCase);
         if (!o.ContainsKey("apply"))
         {
             Console.WriteLine($"Preview: nothing has changed yet. Undo {c.Id}: " + (ok
-                ? $"{c.Mod}: {c.Label} goes back from {c.NewValue} to {c.From ?? "not set"}." + (last ? $" It is the last change in the mod '{mod}', so {(off ? "the mod is turned off in MO2's lists and " : "")}its folder moves into Concord's backups (nothing is deleted)." : "")
+                ? $"{c.Mod}: {c.Label} goes back {BackTo($"from {changes.Shown(c, c.NewValue)} to", changes.Shown(c, c.From))}." + (last ? $" It is the last change in the mod '{mod}', so {(off ? "the mod is turned off in MO2's lists and " : "")}its folder moves into Concord's backups (nothing is deleted)." : "")
                 : $"not possible - {why}."));
-            if (ok) Console.WriteLine($"  run it: concord settings undo {c.Id} --apply  ({(onlyGame ? "the game closed" : "MO2 and the game closed")})");
+            if (ok) PrintUndoLine("settings", c.Id, changed, c.File, "setting", onlyGame, after);
             return ok ? 0 : 2;
         }
         if (!ok) return Fail($"setting change {c.Id} cannot be undone: {why}");
@@ -249,6 +271,8 @@ public static partial class Program
         var (running, now, source) = (RunningNow(), DateTime.Now, o.GetValueOrDefault("source") ?? "user");
         try
         {
+            // asked before the mod is turned off
+            SnSince.Ask(changed, o.GetValueOrDefault("changed"), c.File, "setting", $"concord settings undo {c.Id} --apply");
             if (off)
             {
                 var plan = Mo2Edit.Plan(profileDir, "mod", mod, false, null, null, _ => null, _ => []);
@@ -257,9 +281,9 @@ public static partial class Program
                     Ledger.Clean($"undo setting change {c.Id}: its mod off", 300), running, source, now);
                 Console.WriteLine($"  the mod '{mod}' turned off first (MO2 change {m.Id}; undo: concord mo2 undo {m.Id} --apply)");
             }
-            var u = changes.Undo(c.Id, running, source, now);
-            Console.WriteLine($"Undone {c.Id}: {u.Mod}: {u.Label} is back to {u.From ?? "not set"}. What was there is kept in {u.Kept}.");
-            if (changes.AfterUndo(u) is { } next) Console.WriteLine("  " + next);
+            var u = changes.Undo(c.Id, running, source, now, o.GetValueOrDefault("changed"));
+            Console.WriteLine($"Undone {c.Id}: {u.Mod}: {u.Label} is back {BackTo("to", changes.Shown(u, u.From))}. What was there is kept in {u.Kept}.");
+            Console.WriteLine("  " + after);
             if (Ledger.Read(Ledger.FileFor(ws.Root)).LastOrDefault() is { } e) Console.WriteLine($"  ledger entry {e.Id}");
             Refresh(ws, o, u);
             return 0;
@@ -288,7 +312,7 @@ public static partial class Program
         {
             var (files, ledger) = changes.Reapply(RunningNow(), o.GetValueOrDefault("source") ?? "user", DateTime.Now);
             var after = SettingsNow.Of(ws, o);
-            foreach (var s in stale.Where(s => s.CanReapply)) SettingsPage.Touch(SettingsPageFile(ws), s.File, false, after.Fresh(), after.Changes);
+            foreach (var s in stale.Where(s => s.CanReapply)) SettingsPage.Touch(SettingsPageFile(ws), s.File, false, after.Fresh(), after.Changes, KeyChangeRows(after.Keys()));
             var left = after.Changes.Stale();
             if (json) { PrintJson(new { applied = true, files, ledger_id = ledger, stale = left }); return 0; }
             foreach (var f in files) Console.WriteLine($"Made again from the mod's new version, with your changes: {f}");

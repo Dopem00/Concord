@@ -2274,7 +2274,7 @@
       ok(/nexusmods\.com\/skyrimspecialedition\/mods\/204994/.test(pit) && !/no public download/.test(pit), "Papyrus Pitfalls has its page");
       noStyle("tool4");
     },
-    // the three ways, a zip dropped on any page, Install it for me, .NET (tooldrop_1224)
+    // the three ways, a zip dropped on any page, Install it for me, .NET
     async tool3() {
       const ways = (id) => $(`[data-ways="${id}"]`), text = (e) => e ? e.textContent.replace(/\s+/g, " ") : "";
       const drop = async (target, path) => { await a().simulateDrop(target, path); await H.sleep(200); };
@@ -2482,7 +2482,7 @@
       const row = (id) => $(`#root tr[data-tool="${id}"]`);
       const here = (id) => { const r = row(id); return r ? $("[data-here]", r) : null; };
       const txt = (id) => (here(id) || { textContent: "" }).textContent.replace(/\s+/g, " ");
-      const three = (id) => $(`#root tr[data-ways-row="${id}"]`); // the three ways of a program Concord runs (tooldrop_1224)
+      const three = (id) => $(`#root tr[data-ways-row="${id}"]`); // the three ways of a program Concord runs
       C.B.forgetSetup();
       await H.go("tools");
       await H.waitFor(() => row("wham") && /Not found|Found|Check/.test(txt("wham")), 4000);
@@ -2761,6 +2761,25 @@
     ok(!next() && !!$("#root button.btn.primary[disabled]"), "no game: Next stays locked");
     await ready(null);
     ok(!!next() && !$('#root [data-part="go-anyway"]'), "all found: the plain Next");
+
+    current = "a Skyrim VR list can be picked, and its texts name SKSEVR";
+    {
+      const before = A.call;
+      A.call = async (args, o) => {
+        const r = await before(args, o);
+        if (args[0] !== "instances" || args.includes("--check")) return r;
+        const d = JSON.parse(r.stdout);
+        Object.assign(d.instances[0], { game: "Skyrim VR", title: "My VR list" });
+        return Object.assign({}, r, { stdout: JSON.stringify(d) });
+      };
+      await H.go("home"); location.hash = "#setup/mo2";
+      const row = await H.waitFor(() => $$("#root label.pick").find((e) => /My VR list/.test(text(e))), 5000);
+      ok(!!row && !$("input", row).disabled && /Skyrim VR/.test(text(row)), "the row is there and can be picked: " + text(row));
+      A.call = before;
+      const gone = { state: "gone", level: "gone", skse: { name: "SKSEVR", status: "missing" } };
+      ok(/^Install SKSEVR for your game version/.test(C.cards.byId.dlls.tile(gone).small), "the VR build of SKSE");
+      ok(/^Install SKSE64 for your game version/.test(C.cards.byId.dlls.tile(Object.assign({}, gone, { skse: { name: "SKSE64", status: "missing" } })).small), "and the SE build on an SE list");
+    }
 
     current = "S7: a list that was checked before has a way to Home";
     A.read = async (p) => p === "state\\crashes.json" ? { logs: 0, groups: [] } : fakeRead(p);
@@ -3851,6 +3870,56 @@
     a().settings = setWas; a().call = call; a().run = runWas;
   };
 
+  // falsefine: a card says "fine", "0" or "up to date" only for what Concord really read
+  SUITES.falsefine = async function () {
+    const files = (map) => ({ read: async (p) => (p in map ? map[p] : null), readText: async () => null, info: async () => ({}), jobs: async () => [], list: async () => [], call: async () => ({ exit_code: 1, stdout: "", stderr: "" }) });
+    const setup = { checks: [{ id: "housecarl", status: "ok" }, { id: "crash_logger", status: "ok" }, { id: "skse", status: "ok" }] };
+    const load = async (id, map) => { const card = C.cards.byId[id], m = await card.load({ a: files(map), adapter: files(map), setup, parts: [] }); return { m, t: card.tile(m), page: (sub) => card.page(m, { a: files(map), setup, parts: [], info: {} }, sub) }; };
+    const words = (html) => { const d = document.createElement("div"); d.innerHTML = html; return d.textContent.replace(/\s+/g, " "); };
+
+    current = "Updates: up to date only for what was compared";
+    const plan = (rows, more) => ({ "state\\updates-plan.json": Object.assign({ taken: "2026-12-25T10:00:00", linked: rows.length, verdicts: {}, rows: rows.map((v, i) => ({ folder: "Mod " + i, mod_id: String(i + 1), verdict: v, tier: "-", why: [] })) }, more) });
+    let u = await load("updates", plan(["CURRENT", "CURRENT"]));
+    ok(u.m.level === "ok" && /Every linked mod is on its newest version/.test(u.t.big), "all compared: " + u.t.big);
+    u = await load("updates", plan(["CURRENT", "NO-FILEID"]));
+    ok(!/Every linked mod/.test(u.t.big) && /1 mod has no file number/.test(u.t.small), "one has no file number: " + u.t.big + " " + u.t.small);
+    u = await load("updates", plan(["CURRENT"], { only: ["Mod 0"] }));
+    ok(u.m.level !== "ok" && /only for 1 mod/.test(u.t.big) && u.t.badgeText !== "Up to date", "a check of one mod: " + u.t.badgeText + " " + u.t.big);
+
+    current = "Saves: a verdict is about the file that is there now";
+    const save = (current_) => ({ "state\\saves\\list.json": { saves: [{ file: "Autosave1.ess", written: "2026-12-25T10:00:00", verdict: "OK", verdict_line: "OK: fine", report: "x.md", report_current: current_ }] },
+      "state\\saves\\Autosave1.json": { save: "Autosave1.ess", written: "2026-12-24T10:00:00", verdict: "OK", verdict_line: "OK: no string at or near the 4096 limit", fixes: [] } });
+    let s = await load("saves", save(true));
+    ok(s.m.level === "ok" && /looks fine/.test(s.t.big), "its report is of this file: " + s.t.big);
+    s = await load("saves", save(false));
+    ok(s.m.level !== "ok" && s.t.big === "Your newest save is not checked yet.", "written again since: " + s.t.big);
+    ok(!/No known fix needed/.test(s.page()) && /Not checked yet/.test(words(s.page())), "and its page");
+
+    const broken = save(true);
+    broken["state\\saves\\list.json"].newest_unread = "Save 48.ess";
+    s = await load("saves", broken);
+    ok(s.m.level === "look" && /could not be read/.test(s.t.big) && !/looks fine/.test(s.t.big) && /Save 48\.ess/.test(words(s.page())), "a newer one that could not be read: " + s.t.big);
+
+    current = "Plugin check: no 0 over a check that has not run";
+    const hc = { "state\\hccheck.json": { plugins: 9, rows: [] } };
+    let p = await load("plugins", hc);
+    ok(!/Missing masters \(0\)|LOOT notes \(0\)/.test(words(p.page("hc"))), "nothing read yet: " + words(p.page("hc")).slice(0, 160));
+    p = await load("plugins", Object.assign({ "state\\health.json": { missing_masters: [] }, "state\\loot.json": { entries: 900, plugins: [] } }, hc));
+    ok(/Missing masters \(0\)/.test(words(p.page("hc"))) && /LOOT notes \(0\)/.test(words(p.page("hc"))) && p.m.level === "ok" && /No missing masters/.test(p.page("masters")), "read: a right 0 stays");
+    p = await load("plugins", Object.assign({ "state\\health.json": { missing_masters: [], unreadable_files: ["Broken.esp: no plugin", "scripts/x.pex (Mod): cut short"] } }, hc));
+    ok(p.m.level === "look" && /Broken\.esp/.test(p.t.small) && !/x\.pex/.test(p.t.small) && !/No missing masters/.test(p.page("masters")), "a plugin nobody could read: " + p.t.small);
+
+    p = await load("plugins", { "state\\health.json": { missing_masters: [], unreadable_files: ["Broken.esp: no plugin"] } });
+    ok(!/No master is missing/.test(p.t.big) && /Broken\.esp/.test(p.t.small) && !/Missing masters \(0\)/.test(words(p.page("hc"))), "the same before houseCARL's check: " + p.t.big + " " + p.t.small);
+
+    current = "Health check: crash logs Concord does not read";
+    const lines = async (findings) => (await C.health.lines({ models: Object.assign({}, C.app.models, await allModels(findings)), status: {} })).find((l) => l.area === "Logging");
+    const allModels = async (findings) => Object.fromEntries(await Promise.all(C.cards.list.map(async (c) => [c.id, c.id === "crashes" ? { state: "empty", level: "empty", logging: { papyrus_logging: true, findings } } : await c.load({ a: files({}), adapter: files({}), setup, parts: [] })])));
+    eq((await lines([{ id: "crash-logger", level: "ok", title: "Crash Logger is installed", say: "From the mod X." }])).level, "ok", "one Concord reads");
+    const net = await lines([{ id: "crash-logger", level: "ok", title: ".NET Script Framework is installed", say: "Concord does not read those.", do: "Open the newest file." }]);
+    ok(net.level === "look" && /does not read those/.test(net.say), "one it does not read: " + net.say);
+  };
+
   // small024: what the pictures of the real window showed on Home, Updates and Crashes (25 Dec 2026)
   SUITES.small024 = async function () {
     const said = (h) => { const e = document.createElement("div"); e.innerHTML = h; return e.textContent.replace(/\s+/g, " ").trim(); };
@@ -3912,7 +3981,7 @@
   };
 
   // pages are drawn again once the tools were read (firstday023 F22), and more time for a slow houseCARL (F23)
-  // Small faults of the window of 0.2.4 (uismall_1225): Skip is remembered, no button without an effect, the chip with the
+  // Small faults of the window of 0.2.4: Skip is remembered, no button without an effect, the chip with the
   // profile, what Home counts, the update list's name, Your tools' lines, what "Ask me each time" covers
   SUITES.small025 = async function () {
     const text = (e) => ((e && e.textContent) || "").replace(/\s+/g, " ").trim();
@@ -4461,6 +4530,50 @@
       eq(ids(), "crashes,fixit,health-plan", "not once they are made");
       C.app.status.cards = cards;
       C.app.status.next = next;
+    }
+    // after an update another version of Concord read the mods: the next check reads them once more, before all else. Stopped, the
+    // next one goes on without it, and a later one takes it up again
+    {
+      const st = C.app.status, jobs = C.app.jobs, fake = C.app.a, ask = fake.jobs, start = fake.startJob, d = C.app.now().getTime(), at = (m) => new Date(d + m * 1000).toISOString();
+      const ids = (o) => C.app.fullPlan(o).steps.map((s) => s.id).join();
+      const raw = (next, then) => Object.assign({}, st, { next_step: "extract", next, cards: Object.assign({}, st.cards, { loot: { last: at(0) }, conflicts: { last: at(0) } }), reread: { mods: 4012, why: "x", then } });
+      const n = C.app.normStatus({ workspace: "C:/x", concord: "0.2.5", steps: [], cards: {}, next: "extract", reread: { mods: 2, why: "x", then: "jobs" } });
+      ok(n.next_step === "extract" && n.reread.mods === 2, "the window hears it from status");
+      try {
+        C.app.jobs = [];
+        C.app.status = raw(["crashes"], "jobs");
+        eq(ids(), "extract,crashes,fixit,health-plan", "the reading goes first by itself");
+        ok(/once after an update/.test(C.app.fullPlan().steps[0].label) && /you can stop it/.test(C.app.fullPlan().steps[0].label), "and its bar says so: " + C.app.fullPlan().steps[0].label);
+        eq(ids({ start: true }).split(",")[0], "extract", "on start too, when something is due");
+        ok(/^extract,crashes,dlls/.test((C.app.status = raw(null, "jobs"), ids())), "and before a full check: " + ids());
+        C.app.status = raw(["hccheck"], "jobs");
+        ok(!/records/.test(ids()), "the plugin records are not read again for it: " + ids());
+        await H.go("home");
+        const line = () => ($('[data-part="reread-line"]') || {}).textContent || "";
+        C.app.status = raw(["crashes"], "jobs");
+        C.app.jobs = [];
+        await C.app.render({ keepScroll: true });
+        ok(/4,012 mods/.test(line()) && /once/.test(line()) && /few minutes/.test(line()) && /stop it and go on/.test(line()), "Home says what comes, what it costs and that it can wait: " + line());
+        C.app.jobs = [{ id: "r1", title: "Full check", state: "stopped", started: at(1), ended: at(9), steps: [{ id: "extract", label: "x", args: ["extract"], state: "stopped" }, { id: "crashes", label: "Crashes", args: ["crashes"], state: "skipped" }] }];
+        eq(ids(), "crashes,fixit,health-plan", "stopped: the next check goes on without it");
+        await C.app.render({ keepScroll: true });
+        ok(/was stopped or did not finish/.test(line()) && /goes on without it/.test(line()), "and Home says that: " + line());
+        C.app.jobs[0].steps[0].state = "failed";
+        eq(ids(), "crashes,fixit,health-plan", "the same when it failed: it stands in the way of no other check");
+        C.app.jobs[0].steps[0].state = "stopped";
+        C.app.jobs = C.app.jobs.concat({ id: "r2", title: "Crashes", state: "done", started: at(10), ended: at(12), steps: [{ id: "crashes", label: "Crashes", args: ["crashes"], state: "done" }] });
+        eq(ids().split(",")[0], "extract", "a later one takes it up where it stopped");
+        // Run the rest leaves it out too
+        const made = [];
+        const list = C.app.jobs.slice(0, 1);
+        fake.jobs = async () => list;
+        fake.startJob = (p) => { made.push(p.steps.map((s) => s.id).join()); return { id: "none", title: p.title, state: "done", steps: [] }; };
+        await H.go("jobs");
+        const b = $('[data-action="run-rest"][data-job="r1"]');
+        ok(!!b, "the stopped check has Run the rest");
+        if (b) { b.click(); await H.waitFor(() => made.length > 0, 1500); eq(made.join("|"), "crashes", "and that is the rest without the long reading"); }
+      } finally { fake.jobs = ask; fake.startJob = start; C.app.status = st; C.app.jobs = jobs; await H.go("home"); }
+      ok(!$('[data-part="reread-line"]'), "no line on a list this version read");
     }
     // and a check that was over by then is among the kept ones (loadHistory gives them another id)
     {

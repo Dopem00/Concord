@@ -337,13 +337,13 @@ public static class BuildFiveTests
         Assert.Equal("Light.esl", light.Single(), "light plugins");
         var dir = Temp("saves");
         var head = new List<byte>();
-        head.AddRange(BitConverter.GetBytes(12u)); head.AddRange(BitConverter.GetBytes(72u)); head.AddRange(W("Aida"));
+        head.AddRange(BitConverter.GetBytes(12u)); head.AddRange(BitConverter.GetBytes(72u)); head.AddRange(W("Hero"));
         head.AddRange(BitConverter.GetBytes(1u)); head.AddRange(W("The Bannered Mare")); head.AddRange(W("001.03.28"));
         var ess = new List<byte>(cp.GetBytes("TESV_SAVEGAME"));
         ess.AddRange(BitConverter.GetBytes((uint)head.Count)); ess.AddRange(head); ess.AddRange(new byte[64]);
         File.WriteAllBytes(Path.Combine(dir, "Save72.ess"), ess.ToArray());
         var r = SaveList.List(dir, 5, []).Single();
-        Assert.Equal((72, "Aida", 1, "The Bannered Mare", "001.03.28"), (r.Number, r.Character, r.Level, r.Location, r.GameTime), "the Load menu's fields");
+        Assert.Equal((72, "Hero", 1, "The Bannered Mare", "001.03.28"), (r.Number, r.Character, r.Level, r.Location, r.GameTime), "the Load menu's fields");
     }
 
     /// <summary>Item 4d: watch lines come out of the session's logs, newest kept.</summary>

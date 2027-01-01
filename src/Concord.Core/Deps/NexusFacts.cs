@@ -111,7 +111,9 @@ public static class NexusFacts
         using (var meter = log.Part("reading the mods' Nexus ids (meta.ini)", inv.ModsByName.Count, "mods"))
             linked = inv.ModsByName.Keys.Select(m => { var meta = ModMeta.Read(Path.Combine(inst.ModsDir, m)); meter.Tick(); return (Mod: m, Meta: meta); })
                 .Where(x => x.Meta.ModId != null && int.TryParse(x.Meta.ModId, out var id) && id > 0 &&
-                            (x.Meta.GameName == null || x.Meta.GameName.Equals("SkyrimSE", StringComparison.OrdinalIgnoreCase)))
+                            (x.Meta.GameName == null || x.Meta.GameName.Equals("SkyrimSE", StringComparison.OrdinalIgnoreCase) ||
+                             x.Meta.GameName.Equals("SkyrimVR", StringComparison.OrdinalIgnoreCase) ||
+                             x.Meta.GameName.Equals("skyrimspecialedition", StringComparison.OrdinalIgnoreCase)))
                 .ToList();
         // Nexus's raw answers are cached a day; what they mean for this list (installed, missing, stale) is worked out
         // on every run, so an install or a change in MO2 shows at once. Only pages not asked yet go to Nexus.
@@ -215,7 +217,11 @@ public static class NexusFacts
 
         // which Nexus mods are installed: by id, else by name (a manual or LoversLab install has no id in meta.ini)
         var installedById = linked.GroupBy(x => x.Meta.ModId!).ToDictionary(g => g.Key, g => g.First().Mod);
-        var host = HostFacts.Read(inst);
+        var enabledMods = inv.ModsByName.Keys.ToList();
+        var host = HostFacts.Read(inst, enabledMods);
+        var skyUiVrMod = host.Vr ? enabledMods.FirstOrDefault(m =>
+            File.Exists(Path.Combine(inst.ModsDir, m, "SkyUI_SE.esp")) ||
+            File.Exists(Path.Combine(inst.ModsDir, m, "SKSE", "Plugins", "SkyUI-VR.dll"))) : null;
         var byName = inv.ModsByName.Keys.Select(m => (Mod: m, K: Key(m))).Where(x => x.K.Length >= 6).ToList();
         // the same mod under another name: equal, or one name inside the other with only edition words around it
         // ("RaceMenu" = "RaceMenu Anniversary Edition", "ConsoleUtilSSE" = "ConsoleUtilSSE NG"), never the asking mod itself
@@ -235,9 +241,15 @@ public static class NexusFacts
                 .OrderBy(x => Math.Abs(x.K.Length - k.Length)).FirstOrDefault().Mod;
             return hit == null ? null : hit + " (by name)";
         }
-        // a page that asks for a mod the list has a stand-in for (Community Shaders where Open Shaders is installed)
-        string? StandIn(string rid)
+        // a page that asks for a mod the list has a stand-in for (Community Shaders where Open Shaders is installed,
+        // or on Skyrim VR, VR equivalents such as VR Address Library for Address Library)
+        string? StandIn(string rid, string reqName)
         {
+            if (host.Vr && skyUiVrMod != null && (rid == "12604" || Key(reqName) is "skyuivr" or "skyui")) return skyUiVrMod + " (VR equivalent)";
+            if (host.Vr)
+                foreach (var (id, name) in VrStandIns.GetValueOrDefault(rid) ?? [])
+                    if (installedById.GetValueOrDefault(id) is { } by) return by + " (VR equivalent)";
+                    else if (byName.FirstOrDefault(x => x.K.StartsWith(Key(name))).Mod is { } named) return named + " (VR equivalent)";
             foreach (var (id, name) in StandIns.GetValueOrDefault(rid) ?? [])
                 if (installedById.GetValueOrDefault(id) is { } by) return by + " (stands in)";
                 else if (byName.FirstOrDefault(x => x.K.StartsWith(Key(name))).Mod is { } named) return named + " (stands in)";
@@ -263,9 +275,9 @@ public static class NexusFacts
                         var rid = Str(r, "modId") ?? "";
                         var name = System.Net.WebUtility.HtmlDecode(Str(r, "modName") ?? "?").Trim();
                         var notes = System.Net.WebUtility.HtmlDecode(Str(r, "notes") ?? "").Trim();
-                        var leftOut = NotForSe(name, notes) || host.OlderRuntimeOnly(rid, notes);
+                        var leftOut = (host.Vr ? NotForVr(name, notes) : NotForSe(name, notes)) || host.OlderRuntimeOnly(rid, notes);
                         var external = r["externalRequirement"]?.GetValue<bool>() == true || rid is "" or "0";
-                        var installed = installedById.GetValueOrDefault(rid) ?? host.Satisfies(name) ?? ByName(name, mod) ?? StandIn(rid);
+                        var installed = installedById.GetValueOrDefault(rid) ?? host.Satisfies(name) ?? ByName(name, mod) ?? StandIn(rid, name);
                         var kind = leftOut ? "leftout" : hub ? "hub" : Optional(notes) ? "optional" : external && host.Satisfies(name) == null ? "offsite" : "required";
                         m.Requirements.Add(new NexusRequirement(rid, name, notes, external, installed, kind));
                     }
@@ -411,6 +423,21 @@ public static class NexusFacts
         ["18045"] = [("64442", "Heels Fix")],                         // RaceMenu High Heels
         ["64442"] = [("18045", "Heels Fix NG")],
         ["51084"] = [("77016", "OBody Next Generation")],             // OBody
+    };
+
+    /// <summary>Skyrim VR equivalents for common SE/AE Nexus requirements (used only on Skyrim VR instances).</summary>
+    private static readonly Dictionary<string, (string Id, string Name)[]> VrStandIns = new()
+    {
+        ["32444"] = [("58101", "VR Address Library")],                // Address Library for SKSE Plugins
+        ["17230"] = [("62089", "Engine Fixes VR")],                   // SSE Engine Fixes
+        ["36869"] = [("59121", "Spell Perk Item Distributor")],       // SPID -> SPID VR
+        ["60805"] = [("61734", "Base Object Swapper VR")],            // Base Object Swapper
+        ["43532"] = [("107053", "Poached Bugs VR")],                  // Scrambled Bugs -> Poached Bugs VR
+        ["22854"] = [("58296", "Papyrus Extender VR")],               // powerofthree's Papyrus Extender
+        ["51073"] = [("59510", "powerofthree's Tweaks VR")],          // powerofthree's Tweaks
+        ["24858"] = [("47189", "ConsoleUtilVR")],                     // ConsoleUtilSSE -> ConsoleUtilVR
+        ["106441"] = [("106712", "Skyrim VR ESL Support")],           // Backported Extended ESL Support
+        ["12604"] = [("91535", "SkyUI VR")],                          // SkyUI -> SkyUI VR
     };
 
     // body replacers: a page that lists two of them wants one
@@ -706,16 +733,22 @@ public static class NexusFacts
     private sealed class HostFacts
     {
         public Version? Runtime;
-        public bool Skse, VcRedist, DotnetDesktop, Enb;
+        public string? Skse;   // where it is: "game folder", "Root folder of the mod X"
+        public bool Vr, VcRedist, DotnetDesktop, Enb;
         public List<(string Title, string Key)> Tools = [];
 
-        public static HostFacts Read(Instance inst)
+        public static HostFacts Read(Instance inst, IReadOnlyList<string>? enabledMods = null)
         {
             var h = new HostFacts();
-            var exe = Path.Combine(inst.GamePath, "SkyrimSE.exe");
+            var seExe = Path.Combine(inst.GamePath, "SkyrimSE.exe");
+            var vrExe = Path.Combine(inst.GamePath, "SkyrimVR.exe");
+            h.Vr = inst.IsVr;
+            var exe = h.Vr ? vrExe : seExe;
             if (File.Exists(exe) && System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).FileVersion?.Replace(", ", ".") is { } fv &&
                 Version.TryParse(fv, out var rv)) h.Runtime = rv;
-            h.Skse = File.Exists(Path.Combine(inst.GamePath, "skse64_loader.exe"));
+            var loader = h.Vr ? "sksevr_loader.exe" : "skse64_loader.exe";
+            h.Skse = File.Exists(Path.Combine(inst.GamePath, loader)) ? "game folder"
+                : (enabledMods ?? []).FirstOrDefault(m => File.Exists(Path.Combine(inst.ModsDir, m, "Root", loader))) is { } boot ? $"Root folder of the mod {boot}" : null;
             h.Enb = File.Exists(Path.Combine(inst.GamePath, "enbseries.ini")) || File.Exists(Path.Combine(inst.GamePath, "enblocal.ini"));
             if (OperatingSystem.IsWindows())
                 foreach (var key in new[] { @"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64", @"SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" })
@@ -743,8 +776,9 @@ public static class NexusFacts
 
         public string? Satisfies(string name)
         {
-            if (System.Text.RegularExpressions.Regex.IsMatch(name, @"(?i)^\s*(SKSE(64)?(\s*(SE|AE|SSE))?(\s*\(.*\))?|Skyrim Script Extender\b.*)\s*$"))
-                return Skse ? "SKSE (game folder)" : null;
+            if ((Vr || !System.Text.RegularExpressions.Regex.IsMatch(name, @"(?i)^\s*SKSE(64)?\s*VR\b")) &&
+                System.Text.RegularExpressions.Regex.IsMatch(name, @"(?i)^\s*(SKSE(64|VR)?(\s*(SE|AE|SSE|VR))?(\s*\(.*\))?|Skyrim Script Extender\b.*)\s*$"))
+                return Skse is { } at ? $"{(Vr ? "SKSEVR" : "SKSE")} ({at})" : null;
             if (System.Text.RegularExpressions.Regex.IsMatch(name, @"(?i)visual c\+\+|c\+\+ redist|vc\+\+|vcredist"))
                 return VcRedist ? "Visual C++ 2015-2022 x64 runtime (installed)" : null;
             if (System.Text.RegularExpressions.Regex.IsMatch(name, @"(?i)\.net (desktop )?runtime|\.net framework"))
@@ -821,6 +855,19 @@ public static class NexusFacts
         (Says(notes, @"\b(?:VR|LE|oldrim|legendary edition)[ -]only\b") ||
          Says(notes, $@"\bonly (?:needed |required |necessary )?{ForA} ?{OtherGame}\b") ||
          Says(notes, $@"^\W*(?:(?:only|needed|required|requirement|optional|hard)\W+)*(?:{ForA} ?)?{OtherGame}(?: (?:users?|players?|version))*(?: v?[\d.]+ ?\+?)?\W*$"));
+
+    private const string VrGame = @"\b(?:VR|SKSEVR|skyrim ?vr|supports|formerly)\b",
+        FlatGame = @"(?:the )?(?:skyrim )?(?:SSE|SE|AE|SE/AE|AE/SE|SSE/AE|special edition|anniversary edition|flat|LE|oldrim|legendary edition)";
+
+    /// <summary>A requirement that is no requirement on Skyrim VR: an SE/AE/LE-only note (that does not mention VR) or one kept for credit.</summary>
+    internal static bool NotForVr(string name, string notes) =>
+        Says(notes, @"no files needed|\bcredits? only\b|\b(?:just|only) for (?:info|credits?)\b|^\W*(?:here )?for (?:info|credits?)\b") ||
+        Says(name, @"\boldrim\b") && !Says(name, VrGame) ||
+        !Says(notes, Not) && !Says(notes, VrGame) &&
+        (Says(notes, @"\b(?:SE|SSE|AE|SE/AE|AE/SE|flat|LE|oldrim|legendary edition)[ -]only\b") ||
+         Says(notes, $@"\bonly (?:needed |required |necessary )?{ForA} ?{FlatGame}\b") ||
+         Says(notes, @"^\W*flat\s+requirement\W*$") ||
+         Says(notes, $@"^\W*(?:(?:only|needed|required|requirement|optional|hard)\W+)*(?:{ForA} ?)?{FlatGame}(?: (?:users?|players?|versions?|edition))*(?: v?[\d.]+ ?\+?)?\W*$"));
 
     /// <summary>The note is about a game older than 1.6.1130 and no newer one: "For 1.5.97", not "SE 1.5.97 or AE 1.6.1170".</summary>
     internal static bool OnlyOlder(string notes)

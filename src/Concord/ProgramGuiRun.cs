@@ -160,8 +160,14 @@ public static partial class Program
             o["nexus"] = new System.Text.Json.Nodes.JsonObject { ["taken"] = nx.Taken, ["linked"] = nx.Linked, ["offline"] = nx.Offline, ["not_asked"] = nx.NotAsked };
         var accepted = Path.Combine(Concord.Core.Update.Baselines.Dir(ws), "baseline.json");
         o["baseline"] = When(accepted);
-        o["next"] = Concord.Core.Map.MapContext.MissingStep(ws.StateDir) is { } next ? next
-            : !File.Exists(Path.Combine(ws.StateDir, "jobs-scan.json")) ? "jobs" : null;
+        var next = Concord.Core.Map.MapContext.MissingStep(ws.StateDir) ?? (File.Exists(Path.Combine(ws.StateDir, "jobs-scan.json")) ? null : "jobs");
+        // another version of Concord read the mods: once more, before anything else. then = what would be next without that
+        if (next is null or "records" or "jobs" && Concord.Core.Extract.Extractor.ReadByAnother(ws) is > 0 and var another)
+        {
+            o["reread"] = new System.Text.Json.Nodes.JsonObject { ["mods"] = another, ["why"] = Concord.Core.Extract.Extractor.AnotherRead(another), ["then"] = next };
+            next = "extract";
+        }
+        o["next"] = next;
         o["records_problem"] = Concord.Core.Map.MapContext.HasRecordsIn(ws.StateDir) ? Concord.Core.Map.MapContext.RecordsProblem(ws.StateDir, ws.Config.Profile) : null;
         o["busy"] = new System.Text.Json.Nodes.JsonObject { ["held"] = WorkspaceLock.Held(ws.Root), ["holder"] = WorkspaceLock.Holder(ws.Root) };
         o["cancel_pending"] = File.Exists(Cancel.FileFor(ws.Root));
@@ -177,9 +183,11 @@ public static partial class Program
     {
         var list = new List<(string, DateTime)>();
         string? saves = null;
+        Concord.Core.Mo2.Instance? cardInst = null;
         try
         {
-            var profile = ws.OpenProfile(new Concord.Core.Mo2.Instance(ws.Config.Instance));
+            cardInst = new Concord.Core.Mo2.Instance(ws.Config.Instance);
+            var profile = ws.OpenProfile(cardInst);
             // not the mod folders: MO2 rewrites every mod's meta.ini when it checks Nexus for updates, which would make every
             // card out of date after each such check; a mod updated in place without a profile change is left to Check all
             foreach (var f in new[] { "modlist.txt", "plugins.txt", "loadorder.txt" })
@@ -194,7 +202,7 @@ public static partial class Program
             return t is { } v ? [.. list, (what, v)] : [.. list];
         }
         DateTime? Newest(IEnumerable<string> files) => files.Select(File.GetLastWriteTime).DefaultIfEmpty().Max() is var m && m > DateTime.MinValue ? m : null;
-        var crashDir = Path.Combine(Concord.Core.Verify.GameLogs.DefaultMyGames(), "SKSE");
+        var crashDir = Path.Combine(Concord.Core.Verify.GameLogs.DefaultMyGames(cardInst), "SKSE");
         return new()
         {
             ["crashes"] = With("a newer crash log", () => Directory.Exists(crashDir) ? Newest(Concord.Core.Verify.CrashLogs.Files(crashDir)) : null),
@@ -202,7 +210,7 @@ public static partial class Program
             ["skse_dlls"] = [.. list],
             ["health"] = [.. list],
             ["lightid"] = [.. list],
-            ["lost"] = With("a newer Papyrus log", () => File.Exists(PapyrusLog) ? File.GetLastWriteTime(PapyrusLog) : null),
+            ["lost"] = With("a newer Papyrus log", () => PapyrusLogFor(cardInst) is var papyrus && File.Exists(papyrus) ? File.GetLastWriteTime(papyrus) : null),
             ["hccheck"] = [.. list],
         };
     }

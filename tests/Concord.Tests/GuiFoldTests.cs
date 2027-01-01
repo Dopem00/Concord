@@ -23,7 +23,7 @@ public static class GuiFoldTests
 
     /// <summary>Runs with CONCORD_DOCUMENTS and LOCALAPPDATA in fresh temp folders (tools.json lives in LOCALAPPDATA),
     /// and puts the runner's back afterwards.</summary>
-    private static void WithHome(Action<string> run)
+    internal static void WithHome(Action<string> run)
     {
         var home = Directory.CreateTempSubdirectory("concord-logs-").FullName;
         var (docs, lad) = (Environment.GetEnvironmentVariable("CONCORD_DOCUMENTS"), Environment.GetEnvironmentVariable("LOCALAPPDATA"));
@@ -34,7 +34,7 @@ public static class GuiFoldTests
         {
             Environment.SetEnvironmentVariable("CONCORD_DOCUMENTS", docs);
             Environment.SetEnvironmentVariable("LOCALAPPDATA", lad);
-            try { Directory.Delete(home, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { Directory.Delete(TestSupport.Fence.Own(Path.GetTempPath(), home), true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 

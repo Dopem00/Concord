@@ -326,7 +326,7 @@ public static partial class Symptoms
                                               (mods.Contains(w.Layer) || files.Contains(Path.GetFileName(f.Key), StringComparer.OrdinalIgnoreCase)))
             .OrderBy(f => f.Key, StringComparer.Ordinal).ToList();
         if (ours.Count == 0) return seen;
-        var (runtime, skse) = SkseDlls.Versions(look.Profile.Instance);
+        var (runtime, skse) = SkseDlls.Versions(look.Profile);
         if (runtime == null) { seen.Unchecked = "Whether the DLL files of these mods fit your game: Concord found no SkyrimSE.exe with a version."; return seen; }
         foreach (var (rel, providers) in ours)
             if (look.Bytes(providers[^1]) is not { } dll) continue;
@@ -374,7 +374,7 @@ public static partial class Symptoms
             if (File.ReadLines(file).Select(l => l.Split('=', 2)).FirstOrDefault(l => l.Length == 2 && l[0].Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) is { } line)
                 last = (mod, file, line[1].Trim());
         if (last is { } l && l.Value.Split([';', ',', ' ', '	', '"'], StringSplitOptions.RemoveEmptyEntries).Any(w => commands.Contains(w, StringComparer.OrdinalIgnoreCase)))
-            Level(seen, rule).Add(new SymptomProof(l.Mod, Path.GetFileName(l.File), $"{key} = {l.Value}"));
+            Level(seen, rule).Add(new SymptomProof(l.Mod, Path.GetFileName(l.File), Extract.Secrets.Hide($"{key} = {l.Value}")));
         return seen;
     }
 
@@ -441,7 +441,7 @@ public static partial class Symptoms
         private readonly HashSet<string> _types = rules.SelectMany(Types).ToHashSet();
 
         /// <summary>The list for the checks shared with 'concord xfix'.</summary>
-        public XfixLoadOrder Plugins => _plugins ??= XfixLoadOrder.Build(LoadOrder.Select(p => (Name: p, File: data.Winner(p))).Where(p => p.File is { Loose: true }).Select(p => (p.Name, p.File!.FullPath)));
+        public XfixLoadOrder Plugins => _plugins ??= XfixLoadOrder.Build(LoadOrder.Select(p => (Name: p, File: data.Winner(p))).Where(p => p.File is { Loose: true }).Select(p => (p.Name, p.File!.FullPath)), VirtualData.TakesLight(profile));
         private XfixLoadOrder? _plugins;
 
         public string ModOf(string plugin) => data.Winner(plugin) is { } w ? Mod(w.Layer) : plugin;
@@ -462,7 +462,7 @@ public static partial class Symptoms
 
         private SkseDllHeader? Header(string rel) => rel.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && data.Winner(rel) is { Loose: true } w && Try(w, (b, e) => b.Read(e), File.ReadAllBytes) is { } dll ? SkseDll.Read(dll) : null;
 
-        private (string? Runtime, string? Skse) Versions => _versions ??= SkseDlls.Versions(profile.Instance);
+        private (string? Runtime, string? Skse) Versions => _versions ??= SkseDlls.Versions(profile);
         private (string?, string?)? _versions;
 
         /// <summary>A mod that does something here: one of its plugins is on or, when it has none, one of its files wins.</summary>
@@ -478,11 +478,12 @@ public static partial class Symptoms
         /// <summary>The game's language as its files are named; null when no file says it.</summary>
         public string? Language => Ini("Skyrim.ini", "sLanguage", "General") is { Value: { Length: > 0 } l } ? l.ToLowerInvariant() : null;
 
-        /// <summary>The INI files the game reads one after the other; SkyrimPrefs.ini stands alone.</summary>
+        /// <summary>The INI files the game reads one after the other ("Skyrim.ini" stands for them all, on Skyrim VR for SkyrimVR.ini);
+        /// SkyrimPrefs.ini stands alone.</summary>
         public List<(string Mod, string File)> Inis(string name)
         {
             var folder = GameInis.FolderOf(profile);
-            var own = name.Equals("SkyrimPrefs.ini", StringComparison.OrdinalIgnoreCase) ? new[] { name } : ["skyrim.ini", "skyrimcustom.ini"];
+            var own = name.Equals("SkyrimPrefs.ini", StringComparison.OrdinalIgnoreCase) ? new[] { name } : profile.Instance.IsVr ? profile.Instance.MainInis : ["skyrim.ini", "skyrimcustom.ini"];
             var files = own.Select(n => (Mod: folder == profile.Path ? "Your profile" : "Your game settings", File: Path.Combine(folder, n)));
             if (own.Length > 1) files = files.Concat(LoadOrder.Select(p => data.Winner(Path.ChangeExtension(p, ".ini"))).Where(w => w is { Loose: true }).Select(w => (Mod: Mod(w!.Layer), File: w.FullPath)));
             return files.Where(f => File.Exists(f.File)).ToList();
@@ -555,7 +556,7 @@ public static partial class Symptoms
             _mods ??= profile.EnabledModsLowToHigh().Where(m => Directory.Exists(data.LayerDirs.GetValueOrDefault(m))).Select(m => (m, ModMeta.Read(data.LayerDirs[m]))).ToList();
             var byName = names.ToLookup(n => n.Value!.GetValue<string>(), n => n.Key, StringComparer.OrdinalIgnoreCase);
             return _mods.Where(m => m.Meta.ModId == null ? byName.Contains(m.Folder) : names.ContainsKey(m.Meta.ModId) &&
-                                    (m.Meta.GameName == null || m.Meta.GameName.Equals("SkyrimSE", StringComparison.OrdinalIgnoreCase) || m.Meta.GameName.Contains("special", StringComparison.OrdinalIgnoreCase)))
+                                    (m.Meta.GameName == null || m.Meta.GameName.Equals("SkyrimSE", StringComparison.OrdinalIgnoreCase) || m.Meta.GameName.Equals("SkyrimVR", StringComparison.OrdinalIgnoreCase) || m.Meta.GameName.Contains("special", StringComparison.OrdinalIgnoreCase)))
                 .Select(m => m.Meta.ModId is { } id ? new KnownMod(m.Folder, id, names[id]!.GetValue<string>(), m.Meta.Version)
                     : new KnownMod(m.Folder, byName[m.Folder].First(), m.Folder, null, ByName: true)).ToList();
         }

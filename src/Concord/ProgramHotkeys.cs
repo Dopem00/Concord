@@ -1,5 +1,6 @@
 using System.Globalization;
 using Concord.Core.Decide;
+using Concord.Core.SkyrimNet;
 using Concord.Core.Extract;
 using Concord.Core.Mo2;
 using Concord.Core.Settings;
@@ -102,7 +103,7 @@ public static partial class Program
         var store = new ScriptStore(v);
         var homes = new HotkeyHomes(v, store) { ScriptCache = Path.Combine(ws.StateDir, "hotkey-scripts.json") };
         var changes = ChangesOf(ws, inst, profile, homes);
-        var sheets = Directory.GetFiles(Path.Combine(ws.StateDir, "sheets"), "*.json").Select(Json.Read<SheetFile>).OfType<SheetFile>().ToList();
+        var sheets = Sheets.AllStored(ws.StateDir);
         var (rows, more) = JudgeKeys(v, store, homes, changes, sheets, inst.GamePath, contexts);
         return (rows, more, changes);
     }
@@ -112,7 +113,7 @@ public static partial class Program
     {
         var all = Hotkeys.Collect(sheets);
         // SkyrimNet's native hotkeys: its config folder belongs to the SkyrimNet stage, so the sheets leave it out
-        if (v.Winner(HotkeyHomes.SkyrimNetHotkeys) is { Loose: true } w)
+        if (v.Winner(HotkeyHomes.SkyrimNetHotkeys) is { Loose: true } w && !SnFiles.ClosedFile(w.FullPath))
         {
             var snMod = v.Winner("skse/plugins/skyrimnet.dll")?.Layer ?? "SkyrimNet";
             all.AddRange(Hotkeys.FromSkyrimNetHotkeys(ExtractContext.ReadText(w.FullPath), HotkeyHomes.SkyrimNetHotkeys, snMod));
@@ -137,7 +138,7 @@ public static partial class Program
 
     private static void PrintJson(object o) => Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(o, Json.Options));
 
-    private static int RunHotkeySet(Workspace ws, List<string> a, Dictionary<string, string> o)
+    private static int RunHotkeySet(Workspace ws, List<string> a, Dictionary<string, string> o, string group = "hotkeys")
     {
         if (a.Count != 2 || o.ContainsKey("key") == o.ContainsKey("code")) return Fail(HotkeysUsage);
         int? to = o.TryGetValue("code", out var c)
@@ -154,7 +155,7 @@ public static partial class Program
         var (p, bytes) = changes.Preview(row, to.Value, rows, now);
         if (apply && SettingChanges.Busy(RunningNow().Contains, "written", p.InOverwrite) is { } busy) return Fail(busy);
         var file = changes.PreviewFile(row.B.Setting);
-        var line = $"concord hotkeys set \"{row.B.Setting}\" --code {to}";
+        var line = group == "settings" ? $"concord settings change \"{SheetId(row.B.Setting)}\" --value \"{o["key"]}\"" : $"concord hotkeys set \"{row.B.Setting}\" --code {to}";
         if (!apply)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
@@ -179,11 +180,12 @@ public static partial class Program
             var (s, back) = changes.Apply(p, saved.Sha, bytes, row, RunningNow(), o.GetValueOrDefault("source") ?? "user", now);
             File.Delete(file);
             RenewHotkeys(ws);
+            RenewSettingsPage(ws, o, s.File);
             if (json) { PrintJson(new { applied = true, id = s.Id, change = s, read_back = back, mod = p.TargetMod, mod_on = p.ModOn }); return 0; }
             Console.WriteLine($"Done (hotkey change {s.Id}): {s.Mod}: {s.Label} is on {s.ToName} now, was {s.FromName}.");
             foreach (var l in back) Console.WriteLine("  read back: " + l);
             Console.WriteLine(p.ModOn ? "  the new key works from the next game start" : $"  it does NOT count yet: turn the mod '{HotkeyChanges.ModName}' on in MO2 (if MO2 is open, press F5 in it first)");
-            Console.WriteLine($"  ledger entry {s.LedgerId}; undo: concord hotkeys undo {s.Id} --apply");
+            Console.WriteLine($"  ledger entry {s.LedgerId}; undo: concord {group} undo {s.Id} --apply");
             return 0;
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { return Fail(e.Message); }
@@ -215,13 +217,15 @@ public static partial class Program
 
     /// <summary>concord hotkeys undo ID [--apply]: the old key back. Undoing the last change moves the whole mod folder out of
     /// MO2's mods into backups\hotkeys\; a mod MO2 has on is turned off after that through 'mo2 set'.</summary>
-    private static int RunHotkeyUndo(Workspace ws, List<string> a, Dictionary<string, string> o)
+    private static int RunHotkeyUndo(Workspace ws, List<string> a, Dictionary<string, string> o, string group = "hotkeys")
     {
-        if (a.Count != 2) return Fail("usage: concord hotkeys undo ID [--apply]  ('concord hotkeys changes' lists the ids)");
+        if (a.Count != 2) return Fail("usage: concord hotkeys undo ID [--apply] [--changed CODE]  ('concord hotkeys changes' lists the ids)");
         var changes = ReadHotkeyFiles(ws);
         var s = changes.All().FirstOrDefault(x => x.Id.Equals(a[1], StringComparison.OrdinalIgnoreCase));
         if (s == null) return Fail($"no hotkey change {a[1]} in this workspace ('concord hotkeys changes' lists them)");
         var (ok, why, last) = changes.Undoable(s);
+        var changed = changes.ChangedSince(s);
+        var after = ok ? AfterUndo(changes, s, last) : "";
         var profileDir = Mo2ProfileDir(ws, o);
         const string mod = HotkeyChanges.ModName;
         var off = last && ModsOn(profileDir).Contains(mod, StringComparer.OrdinalIgnoreCase);
@@ -230,7 +234,7 @@ public static partial class Program
             Console.WriteLine($"Preview: nothing has changed yet. Undo {s.Id}: " + (ok
                 ? $"{s.Mod}: {s.Label} goes back from {s.ToName} to {s.FromName}." + (last ? $" It is the last change in the mod '{mod}', so {(off ? "the mod is turned off in MO2's lists and " : "")}its folder moves into Concord's backups (nothing is deleted)." : "")
                 : $"not possible - {why}."));
-            if (ok) Console.WriteLine($"  run it: concord hotkeys undo {s.Id} --apply  ({(s.Target != null ? "the game closed" : "MO2 and the game closed")})");
+            if (ok) PrintUndoLine(group, s.Id, changed, s.File, "key", s.Target != null, after);
             return ok ? 0 : 2;
         }
         if (!ok) return Fail($"hotkey change {s.Id} cannot be undone: {why}");
@@ -238,12 +242,16 @@ public static partial class Program
         var (running, now, source) = (RunningNow(), DateTime.Now, o.GetValueOrDefault("source") ?? "user");
         try
         {
+            // asked before the mod is turned off
+            SnSince.Ask(changed, o.GetValueOrDefault("changed"), s.File, "key", $"concord {group} undo {s.Id} --apply");
             var modOff = off ? ModOff(ws, o, profileDir, mod, $"undo hotkey change {s.Id}: its mod off", running, source, now) : null;
-            var u = changes.Undo(s.Id, running, source, now);
+            var u = changes.Undo(s.Id, running, source, now, o.GetValueOrDefault("changed"));
             Console.WriteLine($"Undone {s.Id}: {u.Mod}: {u.Label} is back on {u.FromName}. What was there is kept in {u.Kept}.");
+            Console.WriteLine("  " + after);
             if (Ledger.Read(Ledger.FileFor(ws.Root)).LastOrDefault() is { } e) Console.WriteLine($"  ledger entry {e.Id}");
             modOff?.Invoke();
             if (HasSheets(ws)) RenewHotkeys(ws);
+            RenewSettingsPage(ws, o, s.File);
             return 0;
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { return Fail(e.Message); }

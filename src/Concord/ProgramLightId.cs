@@ -2,6 +2,7 @@ using System.Text.Json;
 using Concord.Core.Mo2;
 using Concord.Core.Util;
 using Concord.Core.Verify;
+using Concord.Core.Vfs;
 using Concord.Core.Work;
 
 namespace Concord.Cli;
@@ -12,7 +13,7 @@ public static partial class Program
 {
     private static LightIdReport RunLightIdCheck(Workspace ws, Instance inst, Profile profile, RunLog log)
     {
-        var r = LightId.Check(LightId.Active(profile), m => NexusPage(inst, m));
+        var r = LightId.Check(LightId.Active(profile), m => NexusPage(inst, m), VirtualData.TakesLight(profile));
         Json.Write(LightId.FileFor(ws.StateDir), r);
         AtomicFile.WriteAllText(Path.Combine(ws.StateDir, "lightid.md"), LightId.Render(r));
         log.Info("light IDs: " + LightId.Headline(r));

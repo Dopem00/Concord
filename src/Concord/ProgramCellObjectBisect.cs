@@ -126,8 +126,8 @@ public static partial class Program
         var profile = ws.OpenProfile(new Instance(ws.Config.Instance));
         var v = VirtualData.Build(profile, new RunLog { Quiet = true });
         var names = VirtualData.ActivePluginsInOrder(profile, v).Where(n => !CellObjectBisect.IsRoundPlugin(n));
-        var lo = XfixLoadOrder.Build(names.Select(n => (n, v.Winner(n) is { Loose: true } w ? w.FullPath : "")));
-        (lo.Data, lo.Language) = (v, GameLanguage(profile.Path));
+        var lo = XfixLoadOrder.Build(names.Select(n => (n, v.Winner(n) is { Loose: true } w ? w.FullPath : "")), VirtualData.TakesLight(profile));
+        (lo.Data, lo.Language) = (v, GameLanguage(profile.Path, profile.Instance));
         return lo;
     }
 

@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 
 namespace Concord.Core.Setup;
 
-/// <summary>The .NET a helper program needs (tooldrop_1224; the owner, 24 Dec: "it should let housecarl use its own .net if
+/// <summary>The .NET a helper program needs (the owner, 24 Dec: "it should let housecarl use its own .net if
 /// it's installed through concord too"). Read from the program's own runtimeconfig.json, never assumed. First Concord's own:
 /// the download brings .NET for concord.exe as loose files, and Lend lays the same files out the way another program looks
 /// for them (hard links, so no room; a copy on a drive without them). Only a child process Concord starts is told of it

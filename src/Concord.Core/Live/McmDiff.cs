@@ -151,6 +151,8 @@ public sealed class McmDiff
             if (a != null || b != null) NotCompared.Add($"{where}: no value in {(a == null ? "OLD" : "NEW")}");
             return;
         }
+        if (new[] { Text(a), Text(b) }.Any(v => v is { Length: > 0 } && Extract.Secrets.Is(Label(now.Option), v)))
+        { NotCompared.Add($"{where}: a password or a key"); return; }
         Compared++;
         var (oldItems, newItems) = (Items(was.Option), Items(now.Option));
         if (Same(type, a, b, oldItems, newItems)) return;

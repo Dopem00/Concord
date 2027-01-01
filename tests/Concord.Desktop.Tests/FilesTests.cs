@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Concord.Desktop.Bridge;
 using Concord.Desktop.Host;
+using Concord.TestSupport;
 
 namespace Concord.Desktop.Tests;
 
@@ -383,8 +384,11 @@ public static class FilesTests
         foreach (var n in names)
         {
             using var r = new StreamReader(asm.GetManifestResourceStream(n)!);
-            var m = Regex.Match(r.ReadToEnd(), @"[A-Z]:[\\/]+Modding\b|[b]erkay", RegexOptions.IgnoreCase);
+            var text = r.ReadToEnd();
+            var m = Regex.Match(text, @"[A-Z]:[\\/]+Modding\b", RegexOptions.IgnoreCase);
             Assert.False(m.Success, $"{n} names a build folder: {m.Value}");
+            // who built it: the words come from the environment, none stands here
+            Assert.False(PrivateNames.Words().Any(w => PrivateNames.In(text, w)), $"{n} holds a private name");
         }
     }
 

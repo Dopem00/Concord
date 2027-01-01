@@ -61,6 +61,9 @@ public sealed class DependencyGraph
             Plugins.Add(new PluginSummary(p, w.Layer, true, h.Light || esl, h.MasterFlag || esl || ext.Equals(".esm", StringComparison.OrdinalIgnoreCase),
                 h.Localized, h.Records, h.Masters));
         }
+        // a tick without a file loads nothing, so what needs that plugin lacks a master (the game's own are another matter: no game folder here)
+        var own = VirtualData.GameMasters(profile.Instance);
+        activeSet.RemoveWhere(p => v.Winner(p) is not { Loose: true } && !own.Contains(p, StringComparer.OrdinalIgnoreCase));
         // a master that is on this PC but switched off is turned on, not installed again: the line says where it is
         var off = profile.ModList().Where(x => x is { Enabled: false, Separator: false, Unmanaged: false }).Select(x => x.Name).ToList();
         var have = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

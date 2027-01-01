@@ -38,7 +38,7 @@ window.Concord = window.Concord || {};
   const counts = {};
   ["here", "import", "helper", "file"].forEach((m) => { const r = rows.filter((x) => places[x[5]].mark === m); counts[m] = { settings: r.length, mods: new Set(r.map((x) => x[1])).size }; });
   S.files["state\\menus.json"] = {};
-  S.files[PAGE] = { schema: 1, taken: "2026-12-22T12:00:00", sheets: "2026-12-22T11:58:00", mods, texts, choices, places, rows, more, counts, kinds: {}, live: null, changes: [], stale: [], mod_on: false, mod_name: MODNAME,
+  S.files[PAGE] = { schema: 2, taken: "2026-12-22T12:00:00", sheets: "2026-12-22T11:58:00", mods, texts, choices, places, rows, more, counts, kinds: {}, live: null, changes: [], stale: [], mod_on: false, mod_name: MODNAME,
     imports: [
       { mod: "Town Ledger", menu: "Ledger Menu", script: "TL_Menu", format: "json", files: [LEDGER], button: "Files > Load settings", on_load: false, keeps_missing: true, settings: 2, there: true },
       { mod: "Hearth and Home", menu: "Hearth", script: "HH_Menu", format: "fiss", files: ["skse/plugins/fiss/hearth.xml"], button: "Profile > Load", on_load: false, keeps_missing: false, settings: 14, there: false }] };
@@ -75,12 +75,15 @@ window.Concord = window.Concord || {};
     ledgerLine(ad, ledger, "setting", `setting ${c.mod}: ${c.label} from ${c.from} to ${c.new_value} (${c.file}, ${c.key})`);
     return json({ applied: true, id: c.id, change: c, mod: MODNAME, mod_on: p.mod_on, read_back: [`${c.key} = ${c.new_value} in ${c.file}`, "every other setting in the file is as it was"] });
   } });
+  // "since": SkyrimNet wrote the file after the change, so the undo asks once more and gives a code
+  const since = (ad) => ad.scenario === "since";
   S.calls.push({ match: (a) => a[0] === "settings" && a[1] === "undo" && !a.includes("--apply"), answer: (a, ad) => {
     const c = ad.files[PAGE].changes.find((x) => x.id === a[2]);
-    return c ? { exit_code: 0, stderr: "", stdout: `Preview: nothing has changed yet. Undo ${c.id}: ${c.mod}: ${c.label} goes back from ${c.new_value} to ${c.from}.\n  run it: concord settings undo ${c.id} --apply  (MO2 and the game closed)\n` }
+    return c ? { exit_code: 0, stderr: "", stdout: `Preview: nothing has changed yet. Undo ${c.id}: ${c.mod}: ${c.label} goes back from ${c.new_value} to ${c.from}.\n  afterwards: ${ad.scenario === "lost" ? "the mod is off in MO2" : "the old value counts from the next game start"}${since(ad) ? "\n  LOOK FIRST: settings.yaml has changed since: SkyrimNet, another program or another page of Concord wrote it. Only this one setting goes back. Everything else in the file stays as it is now." : ""}\n  run it: concord settings undo ${c.id} --apply${since(ad) ? " --changed 0a1b2c3d4e5f" : ""}  (MO2 and the game closed)\n` }
       : { exit_code: 1, stdout: "", stderr: `error: no change ${a[2]} in this workspace ('concord settings changes' lists them)` };
   } });
   S.writes.push({ write: true, match: (a) => a[0] === "settings" && a[1] === "undo" && a.includes("--apply"), apply: (a, ad) => {
+    if (since(ad) && opt(a, "--changed") !== "0a1b2c3d4e5f") return { exit_code: 1, stdout: ["error: nothing undone yet: settings.yaml has changed since"] };
     const c = ad.files[PAGE].changes.find((x) => x.id === a[2]);
     if (!c) return { exit_code: 1, stdout: [`error: no change ${a[2]} in this workspace`] };
     Object.assign(c, { outcome: "undone 2026-12-22T12:20:00", can_undo: false, why: "it was undone already" });
@@ -99,7 +102,7 @@ window.Concord = window.Concord || {};
   S.calls.push({ match: (a) => a[0] === "settings" && a[1] === "export", answer: () => J({ file: "C:\\Users\\you\\Documents\\Concord\\Frostfall Odyssey\\state\\my-settings.json", settings: 11, left_out: 1 }) });
   S.calls.push({ match: (a) => a[0] === "settings" && a[1] === "compare", answer: (a, ad) => {
     if (/broken/i.test(opt(a, "--file"))) return { exit_code: 1, stdout: "", stderr: "error: Concord cannot read this file as settings" };
-    ad.files[CMP] = { name: "their settings.json", taken: "2026-12-22T12:15:00", what: "export", same: 7, different: [["config:" + RAIN + "#Main.fRainAmount", "1.0"], ["mcmhelper:FrostArmour|iStyle:Main", "1"], ["mcm:Quiet Camp Followers|Camp|Campfire size#0", "5"]],
+    ad.files[CMP] = { schema: 2, name: "their settings.json", taken: "2026-12-22T12:15:00", what: "export", same: 7, different: [["config:" + RAIN + "#Main.fRainAmount", "1.0"], ["mcmhelper:FrostArmour|iStyle:Main", "1"], ["mcm:Quiet Camp Followers|Camp|Campfire size#0", "5"]],
       only_yours: ["gameini:Skyrim.ini#Display.fShadowDistance"], only_yours_count: 1, only_theirs: [{ mod: "Frost Armour Pack", label: "Hood in snow", value: "1", like_id: "mcmhelper:FrostArmour|bHood:Main", like_label: "Hood up in the cold" }], only_theirs_count: 1,
       mods_only_yours: ["Town Ledger"], mods_only_theirs: ["Snowy Paths"], files: 1, skipped: [] };
     return J({ what: "export", same: 7, different: 3, only_yours: 1, only_theirs: 1, files: 1, skipped: [], file: CMP });

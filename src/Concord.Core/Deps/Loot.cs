@@ -48,8 +48,20 @@ public sealed class LootReport
 /// findings computed from the files themselves (dangling references, missing masters); the two do not overlap.</summary>
 public static class Loot
 {
-    public static string DefaultMasterlist() => Path.Combine(Util.UserFolders.LocalAppData(),
-        "LOOT", "games", "Skyrim Special Edition", "masterlist.yaml");
+    public static string DefaultMasterlist(Instance? inst = null)
+    {
+        var games = Path.Combine(Util.UserFolders.LocalAppData(), "LOOT", "games");
+        if (inst?.IsVr == true)
+        {
+            foreach (var name in new[] { "Skyrim VR", "SkyrimVR", "Skyrim Special Edition" })
+            {
+                var path = Path.Combine(games, name, "masterlist.yaml");
+                if (File.Exists(path)) return path;
+            }
+            return Path.Combine(games, "Skyrim VR", "masterlist.yaml");
+        }
+        return Path.Combine(games, "Skyrim Special Edition", "masterlist.yaml");
+    }
 
     private sealed record LootFile(string Name, string? Display, string? Condition);
     private sealed record LootMessage(string Type, string Text, string? Condition);
@@ -100,7 +112,8 @@ public static class Loot
                     Add("incompatible", $"incompatible with {f.Display ?? f.Name}, which is installed", c);
             var dirty = matched.SelectMany(e => e.Dirty).ToList();
             var clean = matched.SelectMany(e => e.Clean).ToList();
-            if ((dirty.Count > 0 || clean.Count > 0) && env.Crc(p.Name) is { } crc)
+            // SkyrimVR.esm is the game's own: nobody is told to clean it
+            if ((dirty.Count > 0 || clean.Count > 0) && !p.Name.Equals(VirtualData.VrMaster, StringComparison.OrdinalIgnoreCase) && env.Crc(p.Name) is { } crc)
             {
                 lp.Crc = $"0x{crc:X8}";
                 if (dirty.FirstOrDefault(d => d.Crc == crc) is { } d)

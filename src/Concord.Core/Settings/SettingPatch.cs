@@ -20,22 +20,43 @@ public static class SettingPatch
 
     private static string Ext(string rel) => Path.GetExtension(rel).ToLowerInvariant();
 
-    /// <summary>Every setting of a file with its value as the file holds it. Throws what the format's reader throws.</summary>
-    public static List<(string Key, string Value)> Values(string rel, byte[] bytes) => Ext(rel) switch
+    /// <summary>Every setting of a file with its value as the file holds it, a password or a key covered. Throws what the
+    /// format's reader throws.</summary>
+    public static List<(string Key, string Value)> Values(string rel, byte[] bytes)
+    {
+        var raw = Raw(rel, bytes);
+        var named = ConfigExtractor.Names(raw);
+        return raw.Select(k => k.Value.Length > 0 && (Secrets.Is(k.Key, k.Value) || named(k.Key, k.Value)) ? (k.Key, Secrets.Mask) : k).ToList();
+    }
+
+    /// <summary>The same with nothing covered: to compare a file before and after a change, never to show.</summary>
+    private static List<(string Key, string Value)> Raw(string rel, byte[] bytes) => Ext(rel) switch
     {
         ".json" => HotkeyPatch.Leaves(bytes).Select(l => (l.Path, l.Text)).ToList(),
         ".xml" => Fiss(HotkeyPatch.Open(bytes).Text).Select(m => (m.Groups[1].Value, Unescape(m.Groups[2].Value))).ToList(),
         ".ini" => IniLines(HotkeyPatch.Open(bytes).Text).Select(l => (l.Flat, l.Ini.Value(l.Raw))).ToList(),
-        _ => ConfigExtractor.Keys(Ext(rel), HotkeyPatch.Open(bytes).Text, lists: false).Select(k => (k.Key, k.Value)).ToList(),
+        _ => ConfigExtractor.Raw(Ext(rel), HotkeyPatch.Open(bytes).Text, lists: false).Select(k => (k.Key, k.Value)).ToList(),
     };
 
-    /// <summary>The value as the file holds it, or null (no such key, or a file Concord cannot read).</summary>
-    public static string? Read(string rel, byte[]? bytes, string key)
+    /// <summary>The value as the file holds it, a password or a key covered, or null (no such key, or a file Concord cannot read).</summary>
+    public static string? Read(string rel, byte[]? bytes, string key) => Last(Values, rel, bytes, key);
+
+    /// <summary>The same with nothing covered: to compare with a value Concord wrote itself. An older Concord changed settings
+    /// whose names are hidden now, and its change must still be known as its own. Never to show.</summary>
+    internal static string? Held(string rel, byte[]? bytes, string key) => Last(Raw, rel, bytes, key);
+
+    private static string? Last(Func<string, byte[], List<(string Key, string Value)>> read, string rel, byte[]? bytes, string key)
     {
         if (bytes == null) return null;
-        try { return Values(rel, bytes).LastOrDefault(v => v.Key.Equals(key, Oic)).Value; }
-        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException) { return null; }
+        try { return read(rel, bytes).LastOrDefault(v => v.Key.Equals(key, Oic)).Value; }
+        catch (Exception e) when (Unreadable(e)) { return null; }
     }
+
+    /// <summary>What the readers throw for a file that is no whole JSON, TOML or YAML.</summary>
+    internal static bool Unreadable(Exception e) => e is JsonException or InvalidOperationException or FormatException or Tomlyn.TomlException or YamlDotNet.Core.YamlException;
+
+    /// <summary>A password or a key, by the setting's own name or by the name that stands beside it in the file.</summary>
+    public sealed class SecretSetting(string why) : InvalidOperationException(why);
 
     /// <summary>What to write for a wish: the new value in the old one's style. Problem = the file cannot take it; Note =
     /// it can, but it is worth a look.</summary>
@@ -98,18 +119,27 @@ public static class SettingPatch
 
     /// <summary>The file with the key set to a value that went through Styled. bytes null = there is no file yet (an ini, or
     /// PapyrusUtil's json when the mod keeps what the file does not hold). Throws InvalidOperationException when the change
-    /// cannot be proven clean.</summary>
-    public static byte[] Set(string rel, byte[]? bytes, string key, string value, bool add = false)
+    /// cannot be proven clean. known = a value Concord wrote or found there before, for an undo or a copy made again: only
+    /// then a password or a key is put back.</summary>
+    public static byte[] Set(string rel, byte[]? bytes, string key, string value, bool add = false, bool known = false)
     {
         var name = Path.GetFileName(rel);
+        byte[] Proven(byte[] before, byte[] after)
+        {
+            if (!known && Secrets.WhyNot(key, value, Read(rel, after, key)) is { } closed) throw new SecretSetting(closed.TrimEnd('.'));
+            return Checked(rel, before, after, key, value);
+        }
         if (key.Contains('[')) throw new InvalidOperationException($"{key} sits in a list, so Concord cannot name its line safely");
-        if (bytes == null) return add ? Checked(rel, [], AddTo(rel, [], key, value), key, value) : throw new InvalidOperationException($"{name} is not there");
+        if (Secrets.IsMask(value)) throw new InvalidOperationException(Secrets.MaskWish.TrimEnd('.'));
+        if (!known && Secrets.WhyNot(key, value, Read(rel, bytes, key)) is { } not) throw new SecretSetting(not.TrimEnd('.'));
+        if (bytes == null) return add ? Proven([], AddTo(rel, [], key, value)) : throw new InvalidOperationException($"{name} is not there");
+        HotkeyPatch.Whole(rel, bytes);
         List<(string Key, string Value)> all;
         try { all = Values(rel, bytes); }
-        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException) { throw new InvalidOperationException($"Concord cannot read {name}: {e.Message}"); }
+        catch (Exception e) when (Unreadable(e)) { throw new InvalidOperationException($"Concord cannot read {name}: {e.Message}"); }
         var hits = all.Count(v => v.Key.Equals(key, Oic));
         if (hits > 1) throw new InvalidOperationException($"{name} has the setting {key} {hits} times");
-        if (hits == 0) return add ? Checked(rel, bytes, AddTo(rel, bytes, key, value), key, value) : throw new InvalidOperationException($"{name} has no setting {key} any more");
+        if (hits == 0) return add ? Proven(bytes, AddTo(rel, bytes, key, value)) : throw new InvalidOperationException($"{name} has no setting {key} any more");
         var (text, encode) = HotkeyPatch.Open(bytes);
         byte[] after;
         switch (Ext(rel))
@@ -124,19 +154,21 @@ public static class SettingPatch
                 break;
             case ".ini":
                 var l0 = IniLines(text).First(x => x.Flat.Equals(key, Oic));
-                var q = l0.Ini.Value(l0.Raw) is { Length: >= 2 } r && r[0] == '"' && r[^1] == '"' ? "\"" : "";
+                // a value read from such a line before has its quotes already
+                static bool Quotes(string v) => v.Length >= 2 && v[0] == '"' && v[^1] == '"';
+                var q = Quotes(l0.Ini.Value(l0.Raw)) && !Quotes(value) ? "\"" : "";
                 after = encode(text[..(l0.At + l0.Ini.ValueStart)] + q + value + q + text[(l0.At + l0.Ini.ValueEnd)..]);
                 break;
-            default: after = encode(Line(rel, text, key, value)); break;
+            default: after = encode(Line(rel, text, key, value, known)); break;
         }
-        return Checked(rel, bytes, after, key, value);
+        return Proven(bytes, after);
     }
 
     /// <summary>TOML and YAML: ConfigPatcher makes the change, and only the one changed line is taken over.</summary>
-    private static string Line(string rel, string text, string key, string value)
+    private static string Line(string rel, string text, string key, string value, bool known)
     {
         var name = Path.GetFileName(rel);
-        var r = ConfigPatcher.Patch(Ext(rel), text, new Dictionary<string, string> { [key] = value });
+        var r = ConfigPatcher.Patch(Ext(rel), text, new Dictionary<string, string> { [key] = value }, known: known);
         if (r.Problems.Count > 0) throw new InvalidOperationException($"{name}: {r.Problems[0]}");
         var (a, b) = (HotkeyPatch.Lines(text), HotkeyPatch.Lines(r.Text).Select(l => l.Text).ToList());
         while (b.Count > a.Count && b[^1].Length == 0) b.RemoveAt(b.Count - 1);
@@ -164,14 +196,16 @@ public static class SettingPatch
 
     private static byte[] Checked(string rel, byte[] before, byte[] after, string key, string value)
     {
-        List<(string, string)> Others(byte[] b) => b.Length == 0 ? [] : Values(rel, b).Where(v => !v.Key.Equals(key, Oic)).ToList();
+        HotkeyPatch.Whole(rel, before);
+        List<(string, string)> Others(byte[] b) => b.Length == 0 ? [] : Raw(rel, b).Where(v => !v.Key.Equals(key, Oic)).ToList();
         var name = Path.GetFileName(rel);
         try
         {
             if (!Others(before).SequenceEqual(Others(after))) throw new InvalidOperationException($"{name}: the change would touch another setting");
         }
         catch (Exception e) when (e is JsonException or FormatException) { throw new InvalidOperationException($"{name} would not read any more: {e.Message}"); }
-        if (Read(rel, after, key) is not { } got || !Same(got, value)) throw new InvalidOperationException($"{name}: {key} does not read back as {value}");
+        if (Held(rel, after, key) is not { } got || !Same(got, value))
+            throw new InvalidOperationException($"{name}: {key} does not read back{(Secrets.Is(key, value) || Secrets.IsMask(Read(rel, before, key)) || Secrets.IsMask(Read(rel, after, key)) ? "" : " as " + value)}");
         return after;
     }
 

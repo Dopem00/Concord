@@ -20,6 +20,8 @@ public sealed record EspHeader(uint Flags, bool MasterFlag, bool Light, bool Loc
             throw new InvalidDataException($"not a Skyrim plugin: {path}");
         var size = br.ReadUInt32();
         var flags = br.ReadUInt32();
+        // cut off inside its header: what is left would read as fewer masters than it has
+        if (24 + (long)size > fs.Length) throw new InvalidDataException($"the plugin is cut short: {path}");
         fs.Seek(24, SeekOrigin.Begin);
         var data = br.ReadBytes((int)Math.Min(size, fs.Length - 24));
         var cp = Encoding.GetEncoding(1252);

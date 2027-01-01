@@ -17,26 +17,33 @@ public static class HotkeyPatch
     internal sealed record Leaf(string Path, string Text, int Start, int Length);
 
     /// <summary>The value as the file holds it, or null (no such key, or a file Concord cannot read).</summary>
-    public static string? Read(string rel, byte[] bytes, string key)
+    public static string? Read(string rel, byte[] bytes, string key) => Last(rel, bytes, key, ConfigExtractor.Keys);
+
+    /// <summary>The same where the name of the key looks like a password's: only to compare with what Concord wrote, never to show.</summary>
+    internal static string? Held(string rel, byte[] bytes, string key) => Last(rel, bytes, key, ConfigExtractor.Raw);
+
+    private static string? Last(string rel, byte[] bytes, string key, Func<string, string, bool, List<ConfigKey>> keys)
     {
         try
         {
             if (IsJson(rel)) return JsonPath(bytes, key) is { } path ? Leaves(bytes).LastOrDefault(x => x.Path.Equals(path, Oic))?.Text : null;
-            return ConfigExtractor.Keys(Path.GetExtension(rel), Open(bytes).Text, lists: false).LastOrDefault(k => k.Key.Equals(key, Oic))?.Value;
+            return keys(Path.GetExtension(rel), Open(bytes).Text, false).LastOrDefault(k => k.Key.Equals(key, Oic))?.Value;
         }
-        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException) { return null; }
+        catch (Exception e) when (Settings.SettingPatch.Unreadable(e)) { return null; }
     }
 
     /// <summary>The file with the key set to a number. bytes null = there is no file yet (an ini only: MCM Helper takes a
-    /// file that holds just this key). Throws InvalidOperationException when the change cannot be proven clean.</summary>
-    public static byte[] Set(string rel, byte[]? bytes, string key, int code)
+    /// file that holds just this key). Throws InvalidOperationException when the change cannot be proven clean. known = a key
+    /// Concord wrote or found there before (SettingPatch.Set).</summary>
+    public static byte[] Set(string rel, byte[]? bytes, string key, int code, bool known = false)
     {
         var (name, ini) = (Path.GetFileName(rel), Path.GetExtension(rel).Equals(".ini", Oic));
         if (bytes == null) return ini ? Insert([], key, code) : throw new InvalidOperationException($"{name} is not there");
+        Whole(rel, bytes);
         if (IsJson(rel)) return SetJson(rel, bytes, key, code);
-        if (Read(rel, bytes, key) is not { } old) return ini ? Insert(bytes, key, code) : InsertBeside(rel, bytes, key, code) ?? throw new InvalidOperationException($"{name} has no place for the key {key}");
+        if (Held(rel, bytes, key) is not { } old) return ini ? Insert(bytes, key, code) : InsertBeside(rel, bytes, key, code) ?? throw new InvalidOperationException($"{name} has no place for the key {key}");
         var (text, encode) = Open(bytes);
-        var r = ConfigPatcher.Patch(Path.GetExtension(rel), text, new Dictionary<string, string> { [key] = Styled(old, code) });
+        var r = ConfigPatcher.Patch(Path.GetExtension(rel), text, new Dictionary<string, string> { [key] = Styled(old, code) }, known: known);
         if (r.Problems.Count > 0) throw new InvalidOperationException($"{name}: {r.Problems[0]}");
         // the patcher may write other line ends, or one more at the end: only the changed line is taken
         var (a, b) = (Lines(text), Lines(r.Text).Select(l => l.Text).ToList());
@@ -67,7 +74,11 @@ public static class HotkeyPatch
     internal static (string Text, Func<string, byte[]> Encode) Open(byte[] b)
     {
         if (b.Length >= 2 && b[0] == 0xFF && b[1] == 0xFE) return (Encoding.Unicode.GetString(b, 2, b.Length - 2), t => [0xFF, 0xFE, .. Encoding.Unicode.GetBytes(t)]);
-        if (b.Length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) return (Encoding.UTF8.GetString(b, 3, b.Length - 3), t => [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(t)]);
+        if (b.Length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF)
+        {
+            var (text, encode) = Open(b[3..]);
+            return (text, t => [0xEF, 0xBB, 0xBF, .. encode(t)]);
+        }
         try { return (new UTF8Encoding(false, true).GetString(b), t => Encoding.UTF8.GetBytes(t)); }
         catch (DecoderFallbackException) { return (Encoding.Latin1.GetString(b), t => Encoding.Latin1.GetBytes(t)); }
     }
@@ -224,18 +235,26 @@ public static class HotkeyPatch
         return list;
     }
 
+    /// <summary>A file whose text does not lead back to its own bytes (half a letter at its end) would lose them.</summary>
+    internal static void Whole(string rel, byte[] b)
+    {
+        var (text, encode) = Open(b);
+        if (!encode(text).AsSpan().SequenceEqual(b)) throw new InvalidOperationException($"{Path.GetFileName(rel)}: the file's text is damaged, and a change would lose more of it");
+    }
+
     private static byte[] Checked(string rel, byte[] before, byte[] after, string key, int code)
     {
+        Whole(rel, before);
         List<(string Key, string Value)> Others(byte[] b)
         {
             var own = IsJson(rel) ? JsonPath(b, key) : key;
-            var all = IsJson(rel) ? Leaves(b).Select(l => (l.Path, l.Text)) : ConfigExtractor.Keys(Path.GetExtension(rel), Open(b).Text, lists: false).Select(k => (k.Key, k.Value));
+            var all = IsJson(rel) ? Leaves(b).Select(l => (l.Path, l.Text)) : ConfigExtractor.Raw(Path.GetExtension(rel), Open(b).Text, lists: false).Select(k => (k.Key, k.Value));
             // a keybinds.json entry that was not there before comes with its own names
             var added = own != null && key.StartsWith("keybinds:", Oic) && JsonPath(before, key) == null ? own[..(own.IndexOf(']') + 1)] + "." : null;
             return all.Where(k => !k.Item1.Equals(own, Oic) && (added == null || !k.Item1.StartsWith(added, Oic))).ToList();
         }
         if (!Others(before).SequenceEqual(Others(after))) throw new InvalidOperationException($"{Path.GetFileName(rel)}: the change would touch another setting");
-        if (Read(rel, after, key) is not { } got || Hotkeys.ParseCode(got.Trim('\'')) != code)
+        if (Held(rel, after, key) is not { } got || Hotkeys.ParseCode(got.Trim('\'')) != code)
             throw new InvalidOperationException($"{Path.GetFileName(rel)}: the key does not read back as {code}");
         return after;
     }

@@ -77,25 +77,25 @@ public sealed class PlaceIndex : IClashSource, IDisposable
     {
         var (_, top) = ClashScan.Take(profile);
         var active = ClashIndex.ActivePlugins(profile, top);
-        var i = new PlaceIndex(without == null ? active : [.. active.Where(a => !without(a.Name))], CacheFile(ws), Language(profile));
+        var i = new PlaceIndex(without == null ? active : [.. active.Where(a => !without(a.Name))], CacheFile(ws), Language(profile), VirtualData.TakesLight(profile));
         i.LeftOut = without == null ? [] : [.. active.Where(a => a.Path != "" && without(a.Name)).Select(a => a.Name)];
         log?.Info($"places: {i._plugins.Length:N0} plugins ({i.ReadAgain:N0} read again)" + (i._problems.Count > 0 ? $"; {i._problems.Count} not checked" : ""));
         return i;
     }
 
-    /// <summary>sLanguage from the profile's Skyrim.ini, or the game's.</summary>
+    /// <summary>sLanguage from the profile's main INI, or the game's.</summary>
     private static string Language(Profile profile)
     {
-        var ini = new[] { Path.Combine(profile.Path, "skyrim.ini"), Path.Combine(UserFolders.MyGames(), "Skyrim.ini") }.FirstOrDefault(File.Exists);
+        var ini = new[] { Path.Combine(profile.Path, profile.Instance.MainIni), Path.Combine(UserFolders.MyGames(profile.Instance), profile.Instance.MainIni) }.FirstOrDefault(File.Exists);
         try { return ini != null && IniFile.Load(ini).Get("General", "sLanguage") is { Length: > 0 } l ? l.Trim().ToLowerInvariant() : "english"; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return "english"; }
     }
 
     /// <summary>cache: the file kept between runs, null for none.</summary>
-    internal PlaceIndex(IReadOnlyList<ClashIndex.Active> active, string? cache, string language = "english")
+    internal PlaceIndex(IReadOnlyList<ClashIndex.Active> active, string? cache, string language = "english", bool takesLight = true)
     {
         _language = language;
-        _lo = XfixLoadOrder.Build(active.Select(a => (a.Name, a.Path)));
+        _lo = XfixLoadOrder.Build(active.Select(a => (a.Name, a.Path)), takesLight);
         var byName = new Dictionary<string, ClashIndex.Active>(StringComparer.OrdinalIgnoreCase);
         foreach (var a in active)
         {

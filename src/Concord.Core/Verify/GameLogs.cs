@@ -39,25 +39,29 @@ public sealed class GameLogs
     private static readonly Regex NoLoad = new(@"^couldn't load plugin (.+?\.dll) \(Error", RegexOptions.IgnoreCase);
     private static readonly Regex OurScript = new(@"\b(CB_\w+|CC_Chronicle\w*)\b", RegexOptions.IgnoreCase);
 
-    /// <summary>The "My Games\Skyrim Special Edition" folder: the parent of SKSE's log folder.</summary>
-    public static string DefaultMyGames() => Path.GetDirectoryName(SkyrimNet.SnLog.DefaultFolder().TrimEnd('\\', '/'))!;
+    /// <summary>The game's My Games folder: the parent of SKSE's log folder.</summary>
+    public static string DefaultMyGames(Mo2.Instance? inst = null) => Path.GetDirectoryName(SkyrimNet.SnLog.DefaultFolder(inst).TrimEnd('\\', '/'))!;
 
-    public static GameLogs Read(string? myGames = null, DateTime? since = null)
+    /// <param name="vr">The edition of the list asked about (Instance.IsVr): which SKSE log counts when both games write into one folder.</param>
+    public static GameLogs Read(string? myGames = null, DateTime? since = null, bool? vr = null)
     {
         var g = new GameLogs { MyGames = myGames ?? DefaultMyGames() };
         ReadPapyrus(g, Path.Combine(g.MyGames, "Logs", "Script", "Papyrus.0.log"), since);
-        ReadSkse(g, SkseLog(g.MyGames) ?? Path.Combine(g.MyGames, "SKSE", "skse64.log"));
+        ReadSkse(g, SkseLog(g.MyGames, vr) ?? Path.Combine(g.MyGames, "SKSE", vr == true ? "sksevr.log" : "skse64.log"));
         ReadSkyrimNet(g, Path.Combine(g.MyGames, "SKSE", "SkyrimNet.log"));
         return g;
     }
 
-    private static string? SkseLog(string myGames) =>
-        new[] { "skse64.log", "sksevr.log" }.Select(f => Path.Combine(myGames, "SKSE", f)).FirstOrDefault(File.Exists);
+    /// <summary>SKSE's log in this folder, or null. Two games can write into one folder (concord tools set logs): then the log of
+    /// the game asked about, and without one the newer.</summary>
+    public static string? SkseLog(string myGames, bool? vr = null) =>
+        new[] { "skse64.log", "sksevr.log" }.Select(f => Path.Combine(myGames, "SKSE", f)).Where(File.Exists)
+            .OrderByDescending(f => vr == f.EndsWith("sksevr.log", StringComparison.Ordinal)).ThenByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
 
     /// <summary>SKSE's log alone (the logging check: did a crash logger load), without the long Papyrus log; null = no log.</summary>
-    public static GameLogs? ReadSkse(string myGames)
+    public static GameLogs? ReadSkse(string myGames, bool? vr = null)
     {
-        if (SkseLog(myGames) is not { } file) return null;
+        if (SkseLog(myGames, vr) is not { } file) return null;
         var g = new GameLogs { MyGames = myGames };
         ReadSkse(g, file);
         return g;

@@ -13,6 +13,8 @@ window.Concord = window.Concord || {};
   const PREVIEW = ["patches", "refresh"], WITH_XEDIT = PREVIEW.concat("--run-xedit");
   const STATE = { right: ["green", "Still right"], "source changed": ["amber", "Out of date"], "no longer needed": ["amber", "Not needed any more"],
     "changed by you": ["grey", "Not as Concord wrote it"], "loads too early": ["amber", "Loads too early"], "ask again": ["amber", "Needs your answer"], "not checked": ["grey", "Not checked"] };
+  // these kinds are more than a plugin in a folder of its own: the row says what it is
+  const KIND = { face: "Dark faces", recipe: "Recipe lines", update: "Plugin update" };
   const ORDER = ["ask again", "source changed", "no longer needed", "loads too early", "changed by you", "not checked", "right"];
   const patches = (c) => `${c} patch${c === 1 ? "" : "es"}`;
   // a command in a sentence is for the command line; the sentence itself names what to press
@@ -24,7 +26,7 @@ window.Concord = window.Concord || {};
   function row(p, stopped) {
     const [color, label] = STATE[p.state] || ["grey", p.state];
     const next = stopped ? "" : p.action === "rebuild" ? "Refresh writes it again." : p.action === "remove" ? "Refresh takes it out." : "";
-    return `<li class="item" data-patch="${esc(p.mod)}"><div class="row"><b>${esc(p.mod)}</b>${badge(color, label)}${p.enabled ? "" : badge("grey", "Off in MO2")}</div>
+    return `<li class="item" data-patch="${esc(p.mod)}"><div class="row"><b>${esc(p.mod)}</b>${KIND[p.kind] ? badge("grey", KIND[p.kind]) : ""}${badge(color, label)}${p.enabled ? "" : badge("grey", "Off in MO2")}</div>
       <p class="small">${esc(upper(p.why))} ${next}</p>${p.blocked ? `<p class="small"><b>What to do:</b> ${esc(upper(p.blocked))}</p>` : ""}${list((p.ask || []).map(upper))}${list((p.notes || []).map(upper))}
       ${p.state === "ask again" && p.kind === "clash" ? `<p class="small"><a href="#card/recordclashes">Open Record clashes</a></p>` : p.kind === "land" ? `<p class="small"><a href="#card/landback">Open Put lost land back</a></p>` : ""}
       ${p.items && p.items.length ? `<details><summary class="small">What the new one changes</summary>${list(p.items)}</details>` : ""}</li>`;
@@ -51,14 +53,15 @@ window.Concord = window.Concord || {};
       ? ` ${alsoIn.length === 1 ? "Another profile uses" : "Other profiles use"} some of these patches too: ${esc(alsoIn.join(", "))}. To check there, change the profile in Settings.` : ""}</p>
       ${half ? `<div class="row"><button class="btn" data-check-xedit>Check cleaned plugins with xEdit too</button><span class="small muted">This can take some minutes for each one.</span></div>` : ""}
       ${rows.length ? `<ul class="patchlist">${rows.map((p) => row(p, stopped)).join("")}</ul>` : ""}${list((r.notes || []).map(upper))}
-      <p class="small muted">${(r.not_checked || []).length ? `<b>Not checked:</b> ${esc(r.not_checked.join(", "))}. ` : ""}This page checks xEdit fixes, your "Put mine back" answers from Record clashes, repairs of broken links and cleaned plugins.
-        It does not check Concord's lost land, dark face, recipe, plugin update, setting or hotkey mods, or patches by other people.</p></div>`;
+      <p class="small muted">${(r.not_checked || []).length ? `<b>Not checked:</b> ${esc(r.not_checked.join(", "))}. ` : ""}This page checks xEdit fixes, your "Put mine back" answers from Record clashes, repairs of broken links, cleaned plugins,
+        copied dark face files, recipe lines and plugin update patches.
+        It does not check Concord's lost land, plugins Concord updated in their place, its setting or hotkey mods, or patches by other people.</p></div>`;
   }
 
   const past = (changes) => !changes.length ? "" : `<div class="card" data-part="refreshes"><h3>Earlier refreshes</h3><ul class="patchlist">${changes.map((c) =>
     `<li class="item"><div class="row"><span>${esc(day(c.when))}: ${esc((c.mods || []).join(", ") || "no patch")}</span>${c.can_undo
       ? `<button class="btn" data-undo-refresh="${esc(c.id)}" data-count="${(c.mods || []).length}">Undo</button>` : ""}</div>
-      ${c.can_undo ? "" : `<p class="small muted">${esc(upper((c.outcome || c.why).replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/, (t) => day(t))))}</p>`}</li>`).join("")}</ul></div>`;
+      ${c.can_undo && (c.half_done || !c.why) ? "" : `<p class="small muted">${esc(upper((c.outcome || c.why).replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/, (t) => day(t))))}</p>`}</li>`).join("")}</ul></div>`;
 
   // a refresh Concord was stopped in: until its undo, some patches may be missing
   const half = (changes) => changes.filter((c) => c.half_done).map((c) => `<div class="err" role="alert" data-part="half"><p class="small">${esc(upper(c.half_done))}</p>${c.can_undo

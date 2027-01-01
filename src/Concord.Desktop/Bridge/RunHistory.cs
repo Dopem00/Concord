@@ -65,6 +65,7 @@ public static class RunHistory
     /// oversized one is refused.</summary>
     public static bool Remember(string workspaceRoot, JsonObject job)
     {
+        job = WithoutValues((JsonObject)job.DeepClone());
         if (job["id"]?.GetValueKind() != JsonValueKind.String || job["state"]?.GetValue<string>() is null or "running") return false;
         if (job.ToJsonString().Length > MaxJobBytes) return false;
         var all = Kept(PathFor(workspaceRoot));
@@ -74,6 +75,31 @@ public static class RunHistory
             .Select(j => j.DeepClone()).Append(job.DeepClone()).TakeLast(Keep).ToArray();
         FileUtil.WriteAtomic(PathFor(workspaceRoot), new JsonArray(kept).ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         return true;
+    }
+
+    /// <summary>The job without the values of settings: what was typed leaves each step's command, and a job that writes a setting, or takes
+    /// such a change back, leaves what it printed out too. That holds the old and the new value, and only the player knows whether one
+    /// of them is a password. What the job did stands in the title, and the page All settings lists the change.</summary>
+    private static JsonObject WithoutValues(JsonObject job)
+    {
+        var (told, values) = (false, new List<string>());
+        foreach (var step in (job["steps"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            if (step["args"] is not JsonArray args || args.Any(a => a?.GetValueKind() != JsonValueKind.String)) continue;
+            List<string> typed = [.. args.Select(a => a!.GetValue<string>())];
+            step["args"] = new JsonArray([.. RunningFile.Kept(typed).Select(a => (JsonNode)a)]);
+            if (!typed.Any(a => a is "--value" or "--set") && typed is not ["settings", "undo" or "reapply", ..]) continue;
+            told = true;
+            values.AddRange(typed.Select((_, i) => RunningFile.Typed(typed, i)).OfType<string>().Where(v => v.Length > 2));
+            step.Remove("last");
+        }
+        if (!told) return job;
+        foreach (var key in (string[])["stdout", "log"]) if (job.ContainsKey(key)) job[key] = new JsonArray();
+        if (job["error"] is not JsonObject error) return job;
+        error["tail"] = new JsonArray();
+        // why it did not work stays ("Close MO2 and the game first"), unless the sentence repeats what was typed
+        if (Str(error, "first_line") is { } why && values.Any(why.Contains)) error["first_line"] = "It did not work. The reason is left out here, because it repeats the value.";
+        return job;
     }
 
     /// <summary>The runs that ended while no window watched them (gui\finished\, outcome ended-unwatched) in the window.</summary>

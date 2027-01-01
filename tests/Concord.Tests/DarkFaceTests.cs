@@ -164,11 +164,11 @@ public static partial class DarkFaceTests
                 [.. Sub("ACBS", new byte[24]), .. Sub("RNAM", Id(own | 0xF000u)), .. parts.SelectMany((_, i) => Sub("PNAM", Id(own | 0xF100u + (uint)i)))])).ToArray())];
     }
 
-    private static string Mesh(string master, string id) => $"meshes/actors/character/facegendata/facegeom/{master}/00{id}.nif";
-    private static string Tint(string master, string id) => $"textures/actors/character/facegendata/facetint/{master}/00{id}.dds";
+    internal static string Mesh(string master, string id) => $"meshes/actors/character/facegendata/facegeom/{master}/00{id}.nif";
+    internal static string Tint(string master, string id) => $"textures/actors/character/facegendata/facetint/{master}/00{id}.dds";
 
     /// <summary>A houseCARL facegen row as hccheck stores it.</summary>
-    private static string Row(string cls, string formId, string? editorId, string? winner, string? mesh = null, string? tint = null,
+    internal static string Row(string cls, string formId, string? editorId, string? winner, string? mesh = null, string? tint = null,
         string? fix = null, string? detail = null) =>
         new JsonObject
         {
